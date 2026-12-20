@@ -32,6 +32,12 @@ pub enum Edit {
     layer: Option<Id>,
     motion: Option<crate::Motion>,
   },
+  SetLens {
+    id: Id,
+    lens: Option<crate::Lens>,
+    #[serde(default)]
+    target: Option<crate::Anchor>,
+  },
   SetTracking {
     id: Id,
     tracking: Option<crate::Tracking>,
@@ -216,6 +222,13 @@ impl Project {
           return Err(invalid(id, "a rig requires a 2D scene"));
         };
         scene.rig.clone_from(rig);
+      }
+      Edit::SetLens { id, lens, target } => {
+        let Object::Shot(s) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "a lens belongs to a shot"));
+        };
+        s.camera.lens = *lens;
+        s.focus_target.clone_from(target);
       }
       Edit::SetTracking { id, tracking } => {
         let Object::Shot(shot) = &mut self.mutable(id)?.object else {

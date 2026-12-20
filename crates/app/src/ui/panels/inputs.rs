@@ -124,7 +124,7 @@ impl Review {
       column().flex_none().child(info)
     };
     if matches!(entry.object, Object::Scene2D(_)) {
-      body = body.child(self.scene_details(id, m.current(), cx));
+      body = body.child(self.scene_details(id, m.current(), None, cx));
     }
     let mut references = section().child(heading(Icon::Shot, "Used in project"));
     let uses = match &m.occurrences {

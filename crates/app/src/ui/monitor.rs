@@ -96,6 +96,21 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
         0xffbf76bd,
         1.1,
       );
+      if let Some(focus) = guides.focal_plane {
+        // Short strokes leave the green frame visible when focus crosses it.
+        let dashes = ring(focus)
+          .flat_map(|(a, b)| {
+            (0..18).map(move |j| {
+              let at = |fraction: f32| {
+                std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * fraction)
+              };
+              (at(j as f32 / 18.), at((j as f32 + 0.61) / 18.))
+            })
+          })
+          .collect::<Vec<_>>();
+        path(window, rect, dashes.iter().copied(), 0x170d26ce, 3.);
+        path(window, rect, dashes, 0xdba4ffff, 1.6);
+      }
       // Keep a deep hierarchy readable. Selection changes only the
       // GPUI overlay, without rerendering any frame or resetting audio.
       let selected = active.filter(|(scene, layer)| {
@@ -759,6 +774,10 @@ impl Review {
     monitor = monitor.child(display);
     if observing {
       let pose = m.observer;
+      let has_focus = [false, true].into_iter().any(|reference| {
+        (!reference || m.reference.is_some()) && matches!(self.preview.image(reference),
+          Some(Ok(frame)) if matches!(&frame.overlay, Overlay::Scene(guides) if guides.focal_plane.is_some()))
+      });
       monitor = monitor.child(
         row()
           .flex_none()
@@ -768,6 +787,7 @@ impl Review {
           .when(m.guides, |b| {
             b.child(txt("Taking camera", AMBER, 11.))
               .child(txt("Frame", MINT, 11.))
+              .when(has_focus, |b| b.child(txt("Focus", 0xdba4ff, 11.)))
           })
           .when(!m.guides, |b| b.child(txt("Guides hidden", SOFT, 11.)))
           .child(rule())

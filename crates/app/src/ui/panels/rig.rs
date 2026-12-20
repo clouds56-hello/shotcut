@@ -6,6 +6,38 @@ use review_core::{
 };
 
 impl Review {
+  pub(super) fn related_layer(
+    &self,
+    id: impl Into<ElementId>,
+    role: &'static str,
+    scene: &Id,
+    layer: &Id,
+    cx: &mut Context<Self>,
+  ) -> Stateful<Div> {
+    let target = layer.clone();
+    let scene = scene.clone();
+    clickable(id, format!("Inspect {role} · {layer}"))
+      .h(px(23.))
+      .w_full()
+      .gap_1()
+      .rounded(px(4.))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(txt(role, SOFT, 11.).flex_none())
+      .child(space())
+      .child(txt(layer.to_string(), BLUE, 11.))
+      .child(Icon::Arrow.draw(BLUE, 11.))
+      .on_click(cx.listener(move |v, _, w, c| {
+        v.apply(
+          Action::LayerDetails {
+            scene: scene.clone(),
+            layer: Some(target.clone()),
+          },
+          w,
+          c,
+        )
+      }))
+  }
+
   pub(super) fn rig_details(&self, s: &Scene2D, pose: &ScenePose, cx: &mut Context<Self>) -> Div {
     if s.rig.is_empty() {
       return div();
@@ -121,33 +153,9 @@ impl Review {
       ));
     }
     let mut count = 0usize;
-    let mut linked = |mut el: Div, role: &'static str, to: &Id| {
+    let mut linked = |el: Div, role: &'static str, to: &Id| {
       count += 1;
-      let target = to.clone();
-      let scene = pose.scene.clone();
-      el = el.child(
-        clickable(("related", count), format!("Inspect {to}"))
-          .h(px(23.))
-          .w_full()
-          .gap_1()
-          .rounded(px(4.))
-          .hover(|s| s.bg(rgb(HOVER)))
-          .child(txt(role, SOFT, 11.))
-          .child(space())
-          .child(txt(to.to_string(), BLUE, 11.))
-          .child(Icon::Arrow.draw(BLUE, 11.))
-          .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(
-              Action::LayerDetails {
-                scene: scene.clone(),
-                layer: Some(target.clone()),
-              },
-              w,
-              c,
-            )
-          })),
-      );
-      el
+      el.child(self.related_layer(("related", count), role, &pose.scene, to, cx))
     };
     let id = &layer.layer;
     for c in &s.rig.constraints {

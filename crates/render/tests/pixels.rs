@@ -579,6 +579,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     create(
       "take",
       Object::Shot(Shot {
+        focus_target: None,
         source: id("stage"),
         size: gate,
         duration,
@@ -623,3 +624,6 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
   }
   Ok(())
 }
+
+#[path = "pixels/optics.rs"]
+mod optics;

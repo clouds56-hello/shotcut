@@ -62,7 +62,7 @@ Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `cuts`, `pose
 
 For `occurrences`, the source at a sequence time `t` within `span` is `offset + t - span.start`. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_tracking`, `set_rig`, `set_motion`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_rig`, `set_motion`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
 Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -128,6 +128,38 @@ Use `set_rig` to replace a scene's complete `rig`. Read the existing bindings an
 ```
 
 Other relationships include `{"kind":"look_at","layer":"arrow","target":{"layer":"sign"},"offset":0}` and `{"kind":"two_bone_ik","upper":"arm","lower":"sleeve","root":{"layer":"coat","uv":[0.5,0.24]},"goal":{"layer":"hand"},"bend":"clockwise"}`. See [coordinates and evaluation](rendering.md#motion-and-constraints) for the way these interact. The transaction fails on cycles, overlapping drivers, unused or missing roles, invalid anchors and missing layers. The working token stays valid.
+
+## Focus the taking camera
+
+A lens belongs to a perspective shot. Use `set_lens` to change its entrance pupil diameter and focal plane while preserving the existing pan, projection, zoom and roll. Both inputs use scene units. The distance starts at the eye and increases away from the camera. Aperture zero disables softening. A shot with no lens keeps its original sharp rendering.
+
+Try this edit on the wide shot of the [layered cut](../README.md#inspect-a-layered-cut). It keeps the chosen layer in focus as either the layer or the camera moves. Framing may follow a different layer. Both resolve the same scene pose at the trimmed input time.
+
+```json
+{"op":"set_lens","id":"wide","lens":{"aperture":250,"focus_distance":3600},"target":{"layer":"cabin"}}
+```
+
+For a keyframed pull, use a shot's `focus_distance` channel. Aperture also accepts keys. Both run on the shot clock. These two edits replace the entire driver on `detail` while keeping the original pan. Send them in a single `apply` request.
+
+```json
+[
+  {"op":"set_lens","id":"detail","lens":{"aperture":650,"focus_distance":3700}},
+  {"op":"set_motion","id":"detail","motion":{"kind":"inline","animation":{
+    "duration":{"ticks":3,"scale":1},
+    "channels":[
+      {"property":"x","keys":[{"at":{"ticks":0,"scale":1},"value":68},{"at":{"ticks":3,"scale":1},"value":372}]},
+      {"property":"y","keys":[{"at":{"ticks":0,"scale":1},"value":-42},{"at":{"ticks":3,"scale":1},"value":-6}]},
+      {"property":"focus_distance","keys":[
+        {"at":{"ticks":1,"scale":1},"value":3700,"easing":"smooth"},
+        {"at":{"ticks":2,"scale":1},"value":3600}
+      ]},
+      {"property":"aperture","keys":[{"at":{"ticks":1,"scale":1},"value":650},{"at":{"ticks":2,"scale":1},"value":400}]}
+    ]
+  }}}
+]
+```
+
+Read `picture.camera.lens` in the `frame` response for the evaluated values. During a transition the outgoing side has its own `transition.picture.camera.lens`. Omit `target` to remove a focus lock. The target replaces the stored focus distance while active. Combining it with a distance curve is an error. To remove a lens, set `lens` to null and remove its distance and aperture channels in the same transaction. The whole-camera operation `set_camera` also replaces the lens. It preserves the separate target, so clear a lock explicitly when changing to orthographic projection.
 
 ## Place text and ordered effects
 

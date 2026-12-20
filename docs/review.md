@@ -142,6 +142,14 @@ Use the diamond beside a motion cue to open its curves at the binding's local ti
 
 The native socket accepts `{"op":"layer_details","scene":"downhill","layer":"lead-arm"}` when inspecting that scene, `{"op":"frame_layer","enabled":true}` in Scene and `{"op":"guides","visible":false}`. Pass a null layer to collapse details. The viewer keeps guide visibility in its local workspace. Motion edits and historical queries use the [headless interface](agent.md#animate-a-subject-and-track-a-point).
 
+## Review a focus pull
+
+Open the [layered cut](../README.md#inspect-a-layered-cut). Compare the `four-views` checkpoint with the published `focus` version. At three seconds the two cameras also appear in opposite corners. At seven seconds the dissolve has finished. Advance through the following second to see the mountain soften while the passengers come into focus. The screen caption stays sharp.
+
+In Camera, read the current aperture and focus distance in the inspector. For each active layer the next row gives the Z coordinate and the blur radius in shot pixels. A small radius reads **Sharp**. The values describe the taking camera even when the monitor shows another view. In Canvas inspect the extended view with the same focus. In Scene, look along the beam from the camera. The dashed purple rectangle cuts it at the focus plane. It can coincide with the green frame. Press G to remove or restore guides.
+
+At five seconds, select **Focus target** to reveal the tracked layer and its solved transform. Select **Following** on a tracked shot to see what controls framing. Either jump preserves the shot and clock. At seven seconds open **Ridge to gondola** in the camera section to inspect the distance and aperture curves alongside the pan. Escape returns to the same picture. These actions leave the edit untouched.
+
 ## Comparing sound and motion
 
 Select an audio source or an animation, then choose a revision from History or press B. Both panes should refer to the same object and local time. Align the time axes and the ranges of matching motion properties. Preserve channel colors across reordered keys or properties. A deleted or incompatible earlier asset must be identified on side A. Check the two plots and the position marker, including different durations and values.

@@ -273,6 +273,8 @@ pub struct Shot {
   pub camera: Camera,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tracking: Option<crate::Tracking>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub focus_target: Option<crate::Anchor>,
   #[serde(default)]
   pub motion: Option<Motion>,
   #[serde(default)]
@@ -287,6 +289,8 @@ pub struct Camera {
   pub zoom: f64,
   pub roll: f64,
   pub projection: Projection,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub lens: Option<crate::Lens>,
 }
 
 impl Default for Camera {
@@ -297,6 +301,7 @@ impl Default for Camera {
       zoom: 1.,
       roll: 0.,
       projection: Projection::Orthographic,
+      lens: None,
     }
   }
 }

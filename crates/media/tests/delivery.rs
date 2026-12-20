@@ -38,6 +38,7 @@ fn cut(root: &Path) -> Result<Project> {
     add(
       &shot,
       Object::Shot(Shot {
+        focus_target: None,
         tracking: None,
         motion: None,
         source: id(name),

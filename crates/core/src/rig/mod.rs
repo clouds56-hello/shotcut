@@ -112,7 +112,7 @@ pub struct Tracking {
   pub screen: [f64; 2],
 }
 
-fn unit_square(id: &Id, point: [f64; 2]) -> Result<(), Error> {
+pub(crate) fn unit_square(id: &Id, point: [f64; 2]) -> Result<(), Error> {
   if point.iter().all(|v| (0.0..=1.).contains(v)) {
     Ok(())
   } else {

@@ -314,9 +314,8 @@ impl<'a> Evaluator<'a> {
     }
     let source_at = shot.offset.plus(at)?;
     let pose = shot
-      .tracking
-      .as_ref()
-      .map(|_| self.pose(&shot.source, source_at))
+      .needs_pose()
+      .then(|| self.pose(&shot.source, source_at))
       .transpose()?;
     let target = pose
       .as_deref()
@@ -416,7 +415,12 @@ impl<'a> Evaluator<'a> {
           }
         }
         // Stable sort preserves the authored paint order at equal depth.
-        layers.sort_by(|a, b| a.transform.z.total_cmp(&b.transform.z));
+        layers.sort_by(|a, b| {
+          a.transform
+            .z
+            .partial_cmp(&b.transform.z)
+            .unwrap_or(std::cmp::Ordering::Equal)
+        });
         Ok(Content::Scene {
           scene: id.clone(),
           at,

@@ -38,6 +38,8 @@ pub enum Property {
   Deformation,
   Zoom,
   Roll,
+  FocusDistance,
+  Aperture,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -92,7 +94,7 @@ impl Property {
   pub(crate) fn compatible(self, layer: Option<&Layer>) -> bool {
     match self {
       Self::X | Self::Y => true,
-      Self::Zoom | Self::Roll => layer.is_none(),
+      Self::Zoom | Self::Roll | Self::Aperture | Self::FocusDistance => layer.is_none(),
       Self::Deformation => layer.is_some_and(|l| l.mesh.is_some()),
       _ => layer.is_some(),
     }
@@ -121,6 +123,8 @@ impl Animation {
       for key in &channel.keys {
         let value = key.value;
         let valid = match channel.property {
+          Property::FocusDistance => (0.001..=1e7).contains(&value),
+          Property::Aperture => (0.0..=1e7).contains(&value),
           Property::Zoom => (0.0001..=10_000.).contains(&value),
           Property::Opacity | Property::Deformation => (0.0..=1.0).contains(&value),
           Property::Width | Property::Height => value > 0. && value <= 1e7,
@@ -213,6 +217,16 @@ impl Project {
           Property::Y => camera.y = value,
           Property::Roll => camera.roll = value,
           Property::Zoom => camera.zoom = value,
+          Property::FocusDistance => {
+            if let Some(l) = &mut camera.lens {
+              l.focus_distance = value;
+            }
+          }
+          Property::Aperture => {
+            if let Some(l) = &mut camera.lens {
+              l.aperture = value;
+            }
+          }
           _ => continue,
         }
       }

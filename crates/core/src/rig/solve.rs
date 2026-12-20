@@ -114,7 +114,7 @@ impl Project {
   }
 
   pub fn camera_at(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
-    let pose = if shot.tracking.is_some() {
+    let pose = if shot.needs_pose() {
       Some(self.scene_pose(&shot.source, shot.offset.plus(at)?)?)
     } else {
       None
@@ -156,6 +156,23 @@ impl Project {
       camera.x += x - dx;
       camera.y += y - dy;
     }
+    if let Some(target) = &shot.focus_target {
+      let pose = pose.ok_or_else(|| invalid(&shot.source, "missing scene pose for focus"))?;
+      let Projection::Perspective { distance } = camera.projection else {
+        return Err(invalid(&shot.source, "expected perspective for focus"));
+      };
+      let lens = camera
+        .lens
+        .as_mut()
+        .ok_or_else(|| invalid(&shot.source, "missing lens for focus"))?;
+      lens.focus_distance = distance - pose.point(target)?[2];
+      if !lens.valid() {
+        return Err(invalid(
+          &shot.source,
+          format!("focus target '{}' outside lens range", target.layer),
+        ));
+      }
+    }
     Ok(camera)
   }
 }
@@ -174,7 +191,9 @@ impl LayerPose {
       Property::Height => self.animated.height = factor(self.authored.height),
       Property::Opacity => self.opacity = factor(self.opacity),
       Property::Deformation => self.mesh.as_mut().expect("validated mesh").amount = value,
-      Property::Roll | Property::Zoom => unreachable!("validated layer channel"),
+      Property::Roll | Property::Zoom | Property::Aperture | Property::FocusDistance => {
+        unreachable!("validated layer channel")
+      }
     }
     self.world = self.animated;
   }

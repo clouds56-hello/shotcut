@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Object, Project, Property, Scene2D, Shot};
+use crate::{Project, Property, Scene2D, Shot};
 use std::collections::{BTreeSet, VecDeque};
 
 /// Indices reference the owning scene's immutable layer and constraint arrays.
@@ -21,21 +21,8 @@ pub(super) struct Node {
 
 impl Tracking {
   pub(crate) fn validate(&self, project: &Project, id: &Id, shot: &Shot) -> Result<(), Error> {
-    let Object::Scene2D(s) = &project.get(&shot.source)?.object else {
-      return Err(invalid(id, "track a layer in a 2D scene before filming it"));
-    };
-    if !s.layers.iter().any(|l| l.id == self.target.layer) {
-      return Err(invalid(
-        id,
-        format!(
-          "missing tracking target '{}' in '{}'",
-          self.target.layer, shot.source
-        ),
-      ));
-    }
     unit_square(id, self.screen)?;
-    unit_square(id, self.target.uv)?;
-    Ok(())
+    self.target.check(project, id, shot, "tracking")
   }
 }
 

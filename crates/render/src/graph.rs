@@ -1,5 +1,6 @@
 //! Compile visible inputs into producer-before-consumer passes. Scene instances
 //! retain their space. A nested filmed picture gets its own render target.
+mod optics;
 use crate::{GuideLayer, GuideLink, Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
@@ -116,6 +117,7 @@ impl View {
         (-2. * scale * (-x * s + y * c) / f64::from(self.canvas.height)) as f32,
       ]
     };
+    let diameter = 3. * camera.defocus(space.z, self.scale);
     let center = project([space.center[0] - camera.x, space.center[1] - camera.y]);
     let x = project(space.vector(f64::from(size.width), 0.));
     let y = project(space.vector(0., f64::from(size.height)));
@@ -125,7 +127,14 @@ impl View {
         radius.is_finite() && center[i].is_finite(),
         "projection out of range"
       );
-      if mesh.is_none() && center[i].abs() >= 1. + radius {
+      let extent = if i == 0 {
+        self.canvas.width
+      } else {
+        self.canvas.height
+      };
+      if mesh.is_none()
+        && f64::from(center[i].abs()) >= 1. + f64::from(radius) + diameter / f64::from(extent)
+      {
         return Ok(None);
       }
     }
@@ -139,9 +148,17 @@ impl View {
 }
 
 pub(crate) struct Draw {
+  z: f64,
   pub input: usize,
   pub quad: Quad,
   pub mesh: Option<Mesh>,
+}
+
+impl Draw {
+  fn by_depth(a: &Self, b: &Self) -> std::cmp::Ordering {
+    // Preserve authored order for coplanar layers, including signed zero.
+    a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal)
+  }
 }
 
 pub(crate) enum Pass {
@@ -190,6 +207,7 @@ impl Graph {
     graph.walk(&picture.content, None, Space::ROOT, &view, &mut draws)?;
     guides.links = std::mem::take(&mut graph.links);
     guides.layers = std::mem::take(&mut graph.layers);
+    draws.sort_by(Draw::by_depth);
     guides.planes = draws.iter().map(|d| d.quad.outline()).collect();
     graph.add(Pass::Composite { size, draws });
     Ok((graph, guides))
@@ -260,6 +278,7 @@ impl Graph {
       Ok(self.add(Pass::Composite {
         size: target,
         draws: vec![Draw {
+          z: 0.,
           input,
           quad,
           mesh: None,
@@ -283,12 +302,13 @@ impl Graph {
       &View::new(picture),
       &mut draws,
     )?;
-    let input = self.add(Pass::Composite { size, draws });
+    let input = self.expose(picture, size, draws)?;
     self.finish(input, picture.size, size, &picture.post)
   }
 
   fn full(input: usize) -> Draw {
     Draw {
+      z: 0.,
       input,
       quad: Quad::FULL,
       mesh: None,
@@ -302,7 +322,13 @@ impl Graph {
     })
   }
 
-  fn blur(&mut self, mut input: usize, canvas: Size, size: Size, sigma: f64) -> Result<usize> {
+  fn blur(
+    &mut self,
+    mut input: usize,
+    canvas: Size,
+    size: Size,
+    sigma: f64,
+  ) -> Result<(usize, Size)> {
     ensure!((0.0..=256.).contains(&sigma), "invalid blur sigma");
     let pixels = |n: u32, reference: u32| sigma * f64::from(n) / f64::from(reference);
     let mut work = size;
@@ -331,11 +357,7 @@ impl Graph {
         });
       }
     }
-    Ok(if work == size {
-      input
-    } else {
-      self.resize(input, size)
-    })
+    Ok((input, work))
   }
 
   fn finish(
@@ -359,7 +381,12 @@ impl Graph {
         Effect::Saturation { amount } => [1., amount as f32, 1.],
         Effect::Contrast { amount } => [1., 1., amount as f32],
         Effect::Blur { sigma } => {
-          input = self.blur(input, canvas, size, sigma)?;
+          let (blurred, work) = self.blur(input, canvas, size, sigma)?;
+          input = if work == size {
+            blurred
+          } else {
+            self.resize(blurred, size)
+          };
           continue;
         }
         Effect::Overlay { ref layer } => {
@@ -463,6 +490,7 @@ impl Graph {
       Content::Scene { .. } => unreachable!(),
     };
     draws.push(Draw {
+      z: space.z,
       input,
       quad,
       mesh: mesh.cloned(),

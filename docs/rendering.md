@@ -69,6 +69,16 @@ Validation compiles the constraint order independently of draw order. Direct mot
 
 Tracking belongs to one shot. Use a layer in the shot's immediate scene and an optional `screen` coordinate measured from the top left of the output. Project the selected point with the evaluated roll, zoom, gate fit and layer depth. Solve for the camera center that places the point at the requested coordinate. Authored or animated camera X and Y are additional scene-space offsets. The resolved picture includes the world target and actual camera. A point at or behind the perspective lens reports a sampling error. Film the scene first to carry this framing into a different composition.
 
+### Depth of field
+
+In Scene2D, a nested scene contributes its actual composed Z positions. The renderer sorts those planes far to near with a stable tie break. A filmed clip has already resolved its own lens and contributes a single plane. A post overlay bypasses the taking lens. The external observer shows the sharp layers and the intersection of the focal plane with the camera beam.
+
+For perspective distance `D`, a plane at `z` has axial distance `D - z`. Let `F` be focus distance, `A` the entrance pupil diameter in scene units and `k` the fitted gate scale including zoom. The [radius in shot pixels](../crates/core/src/optics.rs) is `0.5 × A × k × D × abs(1/(D - z) - 1/F)`, capped at 256 pixels. Locked focus uses the final pose of its target after constraints. Aperture and focal distance can vary over time independently of framing.
+
+[The planar pass](../crates/render/src/graph/optics.rs) composites each coplanar group into a transparent, padded target and applies a separable Gaussian with the same variance as a uniform disc. Filtering uses linear premultiplied color and an overscan margin for artwork beyond the gate. Preview scales the footprint with the output. Wide filters operate on successively smaller images. The final composite crops and upsamples together. Completed groups collapse into the preceding composite to bound memory. A missing lens, a closed pupil or an entirely sharp scene costs no extra render pass.
+
+This is a thin-lens approximation for layered artwork. It does not simulate individual rays, polygonal bokeh, lens aberrations or objects revealed behind solid surfaces. The [pixel checks](../crates/render/tests/pixels/optics.rs) exercise the sharp plane, translucent edges, overscan, nested ordering, 64 separate depths and unchanged guide-free observer pixels.
+
 ## Observation
 
 The scene observer projects the same evaluated layers through an independent orthographic view. Its yaw and pitch are measured in degrees. The projection returns normalized outlines for visible inputs and the taking camera's gate. For a perspective shot, rays connect each gate corner to the evaluated eye. For an orthographic shot, a finite segment of the parallel rays indicates the direction. The rear rectangle is a drawing aid. It does not set a camera distance.

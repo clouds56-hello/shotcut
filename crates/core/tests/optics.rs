@@ -1,0 +1,151 @@
+use review_core::*;
+use serde_json::{Value, json};
+
+fn id(s: &str) -> Id {
+  s.parse().unwrap()
+}
+
+fn edits(data: Value) -> Vec<Edit> {
+  serde_json::from_value(data).unwrap()
+}
+
+fn scene() -> Project {
+  let duration = Time::seconds(4);
+  let size = json!({"width":800,"height":400});
+  let span = json!({"start":Time::ZERO,"duration":duration});
+  Project::default().edit(&edits(json!([
+    {"op":"create","id":"plate","name":"Silhouette","object":{"kind":"media","path":"ink.png","media":{"kind":"image","size":size}}},
+    {"op":"create","id":"room","name":"Workshop","object":{"kind":"scene_2d","size":size,"duration":duration,"layers":[
+      {"id":"far","source":"plate","span":span,"transform":{"x":-60,"z":-400,"width":100,"height":200}},
+      {"id":"near","source":"plate","span":span,"transform":{"x":100,"z":50,"width":100,"height":200}},
+      {"id":"pilot","source":"plate","visible":false,"span":span,"transform":{"width":1,"height":1},
+        "motion":{"kind":"inline","animation":{"duration":duration,"channels":[{"property":"z","keys":[
+          {"at":Time::ZERO,"value":0},{"at":duration,"value":400}
+        ]}]}}}
+    ],"rig":{"constraints":[{"kind":"parent","layer":"near","target":{"layer":"pilot"}}]}}},
+    {"op":"create","id":"take","name":"First","object":{"kind":"shot","size":size,"source":"room","offset":Time::seconds(1),"duration":Time::seconds(3),
+      "camera":{"projection":{"kind":"perspective","distance":1000}},"tracking":{"target":{"layer":"far"}}}},
+    {"op":"create","id":"other","name":"Second","object":{"kind":"shot","size":size,"source":"room","duration":duration}}
+  ]))).unwrap()
+}
+
+fn lens() -> Value {
+  json!({"aperture":120,"focus_distance":1000})
+}
+
+#[test]
+fn pupil_uses_reciprocal_axial_distance_and_fitted_gate_scale() {
+  let mut camera = Camera {
+    lens: Some(Lens {
+      aperture: 80.,
+      focus_distance: 500.,
+    }),
+    projection: Projection::Perspective { distance: 1000. },
+    ..Default::default()
+  };
+  let source = Size {
+    width: 800,
+    height: 400,
+  };
+  let gate = Size {
+    width: 400,
+    height: 400,
+  };
+  let radius = |c: Camera, z| c.blur_radius(z, source, gate);
+  assert_eq!(radius(camera, 500.), 0.);
+  assert_eq!(radius(camera, 0.), 20.);
+  camera.zoom = 2.;
+  assert_eq!(radius(camera, 0.), 40.);
+  assert_eq!(radius(camera, 999.), 256.);
+  assert_eq!(radius(camera, 1100.), 0.);
+  camera.lens = None;
+  assert_eq!(radius(camera, 0.), 0.);
+}
+
+#[test]
+fn focus_and_framing_can_follow_different_parts_with_a_trimmed_scene_clock() {
+  let before = scene();
+  let p = before
+    .edit(&edits(
+      json!([{"op":"set_lens","id":"take","lens":lens(),"target":{"layer":"near"}}]),
+    ))
+    .unwrap();
+  for n in [2, 1, 0, 1] {
+    let at = Time::seconds(n);
+    let p1 = p.picture(&id("take"), at).unwrap();
+    let p2 = before.picture(&id("take"), at).unwrap();
+    assert_eq!(p1.content, p2.content);
+    assert_eq!(p1.camera.x, p2.camera.x);
+    assert_eq!(p1.target, Some([-60., 0., -400.]));
+    let target = 850. - n as f64 * 100.;
+    let cam = p1.camera;
+    assert_eq!(cam.lens.unwrap().focus_distance, target);
+    assert_eq!(
+      cam.blur_radius(1000. - target, p1.content.size(), p1.size),
+      0.
+    );
+    assert!(cam.blur_radius(-400., p1.content.size(), p1.size) > 20.);
+    assert_eq!(
+      p.picture(&id("other"), at).unwrap(),
+      before.picture(&id("other"), at).unwrap()
+    );
+  }
+  let cleared = p
+    .edit(&edits(json!([{"op":"set_lens","id":"take","lens":null}])))
+    .unwrap();
+  assert_eq!(cleared, before);
+}
+
+fn movement() -> Value {
+  json!({"op":"set_motion","id":"take","motion":{"kind":"inline","animation":{"duration":Time::seconds(3),"channels":[
+    {"property":"aperture","keys":[{"at":Time::ZERO,"value":40},{"at":Time::seconds(2),"value":0}]},
+    {"property":"focus_distance","keys":[{"at":Time::ZERO,"value":1400},{"at":Time::seconds(2),"value":650}]}
+  ]}}})
+}
+
+#[test]
+fn focus_rack_runs_in_shot_time_and_rejects_ambiguous_drivers() {
+  let p = scene();
+  let rack = p
+    .edit(&edits(
+      json!([movement(),{"op":"set_lens","id":"take","lens":lens()}]),
+    ))
+    .unwrap();
+  for (i, diameter, distance) in [(0, 40., 1400.), (2, 0., 650.), (1, 20., 1025.)] {
+    let actual = rack
+      .picture(&id("take"), Time::seconds(i))
+      .unwrap()
+      .camera
+      .lens
+      .unwrap();
+    assert_eq!(
+      actual,
+      Lens {
+        aperture: diameter,
+        focus_distance: distance
+      }
+    );
+  }
+  for (cmd, reason) in [
+    (json!([movement()]), "need a lens"),
+    (
+      json!([{"op":"set_lens","id":"other","lens":lens()}]),
+      "perspective",
+    ),
+    (
+      json!([{"op":"set_lens","id":"take","lens":{"aperture":-0.1,"focus_distance":500}}]),
+      "invalid aperture",
+    ),
+    (
+      json!([{"op":"set_lens","id":"take","lens":lens(),"target":{"layer":"missing"}}]),
+      "missing focus target",
+    ),
+    (
+      json!([movement(),{"op":"set_lens","id":"take","lens":lens(),"target":{"layer":"near"}}]),
+      "distance curve",
+    ),
+  ] {
+    let err = p.edit(&edits(cmd)).unwrap_err().to_string();
+    assert!(err.contains(reason), "{err}");
+  }
+}

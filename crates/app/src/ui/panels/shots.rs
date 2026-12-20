@@ -1,15 +1,22 @@
 use super::*;
-use review_core::{Content, Effect, Layer, Motion, Projection};
+use review_core::{Content, Effect, Layer, Motion, Picture, Projection};
 
 struct LayerRow<'a> {
   owner: &'a Id,
   layer: &'a Layer,
   local: Option<Time>,
   z: Option<f64>,
+  focus: Option<String>,
 }
 
 impl Review {
-  pub(super) fn scene_details(&self, scene: &Id, at: Time, cx: &mut Context<Self>) -> Div {
+  pub(super) fn scene_details(
+    &self,
+    scene: &Id,
+    at: Time,
+    picture: Option<&Picture>,
+    cx: &mut Context<Self>,
+  ) -> Div {
     let m = &self.model;
     let mut body = section();
     let Ok(Object::Scene2D(s)) = m.project.get(scene).map(|e| &e.object) else {
@@ -27,7 +34,13 @@ impl Review {
         .child(txt("Preview only", SOFT, 10.5)),
     );
     let mut layers = s.layers.iter().zip(&pose.layers).collect::<Vec<_>>();
-    layers.sort_by(|a, b| a.1.world.z.total_cmp(&b.1.world.z));
+    layers.sort_by(|a, b| {
+      a.1
+        .world
+        .z
+        .partial_cmp(&b.1.world.z)
+        .unwrap_or(std::cmp::Ordering::Equal)
+    });
     for (layer, sample) in layers.into_iter().rev() {
       let line = self.layer_row(
         LayerRow {
@@ -35,6 +48,17 @@ impl Review {
           layer,
           local: sample.local,
           z: Some(sample.world.z),
+          focus: picture.filter(|p| p.camera.lens.is_some()).map(|p| {
+            let z = sample.world.z;
+            let radius = p.camera.blur_radius(z, s.size, p.size);
+            if p.camera.plane_scale(z).is_none() {
+              "Behind camera".to_owned()
+            } else if radius < 0.36 {
+              "Sharp".to_owned()
+            } else {
+              format!("Blur radius {radius:.1} px")
+            }
+          }),
         },
         cx,
       );
@@ -102,6 +126,7 @@ impl Review {
             layer,
             local: layer.span.local(at).ok().flatten(),
             z: None,
+            focus: None,
           },
           cx,
         ),
@@ -117,6 +142,7 @@ impl Review {
       layer,
       local,
       z,
+      focus,
     } = row_data;
     let key = (owner.clone(), layer.id.clone());
     let element = |role: &str| SharedString::from(format!("{role}-{owner}-{}", layer.id));
@@ -127,7 +153,10 @@ impl Review {
       .solo
       .as_ref()
       .is_some_and(|(group, id)| group == owner && *id != layer.id);
-    let mut line = row().flex_none().gap(px(4.)).h(px(38.));
+    let mut line = row()
+      .flex_none()
+      .gap(px(4.))
+      .h(px(if focus.is_some() { 28. } else { 38. }));
     let name = m.label(&layer.source);
     let label = if z.is_some() && layer.id != layer.source {
       layer.id.as_str().replace(['-', '_'], " ")
@@ -160,6 +189,22 @@ impl Review {
       }
     } else {
       "Disabled".into()
+    };
+    let readout = row()
+      .gap_1()
+      .child(mono(depth, DIM, 10.))
+      .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.)));
+    let (readout, annotation) = match focus {
+      Some(value) => (
+        None,
+        Some(
+          readout
+            .pl(px(4.))
+            .h(px(15.))
+            .when(active, |r| r.child(space()).child(mono(value, SOFT, 10.))),
+        ),
+      ),
+      None => (Some(readout), None),
     };
     if z.is_some() {
       let show = m.expanded_layer.as_ref() == Some(&key);
@@ -202,12 +247,7 @@ impl Review {
               },
               12.,
             ))
-            .child(
-              row()
-                .gap_1()
-                .child(mono(depth, DIM, 10.))
-                .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.))),
-            ),
+            .children(readout),
         )
         .on_click(cx.listener(move |v, _, w, c| {
           v.apply(
@@ -288,7 +328,10 @@ impl Review {
           .size(px(23.)),
         );
     }
-    line
+    match annotation {
+      None => line,
+      Some(note) => column().flex_none().child(line).child(note),
+    }
   }
 
   pub(super) fn shot_details(&self, cx: &mut Context<Self>) -> Div {
@@ -441,7 +484,13 @@ impl Review {
       camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));
     }
     if let Some(tracking) = &shot.tracking {
-      camera = camera.child(field("Following", tracking.target.layer.to_string()));
+      camera = camera.child(self.related_layer(
+        "framing-target",
+        "Following",
+        &shot.source,
+        &tracking.target.layer,
+        cx,
+      ));
       if let Some(actual) = pic
         .target
         .and_then(|p| cam.project(p, pic.content.size(), pic.size))
@@ -453,12 +502,29 @@ impl Review {
         }
       }
     }
+    if let Some(lens) = cam.lens {
+      camera = camera
+        .child(field(
+          "Focus distance",
+          format!("{:.1}", lens.focus_distance),
+        ))
+        .child(field("Aperture", format!("{:.1}", lens.aperture)));
+      if let Some(target) = &shot.focus_target {
+        camera = camera.child(self.related_layer(
+          "focus-target",
+          "Focus target",
+          &shot.source,
+          &target.layer,
+          cx,
+        ));
+      }
+    }
     if let Some(Motion::Asset { id }) = &shot.motion {
       camera = camera.child(self.link(id, local, "motion-input", cx));
     }
     body = body.child(camera);
     if let Content::Scene { scene, at, .. } = &pic.content {
-      body = body.child(self.scene_details(scene, *at, cx));
+      body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
     } else if let Content::Media { input, .. } = &pic.content
       && input.media != shot.source
     {

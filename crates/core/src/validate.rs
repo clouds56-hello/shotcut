@@ -268,6 +268,7 @@ impl Project {
         if let Some(tracking) = &s.tracking {
           tracking.validate(self, id, s)?;
         }
+        s.validate_lens(self, id)?;
         let c = s.camera;
         ensure(
           id,

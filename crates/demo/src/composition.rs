@@ -315,3 +315,63 @@ pub(super) fn edits(dir: &Path, root: &MediaRoot, base: &Project) -> Result<Vec<
   });
   Ok(edits)
 }
+
+pub(super) fn change_focus(project: &Project) -> Result<Vec<Edit>> {
+  let detail = id("detail");
+  let mut movement = project
+    .animation(
+      project
+        .shot(&detail)?
+        .motion
+        .as_ref()
+        .context("missing passenger pan")?,
+    )?
+    .clone();
+  // Let the dissolve finish before shifting attention from the snowy
+  // ridgeline to the people passing in front of it.
+  movement.channels.extend([
+    curve(
+      Property::FocusDistance,
+      Easing::Smooth,
+      &[(1100, 3700.), (1960, 3600.)],
+    ),
+    curve(
+      Property::Aperture,
+      Easing::Smooth,
+      &[(0, 420.), (1050, 670.), (2460, 485.)],
+    ),
+  ]);
+  Ok(vec![
+    Edit::SetLens {
+      id: id("wide"),
+      lens: Some(Lens {
+        aperture: 110.,
+        focus_distance: 3600.,
+      }),
+      target: Some(Anchor {
+        layer: id("cabin"),
+        uv: [0.5, 0.5],
+      }),
+    },
+    object(
+      "focus-pull",
+      "Ridge to gondola",
+      Object::Animation(movement),
+    ),
+    Edit::SetLens {
+      id: detail.clone(),
+      lens: Some(Lens {
+        aperture: 420.,
+        focus_distance: 3700.,
+      }),
+      target: None,
+    },
+    Edit::SetMotion {
+      id: detail,
+      layer: None,
+      motion: Some(Motion::Asset {
+        id: id("focus-pull"),
+      }),
+    },
+  ])
+}

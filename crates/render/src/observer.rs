@@ -34,6 +34,8 @@ pub struct Guides {
   pub eye: Point,
   pub gate: Outline,
   pub rear: Option<Outline>,
+  /// Intersection of the camera frustum with the current focal plane.
+  pub focal_plane: Option<Outline>,
   pub planes: Vec<Outline>,
   pub target: Option<Point>,
   pub links: Vec<GuideLink>,
@@ -106,6 +108,10 @@ impl Orbit {
     let rear = matches!(cam.projection, Projection::Orthographic)
       .then(|| gate.map(|[x, y, _]| [x, y, depth]));
     let eye = [cam.x, cam.y, depth];
+    let focal_plane = cam.lens.map(|lens| {
+      let t = lens.focus_distance / depth;
+      gate.map(|corner| std::array::from_fn(|i| eye[i] + (corner[i] - eye[i]) * t))
+    });
     let mut min = [f64::INFINITY; 2];
     let mut max = [f64::NEG_INFINITY; 2];
     for position in corners
@@ -143,6 +149,7 @@ impl Orbit {
       eye: map.point(eye),
       gate: gate.map(|v| map.point(v)),
       rear: rear.map(|r| r.map(|v| map.point(v))),
+      focal_plane: focal_plane.map(|r| r.map(|v| map.point(v))),
       planes: vec![],
       target: p.target.map(|at| map.point(at)),
       links: vec![],

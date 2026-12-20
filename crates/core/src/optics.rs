@@ -1,0 +1,105 @@
+//! Shot optics are evaluated in the same physical space as the subject.
+//! The focus distance starts at the eye, along the optical axis.
+use crate::{
+  Anchor, Camera, Error, Id, Object, Project, Projection, Property, Shot, Size, invalid,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lens {
+  /// Entrance pupil diameter in scene units. Zero disables defocus.
+  pub aperture: f64,
+  /// Distance from the eye to the plane in focus.
+  pub focus_distance: f64,
+}
+
+impl Lens {
+  pub fn valid(self) -> bool {
+    (0.001..=1e7).contains(&self.focus_distance) && (0.0..=1e7).contains(&self.aperture)
+  }
+}
+
+impl Camera {
+  /// Project the disc of confusion into the output gate, in pixels.
+  /// The sharp plane does not move when the aperture changes.
+  pub fn blur_radius(self, z: f64, source: Size, gate: Size) -> f64 {
+    self.defocus(z, self.fit(source, gate))
+  }
+  pub fn defocus(self, z: f64, scale: f64) -> f64 {
+    let (Some(lens), Projection::Perspective { distance }) = (self.lens, self.projection) else {
+      return 0.;
+    };
+    if z >= distance || lens.aperture == 0. {
+      return 0.;
+    }
+    let diff = ((distance - z).recip() - lens.focus_distance.recip()).abs();
+    let diameter = lens.aperture * scale * distance * diff;
+    (0.5 * diameter).min(256.)
+  }
+}
+
+impl Anchor {
+  pub(crate) fn check(
+    &self,
+    p: &Project,
+    id: &Id,
+    shot: &Shot,
+    purpose: &str,
+  ) -> Result<(), Error> {
+    let Object::Scene2D(s) = &p.get(&shot.source)?.object else {
+      return Err(invalid(id, "use a layer in a 2D scene before filming it"));
+    };
+    if !s.layers.iter().any(|l| l.id == self.layer) {
+      return Err(invalid(
+        id,
+        format!(
+          "missing {purpose} target '{}' in '{}'",
+          self.layer, shot.source
+        ),
+      ));
+    }
+    crate::rig::unit_square(id, self.uv)
+  }
+}
+
+impl Shot {
+  pub(crate) fn needs_pose(&self) -> bool {
+    self.tracking.is_some() || self.focus_target.is_some()
+  }
+
+  pub(crate) fn validate_lens(&self, p: &Project, id: &Id) -> Result<(), Error> {
+    if let Some(lens) = self.camera.lens {
+      if !lens.valid() {
+        return Err(invalid(id, "invalid aperture or focus distance"));
+      }
+      if !matches!(self.camera.projection, Projection::Perspective { .. }) {
+        return Err(invalid(id, "depth of field requires a perspective camera"));
+      }
+    }
+    if let Some(target) = &self.focus_target {
+      target.check(p, id, self, "focus")?;
+      if self.camera.lens.is_none() {
+        return Err(invalid(id, "focus target needs a lens"));
+      }
+    }
+    if let Some(m) = &self.motion {
+      for channel in &p.animation(m)?.channels {
+        if matches!(
+          channel.property,
+          Property::FocusDistance | Property::Aperture
+        ) && self.camera.lens.is_none()
+        {
+          return Err(invalid(id, "focus and aperture curves need a lens"));
+        }
+        if channel.property == Property::FocusDistance && self.focus_target.is_some() {
+          return Err(invalid(
+            id,
+            "choose either a focus target or a distance curve",
+          ));
+        }
+      }
+    }
+    Ok(())
+  }
+}

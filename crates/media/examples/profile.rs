@@ -103,6 +103,7 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
   });
   let shot = |offset| {
     Object::Shot(Shot {
+      focus_target: None,
       tracking: None,
       source: id(if layered { "scene" } else { "video" }),
       size: HD,

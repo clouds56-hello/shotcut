@@ -137,6 +137,7 @@ fn scene(layers: Vec<Layer>) -> Object {
 
 fn shot(source: &str, start: u64, duration: u64, zoom: f64, motion: Option<Motion>) -> Object {
   Object::Shot(Shot {
+    focus_target: None,
     tracking: None,
     source: id(source),
     size: OUTPUT,
@@ -418,6 +419,19 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
       "Add the opening titles and four views of the ridge",
     )?;
     history.checkpoint(&id("four-views"), cut.status.base)?;
+    let focus = work.apply(
+      cut.status.token,
+      Actor::Agent,
+      &composition::change_focus(&cut.project)?,
+    )?;
+    let focus = work.publish(
+      focus.status.token,
+      &history,
+      &branch,
+      Actor::Agent,
+      "Pull focus from the ridge to the passengers",
+    )?;
+    history.checkpoint(&id("focus"), focus.status.base)?;
   }
   let project = work.state()?.project;
   let mut engine = Engine::new(root.clone())?;

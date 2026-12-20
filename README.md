@@ -42,13 +42,15 @@ First Light is an original nine-second example. The opening selects a range of a
 
 ## Inspect a layered cut
 
-Generate a new First Light project with another published edit. Open its working file in Clip Review with Command-O.
+Generate a new First Light project with a layered edit and a separate focus pass in its history. Open its working file in Clip Review with Command-O.
 
 ```sh
 cargo run -p review-demo -- --composition local/four-views
 ```
 
 Look at the title at one second, four moving pictures at three seconds, the wipe at four and the caption over a dissolve at six and a half. Search for `First Light` in Assets and open the main title to find both uses. See [editing the text and pass order](docs/agent.md#place-text-and-ordered-effects) and [following layers in Review](docs/review.md#follow-text-and-screen-overlays).
+
+At seven seconds watch the focus shift from the ridge to the gondola. In History compare `four-views` with `focus`. The Camera view shows the result, Canvas shows the surrounding artwork and Scene shows the focal plane. Select the camera's animation to see its curves. See [focus inspection](docs/review.md#review-a-focus-pull).
 
 ## Follow an articulated subject
 
