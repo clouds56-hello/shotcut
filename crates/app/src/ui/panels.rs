@@ -620,23 +620,40 @@ impl Review {
           "State",
           if m.status.dirty {
             "Modified"
+          } else if m.info.is_none() {
+            "Detached"
           } else {
             "Published"
           },
         ))
-        .child(detail(
-          "Select a saved revision to compare it with your current shot.",
-        )),
+        .when(m.info.is_some(), |el| {
+          el.child(detail(
+            "Select a saved revision to compare it with your current shot.",
+          ))
+        }),
     );
     let Some(info) = &m.info else {
-      return panel
-        .child(section().child(detail("Attach the project history to compare revisions.")));
+      return panel.child(section().child(detail(
+        "History offline. Reconnect the matching project file to compare revisions.",
+      )));
     };
     for (i, r) in info.revisions.iter().enumerate().rev() {
       let selected = m.reference.as_ref().is_some_and(|p| p.revision == r.id);
       let revision = (!selected).then_some(r.id);
       let label = m.revision_name(r.id);
       let active = m.status.base == r.id;
+      let heads = info
+        .branches
+        .iter()
+        .filter(|(_, rev)| **rev == r.id)
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+      let labels = info
+        .checkpoints
+        .iter()
+        .filter(|(name, rev)| **rev == r.id && name.as_str() != label)
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
       panel = panel.child(
         clickable(
           ("revision", i),
@@ -664,6 +681,12 @@ impl Review {
                 .child(strong(label, if selected { MINT } else { TEXT }, 13.))
                 .when(active, |b| b.child(card("Base", MINT, SELECTED))),
             )
+            .when(!heads.is_empty(), |el| {
+              el.child(txt(format!("{} · Head", heads.join(", ")), MINT, 11.))
+            })
+            .when(!labels.is_empty(), |el| {
+              el.child(txt(labels.join(", "), SOFT, 11.))
+            })
             .child(detail(r.message.clone()))
             .child(txt(
               format!("Revision {}  ·  {:?}", i + 1, r.actor),

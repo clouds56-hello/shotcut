@@ -203,6 +203,10 @@ impl Transport {
     })
   }
 
+  pub fn generation(&self) -> u64 {
+    self.key
+  }
+
   pub fn playing(&self) -> bool {
     self.anchor.is_some()
   }

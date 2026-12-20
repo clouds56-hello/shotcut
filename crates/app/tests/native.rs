@@ -317,6 +317,50 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   assert_eq!(rejected.error.unwrap()["code"], "stale_working_copy");
   assert_eq!(json!(external.status()?.token), saved["token"]);
 
+  // Independent history edits must be visible without a new working token.
+  versions.checkpoint(&"alt-check".parse().unwrap(), assembly)?;
+  versions.branch(&"variation".parse().unwrap(), assembly)?;
+  let fresh = app.wait(|v| v["base_label"] == "alt-check" && v["branch_count"] == 2)?;
+  assert_eq!(fresh["token"], opened["token"]);
+  assert_eq!(fresh["presented"], opened["presented"]);
+  let parked = project.join("parked.review");
+  fs::rename(&history, &parked)?;
+  let detached = app.wait(|v| v["history_connected"] == false)?;
+  assert_eq!(detached["at"], opened["at"]);
+  let foreign = review_store::History::create(&history)?;
+  let foreign_head = foreign.head(&"main".parse().unwrap())?;
+  assert!(
+    app
+      .send(json!({"op":"compare","revision":foreign_head}))
+      .is_err()
+  );
+  // The working file and clock remain usable when history is disconnected.
+  app.send(seek(3, 1))?;
+  app.ready()?;
+  app.send(json!({"op":"play"}))?;
+  let running = app.wait(|v| {
+    v["playing"] == true
+      && v["audio_clock"] == true
+      && v["prefetched"].as_u64().unwrap_or_default() > 2
+  })?;
+  let named = app.send(json!({"op":"apply","token":opened["token"],"edits":[
+    {"op":"rename","id":"ridge","name":"Dawn light"}
+  ]}))?;
+  let renamed = app.wait(|v| v["token"] == named["token"])?;
+  assert_eq!(renamed["clock_generation"], running["clock_generation"]);
+  assert_eq!(renamed["history_connected"], false);
+  fs::rename(&history, project.join("other.review"))?;
+  fs::rename(&parked, &history)?;
+  let updated = app.send(json!({"op":"apply","token":named["token"],"edits":[
+    {"op":"set_camera","id":"wide","camera":{"zoom":1.25}}
+  ]}))?;
+  let playing = app.wait(|v| {
+    v["token"] == updated["token"] && v["history_connected"] == true && v["ready"] == true
+  })?;
+  assert_eq!(playing["clock_generation"], running["clock_generation"]);
+  assert_eq!(playing["playing"], true);
+  assert_eq!(playing["audio_clock"], true);
+  app.send(json!({"op":"pause"}))?;
   // Scroll through a collection larger than a single thumbnail cache.
   // The last rows have distinctive red pictures for the pixel check.
   let many: Vec<_> = (1..=204)
@@ -326,7 +370,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
         "span":{"start":{"ticks":i,"scale":100},"duration":{"ticks":1,"scale":2}}}})
     })
     .collect();
-  let applied = app.send(json!({"op":"apply","token":opened["token"],"edits":many}))?;
+  let applied = app.send(json!({"op":"apply","token":updated["token"],"edits":many}))?;
   app.wait(|v| v["token"] == applied["token"])?;
   let saved_other = fs::read(project.join("alternative.changes"))?;
   app.send(json!({"op":"pointer_test","from":[111,70]}))?;

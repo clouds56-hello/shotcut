@@ -292,7 +292,8 @@ mod tests {
       }],
     )?;
     let expected = Time::millis(7125);
-    m.refresh(update, Some(history.info()?))?;
+    let refreshed = m.refresh(update)?;
+    assert!(!refreshed.picture && !refreshed.clock && !refreshed.waveform);
     assert_eq!(m.at, expected);
     assert_eq!(m.source, Some(id("art")));
     let unchanged = fs::read(&working)?;

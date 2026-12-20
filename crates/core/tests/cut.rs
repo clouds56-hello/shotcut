@@ -208,6 +208,13 @@ fn inspect_sources_and_follow_indirect_and_shared_uses() {
       .into_iter()
       .collect()
   );
+  assert_eq!(
+    project.affected_by(["art", "song", "wide", "removed"].map(id)),
+    ["art", "room", "wide", "detail", "song", "film", "removed"]
+      .map(id)
+      .into_iter()
+      .collect()
+  );
   let Content::Media { input, .. } = project.source_at(&id("turn"), Time::millis(250)).unwrap()
   else {
     panic!()

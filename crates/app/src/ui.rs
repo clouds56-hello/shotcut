@@ -169,8 +169,14 @@ impl Review {
       ));
     }
     let agent = if self.server.is_some() { MINT } else { DIM };
-    let saved = !m.status.dirty;
-    let state = if saved { "Published" } else { "Working copy" };
+    let saved = !m.status.dirty && m.info.is_some();
+    let state = if saved {
+      "Published"
+    } else if m.status.dirty {
+      "Working copy"
+    } else {
+      "Detached"
+    };
     bar
       .child(space())
       .when(width > 1020., |b| {

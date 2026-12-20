@@ -292,7 +292,7 @@ impl Review {
     .detach();
   }
 
-  pub fn thumbnails(&mut self, previous: Option<&review_core::Project>) {
+  pub fn thumbnails(&mut self, invalid: Option<&std::collections::BTreeSet<review_core::Id>>) {
     let samples = self.layout.tiles(&self.model);
     let mut ids = self.layout.shots(&self.model);
     if self.show_library {
@@ -304,9 +304,9 @@ impl Review {
     if let Some(id) = &self.model.source {
       ids.push(id.clone());
     }
-    self.preview.thumbnails(&self.model, ids, samples, previous);
+    self.preview.thumbnails(&self.model, ids, samples, invalid);
   }
-  fn update_waveforms(&mut self, sequence: bool) {
+  fn update_waveforms(&mut self, sequence: bool, source: bool) {
     let m = &self.model;
     if sequence {
       self.waveform = Waveform::request(
@@ -315,8 +315,10 @@ impl Review {
         m.sequence.clone().map(Subject::Sequence),
       );
     }
-    self.source_wave =
-      Waveform::request(self.root.clone(), m, m.source.clone().map(Subject::Source));
+    if source {
+      self.source_wave =
+        Waveform::request(self.root.clone(), m, m.source.clone().map(Subject::Source));
+    }
   }
 
   pub fn play(&mut self) {
@@ -335,19 +337,31 @@ impl Review {
   fn tick(&mut self, window: &Window) -> bool {
     let mut changed = false;
     for update in self.watcher.arrivals.try_iter().collect::<Vec<_>>() {
-      let previous = self.model.project.clone();
-      let result = update.and_then(|(state, info)| self.model.refresh(state, info));
-      self.document_error = result.err().map(|e| format!("Cannot follow edits · {e:#}"));
-      if self.document_error.is_none() {
-        self.library.refresh(&self.model.project);
-        self.thumbnails(Some(&previous));
-        self
-          .preview
-          .request(&self.model, true, self.transport.playing());
-        self.update_waveforms(true);
-        if self.transport.playing() {
-          self.play();
+      match update {
+        model::Arrival::History(info) => {
+          self.model.info = info.filter(|h| {
+            h.project == self.model.status.project
+              && h.revisions.iter().any(|r| r.id == self.model.status.base)
+          });
         }
+        model::Arrival::Working(update) => match update.and_then(|state| self.model.refresh(state))
+        {
+          Ok(effect) => {
+            self.document_error = None;
+            self.library.refresh(&self.model.project);
+            self.thumbnails(Some(&effect.affected));
+            if effect.picture {
+              self
+                .preview
+                .request(&self.model, true, self.transport.playing());
+            }
+            self.update_waveforms(effect.waveform, effect.source_wave);
+            if effect.clock && self.transport.playing() {
+              self.play();
+            }
+          }
+          Err(e) => self.document_error = Some(format!("Cannot follow edits · {e:#}")),
+        },
       }
       changed = true;
     }
@@ -407,6 +421,10 @@ impl Review {
     json!({
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
       "working_id":m.status.id, "project_id":m.status.project,
+      "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
+      "revision_count":m.info.as_ref().map(|i|i.revisions.len()),
+      "checkpoint_count":m.info.as_ref().map(|i|i.checkpoints.len()),
+      "branch_count":m.info.as_ref().map(|i|i.branches.len()),
       "token":m.status.token,"generation":m.status.generation,"base":m.status.base,"dirty":m.status.dirty,
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
@@ -417,7 +435,7 @@ impl Review {
       "observer":{"yaw":m.observer.yaw,"pitch":m.observer.pitch,"zoom":m.observer.zoom},
       "ready":p.ready(m),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending(),
-      "playing":t.playing(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
+      "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
       "audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":p.image(true).and_then(|i|i.as_ref().err()),"sides":if p.image(true).is_some(){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
@@ -615,7 +633,7 @@ impl Review {
       self.thumbnails(None);
     }
     if sources {
-      self.update_waveforms(sequence);
+      self.update_waveforms(sequence, true);
     }
     if reposition && self.transport.playing() {
       self.play();

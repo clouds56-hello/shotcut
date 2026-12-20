@@ -242,7 +242,13 @@ impl Model {
       .map_or_else(|_| id.to_string(), |e| e.name.clone())
   }
 
-  pub fn refresh(&mut self, state: Snapshot, info: Option<HistoryInfo>) -> Result<()> {
+  pub fn refresh(&mut self, state: Snapshot) -> Result<Refresh> {
+    let old = self.project.clone();
+    let at = self.current();
+    let duration = self.duration();
+    let total = self.total();
+    let subject = self.subject();
+    let old_sequence = self.sequence.clone();
     ensure!(
       self.status.id == state.status.id && self.status.project == state.status.project,
       "the open working file was replaced"
@@ -265,7 +271,6 @@ impl Model {
       .unwrap_or_default();
     self.project = Arc::new(state.project);
     self.status = state.status;
-    self.info = info;
     self.cuts = cuts;
     if self.sequence != selection {
       self.at = Time::ZERO;
@@ -301,7 +306,60 @@ impl Model {
     if self.visibility.solo.as_ref().is_some_and(|s| !exists(s)) {
       self.visibility.solo = None;
     }
-    Ok(())
+    let affected = self
+      .project
+      .affected_by(old.diff(&self.project).into_iter().filter_map(|c| {
+        let same = match (
+          c.before.as_ref().map(|e| &e.object),
+          c.after.as_ref().map(|e| &e.object),
+        ) {
+          // Clip annotations and quality scores carry no timing or pixels.
+          (Some(Object::Clip(a)), Some(Object::Clip(b))) => {
+            a.source == b.source && a.span == b.span
+          }
+          (a, b) => a == b,
+        };
+        (!same).then_some(c.id)
+      }));
+    let old_cut = old_sequence.as_ref().and_then(|id| old.sequence(id).ok());
+    let new_cut = self
+      .sequence
+      .as_ref()
+      .and_then(|id| self.project.sequence(id).ok());
+    let moved = old_sequence != self.sequence;
+    let sound_changed = moved
+      || total != self.total()
+      || old_cut.map(|s| &s.audio) != new_cut.map(|s| &s.audio)
+      || new_cut.is_some_and(|s| s.audio.iter().any(|track| affected.contains(&track.source)));
+    let visuals_changed = moved
+      || old_cut.zip(new_cut).is_some_and(|(a, b)| {
+        a.size != b.size
+          || a.frame_duration != b.frame_duration
+          || a.shots != b.shots
+          || b.shots.iter().any(|p| affected.contains(&p.shot))
+      });
+    let source_changed = self.source.as_ref().is_some_and(|id| affected.contains(id));
+    let switched = subject != self.subject();
+    let remapped = switched || at != self.current() || duration != self.duration();
+    let audio = if let Some(id) = &self.source {
+      source_changed
+        && (old.source_sound(id).ok().flatten().is_some()
+          || self.project.source_sound(id).ok().flatten().is_some())
+    } else {
+      sound_changed
+    };
+    Ok(Refresh {
+      picture: remapped
+        || if self.source.is_some() {
+          source_changed
+        } else {
+          visuals_changed
+        },
+      clock: remapped || audio,
+      waveform: sound_changed,
+      source_wave: switched || (self.source.is_some() && audio),
+      affected,
+    })
   }
 
   fn sequence_step(&self) -> Time {
@@ -315,6 +373,13 @@ impl Model {
   pub fn compare(&mut self, at: Option<Uuid>) -> Result<()> {
     self.reference = match at {
       Some(revision) => {
+        ensure!(
+          self
+            .info
+            .as_ref()
+            .is_some_and(|info| info.revisions.iter().any(|r| r.id == revision)),
+          "revision unavailable in the attached history"
+        );
         let history = self
           .history
           .as_ref()
@@ -426,7 +491,18 @@ pub fn is_picture(p: &Project, id: &Id) -> bool {
   }
 }
 
-pub type Arrival = Result<(Snapshot, Option<HistoryInfo>)>;
+pub struct Refresh {
+  pub affected: BTreeSet<Id>,
+  pub picture: bool,
+  pub clock: bool,
+  pub waveform: bool,
+  pub source_wave: bool,
+}
+
+pub enum Arrival {
+  Working(Result<Snapshot>),
+  History(Option<HistoryInfo>),
+}
 pub struct Watcher {
   pub arrivals: mpsc::Receiver<Arrival>,
   _stop: mpsc::Sender<()>,
@@ -438,22 +514,47 @@ pub fn watch(work: WorkingCopy, history: Option<History>, mut token: Uuid) -> Re
     .name("working file changes".into())
     .spawn(move || {
       let mut previous_error = false;
+      let mut last_info = None;
+      let mut last_check = std::time::Instant::now();
+      let mut stale = history.is_some();
+      let mut stamp = None;
+      let mut last_read = last_check;
       while let Err(mpsc::RecvTimeoutError::Timeout) = quit.recv_timeout(Duration::from_millis(120))
       {
-        match work.status() {
-          Ok(status) if status.token == token && !previous_error => continue,
-          status => {
-            let result = (|| -> Arrival {
-              status?;
-              let state = work.state()?;
-              let info = history.as_ref().map(History::info).transpose()?;
-              Ok((state, info))
-            })();
-            if let Ok((state, _)) = &result {
-              token = state.status.token;
-            }
-            previous_error = result.is_err();
-            if tx.send(result).is_err() {
+        let status = work.status();
+        if previous_error || !status.as_ref().is_ok_and(|s| s.token == token) {
+          let update = status.and_then(|_| work.state());
+          if let Ok(state) = &update {
+            token = state.status.token;
+            stale = true;
+          }
+          let failed = update.is_err();
+          if (!failed || !previous_error)
+            && tx
+              .send(Arrival::Working(update.map_err(Into::into)))
+              .is_err()
+          {
+            break;
+          }
+          previous_error = failed;
+        }
+        // Checkpoints and publications from other copies can change the
+        // history without touching our working token. Keep them independent.
+        if let Some(h) = &history
+          && (stale || last_check.elapsed() >= Duration::from_millis(600))
+        {
+          last_check = std::time::Instant::now();
+          let modified = h.modified().ok();
+          if !stale && modified == stamp && last_read.elapsed() < Duration::from_secs(15) {
+            continue;
+          }
+          last_read = last_check;
+          stale = false;
+          let info = h.info().ok();
+          stamp = if info.is_some() { modified } else { None };
+          if last_info.as_ref() != Some(&info) {
+            last_info = Some(info.clone());
+            if tx.send(Arrival::History(info)).is_err() {
               break;
             }
           }

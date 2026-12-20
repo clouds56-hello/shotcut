@@ -61,6 +61,12 @@ impl History {
     Ok(Self { path })
   }
 
+  /// A cheap hint for an idle viewer. Always use info() for authoritative
+  /// project identity and revision membership after a change.
+  pub fn modified(&self) -> Result<std::time::SystemTime> {
+    Ok(self.path.metadata()?.modified()?)
+  }
+
   pub fn info(&self) -> Result<HistoryInfo> {
     let mut db = db::open(&self.path, db::HISTORY, false)?;
     let tx = db.transaction()?;

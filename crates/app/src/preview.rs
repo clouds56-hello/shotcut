@@ -397,7 +397,7 @@ impl Preview {
     m: &Model,
     ids: Vec<Id>,
     samples: Vec<Tile>,
-    previous: Option<&Project>,
+    invalid: Option<&std::collections::BTreeSet<Id>>,
   ) {
     let mut seen = std::collections::BTreeSet::new();
     let wanted: Vec<_> = ids
@@ -406,27 +406,20 @@ impl Preview {
       .chain(samples)
       .filter(|tile| seen.insert(tile.clone()))
       .collect();
-    if previous.is_none() && wanted == self.wants {
+    if invalid.is_none_or(|ids| !seen.iter().any(|tile| ids.contains(&tile.0)))
+      && wanted == self.wants
+    {
       return;
     }
     self.wants = wanted;
     self.batch += 1;
-    let mut invalid = std::collections::BTreeSet::new();
-    if let Some(old) = previous {
-      for change in old.diff(&m.project) {
-        // A new ID has no cached dependents from the previous valid project.
-        if change.before.is_some() {
-          invalid.extend(m.project.dependents(&change.id).unwrap_or_default());
-        }
-        invalid.insert(change.id);
-      }
-    }
+    let valid = |id: &Id| invalid.is_none_or(|set| !set.contains(id));
     self
       .thumbs
-      .retain(|id, _| !invalid.contains(id) && seen.contains(&Tile(id.clone(), 50)));
+      .retain(|id, _| valid(id) && seen.contains(&Tile(id.clone(), 50)));
     self
       .strip
-      .retain(|tile, _| !invalid.contains(&tile.0) && seen.contains(tile));
+      .retain(|tile, _| valid(&tile.0) && seen.contains(tile));
     let todo: VecDeque<_> = self
       .wants
       .iter()

@@ -57,3 +57,7 @@ Relative paths start at the workspace directory. On normal close, the selected p
 ## Large libraries
 
 Reviewers must be able to scroll through hundreds of saved clips, see real pictures at either end, open one and switch back to assets without losing their place. Scope counts and selection follow edits while browsing remains independent of editing. A fixed prefix of rendered previews, unbounded growth of resident thumbnails, reordering the list on every frame or a jump back to the start during playback would fail this workflow. Exercise a real scroll and a click beyond the first 200 entries in the hidden window.
+
+## Editing while somebody watches
+
+A rename, an unrelated import or an independent history update must leave playback and buffered pictures alone. New camera settings must replace affected pictures without restarting unchanged music. When the time mapping or sound changes, rebuild just the required clocks and waveforms. A lost history connection must leave the working document editable and show its detached state. Verify that new checkpoint names and branch heads appear on a parked window, that another project's history cannot be compared, and that the original history reconnects without a new edit.
