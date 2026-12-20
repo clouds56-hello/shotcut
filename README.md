@@ -10,6 +10,20 @@ The local Git tag `v1` preserves the last V1 tree. The original branch and insta
 
 Keep all private media, projects, test captures and installations under the ignored `local/` directory. Use synthetic inputs for automated checks.
 
+## Open the editor
+
+The local build targets macOS with Metal, Rust and the Xcode toolchain. Run `bash tools/install-macos.sh`, then open `local/Clip Review V2.app`. On first launch the monitor shows a shot in the editable First Light project. Press Space to play, 1–3 to change views, B to compare and Command-O to open another working file. See [Native review](docs/review.md) for controls and the distinction between observing and editing.
+
+The installer keeps the project in `local/v2/first-light/`. The `.review` file holds published history. The `.changes` file holds work against an exact revision. Closing the window stores navigation in `local/v2/current.workspace`. Updates preserve all three. The executable, agent and app icon are staged and signed together and the bundle is installed atomically. The build uses local ad hoc signing.
+
+Inspect the open working state from the repository root with the bundled agent.
+
+```sh
+agent="local/Clip Review V2.app/Contents/MacOS/review-agent"
+"$agent" --socket local/v2/control/review.sock '{"op":"status"}'
+"$agent" --socket local/v2/control/review.sock '{"op":"view"}'
+```
+
 ## Try a cut
 
 On a Mac with Metal, run the following commands from the repository root. Use an unused directory name each time.
@@ -19,6 +33,7 @@ mkdir -p local
 cargo run -p review-demo -- local/first-light
 cargo run -p review-agent -- --project local/first-light/first-light.review '{"op":"history"}'
 cargo run -p review-agent -- --working local/first-light/take.changes '{"op":"cuts","sequence":"film"}'
+cargo run -p clip-review-v2 -- --project local/first-light/first-light.review --working local/first-light/take.changes
 ```
 
 First Light is an original nine-second example. The opening selects a range of a compressed video. Two shots then film the same layered alpine crossing. Both reference a reusable animation and moving clouds. A stereo score runs across both cuts. Compare the `assembly` and `close-up` checkpoints. The example also produces a PNG poster and H.264/AAC movie alongside the editable project and working copy. Only the generator is tracked.

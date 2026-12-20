@@ -20,9 +20,15 @@ use review_core::Id;
 use std::{path::PathBuf, process::ExitCode};
 use workspace::{Document, Preferences};
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BUILD: &str = match option_env!("CLIP_REVIEW_BUILD") {
+  Some(revision) => revision,
+  None => "development",
+};
+
 #[derive(Parser, Debug)]
 #[command(group(ArgGroup::new("document").args(["working","workspace"])))]
-#[command(version, about = "Inspect a Clip Review V2 working copy")]
+#[command(version, long_version=format!("{} ({})", VERSION, BUILD), about = "Inspect a Clip Review V2 working copy")]
 struct Args {
   /// Keep navigation in this existing local workspace file.
   #[arg(long,conflicts_with_all=["project","sequence","media_root"])]

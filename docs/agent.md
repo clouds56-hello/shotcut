@@ -98,3 +98,9 @@ Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --noc
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. `preview_layer` takes a scene, layer and a mode of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
 Never send test input to the working editor. Avoid foreground windows, browser substitutes and real project writes. Install and resume a validated local build separately from automated tests. Keep the V1 installation intact.
+
+## Verify the local installation
+
+Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot, requests focus in hidden mode, plays across a cut and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.
+
+The installer reuses the atomic macOS directory exchange from V1. The V2 bundle identity, executable names and workspace are independent. During a production update, preserve the active project's working file and private socket, and resume the matching generation with `--no-activate`. Keep the installed app beside its local data directory.

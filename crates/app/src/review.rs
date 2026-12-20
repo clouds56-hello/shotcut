@@ -417,6 +417,8 @@ impl Review {
       .and_then(|i| i.as_ref().err())
       .or(p.error.as_ref());
     json!({
+      "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
+      "working_id":m.status.id, "project_id":m.status.project,
       "token":m.status.token,"generation":m.status.generation,"base":m.status.base,"dirty":m.status.dirty,
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
