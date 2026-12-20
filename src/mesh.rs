@@ -5,6 +5,7 @@ mod device;
 mod optics;
 mod order;
 mod study;
+mod surface;
 pub(crate) use asset::Animator;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,8 @@ use std::{
   io::Read,
   path::{Component, Path, PathBuf},
 };
+
+pub(crate) const SCENE_VERSIONS: &[u32] = &[1, 2, 3, 4];
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
@@ -60,11 +63,15 @@ pub struct Layer {
   pub id: String,
   pub label: String,
   file: PathBuf,
-  anchor: [f32; 2],
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  anchor: Option<[f32; 2]>,
   bounds: Dimensions,
   #[serde(default)]
   screen: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   keys: Vec<Key>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  surface: Option<Box<surface::Surface>>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   lighting: Vec<Light>,
   #[serde(skip)]
@@ -79,7 +86,7 @@ struct Dimensions {
   height: u32,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Key {
   frame: usize,
   x: f32,
@@ -222,7 +229,7 @@ impl Shot {
     let [w, h] = self.size;
     let [rw, rh] = self.reference_size;
     ensure!(
-      matches!(self.schema_version, 1..=3)
+      SCENE_VERSIONS.contains(&self.schema_version)
         && self.id == entry.id
         && self.order == "back_to_front"
         && (1..=600).contains(&self.frames)
@@ -263,15 +270,7 @@ impl Shot {
           && unique.insert(layer.id.clone())
           && (1..=8192).contains(&b.width)
           && (1..=8192).contains(&b.height)
-          && layer.anchor.iter().all(|x| x.abs() < 1e6)
-          && layer.keys.len() == self.frames
-          && layer.keys.iter().enumerate().all(|(i, k)| k.frame == i
-            && (0.0..=1.).contains(&k.opacity)
-            && k.degrees.abs() < 1e6
-            && k.x.abs() < 1e6
-            && k.y.abs() < 1e6
-            && k.scale > 0.
-            && k.scale < 1000.),
+          && layer.valid_motion(self.frames),
         "Invalid layer or animation keys for {}.",
         layer.id
       );
@@ -292,6 +291,7 @@ impl Shot {
       mesh.bind(&self.parameters)?;
       l.mesh = Some(mesh);
     }
+    self.bind_surfaces()?;
     for i in 0..self.parameters.len() {
       ensure!(
         self.layers.iter().any(|l| l.driven_by(i)),
@@ -390,7 +390,7 @@ pub struct PartPose {
 
 impl Layer {
   pub fn pose(&self, frame: usize) -> PartPose {
-    let k = &self.keys[frame];
+    let k = self.key(frame);
     PartPose {
       size: [self.bounds.width, self.bounds.height],
       position: [k.x, k.y],
@@ -402,12 +402,17 @@ impl Layer {
   }
 
   pub fn grid(&self) -> Option<[usize; 2]> {
-    self.mesh.as_ref().map(|m| m.grid)
+    self
+      .mesh
+      .as_ref()
+      .map(|m| m.grid)
+      .or_else(|| self.surface_grid())
   }
 
   pub fn driven_by(&self, parameter: usize) -> bool {
     self.focus_index == Some(parameter)
       || self.lit_by(parameter)
+      || self.follows(parameter)
       || self
         .mesh
         .as_ref()
@@ -415,32 +420,23 @@ impl Layer {
   }
 
   fn active(&self, slot: usize, draw: &Draw) -> bool {
-    draw.solo.map_or(draw.visible[slot], |i| i == slot) && self.keys[draw.frame].opacity > 0.
+    draw.solo.map_or(draw.visible[slot], |i| i == slot) && self.key(draw.frame).opacity > 0.
   }
 
   // Framing and drawing must agree on the deformed extent. A mesh node
   // can move past every corner of its original sprite.
   fn nodes(&self, shot: &Shot, request: &Draw, animated: bool) -> ([usize; 2], Vec<[f32; 4]>) {
-    let key = &self.keys[request.frame];
+    let shape = self.geometry(shot);
+    let key = self.key(request.frame);
     let (sin, cos) = key.degrees.to_radians().sin_cos();
-    let mesh = self.mesh.as_ref().filter(|_| animated);
-    let [cols, rows] = mesh.map_or([1, 1], |m| m.grid);
+    let [cols, rows] = if animated { shape.cells } else { [1, 1] };
     let mut nodes = Vec::with_capacity((cols + 1) * (rows + 1));
     let [width, height] = shot.size.map(|x| x as f32);
     for row in 0..=rows {
       for col in 0..=cols {
         let u = col as f32 / cols as f32;
         let v = row as f32 / rows as f32;
-        let mut x = u * self.bounds.width as f32 - self.anchor[0];
-        let mut y = v * self.bounds.height as f32 - self.anchor[1];
-        if let Some(mesh) = mesh {
-          for t in &mesh.targets {
-            let [dx, dy] = t.offsets[nodes.len()];
-            let gain = request.strengths[t.index] * shot.parameters[t.index].samples[request.frame];
-            x += gain * dx;
-            y += gain * dy;
-          }
-        }
+        let [x, y] = shape.point([col, row], shot, request, animated);
         nodes.push([
           (key.x + (cos * x - sin * y) * key.scale) / width,
           (key.y + (sin * x + cos * y) * key.scale) / height,

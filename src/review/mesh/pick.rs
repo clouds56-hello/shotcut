@@ -351,9 +351,13 @@ impl Panel {
         .filter(|i| layer.driven_by(*i))
         .count(),
     );
-    let before = shot.layers[slot + 1..]
+    let before = shot
+      .layer_slots()
       .iter()
-      .filter(|l| !inspector.linked_only || l.driven_by(inspector.selected))
+      .copied()
+      .rev()
+      .take_while(|&i| i != slot)
+      .filter(|&i| !inspector.linked_only || shot.layers[i].driven_by(inspector.selected))
       .count();
     inspector.layers.scroll_to_item(before);
   }

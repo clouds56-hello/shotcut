@@ -101,6 +101,7 @@ pub(super) enum Icon {
   Thirds,
   Crosshair,
   HighlightPart,
+  Surface,
   SoloPart,
   ActionSafe,
   TitleSafe,
@@ -314,6 +315,7 @@ impl Icon {
       Self::SoloPart => glyph!(
         "M6 2h8q4 0 4 4v8q0 4-4 4H6q-4 0-4-4V6q0-4 4-4z M13 7c-1-2-6-2-6 1 0 3 6 1 6 4 0 3-5 3-6 1"
       ),
+      Self::Surface => glyph!("M4 2v9q0 3 3 3h10 M13 10l4 4-4 4"),
       Self::HighlightPart => glyph!("M5 11l8-9 5 5-9 8z M6 12l-4 4h5l2-2 M11 18h7"),
       Self::StartOnCut => glyph!("M4 2v16 M4 6h14v8H4 M4 6l14 8"),
       Self::CenterOnCut => glyph!("M10 2v16 M2 6h16v8H2z M2 6l16 8"),

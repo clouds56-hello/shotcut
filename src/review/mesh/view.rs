@@ -39,7 +39,7 @@ fn action_button(
   id: &'static str,
   icon: Icon,
   on: bool,
-  tip: &'static str,
+  tip: impl Into<SharedString>,
 ) -> Stateful<Div> {
   let b = icon_button(id, icon, on, tip).relative();
   #[cfg(feature = "visual-tests")]
@@ -347,13 +347,16 @@ impl Review {
   fn mesh_inspector(&self, p: &Panel, side: f32, cx: &Context<Self>) -> Div {
     let s = p.shot();
     let frame = p.current_frame();
-    let show_order =
-      !s.order_changes().is_empty() || !s.draw_order(frame).iter().copied().eq(0..s.layers.len());
+    let show_order = !s.order_changes().is_empty() || s.draw_order(frame) != s.layer_slots();
     let selected = p.inspector.selected;
     let linked = p.inspector.linked_only;
     let affected = s.layers.iter().filter(|l| l.driven_by(selected)).count();
     let has_parameter = p.part_parameter(selected);
-    let rigged = s.layers.iter().filter(|l| l.grid().is_some()).count();
+    let rigged = s
+      .layers
+      .iter()
+      .filter(|l| l.support().is_none() && l.grid().is_some())
+      .count();
     let part = p.focused_part();
     let controls = part.map(|layer| {
       (0..s.parameters.len())
@@ -549,6 +552,7 @@ impl Review {
                 ),
             )
             .child(pose_line)
+            .children(self.surface_navigation(p, cx))
             .child(div().truncate().child(format!(
               "X {x:.0}  Y {y:.0}  ·  {:.1}°  ·  {:.2}×",
               pose.degrees, pose.scale
@@ -639,12 +643,12 @@ impl Review {
           .overflow_y_scroll()
           .px_2()
           .children(
-            s.layers
+            s.layer_slots()
               .iter()
-              .enumerate()
+              .copied()
               .rev()
-              .filter(|(_, l)| !linked || l.driven_by(selected))
-              .map(|(i, _)| self.motion_layer_row(p, i, show_order, cx)),
+              .filter(|&i| !linked || s.layers[i].driven_by(selected))
+              .map(|i| self.motion_layer_row(p, i, show_order, cx)),
           ),
       )
       .child(workspace::scroll_indicator(&p.inspector.layers))

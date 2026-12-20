@@ -1,3 +1,5 @@
+mod attached;
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -686,7 +688,7 @@ fn independent_light_and_focus_curves_do_not_need_dummy_grids() -> Result<()> {
 fn optical_bindings_are_strict_and_old_scenes_keep_their_shape() -> Result<()> {
   for (path, value) in [
     ("/schema_version", json!(1)),
-    ("/schema_version", json!(4)),
+    ("/schema_version", json!(SCENE_VERSIONS.last().unwrap() + 1)),
     ("/focus/parameter", json!("unknown")),
     ("/focus/sigma", json!(33)),
     (

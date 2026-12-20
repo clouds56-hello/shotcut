@@ -198,7 +198,7 @@ Use normalized coordinates from the top left of the full motion picture. Wait fo
 
 ## Package format
 
-The manifest uses JSON with `schema_version` set to 1. Scene files support versions 1–3. Paths are relative to the containing JSON. References and scenes must stay under the resolved manifest directory. Artwork must stay under its scene directory. IDs use 1 to 80 ASCII letters, digits, hyphens or underscores.
+The manifest uses JSON with `schema_version` set to 1. Scene files support versions 1–4. Paths are relative to the containing JSON. References and scenes must stay under the resolved manifest directory. Artwork must stay under its scene directory. IDs use 1 to 80 ASCII letters, digits, hyphens or underscores.
 
 A minimal manifest for a two-frame study looks like this.
 
@@ -247,8 +247,8 @@ The corresponding `page/scene.json` describes the artwork and the motion shared 
 ```
 
 - Supply an upright, constant-rate MP4 trimmed to exactly the shot and a PNG per layer. The original timecode adds `start_frame` to the local frame. The reference size determines the Metal preview resolution and must match the scene aspect ratio.
-- Each parameter has one signed sample in the range −1 to 1 per frame. Layers have one ordered key per frame. Coordinates start at the top left. The anchor is in sprite pixels. A key places that anchor in scene pixels after applying scale and clockwise rotation. Set `screen` to true on a layer for screen blending.
-- A grid of `[columns, rows]` has `(columns + 1) × (rows + 1)` vertices in row-major order. Every target supplies that many pixel offsets. For each vertex the renderer adds the offsets multiplied by the sample and strength, then applies the layer transform. A layer without a mesh follows its keys alone.
+- Each parameter has one signed sample in the range −1 to 1 per frame. Independent layers have one ordered key per frame. Coordinates start at the top left. The anchor is in sprite pixels. A key places that anchor in scene pixels after applying scale and clockwise rotation. Set `screen` to true on a layer for screen blending.
+- A grid of `[columns, rows]` has `(columns + 1) × (rows + 1)` vertices in row-major order. Every target supplies that many pixel offsets. For each vertex the renderer adds the offsets multiplied by the sample and strength, then applies the layer transform. An independent layer without a mesh follows its keys alone.
 - Optional scene `focus` has `sigma` in scene pixels, `hold_through` and either `clear_by` or `soft_by`. The first holds a blur before clearing it. The second starts sharp.
 - A study can hold up to 512 shots. The manifest can use up to 32 MiB with at most 8 MiB per entry. Each scene JSON can use up to 6 MiB with at most 96 MiB across the study. Browsing checks all scenes. Pinning or looking up a placed animation checks the list of IDs and reads only the selected scene, so a missing file in another scene does not block it.
 - Each shot can have up to 600 frames at 1–120 fps, 96 layers, 16 parameters and grids up to 32 × 32 cells. The current shot may use up to 48 × 2²⁰ artwork pixels, 4 × 2²⁰ pixels per reference frame and 64 × 2²⁰ reference pixels in total. Only the active shot holds decoded media.
@@ -257,7 +257,7 @@ Use `cargo test --features visual-tests --test agent_live mesh_review -- --ignor
 
 ### Move a part behind another part
 
-Give the scene `schema_version` 3. The layer's existing per-frame keys accept a signed 16-bit integer `z_index`. Smaller values draw first. Each missing value defaults to zero, including after a key with a different value. Ties follow the order of the layers in the file. This controls overlap inside one animation. The camera and the placement's XYZ coordinates still apply to the assembled picture.
+Give the scene `schema_version` 3 or later. The layer's existing per-frame keys accept a signed 16-bit integer `z_index`. Smaller values draw first. Each missing value defaults to zero, including after a key with a different value. Ties follow the file order of the independent layers. This controls overlap inside one animation. The camera and the placement's XYZ coordinates still apply to the assembled picture.
 
 For example, put a sleeve behind a hand on the second frame by changing the sleeve's keys while the hand stays at zero.
 
@@ -268,7 +268,7 @@ For example, put a sleeve behind a hand on the second frame by changing the slee
 ]
 ```
 
-The Layers list keeps each control in place. When the stack differs from file order, a badge shows each part's current position, counting from 1 at the back. Gold ticks above the ruler mark frames where the order changes. Click the stack button to reach a change or Shift-click to see the frame before it. Navigation wraps. Hiding, isolating and following a part keep its identity across the change.
+The Layers list keeps each control in place. When the stack differs from its stable group order, a badge shows each part's current position, counting from 1 at the back. Gold ticks above the ruler mark frames where the order changes. Click the stack button to reach a change or Shift-click to see the frame before it. Navigation wraps. Hiding, isolating and following a part keep its identity across the change.
 
 Check `capabilities.mesh_scene_versions` before authoring a scene. Open it in Motion or inspect a pinned placement. Use the same controls from the agent.
 
@@ -281,9 +281,35 @@ Check `capabilities.mesh_scene_versions` before authoring a scene. Open it in Mo
 
 The detailed response includes all part IDs in `draw_order` from back to front, zero-based `order_changes` frames, and the current `layers[].z_index`. The `layers` array stays in file order. The selected part reports its one-based `draw_rank` and its authored `pose.z_index`. Visibility and solo affect drawing and picking without renumbering the parts. The order travels with the pinned source through edits, history and export.
 
+### Paint on a moving surface
+
+A stamp, shadow or highlight can move with a sheet of paper. In a version 4 scene, add a layer to `layers` with a `surface` pointing to the sheet. The sheet can appear anywhere in the file. Leave the manifest at version 1. Supply the stamp PNG at its own resolution. The following two-frame example uses five columns and four rows of a larger grid.
+
+```json
+{
+  "id": "stamp", "label": "Seal", "file": "seal.png",
+  "bounds": {"width": 250, "height": 200},
+  "surface": {"layer": "paper", "cells": [2, 1, 5, 4], "opacity": [0.35, 1]}
+}
+```
+
+- `cells` gives zero-based left and top cell indices, then column and row counts. Omit it to cover the entire layer. A rigid layer has a single cell. The child texture stretches edge to edge over this rectangle.
+- Only independent layers may serve as surfaces. An attachment omits `anchor`, `keys` and its own mesh. It shares the supporting vertices, pose and depth, including in rigid comparison. Its `opacity` multiplies the support's keyed opacity. Supply one value for the whole shot or one per frame in the range 0–1. The default is 1.
+- Each surface draws as a group. First comes the supporting layer, then all its attachments in their own file order. A change in depth moves this entire group. Each part keeps its own texture alpha, lighting and blend mode. The support's PNG alpha does not clip the paint. Include cutouts in the paint itself.
+- Select an indented layer in Motion. Click its surface name to inspect the supporting layer. Click the attachment count to return to the first mark, then the arrow to cycle through the others. Selection and highlighting leave visibility, solo and the edit unchanged. Toggle visibility or solo individually to see a mark without the paper.
+- The agent can load this study and use `scene.pin` as usual. Both `selected_part` and each item in the detailed `layers` array report `attachments` in drawing order. An attached part's `surface` includes the parent ID in `layer`, the parent label and grid, and the resolved cell rectangle. Its `pose` reports its own image size and combined opacity with the parent's transform. Use `bounds` on the selected part for its posed footprint. Pinning stores one set of motion keys and deformation targets per independent layer.
+
+```jsonl
+{"op":"mesh","action":"select_part","id":"stamp"}
+{"op":"mesh","action":"highlight_part","enabled":true}
+{"op":"wait","rendered":true}
+{"op":"mesh","action":"state"}
+{"op":"mesh","action":"select_part","id":"paper"}
+```
+
 ### Key light and focus independently
 
-The study manifest stays at version 1. Set `schema_version` to 2 **in the scene file** when using parameter-driven light or focus. Check `mesh_scene_versions` in the agent capabilities before writing. Older viewers reject a version 2 scene. Existing scenes retain their original format, focus ramps and asset identity.
+The study manifest stays at version 1. Set `schema_version` to 2 or later **in the scene file** when using parameter-driven light or focus. Check `mesh_scene_versions` in the agent capabilities before writing. Older viewers reject a version 2 scene. Existing scenes retain their original format, focus ramps and asset identity.
 
 For a three-frame shot, the following two parameters can drive a warm light on a page and a change of focus. Put them in the study entry's `parameters` list. Include the usual `meshes` list. It can be empty for rigid parts in version 2.
 

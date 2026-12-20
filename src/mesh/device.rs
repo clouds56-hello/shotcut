@@ -252,7 +252,7 @@ impl Device {
         _ if l.screen => Blend::Screen,
         _ => Blend::Normal,
       };
-      let opacity = l.keys[draw.frame].opacity;
+      let opacity = l.key(draw.frame).opacity;
       let first = vertices.len() as u32;
       l.vertices(shot, draw, animated, &mut vertices);
       layers.push(Packet {
@@ -262,7 +262,7 @@ impl Device {
         mode,
         opacity,
         gain: l.rgb_gain(shot, draw.frame, &draw.strengths),
-        wire: if wire && l.mesh.is_some() { 0.77 } else { 0. },
+        wire: if wire && l.grid().is_some() { 0.77 } else { 0. },
       });
     }
     let [width, height] = if sample.is_some() {

@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Stack {
+  grouped: Box<[usize]>,
   changes: Vec<usize>,
   orders: Vec<Box<[usize]>>,
 }
@@ -12,7 +13,14 @@ impl Stack {
   // Called after layer keys have been validated. Most shots have one
   // order for their entire duration, even when individual depths change.
   pub(super) fn build(shot: &Shot) -> Result<Self> {
-    let slots = 0..shot.layers.len();
+    // Each independent part and its paint move as one through depth changes.
+    // A stroke can be declared before its support or after other groups.
+    let group_key = |slot: usize| {
+      let parent = shot.layers[slot].support();
+      (parent.unwrap_or(slot), parent.is_some(), slot)
+    };
+    let mut grouped = (0..shot.layers.len()).collect::<Box<[_]>>();
+    grouped.sort_unstable_by_key(|&slot| group_key(slot));
     let animated = shot
       .layers
       .iter()
@@ -20,19 +28,23 @@ impl Stack {
     if !animated {
       return Ok(Self {
         changes: vec![],
-        orders: vec![slots.collect()],
+        orders: vec![grouped.clone()],
+        grouped,
       });
     }
     ensure!(
       shot.schema_version >= 3,
       "Per-frame z_index requires motion scene version 3."
     );
-    let mut stack = Self::default();
-    let mut order: Vec<_> = slots.collect();
+    let mut order = grouped.to_vec();
+    let mut stack = Self {
+      grouped,
+      ..Self::default()
+    };
     for frame in 0..shot.frames {
       // Equal depths always resolve by the original slot, including
       // after a crossing. Playback direction must not affect the result.
-      order.sort_unstable_by_key(|&slot| (shot.layers[slot].pose(frame).z_index, slot));
+      order.sort_unstable_by_key(|&slot| (shot.layers[slot].pose(frame).z_index, group_key(slot)));
       if stack.orders.last().map(AsRef::as_ref) != Some(&order[..]) {
         if frame > 0 {
           stack.changes.push(frame);
@@ -45,6 +57,11 @@ impl Stack {
 }
 
 impl Shot {
+  /// A stable list for inspection, even when a surface changes depth.
+  pub fn layer_slots(&self) -> &[usize] {
+    &self.stack.grouped
+  }
+
   /// All slots from back to front, independent of the current preview filters.
   pub fn draw_order(&self, frame: usize) -> &[usize] {
     &self.stack.orders[self

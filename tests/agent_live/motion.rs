@@ -4,6 +4,8 @@ use super::*;
 mod order;
 #[path = "motion/program.rs"]
 mod program;
+#[path = "motion/surface.rs"]
+mod surface;
 
 #[test]
 #[ignore = "checks animation posters across edits and a second offscreen launch"]

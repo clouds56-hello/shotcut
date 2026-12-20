@@ -598,6 +598,23 @@ impl Panel {
     }
   }
 
+  fn surface_state(&self, slot: usize) -> Option<Value> {
+    let shot = self.shot();
+    let part = &shot.layers[slot];
+    let base = &shot.layers[part.support()?];
+    Some(
+      json!({"layer":base.id,"label":base.label,"cells":part.surface_cells(),"grid":base.grid()}),
+    )
+  }
+
+  fn attachment_ids(&self, slot: usize) -> Vec<&str> {
+    let shot = self.shot();
+    shot
+      .attachments(slot)
+      .map(|i| shot.layers[i].id.as_str())
+      .collect()
+  }
+
   fn selected_part_state(&self, frame: usize) -> Option<Value> {
     let shot = self.shot();
     let slot = self.parts.slot()?;
@@ -611,6 +628,7 @@ impl Panel {
       .collect::<Vec<_>>();
     Some(json!({
       "id":part.id, "label":part.label,"pose":part.pose(frame),
+      "surface":self.surface_state(slot),"attachments":self.attachment_ids(slot),
       "draw_rank":shot.draw_rank(frame,slot),
       "rgb_gain":part.rgb_gain(shot, frame, &self.draw.strengths),
       "grid":part.grid(),"bounds":self.selected_part_bounds(),
@@ -678,7 +696,8 @@ impl Panel {
       state["layers"] = json!(
         s.layers
           .iter()
-          .map(|l| json!({"id":l.id,"label":l.label,"grid":l.grid(),"z_index":l.pose(frame).z_index,
+          .enumerate().map(|(i,l)| json!({"id":l.id,"label":l.label,"grid":l.grid(),
+             "surface":self.surface_state(i),"attachments":self.attachment_ids(i),"z_index":l.pose(frame).z_index,
              "rgb_gain":l.rgb_gain(s, frame, &d.strengths),
              "light_parameters":s.parameters.iter().enumerate().filter(|(i,_)|l.lit_by(*i)).map(|(_,param)|&param.id).collect::<Vec<_>>(),
              "parameter_ids":s.parameters.iter().enumerate()
