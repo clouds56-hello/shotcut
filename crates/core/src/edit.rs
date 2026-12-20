@@ -54,6 +54,17 @@ pub struct Change {
   pub after: Option<Entry>,
 }
 
+impl Object {
+  /// Reuse the same check for an in-memory edit and an overlay applied to
+  /// an earlier revision, even if an intervening edit removed the object.
+  pub fn check_replacement(&self, id: &Id, replacement: &Object) -> Result<(), Error> {
+    if std::mem::discriminant(self) != std::mem::discriminant(replacement) {
+      return Err(invalid(id, "replacement must preserve the object kind"));
+    }
+    Ok(())
+  }
+}
+
 impl Project {
   pub fn get(&self, id: &Id) -> Result<&Entry, Error> {
     self
@@ -163,9 +174,7 @@ impl Project {
       }
       Edit::Replace { id, object } => {
         let dst = &mut self.mutable(id)?.object;
-        if std::mem::discriminant(dst) != std::mem::discriminant(object) {
-          return Err(invalid(id, "replacement must preserve the object kind"));
-        }
+        dst.check_replacement(id, object)?;
         dst.clone_from(object);
       }
       Edit::Rename { id, name } => self.mutable(id)?.name.clone_from(name),

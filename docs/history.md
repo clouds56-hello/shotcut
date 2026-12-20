@@ -1,0 +1,19 @@
+# Project history and working files
+
+A project (`.review`) and a working file (`.changes`) are separate SQLite documents. Their application IDs are `RV2P` and `RV2W`. Both currently have schema version 1. Users can move either file while closed. Media is external and referenced relative to the chosen media root.
+
+## Project
+
+The initial empty revision is the head of `main`. Every publication adds a snapshot of the full authored object graph with a fresh UUID, a parent revision, time, actor and message. Branches are movable references. Checkpoint names are unique and cannot be reassigned. Reading a revision evaluates that snapshot with its original object references. It does not change the working state. A project does not yet bundle external originals. Preserving exact historical media also requires keeping the matching source files.
+
+## Working file
+
+Checkout takes a specific revision ID and creates a new file without overwriting an existing one. The working file contains the project ID, base revision and snapshot, changed entries and a journal. Deleted entries have a null overlay value. Unchanged entries occupy no space in the overlay. Each accepted batch stores before and after values for affected objects. Undo moves the cursor backward and queues the step for redo. A fresh edit after undo starts a new path. Publishing starts a fresh undo range at the new revision.
+
+Use the working token returned with a state for every write. An accepted write rotates the token, advances a generation counter and records the actor and affected object IDs. Undoing back to a previously seen picture also rotates the token. Use the generation to read events since a previous observation. Read the current snapshot again after a missed update or conflict. A detached working file can be inspected and edited without opening its project. Create a fresh checkout when independently identifiable alternatives are needed. A filesystem copy preserves the original working identity and history.
+
+## Publication
+
+Publication requires a matching project, the exact checked-out base, a current working token and the target branch still pointing at that base. The editor appends the revision and resets the working file together in one [SQLite transaction across attached databases](https://www.sqlite.org/lang_attach.html). Both files use on-disk rollback journals with full synchronization. Other journal modes are rejected for writing. A new branch from the previous base allows a divergent edit to be published intact.
+
+The integration tests exercise two competing writers, a stale branch, a detached copy, restart across undo and redo, selective restoration, wrong project detection, byte-for-byte read-only access and a database error between branch advancement and the working-file reset. A simulated database error does not measure resilience to hardware failure.
