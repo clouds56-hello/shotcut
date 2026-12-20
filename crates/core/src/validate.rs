@@ -232,7 +232,9 @@ impl Project {
             id,
             match *effect {
               Effect::Exposure { stops } => (-16.0..=16.0).contains(&stops),
-              Effect::Saturation { amount } => (0.0..=8.0).contains(&amount),
+              Effect::Saturation { amount } | Effect::Contrast { amount } => {
+                (0.0..=8.0).contains(&amount)
+              }
             },
             "invalid post-processing value",
           )?;

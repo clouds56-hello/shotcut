@@ -1,0 +1,124 @@
+//! Render evaluated pictures without a display or editor session.
+#![forbid(unsafe_code)]
+mod gpu;
+mod graph;
+mod pipeline;
+mod pool;
+
+use anyhow::{Result, bail};
+pub use gpu::{Gpu, Input, Pixels};
+use graph::{Graph, Pass, Quad};
+use pipeline::Pipeline;
+use pool::{Image, Pool};
+use review_core::{Picture, Sample, Size};
+use wgpu::TextureUsages as Uses;
+
+pub struct Renderer {
+  gpu: Gpu,
+  compose: Pipeline,
+  export: Pipeline,
+  targets: Pool,
+}
+
+pub struct Rendered {
+  color: Image,
+  pub size: Size,
+  pub passes: usize,
+}
+
+impl Renderer {
+  pub fn new() -> Result<Self> {
+    let gpu = Gpu::new()?;
+    let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let compose = Pipeline::new(&gpu, false);
+    let export = Pipeline::new(&gpu, true);
+    if let Some(error) = pollster::block_on(errors.pop()) {
+      bail!("{error}")
+    }
+    Ok(Self {
+      gpu,
+      compose,
+      export,
+      targets: Pool::default(),
+    })
+  }
+
+  pub fn gpu(&self) -> &Gpu {
+    &self.gpu
+  }
+
+  pub fn target_allocations(&self) -> usize {
+    self.targets.allocations()
+  }
+
+  /// Render on the GPU. Only an explicit capture transfers pixels to the CPU.
+  pub fn render(
+    &mut self,
+    picture: &Picture,
+    size: Size,
+    source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+  ) -> Result<Rendered> {
+    let graph = Graph::build(picture, size)?;
+    let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+    let mut results: Vec<Option<Image>> = Vec::with_capacity(graph.passes.len());
+    let releases = graph.releases();
+    let mut passes = 0;
+    for (index, pass) in graph.passes.iter().enumerate() {
+      let get = |i: usize| &results[i].as_ref().expect("live input").input;
+      let output = match pass {
+        Pass::Source(sample) => Image::external(source(&self.gpu, sample)?),
+        Pass::Composite { size, .. } | Pass::Post { size, .. } => {
+          passes += 1;
+          let output = self.targets.take(&self.gpu, *size)?;
+          let texture = &output.input.texture;
+          match pass {
+            Pass::Composite { draws, .. } => self.compose.draw(
+              &self.gpu,
+              &mut encoder,
+              texture,
+              draws.iter().map(|draw| (get(draw.input), draw.quad, None)),
+            ),
+            Pass::Post { input, effect, .. } => self.compose.draw(
+              &self.gpu,
+              &mut encoder,
+              texture,
+              [(get(*input), Quad::FULL, Some(*effect))],
+            ),
+            _ => unreachable!(),
+          }
+          output
+        }
+      };
+      results.push(Some(output));
+      for &old in &releases[index] {
+        results[old] = None;
+      }
+    }
+    self.gpu.queue.submit([encoder.finish()]);
+    let color = results
+      .pop()
+      .flatten()
+      .expect("graph has a final composite");
+    Ok(Rendered {
+      color,
+      size,
+      passes,
+    })
+  }
+
+  pub fn capture(&self, frame: &Rendered) -> Result<Pixels> {
+    let texture = self.gpu.texture(
+      frame.size,
+      gpu::SRGB,
+      Uses::RENDER_ATTACHMENT | Uses::COPY_SRC,
+    )?;
+    let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+    self.export.draw(
+      &self.gpu,
+      &mut encoder,
+      &texture,
+      [(&frame.color.input, Quad::FULL, None)],
+    );
+    self.gpu.readback(encoder, &texture)
+  }
+}

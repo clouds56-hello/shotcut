@@ -1,0 +1,246 @@
+//! Compile visible inputs into producer-before-consumer passes. Scene instances
+//! retain their space. A nested filmed picture gets its own render target.
+use anyhow::{Result, ensure};
+use review_core::{
+  Camera, Content, Effect, Id, Picture, Projection, Sample, Size, Time, Transform,
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug)]
+struct Space {
+  center: [f64; 2],
+  x: [f64; 2],
+  y: [f64; 2],
+  z: f64,
+  opacity: f64,
+}
+
+impl Space {
+  const ROOT: Self = Self {
+    center: [0., 0.],
+    x: [1., 0.],
+    y: [0., 1.],
+    z: 0.,
+    opacity: 1.,
+  };
+
+  fn vector(self, x: f64, y: f64) -> [f64; 2] {
+    std::array::from_fn(|i| self.x[i] * x + self.y[i] * y)
+  }
+
+  fn child(self, t: Transform, size: Size, opacity: f64) -> Self {
+    let (s, c) = t.rotation.to_radians().sin_cos();
+    let offset = self.vector(t.x, t.y);
+    let w = t.width / f64::from(size.width);
+    let h = t.height / f64::from(size.height);
+    Self {
+      center: std::array::from_fn(|i| self.center[i] + offset[i]),
+      x: self.vector(c * w, s * w),
+      y: self.vector(-s * h, c * h),
+      z: self.z + t.z,
+      opacity: self.opacity * opacity,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Quad {
+  pub center: [f32; 2],
+  pub x: [f32; 2],
+  pub y: [f32; 2],
+  pub opacity: f32,
+}
+
+impl Quad {
+  pub const FULL: Self = Self {
+    center: [0., 0.],
+    x: [2., 0.],
+    y: [0., -2.],
+    opacity: 1.,
+  };
+}
+
+struct View {
+  camera: Camera,
+  canvas: Size,
+  scale: f64,
+}
+
+impl View {
+  fn new(p: &Picture) -> Self {
+    let source = p.content.size();
+    let scale = (f64::from(p.size.width) / f64::from(source.width))
+      .min(f64::from(p.size.height) / f64::from(source.height));
+    Self {
+      camera: p.camera,
+      canvas: p.size,
+      scale: scale * p.camera.zoom,
+    }
+  }
+
+  fn project(&self, space: Space, size: Size) -> Result<Option<Quad>> {
+    let camera = self.camera;
+    let scale = self.scale
+      * match camera.projection {
+        Projection::Orthographic => 1.,
+        Projection::Perspective { distance } => {
+          if space.z >= distance {
+            return Ok(None);
+          }
+          distance / (distance - space.z)
+        }
+      };
+    let (s, c) = camera.roll.to_radians().sin_cos();
+    let project = |[x, y]: [f64; 2]| {
+      [
+        (2. * scale * (x * c + y * s) / f64::from(self.canvas.width)) as f32,
+        (-2. * scale * (-x * s + y * c) / f64::from(self.canvas.height)) as f32,
+      ]
+    };
+    let center = project([space.center[0] - camera.x, space.center[1] - camera.y]);
+    let x = project(space.vector(f64::from(size.width), 0.));
+    let y = project(space.vector(0., f64::from(size.height)));
+    for i in 0..2 {
+      let radius = 0.5 * (x[i].abs() + y[i].abs());
+      ensure!(
+        radius.is_finite() && center[i].is_finite(),
+        "projection out of range"
+      );
+      if center[i].abs() >= 1. + radius {
+        return Ok(None);
+      }
+    }
+    Ok(Some(Quad {
+      center,
+      x,
+      y,
+      opacity: space.opacity as f32,
+    }))
+  }
+}
+
+pub(crate) struct Draw {
+  pub input: usize,
+  pub quad: Quad,
+}
+
+pub(crate) enum Pass {
+  Source(Sample),
+  Composite {
+    size: Size,
+    draws: Vec<Draw>,
+  },
+  Post {
+    size: Size,
+    input: usize,
+    effect: Effect,
+  },
+}
+
+#[derive(Default)]
+pub(crate) struct Graph {
+  pub passes: Vec<Pass>,
+  sources: BTreeMap<(Id, Time), usize>,
+  filmed: BTreeMap<(Id, Time), usize>,
+}
+
+impl Graph {
+  pub fn build(picture: &Picture, target: Size) -> Result<Self> {
+    let mut graph = Self::default();
+    graph.picture(picture, target)?;
+    Ok(graph)
+  }
+
+  fn add(&mut self, pass: Pass) -> usize {
+    let index = self.passes.len();
+    self.passes.push(pass);
+    index
+  }
+
+  fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
+    let mut draws = Vec::new();
+    self.walk(
+      &picture.content,
+      Space::ROOT,
+      &View::new(picture),
+      &mut draws,
+    )?;
+    let mut input = self.add(Pass::Composite { size, draws });
+    for &effect in &picture.post {
+      input = self.add(Pass::Post {
+        size,
+        input,
+        effect,
+      });
+    }
+    Ok(input)
+  }
+
+  fn walk(
+    &mut self,
+    content: &Content,
+    space: Space,
+    view: &View,
+    draws: &mut Vec<Draw>,
+  ) -> Result<()> {
+    if let Content::Scene { layers, .. } = content {
+      for layer in layers {
+        let child = space.child(layer.transform, layer.content.size(), layer.opacity);
+        self.walk(&layer.content, child, view, draws)?;
+      }
+      return Ok(());
+    }
+    let Some(quad) = view.project(space, content.size())? else {
+      return Ok(());
+    };
+    let input = match content {
+      Content::Media { input, .. } => {
+        let key = (input.media.clone(), input.at);
+        if let Some(&index) = self.sources.get(&key) {
+          index
+        } else {
+          let index = self.add(Pass::Source(input.clone()));
+          self.sources.insert(key, index);
+          index
+        }
+      }
+      Content::Filmed { picture, .. } => {
+        let key = (picture.shot.clone(), picture.at);
+        if let Some(&index) = self.filmed.get(&key) {
+          index
+        } else {
+          let index = self.picture(picture, picture.size)?;
+          self.filmed.insert(key, index);
+          index
+        }
+      }
+      Content::Scene { .. } => unreachable!(),
+    };
+    draws.push(Draw { input, quad });
+    Ok(())
+  }
+}
+
+impl Graph {
+  pub fn releases(&self) -> Vec<Vec<usize>> {
+    let mut last = vec![None; self.passes.len()];
+    for (i, pass) in self.passes.iter().enumerate() {
+      match pass {
+        Pass::Source(_) => {}
+        Pass::Composite { draws, .. } => {
+          for d in draws {
+            last[d.input] = Some(i)
+          }
+        }
+        Pass::Post { input, .. } => last[*input] = Some(i),
+      }
+    }
+    let mut release = vec![vec![]; self.passes.len()];
+    for (i, consumer) in last.into_iter().enumerate() {
+      if let Some(at) = consumer {
+        release[at].push(i)
+      }
+    }
+    release
+  }
+}

@@ -1,0 +1,152 @@
+use anyhow::{Context, Result, ensure};
+use review_core::Size;
+use std::{sync::mpsc, time::Duration};
+use wgpu::{Texture, TextureFormat as Format, TextureUsages as Uses};
+
+pub(crate) const LINEAR: Format = Format::Rgba16Float;
+pub(crate) const SRGB: Format = Format::Rgba8UnormSrgb;
+
+pub struct Gpu {
+  pub device: wgpu::Device,
+  pub queue: wgpu::Queue,
+}
+
+/// Straight-alpha sRGB inputs are converted once at sampling. Internal
+/// targets use premultiplied floating-point linear color throughout.
+#[derive(Clone)]
+pub struct Input {
+  pub(crate) texture: Texture,
+  pub(crate) straight: bool,
+}
+
+pub struct Pixels {
+  pub size: Size,
+  pub rgba: Vec<u8>,
+}
+
+impl Pixels {
+  pub fn pixel(&self, x: u32, y: u32) -> &[u8] {
+    assert!(x < self.size.width && y < self.size.height);
+    let i = ((y * self.size.width + x) as usize) * 4;
+    &self.rgba[i..i + 4]
+  }
+}
+
+impl Gpu {
+  pub(crate) fn new() -> Result<Self> {
+    let instance = wgpu::Instance::default();
+    let adapter =
+      pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        .context("no available graphics adapter")?;
+    let (device, queue) =
+      pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    Ok(Self { device, queue })
+  }
+
+  pub fn upload(&self, size: Size, rgba: &[u8]) -> Result<Input> {
+    self.check_size(size)?;
+    ensure!(
+      rgba.len() == size.width as usize * size.height as usize * 4,
+      "unexpected RGBA byte count"
+    );
+    let texture = self.texture(size, SRGB, Uses::COPY_DST | Uses::TEXTURE_BINDING)?;
+    self.queue.write_texture(
+      texture.as_image_copy(),
+      rgba,
+      wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(size.width * 4),
+        rows_per_image: None,
+      },
+      texture.size(),
+    );
+    Ok(Input {
+      texture,
+      straight: true,
+    })
+  }
+
+  fn check_size(&self, size: Size) -> Result<()> {
+    let limit = self.device.limits().max_texture_dimension_2d;
+    ensure!(
+      (1..=limit).contains(&size.width) && (1..=limit).contains(&size.height),
+      "unsupported texture size {} by {} (maximum {limit})",
+      size.width,
+      size.height
+    );
+    Ok(())
+  }
+
+  pub(crate) fn texture(&self, size: Size, format: Format, usage: Uses) -> Result<Texture> {
+    self.check_size(size)?;
+    Ok(self.device.create_texture(&wgpu::TextureDescriptor {
+      label: Some("review frame"),
+      size: wgpu::Extent3d {
+        width: size.width,
+        height: size.height,
+        depth_or_array_layers: 1,
+      },
+      mip_level_count: 1,
+      sample_count: 1,
+      dimension: wgpu::TextureDimension::D2,
+      format,
+      usage,
+      view_formats: &[],
+    }))
+  }
+
+  pub(crate) fn readback(
+    &self,
+    mut encoder: wgpu::CommandEncoder,
+    texture: &Texture,
+  ) -> Result<Pixels> {
+    let size = Size {
+      width: texture.width(),
+      height: texture.height(),
+    };
+    let stride = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let bytes = u64::from(size.height) * u64::from(stride);
+    ensure!(
+      bytes <= self.device.limits().max_buffer_size,
+      "readback exceeds device limits"
+    );
+    let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+      label: Some("still capture"),
+      size: bytes,
+      usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+      mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+      texture.as_image_copy(),
+      wgpu::TexelCopyBufferInfo {
+        buffer: &buffer,
+        layout: wgpu::TexelCopyBufferLayout {
+          offset: 0,
+          bytes_per_row: Some(stride),
+          rows_per_image: None,
+        },
+      },
+      texture.size(),
+    );
+    let submission = self.queue.submit([encoder.finish()]);
+    let (send, receive) = mpsc::sync_channel(1);
+    buffer
+      .slice(..)
+      .map_async(wgpu::MapMode::Read, move |result| {
+        let _ = send.send(result);
+      });
+    self.device.poll(wgpu::PollType::Wait {
+      submission_index: Some(submission),
+      timeout: Some(Duration::from_secs(15)),
+    })?;
+    receive.recv_timeout(Duration::from_secs(1))??;
+    let mapped = buffer.slice(..).get_mapped_range()?;
+    let mut rgba = Vec::with_capacity((size.width * size.height * 4) as usize);
+    for row in mapped.chunks_exact(stride as usize) {
+      rgba.extend_from_slice(&row[..(size.width * 4) as usize]);
+    }
+    drop(mapped);
+    buffer.unmap();
+    Ok(Pixels { size, rgba })
+  }
+}

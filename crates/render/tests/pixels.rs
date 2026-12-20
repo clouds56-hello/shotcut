@@ -1,0 +1,204 @@
+use anyhow::Result;
+use review_core::*;
+use review_render::*;
+
+fn id(name: &str) -> Id {
+  name.parse().unwrap()
+}
+fn image(name: &str) -> Content {
+  Content::Media {
+    input: Sample {
+      media: id(name),
+      clip: None,
+      at: Time::ZERO,
+    },
+    size: Size {
+      width: 8,
+      height: 4,
+    },
+  }
+}
+fn plane(name: &str, x: f64, z: f64, width: f64) -> Plane {
+  Plane {
+    layer: id(name),
+    transform: Transform {
+      x,
+      y: 0.,
+      z,
+      width,
+      height: 4.,
+      rotation: 0.,
+    },
+    opacity: 1.,
+    content: image(name),
+  }
+}
+fn room() -> Picture {
+  let size = Size {
+    width: 16,
+    height: 8,
+  };
+  Picture {
+    shot: id("room"),
+    at: Time::ZERO,
+    size,
+    camera: Camera::default(),
+    post: vec![],
+    content: Content::Scene {
+      scene: id("stage"),
+      size,
+      at: Time::ZERO,
+      layers: vec![plane("red", 0., 0., 8.), plane("blue", 2., 5., 4.)],
+    },
+  }
+}
+
+fn colors(gpu: &Gpu, sample: &Sample) -> Result<Input> {
+  let color = match sample.media.as_str() {
+    "red" => [255, 0, 0, 255],
+    "blue" => [0, 0, 255, 128],
+    _ => [80, 160, 240, 255],
+  };
+  gpu.upload(
+    Size {
+      width: 8,
+      height: 4,
+    },
+    &color.repeat(32),
+  )
+}
+
+fn near(actual: &[u8], expected: [u8; 4]) {
+  assert!(
+    actual
+      .iter()
+      .zip(expected)
+      .all(|(&a, b)| a.abs_diff(b) <= 2),
+    "{actual:?} vs {expected:?}"
+  );
+}
+
+#[test]
+fn composite_on_real_gpu_preserves_linear_light_alpha_camera_and_post_order() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut picture = room();
+  let capture = |renderer: &mut Renderer, picture: &Picture| -> Result<Pixels> {
+    let output = renderer.render(picture, picture.size, &mut colors)?;
+    renderer.capture(&output)
+  };
+  let base = capture(&mut r, &picture)?;
+  near(base.pixel(0, 0), [0, 0, 0, 0]);
+  near(base.pixel(6, 4), [255, 0, 0, 255]);
+  near(base.pixel(9, 4), [187, 0, 188, 255]);
+  picture.camera.projection = Projection::Perspective { distance: 10. };
+  let perspective = capture(&mut r, &picture)?;
+  near(perspective.pixel(14, 4), [0, 0, 255, 128]);
+  near(perspective.pixel(3, 4), [0, 0, 0, 0]);
+  picture.camera = Camera {
+    x: 2.,
+    zoom: 2.,
+    ..Default::default()
+  };
+  let close = capture(&mut r, &picture)?;
+  near(close.pixel(0, 4), [255, 0, 0, 255]);
+  near(close.pixel(6, 4), [187, 0, 188, 255]);
+  picture.post = vec![
+    Effect::Exposure { stops: -1. },
+    Effect::Saturation { amount: 0. },
+  ];
+  let post = capture(&mut r, &picture)?;
+  near(post.pixel(0, 4), [92, 92, 92, 255]);
+  Ok(())
+}
+
+#[test]
+fn post_order_and_premultiplied_edges_survive_a_nested_picture() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut shot = room();
+  shot.content = image("red");
+  let fade = Effect::Exposure { stops: -1. };
+  let contrast = Effect::Contrast { amount: 0.5 };
+  shot.post = vec![fade, contrast];
+  let mut render = |shot: &Picture| -> Result<Pixels> {
+    let output = renderer.render(shot, shot.size, &mut colors)?;
+    renderer.capture(&output)
+  };
+  let a = render(&shot)?;
+  shot.post.reverse();
+  let b = render(&shot)?;
+  near(a.pixel(4, 4), [158, 85, 85, 255]);
+  near(b.pixel(4, 4), [148, 60, 60, 255]);
+  let mut outer = room();
+  outer.content = Content::Filmed {
+    clip: id("clip"),
+    picture: Box::new(shot),
+  };
+  assert_eq!(render(&outer)?.rgba, b.rgba);
+  outer.content = image("alpha");
+  let output = renderer.render(&outer, outer.size, &mut |gpu, _| {
+    gpu.upload(
+      Size {
+        width: 2,
+        height: 1,
+      },
+      &[255, 0, 0, 255, 0, 0, 255, 0],
+    )
+  })?;
+  let edge = renderer.capture(&output)?;
+  near(edge.pixel(7, 4), [255, 0, 0, 143]);
+  near(edge.pixel(8, 4), [255, 0, 0, 112]);
+  Ok(())
+}
+
+#[test]
+fn graph_skips_hidden_space_and_reuses_identical_visible_inputs() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut shot = room();
+  shot.camera.projection = Projection::Perspective { distance: 4. };
+  if let Content::Scene { layers, .. } = &mut shot.content {
+    layers.push(plane("red", 2., 0., 2.));
+    layers.push(plane("green", 1000., 0., 6.));
+  }
+  let mut requests = Vec::new();
+  let output = r.render(&shot, shot.size, &mut |gpu, sample| {
+    requests.push(sample.media.clone());
+    colors(gpu, sample)
+  })?;
+  assert_eq!(requests, [id("red")]);
+  assert_eq!(output.passes, 1);
+  let base = r.capture(&output)?;
+  near(base.pixel(6, 4), [255, 0, 0, 255]);
+  near(base.pixel(14, 4), [0, 0, 0, 0]);
+  assert!(
+    r.render(
+      &shot,
+      Size {
+        width: u32::MAX,
+        height: u32::MAX
+      },
+      &mut colors
+    )
+    .is_err()
+  );
+  Ok(())
+}
+
+#[test]
+fn a_long_pass_chain_can_keep_two_comparison_results_alive() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut shot = room();
+  shot.content = image("red");
+  shot.post = vec![Effect::Saturation { amount: 1. }; 20];
+  let left = renderer.render(&shot, shot.size, &mut colors)?;
+  assert_eq!(renderer.target_allocations(), 2);
+  shot.content = image("blue");
+  let right = renderer.render(&shot, shot.size, &mut colors)?;
+  assert_eq!(renderer.target_allocations(), 3);
+  near(renderer.capture(&left)?.pixel(5, 4), [255, 0, 0, 255]);
+  near(renderer.capture(&right)?.pixel(5, 4), [0, 0, 255, 128]);
+  drop(left);
+  drop(right);
+  let _third = renderer.render(&shot, shot.size, &mut colors)?;
+  assert_eq!(renderer.target_allocations(), 3);
+  Ok(())
+}

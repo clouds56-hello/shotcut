@@ -272,6 +272,7 @@ pub enum Projection {
 pub enum Effect {
   Exposure { stops: f64 },
   Saturation { amount: f64 },
+  Contrast { amount: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
