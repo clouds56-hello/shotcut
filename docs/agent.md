@@ -48,6 +48,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
+| `camera_keys` | shot `id`, optional `revision` | Shot-local camera times, authored times and grouped properties, including terminal keys |
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
@@ -197,7 +198,11 @@ A clip may carry an optional `suggested_camera`. The following batch attaches an
 ]}
 ```
 
-Times start at the selection's first frame. A final key can sit on the exclusive end. Use strictly increasing times for both arrays. The image runs from `[0,0]` at the upper left to `[1,1]` at the lower right. Zoom is relative to fitting the entire source inside the gate. Roll is in degrees. Outgoing easing defaults to `linear`, with `smooth` and `hold` available. The first and last values hold beyond their keys. An optional subject guide uses left, top, right and bottom. Consecutive measurements interpolate linearly. Each holds up to the next gap or the end of the clip. Before the first measurement and inside a gap the subject is unknown. The camera continues along its own keys.
+Times start at the selection's first frame. A final key can sit on the exclusive end. Use strictly increasing times for both arrays. The image runs from `[0,0]` at the upper left to `[1,1]` at the lower right. Zoom is relative to fitting the entire source inside the gate. Roll is in degrees. Outgoing easing defaults to `linear`, with `smooth`, `monotone` and `hold` available. The first and last values hold beyond their keys. An optional subject guide uses left, top, right and bottom. Consecutive measurements interpolate linearly. Each holds up to the next gap or the end of the clip. Before the first measurement and inside a gap the subject is unknown. The camera continues along its own keys.
+
+Use `monotone` across successive motion keys to move through an intermediate value without coming to a stop. The tangent is the harmonic mean of the adjacent rates when both point the same way. It is zero at the ends, a change of direction, a pause or a change of easing. The same rule applies when sampling a framing suggestion, copying it into a retimed shot, drawing an animation or mixing a volume envelope. With two keys the shape equals `smooth`.
+
+Set `camera.keep_covered` to `true` on an orthographic shot of a flat input to keep all four corners of the gate on that input. After sampling the animation the camera increases zoom only as needed for the rolled gate and clamps the center to the remaining travel. This changes the evaluated camera in `picture` and `frame` without rewriting animation keys. The default free camera may show the area outside the source. Scene cameras retain that freedom. Roll rotates the camera axes, so a positive camera roll rotates the picture counterclockwise.
 
 ```json
 {"op":"camera_suggestion_at","id":"summit","at":{"ticks":3,"scale":4}}
@@ -216,6 +221,14 @@ In a connected window, inspect the selection and choose a view independently of 
 {"op":"clip_view","mode":"gate"}
 {"op":"compare_framing"}
 ```
+
+Read a filmed input's camera cues in shot-local time. The result groups simultaneous channels, omits keys outside the trim and maps an input key on a hold to the start of that hold. `authored_at` belongs to the animation and `at` belongs to the shot. Add the placement start from `cuts` for the sequence time. A key on the exclusive end is drawn at the boundary. In the viewer, a click seeks to the last playable frame of that shot.
+
+```json
+{"op":"camera_keys","id":"opening"}
+```
+
+Camera diamonds use the same cue times as the inspector's previous and next key controls. At a join, each row keeps its own side of the blend. Close keys share a marker until you zoom in. Click a group again to cycle its keys. The inspector arrows can also step through individual keys. Navigating a camera key never changes the project or working token.
 
 ## Animate a subject and track a point
 
@@ -514,6 +527,12 @@ A named `grade` goes into a shot or sequence post list. On the [color example](.
 ]
 ```
 
+Send this edit in an `apply` batch to use a display-referred pass for SDR adjustments in code values. In this example a little warmth and a shadow lift leave texture in the highlights. The camera, source trim and all other passes keep their current values.
+
+```json
+{"op":"set_grade","id":"wide","pass":"light","grade":{"space":"display","exposure":0.2,"temperature":0.12,"tint":-0.02,"shadows":0.09,"highlights":-0.11,"contrast":1.03,"pivot":0.45,"glow":0.018}}
+```
+
 `set_grade` replaces one complete grade by ID. Omitted fields receive [neutral defaults](rendering.md#named-grades-and-3d-tables). Read the current object and retain settings you intend to keep. A grade ID must be unique alongside the owner's other grade, overlay and placement IDs. An amount of zero keeps the reference and avoids sampling the file. Use `insert_post`, `move_post` with `from` and `to`, or `remove_post` with `index` for any type of effect. Indices are zero-based in the authored list including inactive layers. The destination of a move is its final position. After the example, `{"op":"move_post","id":"film","from":2,"to":3}` puts the trim after both title layers.
 
 `color_at` returns `from`, `sequence`, `at` and `grades`. Each occurrence includes the owner, pass, local time, placement, layer path, optional table ID and neutral flag. A filmed clip can use a grade twice at different times. Resolve each ID against its owner's `post` list. The trace follows the render graph, including branches that may be occluded by other pixels. It excludes zero-weight incoming shots. Use `occurrences` on the table to see its authored intervals in every sequence, including disabled uses. The `grade` field names the pass and `post` identifies the owner. The static table has input time zero.
@@ -590,7 +609,7 @@ In a new working copy of First Light, submit the following array as the `edits` 
 ```
 
 - Both endpoints are placement IDs. The incoming placement owns the join. Pass `"transition": null` to remove it. A reorder that separates the pair must also remove or retarget its join in the same batch.
-- The default blend is `{"kind":"dissolve"}`. A wipe travels left, right, up or down. Feather ranges from zero for a hard edge to one for the full dimension along that axis. Easing can be `linear` (default) or `smooth`.
+- The default blend `{"kind":"dissolve"}` mixes linear light. Use `{"kind":"display_dissolve"}` for a midpoint halfway between display values. Both respect alpha and leave audio timing and levels unchanged. A wipe travels left, right, up or down. Feather ranges from zero for a hard edge to one for the full dimension along that axis. Easing can be `linear` (default), `smooth` or its two-endpoint equivalent `monotone`.
 - Overlaps are positive, shorter than each neighbor and cannot intersect each other. A sequence's duration is the sum of the shots minus the overlaps. No hidden handles are added. `set_audio` supplies the entire list of sound placements. Sound exceeding the new end fails the transaction.
 - `cuts` gives the full overlapping spans. During a join, `frame.picture` belongs to the incoming placement. `frame.transition` contains the outgoing placement, its picture, the blend, duration and eased progress. Each picture's `at` is local to its own shot. The final boundary is exclusive. At sequence time 2 in this example, the two shots are at 2 and 0.5 seconds and progress is 0.5.
 
@@ -621,7 +640,7 @@ Use the [crossing example](../README.md#hear-the-lift-pass-overhead). One sequen
 
 - `set_mix` accepts any combination of `gain`, `balance` and `envelope`. A new envelope replaces that entire curve. `{"keys":[]}` restores a flat multiplier of one. Linear gains range from zero to 64. Balance ranges from −1 for left only to +1 for right only. Zero passes both channels at their set levels.
 - `set_sound_input` changes any of `source`, `offset` or `span` on the placement. The span is in sequence time. Offset is relative to the referenced input, including when that input is a clip. Send coordinated timing and curve changes together.
-- The default `placement` clock starts at zero on the first sample of the placement. The `recording` clock includes the clip's in point and the placement offset. Recording keys outside the trim still influence the curve and reappear if the trim is extended. Keys must be strictly increasing within their clock. Each key chooses the interpolation to its successor, `linear` by default, `smooth` or `hold`. Values extend unchanged beyond the outer keys. A key at the exclusive end can set the target of a fade.
+- The default `placement` clock starts at zero on the first sample of the placement. The `recording` clock includes the clip's in point and the placement offset. Recording keys outside the trim still influence the curve and reappear if the trim is extended. Keys must be strictly increasing within their clock. Each key chooses the interpolation to its successor, `linear` by default, `smooth`, `monotone` or `hold`. Values extend unchanged beyond the outer keys. A key at the exclusive end can set the target of a fade.
 - Fader, balance, envelope and source timing are independently reviewable in History. Two competing curves on one placement require a decision. A trim and a fade can combine only if the resulting keys and source range remain valid.
 
 Read the authored mix through the same commands in the standalone agent or over a private connection.

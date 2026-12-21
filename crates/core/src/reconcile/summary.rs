@@ -177,6 +177,7 @@ pub(super) fn transition(t: Option<&Transition>) -> String {
   let Some(t) = t else { return "Cut".into() };
   let effect = match t.blend {
     Blend::Dissolve => "Dissolve".to_owned(),
+    Blend::DisplayDissolve => "Display dissolve".to_owned(),
     Blend::Wipe { direction, feather } => format!("Wipe {direction:?} · {feather}"),
   };
   format!(

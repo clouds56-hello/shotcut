@@ -1096,6 +1096,7 @@ impl Review {
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
+      "camera_keys":m.camera_track.count,
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
         "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),

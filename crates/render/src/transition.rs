@@ -6,10 +6,10 @@ pub(super) struct Transition(Fullscreen);
 
 impl Transition {
   pub fn new(gpu: &Gpu) -> Self {
-    Self(Fullscreen::new(
+    Self(Fullscreen::with_transfer(
       gpu,
       "film transition",
-      wgpu::include_wgsl!("transition.wgsl"),
+      include_str!("transition.wgsl"),
     ))
   }
 
@@ -22,8 +22,11 @@ impl Transition {
     blend: Blend,
     progress: f32,
   ) {
+    // A zero axis marks a dissolve. Only wipes need feathering, so
+    // the fourth component can select the transfer on a dissolve.
     let tail = match blend {
       Blend::Dissolve => [0., 0., 0.],
+      Blend::DisplayDissolve => [0., 0., 1.],
       Blend::Wipe { direction, feather } => {
         let [x, y] = match direction {
           Direction::Left => [-1., 0.],

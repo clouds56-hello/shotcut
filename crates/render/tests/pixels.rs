@@ -335,6 +335,9 @@ fn dissolve_and_directional_wipes_sample_complete_filmed_pictures() -> Result<()
   };
   join.progress = 0.5;
   near(blend(&join, &incoming)?.pixel(8, 4), [213, 0, 156, 192]);
+  join.blend = Blend::DisplayDissolve;
+  // Opaque red and half-covered blue contribute in a two-to-one ratio.
+  near(blend(&join, &incoming)?.pixel(8, 4), [170, 0, 85, 192]);
   for (direction, x, y) in [
     (Direction::Left, 14, 4),
     (Direction::Right, 1, 4),
@@ -363,6 +366,13 @@ fn dissolve_and_directional_wipes_sample_complete_filmed_pictures() -> Result<()
   let pixels = blend(&join, &incoming)?;
   near(pixels.pixel(0, 4), [0, 0, 255, 64]);
   near(pixels.pixel(8, 4), [156, 0, 156, 192]);
+  join.blend = Blend::DisplayDissolve;
+  let pixels = blend(&join, &incoming)?;
+  near(pixels.pixel(0, 4), [0, 0, 255, 64]);
+  near(pixels.pixel(8, 4), [125, 0, 85, 192]);
+  let mut narrow = incoming;
+  narrow.size.width = 8;
+  near(blend(&join, &narrow)?.pixel(0, 4), [0, 0, 0, 0]);
   Ok(())
 }
 

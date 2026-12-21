@@ -663,15 +663,22 @@ impl Review {
         Effect::Overlay { .. } | Effect::Blur { .. } | Effect::Grade { .. }
       )
     });
-    if has_layers {
-      body = body.child(self.post_details(id, &shot.post, local, false, cx));
-    }
-    if m.source.is_none()
-      && let Some(seq) = &m.sequence
-      && let Ok(s) = m.project.sequence(seq)
-      && !s.post.is_empty()
-    {
-      body = body.child(self.post_details(seq, &s.post, m.at, true, cx));
+    let sequence_post = m.sequence.as_ref().and_then(|seq| {
+      let s = m.project.sequence(seq).ok()?;
+      (m.source.is_none() && !s.post.is_empty()).then_some((seq, &s.post))
+    });
+    let show_post = has_layers || sequence_post.is_some();
+    let post = |mut panel: Div, cx: &mut Context<Self>| {
+      if show_post && !shot.post.is_empty() {
+        panel = panel.child(self.post_details(id, &shot.post, local, false, cx));
+      }
+      if let Some((seq, effects)) = sequence_post {
+        panel = panel.child(self.post_details(seq, effects, m.at, true, cx));
+      }
+      panel
+    };
+    if shot.motion.is_none() {
+      body = post(body, cx);
     }
     let cam = pic.camera;
     let lens = match cam.projection {
@@ -690,6 +697,7 @@ impl Review {
               "Animated"
             };
             el.child(card(label, MINT, SELECTED))
+              .child(self.camera_buttons(id, local, cx))
           }),
       )
       .child(field("Projection", lens))
@@ -717,6 +725,9 @@ impl Review {
         }
       })
       .child(field("Zoom", format!("{:.2}×", cam.zoom)));
+    if cam.keep_covered {
+      camera = camera.child(field("Edges", "Keep covered".to_owned()));
+    }
     if cam.roll != 0. {
       camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));
     }
@@ -763,7 +774,10 @@ impl Review {
     if let Some(Motion::Asset { id }) = &shot.motion {
       camera = camera.child(self.link(id, local, "motion-input", cx));
     }
-    body = body.child(camera);
+    body = body.child(self.camera_panel(camera));
+    if shot.motion.is_some() {
+      body = post(body, cx);
+    }
     if let Content::Scene { scene, at, .. } = &pic.content {
       body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
     } else if let Content::Media { input, .. } = &pic.content
@@ -776,7 +790,7 @@ impl Review {
           .child(field("Source time", seconds(input.at))),
       );
     }
-    if !has_layers && !shot.post.is_empty() {
+    if !show_post && !shot.post.is_empty() {
       body = body.child(self.post_details(id, &shot.post, local, false, cx));
     }
     body

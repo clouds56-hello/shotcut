@@ -548,6 +548,8 @@ impl Review {
         .child(icon.draw(color, 15.))
         .child(strong(text, SOFT, 11.))
     };
+    let show_camera = m.camera_track.count > 0 && !self.mixing();
+    let camera_h = if compact { 17. } else { 22. };
     let speed_h = if compact { 22. } else { 30. };
     let audio_rows = self.mix_rows(compact);
     let lane_h = if compact { 24. } else { 30. };
@@ -627,6 +629,16 @@ impl Review {
         shot_h,
         MINT,
       ))
+      .when(show_camera, |col| {
+        let label = if m.reference_only() {
+          "A · Cam"
+        } else if pair {
+          "B · Cam"
+        } else {
+          "Camera"
+        };
+        col.child(track(Icon::Camera, label, camera_h, MINT))
+      })
       .when(speed_total > 0., |col| {
         col.child(track(
           Icon::Clock,
@@ -753,6 +765,9 @@ impl Review {
       ))
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
+      .when(show_camera, |col| {
+        col.child(self.camera_lane(layout, camera_h, cx))
+      })
       .when(speed_total > 0., |col| {
         col.child(self.speed_tracks(speed_h))
       })

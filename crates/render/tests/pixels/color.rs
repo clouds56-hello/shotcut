@@ -259,3 +259,62 @@ fn histogram_tracks_every_code_and_resets_between_submissions() -> Result<()> {
   }
   Ok(())
 }
+
+#[test]
+fn display_controls_respect_the_code_values_alpha_and_grade_amount() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut sample = |input, grade| -> Result<[u8; 4]> {
+    Ok(
+      read(&mut renderer, input, info(2), &[], grade)?
+        .pixel(1, 1)
+        .try_into()
+        .unwrap(),
+    )
+  };
+  let grade = Grade {
+    space: GradeSpace::Display,
+    shadows: 0.5,
+    highlights: -0.5,
+    ..Default::default()
+  };
+  near(&sample([8, 8, 8, 120], grade.clone())?, [36, 36, 36, 120]);
+  near(
+    &sample([250, 250, 250, 65], grade.clone())?,
+    [222, 222, 222, 65],
+  );
+  near(&sample([255, 255, 255, 0], grade)?, [0, 0, 0, 0]);
+  let warm = Grade {
+    space: GradeSpace::Display,
+    temperature: 1.,
+    ..Default::default()
+  };
+  near(&sample([128, 128, 128, 255], warm)?, [150, 128, 109, 255]);
+  let tint = Grade {
+    space: GradeSpace::Display,
+    tint: 1.,
+    ..Default::default()
+  };
+  near(&sample([128, 128, 128, 255], tint)?, [136, 116, 136, 255]);
+  let soft = Grade {
+    space: GradeSpace::Display,
+    glow: 1.,
+    ..Default::default()
+  };
+  let light = sample([191, 191, 191, 171], soft.clone())?;
+  assert!(light[0] > 211 && light[0] < 225 && light[3] == 171);
+  near(&sample([30, 30, 30, 255], soft)?, [30, 30, 30, 255]);
+  let half = Grade {
+    space: GradeSpace::Display,
+    amount: 0.5,
+    offset: [1.; 3],
+    ..Default::default()
+  };
+  near(&sample([0, 0, 0, 200], half)?, [188, 188, 188, 200]);
+  let mut table = use_table(TableSpace::Srgb, 1.);
+  table.space = GradeSpace::Display;
+  table.exposure = -2.2;
+  let swap = lattice(2, |r, g, b| [g, b, r, 1.]);
+  let result = read(&mut renderer, [200, 80, 40, 130], info(2), &swap, table)?;
+  near(result.pixel(1, 1), [40, 20, 100, 130]);
+  Ok(())
+}

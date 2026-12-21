@@ -127,6 +127,7 @@ pub struct Model {
   pub viewport: crate::timeline::Viewport,
   pub cuts: Vec<Cut>,
   pub speed_rows: Vec<Vec<usize>>,
+  pub camera_track: crate::timeline::CameraTrack,
   pub overlay_rows: Vec<Vec<crate::timeline::LayerStrip>>,
   pub scene_lanes: Option<crate::timeline::SceneLanes>,
   pub lane_notice: Option<String>,
@@ -185,6 +186,7 @@ impl Model {
     let overlay_rows = crate::timeline::overlay_rows(&project, sequence.as_ref(), &cuts)?;
     Ok(Self {
       speed_rows: crate::timeline::speed_rows(&project, &cuts),
+      camera_track: crate::timeline::CameraTrack::build(&project, &cuts),
       project,
       overlay_rows,
       scene_lanes: None,

@@ -78,6 +78,7 @@ pub enum Easing {
   #[default]
   Linear,
   Smooth,
+  Monotone,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -160,7 +161,62 @@ impl Easing {
     match self {
       Self::Hold => 0.,
       Self::Linear => t,
-      Self::Smooth => t * t * (3. - 2. * t),
+      Self::Smooth | Self::Monotone => t * t * (3. - 2. * t),
+    }
+  }
+}
+
+/// Progress on one outgoing interval. Monotone cubic tangents use the two
+/// adjacent secants. A reversal, a pause or an endpoint has a flat tangent.
+/// Precomputing this shape also keeps the audio loop free of key searches.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyCurve {
+  easing: Easing,
+  incoming: f64,
+  outgoing: f64,
+}
+
+impl KeyCurve {
+  pub fn at(keys: &[Key], index: usize) -> Option<Self> {
+    let a = keys.get(index)?;
+    let mut curve = Self {
+      easing: a.easing,
+      incoming: 0.,
+      outgoing: 0.,
+    };
+    if a.easing != Easing::Monotone || index + 1 == keys.len() {
+      return Some(curve);
+    }
+    let b = &keys[index + 1];
+    let slope = |l: &Key, r: &Key| (r.value - l.value) / r.at.interval_seconds(l.at);
+    let current = slope(a, b);
+    // The harmonic mean divided by this interval's secant is in [0, 2].
+    // This preserves direction even when key times are very uneven.
+    let tangent = |adjacent: f64| {
+      if (current > 0. && adjacent > 0.) || (current < 0. && adjacent < 0.) {
+        2. * adjacent / (current + adjacent)
+      } else {
+        0.
+      }
+    };
+    if index > 0 && keys[index - 1].easing == Easing::Monotone {
+      curve.outgoing = tangent(slope(&keys[index - 1], a));
+    }
+    if b.easing == Easing::Monotone
+      && let Some(c) = keys.get(index + 2)
+    {
+      curve.incoming = tangent(slope(b, c));
+    }
+    Some(curve)
+  }
+
+  pub fn progress(self, fraction: f64) -> f64 {
+    let t = fraction.clamp(0., 1.);
+    let basic = self.easing.progress(t);
+    if self.easing == Easing::Monotone {
+      (basic + t * (1. - t) * ((1. - t) * self.outgoing - t * self.incoming)).clamp(0., 1.)
+    } else {
+      basic
     }
   }
 }
@@ -181,7 +237,7 @@ impl Key {
     let Some(b) = keys.get(n) else {
       return Some(a.value);
     };
-    let t = a.easing.progress(at.fraction(a.at, b.at));
+    let t = KeyCurve::at(keys, n - 1)?.progress(at.fraction(a.at, b.at));
     Some(a.value + (b.value - a.value) * t)
   }
 }
@@ -304,5 +360,63 @@ impl Project {
       }
     }
     Ok((transform, opacity, mesh))
+  }
+}
+
+/// One group of authored camera properties reached at the same instant.
+/// Times are shot-local. A terminal key may be at the exclusive out point.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CameraCue {
+  pub at: Time,
+  pub authored_at: Time,
+  pub properties: Vec<Property>,
+}
+
+impl Project {
+  /// Resolve only the keys in this shot's trim. A freeze reaches a key
+  /// when the hold starts, irrespective of playback or sampling cadence.
+  pub fn camera_keys(&self, id: &Id) -> Result<Vec<CameraCue>, Error> {
+    let shot = self.shot(id)?;
+    let Some(motion) = &shot.motion else {
+      return Ok(Vec::new());
+    };
+    let animation = self.animation(motion)?;
+    let input = matches!(motion, Motion::Input { .. });
+    let start = if input { shot.offset } else { Time::ZERO };
+    let length = if input {
+      shot.time_map.extent(shot.duration)
+    } else {
+      shot.duration
+    };
+    let end = start.boundary_plus(length)?;
+    let mut keys = std::collections::BTreeMap::<Time, Vec<Property>>::new();
+    for channel in &animation.channels {
+      let left = channel.keys.partition_point(|k| k.at < start);
+      let right = channel.keys.partition_point(|k| k.at <= end);
+      for key in &channel.keys[left..right] {
+        keys.entry(key.at).or_default().push(channel.property);
+      }
+    }
+    let mut result = Vec::with_capacity(keys.len());
+    for (authored_at, mut properties) in keys {
+      let at = if input {
+        let relative = authored_at.boundary_since(start)?;
+        let Some(time) = shot.time_map.first_at(relative)? else {
+          continue;
+        };
+        time
+      } else {
+        authored_at
+      };
+      if at <= shot.duration {
+        properties.sort_unstable();
+        result.push(CameraCue {
+          at,
+          authored_at,
+          properties,
+        });
+      }
+    }
+    Ok(result)
   }
 }

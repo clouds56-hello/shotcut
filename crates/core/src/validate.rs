@@ -351,6 +351,14 @@ impl Project {
         }
         s.validate_lens(self, id)?;
         let c = s.camera;
+        if c.keep_covered {
+          ensure(
+            id,
+            c.projection == Projection::Orthographic,
+            "edge coverage requires an orthographic camera",
+          )?;
+          self.flat_size(id, &s.source)?;
+        }
         ensure(
           id,
           coordinates(&[c.x, c.y, c.z, c.pitch, c.yaw, c.roll])

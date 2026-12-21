@@ -7,10 +7,20 @@ use std::collections::BTreeMap;
 const MAX_PARENTS: usize = 64;
 
 impl Model {
-  /// Resolve a retiming key in the current inspector. Scene layers live on
+  pub fn camera_position(&self, cut: &Cut, local: Time) -> Time {
+    let end = cut.span.end().unwrap_or(cut.span.start);
+    let at = cut.span.start.boundary_plus(local).unwrap_or(end);
+    if at >= end {
+      last_frame_before(end, self.sequence_step()).max(cut.span.start)
+    } else {
+      at
+    }
+  }
+
+  /// Resolve an authored key in the current inspector. Scene layers live on
   /// the shot's input clock, whereas its camera and overlays use local time.
   /// Stop at the last playable sample when the final key is exclusive.
-  pub fn speed_key(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
+  pub fn key_position(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
     let film = self
       .source
       .as_ref()

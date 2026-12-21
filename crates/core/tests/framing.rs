@@ -278,3 +278,139 @@ fn merge_keeps_clip_notes_and_surfaces_the_disagreeing_key() {
   assert!(change.working.as_ref().unwrap().contains("1.63"));
   assert!(change.published.as_ref().unwrap().contains("1.82"));
 }
+
+#[test]
+fn monotone_camera_passes_through_keys_without_reversing_or_drifting() {
+  let path = json!({"keys":[
+    {"at":t(0),"center":[0.1,0.5],"zoom":1.3,"easing":"monotone"},
+    {"at":t(1),"center":[0.2,0.5],"zoom":1.6,"easing":"monotone"},
+    {"at":t(3),"center":[0.6,0.5],"zoom":1.8,"easing":"monotone"},
+    {"at":t(4),"center":[0.7,0.5],"zoom":1.4,"easing":"monotone"},
+    {"at":t(6),"center":[0.4,0.5],"zoom":1.4}
+  ]});
+  let p = attach(&fixture(), "selection", path).unwrap();
+  let edited = apply(&p, "tracked", "selection", false).unwrap();
+  let shot = edited.shot(&id("tracked")).unwrap();
+  let proposal = |at| {
+    p.camera_suggestion_at(&id("selection"), at, None)
+      .unwrap()
+      .camera
+  };
+  // Adjacent rates are 0.1 and 0.2 image widths/s. The shared
+  // rate is their harmonic mean even at unequal spacing.
+  near(proposal(ms(500)).x, (0.15 - 0.125 * 2. / 15. - 0.5) * 640.);
+  let left = (proposal(t(1)).x - proposal(ms(999)).x) * 1000.;
+  let right = (proposal(ms(1001)).x - proposal(t(1)).x) * 1000.;
+  assert!((left - right).abs() < 0.2 && left > 85.);
+  for i in 0..400 {
+    let at = ms(i * 10);
+    let input = shot.timing(at).unwrap().input;
+    let camera = edited.camera_at(shot, at).unwrap();
+    assert_eq!(camera, proposal(input));
+    assert!((1.3..=1.8).contains(&camera.zoom));
+  }
+  near(proposal(ms(4500)).zoom, 1.4);
+  near(proposal(t(3)).zoom, 1.8);
+  assert!(proposal(ms(3999)).x <= proposal(t(4)).x);
+  assert!(proposal(ms(4001)).x <= proposal(t(4)).x);
+}
+
+#[test]
+fn covering_a_rotating_crop_preserves_free_framing_and_the_authored_path() {
+  let path = json!({"keys":[
+    {"at":t(0),"center":[0.12,0.7],"zoom":1.2,"roll":3.,"easing":"monotone"},
+    {"at":t(1),"center":[0.6,0.75],"zoom":1.05,"roll":-8.,"easing":"monotone"},
+    {"at":t(4),"center":[0.9,0.2],"zoom":2.,"roll":10.}
+  ]});
+  let p = apply(
+    &attach(&fixture(), "selection", path).unwrap(),
+    "wide",
+    "selection",
+    false,
+  )
+  .unwrap();
+  let q = edit(
+    &p,
+    json!([{"op":"set_camera","id":"wide","camera":{"keep_covered":true}}]),
+  )
+  .unwrap();
+  let original = p.shot(&id("wide")).unwrap();
+  let shot = q.shot(&id("wide")).unwrap();
+  assert_eq!(original.motion, shot.motion);
+  near(p.camera_at(original, t(0)).unwrap().x, -0.38 * 640.);
+  for i in 0..120 {
+    let at = Time::new(i, 30).unwrap();
+    let c = q.camera_at(shot, at).unwrap();
+    let scale = c.fit(shot.size, shot.size);
+    for x in [-320., 320.] {
+      for y in [-180., 180.] {
+        let corner = c.world([x / scale, y / scale, 0.]);
+        assert!(corner[0].abs() <= 320.000001 && corner[1].abs() <= 180.000001);
+      }
+    }
+  }
+  let mut s = original.clone();
+  s.size = Size {
+    width: 360,
+    height: 640,
+  };
+  s.camera = Camera {
+    keep_covered: true,
+    ..Default::default()
+  };
+  s.motion = None;
+  near(
+    q.camera_at(&s, t(0)).unwrap().fit(shot.size, s.size),
+    640. / 360.,
+  );
+  assert!(
+    edit(
+      &p,
+      json!([{"op":"set_camera","id":"wide","camera":{
+        "keep_covered":true,"projection":{"kind":"perspective","distance":1500.}
+      }}])
+    )
+    .is_err()
+  );
+}
+
+#[test]
+fn camera_cues_group_channels_and_resolve_the_hold_once() {
+  let path = json!({"keys":(0..=7).map(|n|json!({
+    "at":t(n),"center":[0.5,0.5],"zoom":1.+n as f64 / 100.
+  })).collect::<Vec<_>>()});
+  let p = apply(
+    &attach(&fixture(), "selection", path).unwrap(),
+    "tracked",
+    "selection",
+    false,
+  )
+  .unwrap();
+  let cues = p.camera_keys(&id("tracked")).unwrap();
+  assert_eq!(
+    cues.iter().map(|c| c.authored_at).collect::<Vec<_>>(),
+    (1..=5).map(t).collect::<Vec<_>>()
+  );
+  assert_eq!(cues[0].at, t(0));
+  assert_eq!(cues[2].at, t(1));
+  assert!(cues[3].at > t(2));
+  assert_eq!(cues[4].at, t(4));
+  assert!(
+    cues
+      .iter()
+      .all(|k| k.properties == [Property::X, Property::Y, Property::Zoom, Property::Roll])
+  );
+  assert!(p.camera_keys(&id("wide")).unwrap().is_empty());
+  assert!(p.camera_keys(&id("selection")).is_err());
+  let direct = edit(
+    &p,
+    json!([{"op":"set_motion","id":"tracked","motion":{
+      "kind":"inline","animation":{"duration":t(8),"channels":[{"property":"x","keys":[
+        {"at":t(1),"value":0.},{"at":t(2),"value":10.},{"at":t(5),"value":5.}
+      ]}]}
+    }}]),
+  )
+  .unwrap();
+  let now = direct.camera_keys(&id("tracked")).unwrap();
+  assert_eq!(now.iter().map(|k| k.at).collect::<Vec<_>>(), [t(1), t(2)]);
+}

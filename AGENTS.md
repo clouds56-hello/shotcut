@@ -19,6 +19,7 @@
 
 # Native review
 
+- Open a requested project in the working viewer as soon as it loads reliably in isolation. Share what is ready and disclose any approximations. Continue migration, comparison and polish on disposable copies while the user reviews the first usable cut.
 - Keep review and explanation inside Clip Review. Needing a separate web page, report or viewer to show how a cut was made reveals a gap in the editor. Improve the existing native workflow and verify it on the working project through an isolated copy.
 - Derive shot summaries and source links from the cut being viewed. Let people move from an overview to the relevant picture, layer, source and comparison in the same window. Keep review actions free of edits.
 - Only produce a separate presentation when the user explicitly requests one.

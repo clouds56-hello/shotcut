@@ -155,18 +155,16 @@ impl CameraSuggestion {
   }
 
   fn camera(&self, at: Time, size: Size) -> Camera {
-    // Use the same scalar interpolation as the adopted animation with
-    // only the two surrounding keys. A whole path can be hours long.
+    // Four adjacent keys suffice for tangents on either side of the
+    // active interval. Never clone the whole proposal while scrubbing.
     let n = self.keys.partition_point(|k| k.at <= at);
-    let a = self.keys[n.saturating_sub(1)];
-    let b = self.keys.get(n).copied();
+    let window = &self.keys[n.saturating_sub(2)..(n + 2).min(self.keys.len())];
     let value = |i| {
-      let first = a.key(size, i);
-      if let Some(next) = b.filter(|_| n != 0) {
-        Key::sample(&[first, next.key(size, i)], at).unwrap_or(first.value)
-      } else {
-        first.value
+      let mut keys = [window[0].key(size, i); 4];
+      for (k, f) in keys.iter_mut().zip(window).skip(1) {
+        *k = f.key(size, i);
       }
+      Key::sample(&keys[..window.len()], at).unwrap_or(keys[0].value)
     };
     Camera {
       x: value(0),
@@ -175,6 +173,26 @@ impl CameraSuggestion {
       roll: value(3),
       ..Default::default()
     }
+  }
+}
+
+impl Camera {
+  /// The rotated gate must fit on the source plane. Widen only the
+  /// magnification that falls short, then move the center the least possible
+  /// distance. Evaluate after sampling so the rule holds between keys too.
+  pub(crate) fn cover(&mut self, source: Size, gate: Size) {
+    let (s, c) = self.roll.to_radians().sin_cos();
+    let (w, h) = (f64::from(gate.width), f64::from(gate.height));
+    let (iw, ih) = (f64::from(source.width), f64::from(source.height));
+    let width = w * c.abs() + h * s.abs();
+    let height = h * c.abs() + w * s.abs();
+    let fit = (w / iw).min(h / ih);
+    self.zoom = self.zoom.max((width / iw).max(height / ih) / fit);
+    let slack = |input: f64, extent: f64| 0.5 * (input - extent / (self.zoom * fit)).max(0.);
+    let x = slack(iw, width);
+    let y = slack(ih, height);
+    self.x = self.x.clamp(-x, x);
+    self.y = self.y.clamp(-y, y);
   }
 }
 
@@ -187,7 +205,17 @@ impl Project {
   }
 
   pub(crate) fn clip_image(&self, id: &Id, clip: &Clip) -> Result<Size, Error> {
-    match &self.get(&clip.source)?.object {
+    self.flat_size(id, &clip.source)
+  }
+
+  pub(crate) fn flat_size(&self, id: &Id, source: &Id) -> Result<Size, Error> {
+    let object = &self.get(source)?.object;
+    let object = if let Object::Clip(c) = object {
+      &self.get(&c.source)?.object
+    } else {
+      object
+    };
+    match object {
       Object::Media(m) => match m.media {
         MediaKind::Frames(ref frames) => return Ok(frames.size),
         MediaKind::Image { size } | MediaKind::Video { size, .. } => return Ok(size),
@@ -197,7 +225,7 @@ impl Project {
       Object::Shot(s) => return Ok(s.size),
       _ => {}
     }
-    Err(invalid(id, "framing requires a clip with an image"))
+    Err(invalid(id, "framing requires a flat image input"))
   }
 
   fn suggested(&self, id: &Id) -> Result<(&Clip, &CameraSuggestion, Size), Error> {

@@ -81,7 +81,7 @@ impl<'a> Curve<'a> {
       if a.at >= self.start {
         line.push([x(a.at), a.value as f32]);
       }
-      if a.easing == Easing::Smooth {
+      if matches!(a.easing, Easing::Smooth | Easing::Monotone) {
         let t = right.sample_since(left).unwrap_or_default();
         for i in 1..20 {
           if let Ok(at) = t.portion(i, 20).and_then(|part| left.sample_plus(part)) {

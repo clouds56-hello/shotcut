@@ -1,7 +1,7 @@
 //! Compare timed sources using a shared local clock and property ranges.
 use super::monitor::{Rect, path, pos};
 use super::*;
-use review_core::{Animation, Channel, Easing};
+use review_core::{Animation, Channel, Easing, KeyCurve};
 use review_render::Point;
 
 // Use the longer take as the common horizontal axis. The scrubber still
@@ -147,16 +147,17 @@ fn curves(
       if let Some(first) = keys.first() {
         points.extend([[0., first[1]], *first]);
       }
-      for (pair, key) in keys.windows(2).zip(&channel.keys) {
+      for (index, (pair, key)) in keys.windows(2).zip(&channel.keys).enumerate() {
         let [x, y] = pair[0];
         let [end_x, end_y] = pair[1];
         match key.easing {
           Easing::Linear => (),
           Easing::Hold => points.push([end_x, y]),
-          Easing::Smooth => {
+          Easing::Smooth | Easing::Monotone => {
+            let curve = KeyCurve::at(&channel.keys, index).expect("current channel key");
             for n in 1..24 {
               let u = n as f32 / 24.;
-              let v = key.easing.progress(f64::from(u)) as f32;
+              let v = curve.progress(f64::from(u)) as f32;
               points.push([x + (end_x - x) * u, y + (end_y - y) * v]);
             }
           }

@@ -1,5 +1,5 @@
 use super::*;
-use review_core::{Grade, GradeUse, TableSpace};
+use review_core::{Grade, GradeSpace, GradeUse, TableSpace};
 use std::collections::BTreeMap;
 
 fn rgb_label(channels: [f64; 3]) -> String {
@@ -146,6 +146,20 @@ impl Review {
       .child(head);
     if !expanded {
       return body;
+    }
+    if grade.space == GradeSpace::Display {
+      body = body.child(field("Working space", "Display · SDR".to_owned()));
+    }
+    for (name, value) in [
+      ("Temperature", grade.temperature),
+      ("Tint", grade.tint),
+      ("Shadows", grade.shadows),
+      ("Highlights", grade.highlights),
+      ("Glow", grade.glow),
+    ] {
+      if value != 0. {
+        body = body.child(field(name, format!("{value:+.3}")));
+      }
     }
     if grade.exposure != 0. {
       body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));

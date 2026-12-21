@@ -150,3 +150,77 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   ensure!(docs()? == current);
   small.quit()
 }
+
+#[test]
+fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("camera-keys")?;
+  let work = review_store::WorkingCopy::open(project.join("take.changes"))?;
+  let time = review_core::Time::millis;
+  let range = json!({"start":time(0),"duration":time(6000)});
+  let size = json!({"width":640,"height":360});
+  let keys = [0, 1000, 2000, 3000, 4000, 5000, 6000].map(|ms| {
+    json!({
+      "at":time(ms),"value":1.1+ms as f64/10000.,"easing":"monotone"
+    })
+  });
+  let edits = json!([
+    {"op":"create","id":"still","name":"Still","object":{"kind":"clip","source":"cabin","span":range}},
+    {"op":"create","id":"reframe","name":"Reframe","object":{"kind":"shot","source":"still","size":size,
+      "duration":time(4000),"offset":time(1000),"camera":{"keep_covered":true},
+      "motion":{"kind":"input","animation":{"duration":time(6000),"channels":[{"property":"zoom","keys":keys}]}},
+      "time_map":[
+        {"at":time(0),"input":time(0)},{"at":time(1000),"input":time(2000)},
+        {"at":time(2000),"input":time(2000)},{"at":time(4000),"input":time(4000)}
+      ]}},
+    {"op":"create","id":"twice","name":"Two passes","object":{"kind":"sequence","size":size,
+      "frame_duration":time(40),"shots":[{"id":"out","shot":"reframe"},{"id":"back","shot":"reframe",
+      "transition":{"from":"out","duration":time(500)}}]}}
+  ]);
+  let status = work
+    .apply(
+      work.status()?.token,
+      review_store::Actor::Agent,
+      &serde_json::from_value::<Vec<_>>(edits)?,
+    )?
+    .status;
+  let saved = documents(&project)?;
+  let app = Hidden::open(&dir, &project, 1430, 920, &out)?;
+  app.send(json!({"op":"select_sequence","id":"twice"}))?;
+  let initial = app.ready()?;
+  assert_eq!(initial["camera_keys"], 10);
+  let cues = app.send(json!({"op":"camera_keys","id":"reframe"}))?;
+  assert_eq!(cues[1]["at"], json!(time(500)));
+  assert_eq!(cues[2]["authored_at"], json!(time(3000)));
+  app.capture("opening")?;
+  let v = app.click_control("timeline-camera-key")?;
+  assert_eq!(v["at"], json!(time(500)));
+  let v = app.click_control("next-camera-key")?;
+  assert_eq!(v["at"], json!(time(1000)));
+  let v = app.click_control("next-camera-key")?;
+  assert_eq!(v["at"], json!(time(3000)));
+  let v = app.click_control("next-camera-key")?;
+  assert_eq!(v["at"], json!(time(3960)));
+  assert_eq!(v["placement"], "back");
+  assert_eq!(v["transition"]["inspecting"], "out");
+  let previous = app.click_control("prev-camera-key")?;
+  assert_eq!(previous["at"], json!(time(3000)));
+  app.send(seek(9, 2))?;
+  app.ready()?;
+  let back = app.click_control("next-camera-key")?;
+  assert_eq!(back["at"], json!(time(6500)));
+  assert_eq!(back["placement"], "back");
+  app.send(json!({"op":"timeline","zoom":4.0,"start":0.75}))?;
+  app.capture("zoom")?;
+  assert_eq!(app.view()?["token"], json!(status.token));
+  assert_eq!(documents(&project)?, saved);
+  let edit = app.send(json!({"op":"apply","token":status.token,
+    "edits":[{"op":"set_motion","id":"reframe","motion":null}]}))?;
+  app.wait(|v| v["token"] == edit["token"] && v["camera_keys"] == 0)?;
+  assert_eq!(app.ready()?["at"], json!(time(6500)));
+  app.quit()
+}

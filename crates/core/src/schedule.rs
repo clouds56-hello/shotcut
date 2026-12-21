@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 pub enum Blend {
   #[default]
   Dissolve,
+  /// Interpolate premultiplied sRGB values instead of linear light.
+  DisplayDissolve,
   Wipe {
     direction: Direction,
     #[serde(default)]

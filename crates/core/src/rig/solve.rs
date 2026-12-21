@@ -224,6 +224,9 @@ impl Project {
         ));
       }
     }
+    if camera.keep_covered {
+      camera.cover(self.flat_size(&shot.source, &shot.source)?, shot.size);
+    }
     Ok(camera)
   }
 }

@@ -3,6 +3,8 @@ use crate::{model::Model, preview::Tile};
 use anyhow::{Result, ensure};
 use gpui::Window;
 use review_core::{Id, Time};
+mod camera;
+pub use camera::CameraTrack;
 mod scene;
 pub use scene::{SceneLane, SceneLanes};
 

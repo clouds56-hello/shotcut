@@ -87,6 +87,13 @@ impl Time {
     self.ticks as f64 / self.scale as f64
   }
 
+  /// Subtract as integers first, even when the absolute times would
+  /// round to the same floating point number.
+  pub(crate) fn interval_seconds(self, start: Self) -> f64 {
+    let (a, b, scale) = self.common(start);
+    (a - b) as f64 / scale as f64
+  }
+
   pub(crate) fn fraction(self, start: Self, end: Self) -> f64 {
     // Subtract using the exact common denominator before converting to
     // floats. Nearby key times can be far from the start of the recording.

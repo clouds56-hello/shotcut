@@ -6,6 +6,15 @@ impl Fullscreen {
   pub fn new(gpu: &Gpu, label: &str, shader: wgpu::ShaderModuleDescriptor<'_>) -> Self {
     Self::with_blend(gpu, label, shader, None)
   }
+  /// Use one transfer function when grading or mixing in display space.
+  pub fn with_transfer(gpu: &Gpu, label: &str, pass: &str) -> Self {
+    let shader = wgpu::ShaderModuleDescriptor {
+      label: Some(label),
+      source: wgpu::ShaderSource::Wgsl([include_str!("transfer.wgsl"), pass].concat().into()),
+    };
+    Self::new(gpu, label, shader)
+  }
+
   pub fn with_blend(
     gpu: &Gpu,
     label: &str,

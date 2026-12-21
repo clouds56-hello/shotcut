@@ -1,6 +1,7 @@
 mod counts;
 mod drag;
 pub(crate) use drag::Drag;
+mod camera;
 pub mod field;
 mod find;
 mod folders;
@@ -86,6 +87,7 @@ fn blend_name(blend: review_core::Blend) -> &'static str {
   use review_core::{Blend, Direction};
   match blend {
     Blend::Dissolve => "Dissolve",
+    Blend::DisplayDissolve => "Display dissolve",
     Blend::Wipe { direction, .. } => match direction {
       Direction::Left => "Wipe left",
       Direction::Right => "Wipe right",

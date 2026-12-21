@@ -2,13 +2,13 @@
 //! at or after a key owns that key. No accumulated increment can drift at
 //! a buffer boundary, even when a trim begins between output samples.
 use super::*;
-use review_core::{Easing, channel_gains};
+use review_core::{KeyCurve, channel_gains};
 
 struct Beat {
   first: u64,
   position: f64,
   value: f64,
-  easing: Easing,
+  curve: KeyCurve,
 }
 
 pub(super) struct Levels {
@@ -21,7 +21,7 @@ impl Levels {
     let base = sound.curve_start();
     let origin = sound.span.start;
     let mut keys = Vec::with_capacity(sound.envelope.keys.len());
-    for key in sound.envelope.keys.iter() {
+    for (index, key) in sound.envelope.keys.iter().enumerate() {
       // A recording key hidden by the head trim still influences the
       // interpolation at the first audible sample.
       let (first, elapsed) = if key.at < base {
@@ -38,7 +38,7 @@ impl Levels {
         first,
         position: (origin.as_seconds() + elapsed) * f64::from(SAMPLE_RATE),
         value: key.value,
-        easing: key.easing,
+        curve: KeyCurve::at(&sound.envelope.keys, index).expect("current envelope key"),
       });
     }
     Ok(Self {
@@ -69,7 +69,7 @@ impl Levels {
       } else if let Some(b) = self.keys.get(i) {
         let a = &self.keys[i - 1];
         let t = a
-          .easing
+          .curve
           .progress((at as f64 - a.position) / (b.position - a.position));
         a.value + (b.value - a.value) * t
       } else {
@@ -78,5 +78,49 @@ impl Levels {
       *l *= (gain * self.static_gain[0]) as f32;
       *r *= (gain * self.static_gain[1]) as f32;
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use review_core::{Envelope, Key, Sample, Span};
+
+  #[test]
+  fn continuous_level_matches_the_envelope_across_audio_block_edges() -> Result<()> {
+    let keys = [(0, 0.25), (23, 0.75), (96, 1.), (200, 0.5)].map(|(at, value)| Key {
+      at: Time::millis(at),
+      value,
+      easing: review_core::Easing::Monotone,
+    });
+    let region = SoundRegion {
+      placement: "sound".parse().unwrap(),
+      source: Sample {
+        media: "music".parse().unwrap(),
+        clip: None,
+        at: Time::ZERO,
+      },
+      span: Span {
+        start: Time::ZERO,
+        duration: Time::millis(200),
+      },
+      gain: 1.,
+      balance: 0.,
+      envelope: Envelope {
+        keys: keys.into(),
+        ..Default::default()
+      },
+    };
+    let levels = Levels::new(&region)?;
+    for start in [0, 973, 1565, 4285, 7210] {
+      let mut samples = [[1.; 2]; 512];
+      levels.process(start, &mut samples);
+      for (n, [left, right]) in samples.into_iter().enumerate() {
+        let at = Time::new(start + n as u64, SAMPLE_RATE)?;
+        assert!((left as f64 - region.envelope.sample(at)).abs() < 1e-6);
+        assert_eq!(left, right);
+      }
+    }
+    Ok(())
   }
 }

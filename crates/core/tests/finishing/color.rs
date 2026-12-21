@@ -167,6 +167,12 @@ fn bad_table_bindings_and_invalid_controls_fail_without_damaging_the_stack() {
   for grade in [
     json!({"amount":1.001}),
     json!({"exposure":17}),
+    json!({"temperature":1.1}),
+    json!({"tint":-1.1}),
+    json!({"shadows":1.1}),
+    json!({"highlights":-1.1}),
+    json!({"glow":1.1}),
+    json!({"glow":-0.1}),
     json!({"contrast":-1}),
     json!({"power":[1,0,1]}),
     json!({"slope":[1,1,9]}),
@@ -203,4 +209,44 @@ fn bad_table_bindings_and_invalid_controls_fail_without_damaging_the_stack() {
   ] {
     assert!(serde_json::from_value::<Grade>(extra).is_err());
   }
+}
+
+#[test]
+fn display_controls_follow_one_pass_in_history_and_render_plans() -> Result<(), Error> {
+  let p = project();
+  let patch = |grade| batch(json!([{"op":"set_grade","id":"film","pass":"print","grade":grade}]));
+  let base = p.edit(&patch(json!({})))?;
+  let next = base.edit(&patch(
+    json!({"space":"display","temperature":0.5,"tint":-0.1,
+    "shadows":0.15,"highlights":-0.2,"glow":0.25}),
+  ))?;
+  let frame = next.frame(&id("film"), Time::ZERO)?;
+  let (_, grade) = frame.post[0].grade().unwrap();
+  assert_eq!(grade.space, GradeSpace::Display);
+  assert_eq!(
+    [
+      grade.temperature,
+      grade.tint,
+      grade.shadows,
+      grade.highlights,
+      grade.glow
+    ],
+    [0.5, -0.1, 0.15, -0.2, 0.25]
+  );
+  assert!(!grade.neutral());
+  let report = base.reconcile(&next, &base, &[])?;
+  let label = report.changes[0].working.as_deref().unwrap();
+  for name in [
+    "Display",
+    "Temperature",
+    "Tint",
+    "Shadows",
+    "Highlights",
+    "Glow",
+  ] {
+    assert!(label.contains(name), "{label}");
+  }
+  assert!(!label.contains("Contrast"));
+  assert_eq!(next.edit(&patch(json!({})))?, base);
+  Ok(())
 }

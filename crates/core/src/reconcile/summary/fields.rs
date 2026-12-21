@@ -37,6 +37,17 @@ fn angle(name: &str, v: f64) -> String {
 
 pub(in crate::reconcile) fn camera(all: [&Camera; 3], value: &Camera) -> String {
   let mut f = Fields::new(all, value);
+  f.show(
+    |c| c.keep_covered,
+    |covered| {
+      if covered {
+        "Keep covered"
+      } else {
+        "Free framing"
+      }
+      .into()
+    },
+  );
   f.show(|c| c.zoom, |v| format!("Zoom {v}×"));
   f.show(|c| c.x, |v| format!("X {v}"));
   f.show(|c| c.y, |v| format!("Y {v}"));
@@ -161,6 +172,12 @@ pub(in crate::reconcile) fn timed(
 pub(in crate::reconcile) fn grade(all: [&Grade; 3], value: &Grade) -> String {
   let mut f = Fields::new(all, value);
   f.show(|g| g.amount, |v| format!("Mix {}%", 100. * v));
+  f.show(|g| g.space, |v| format!("{v:?}"));
+  f.show(|g| g.temperature, |v| format!("Temperature {v:+}"));
+  f.show(|g| g.tint, |v| format!("Tint {v:+}"));
+  f.show(|g| g.shadows, |v| format!("Shadows {v:+}"));
+  f.show(|g| g.highlights, |v| format!("Highlights {v:+}"));
+  f.show(|g| g.glow, |v| format!("Glow {v:+}"));
   f.show(|g| g.exposure, |v| format!("{v:+} EV"));
   for (i, name) in ["R", "G", "B"].into_iter().enumerate() {
     f.show(|g| g.slope[i], |v| format!("{name} slope {v}"));

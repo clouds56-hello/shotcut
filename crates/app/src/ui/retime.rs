@@ -130,7 +130,8 @@ impl Review {
         )
       };
       let target = key.and_then(|key| {
-        let (at, placement) = m.speed_key(owner, start.plus(key.at).ok()?, key.at == duration)?;
+        let (at, placement) =
+          m.key_position(owner, start.plus(key.at).ok()?, key.at == duration)?;
         if (next && at <= m.current()) || (!next && at >= m.current()) {
           return None;
         }
@@ -145,20 +146,7 @@ impl Review {
       let b = icon(id, glyph, text, false).size(px(21.));
       let b = if let Some((at, placement)) = target {
         b.on_click(cx.listener(move |v, _, w, c| {
-          v.transport.stop();
-          v.apply(Action::Seek { at }, w, c);
-          if let Some(placement) = &placement
-            && v.model.overlap().is_some()
-          {
-            v.apply(
-              Action::InspectTransition {
-                placement: placement.clone(),
-              },
-              w,
-              c,
-            );
-          }
-          v.detail_scroll().reveal_section(section.clone());
+          v.seek_key(at, placement.clone(), section.clone(), w, c);
         }))
       } else {
         b.opacity(0.35).cursor_default()

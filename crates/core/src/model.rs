@@ -277,6 +277,9 @@ pub struct Transform {
   pub rotation: f64,
 }
 
+fn disabled(v: &bool) -> bool {
+  !*v
+}
 fn zero(v: &f64) -> bool {
   *v == 0.
 }
@@ -335,6 +338,8 @@ pub struct Shot {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Camera {
+  #[serde(skip_serializing_if = "disabled")]
+  pub keep_covered: bool,
   #[serde(skip_serializing_if = "zero")]
   pub z: f64,
   #[serde(skip_serializing_if = "zero")]
@@ -353,6 +358,7 @@ pub struct Camera {
 impl Default for Camera {
   fn default() -> Self {
     Self {
+      keep_covered: false,
       x: 0.,
       y: 0.,
       zoom: 1.,

@@ -1,6 +1,6 @@
 use crate::{Gpu, Input, fullscreen::Fullscreen};
 use anyhow::{Result, ensure};
-use review_core::{CubeInfo, Grade, Sample, TableSpace};
+use review_core::{CubeInfo, Grade, GradeSpace, Sample, TableSpace};
 use wgpu::{TextureUsages as Uses, util::DeviceExt};
 
 impl Gpu {
@@ -65,7 +65,7 @@ pub(super) struct Grading {
 
 impl Grading {
   pub(super) fn new(gpu: &Gpu) -> Result<Self> {
-    let pipeline = Fullscreen::new(gpu, "Color grade", wgpu::include_wgsl!("color.wgsl"));
+    let pipeline = Fullscreen::with_transfer(gpu, "Color grade", include_str!("color.wgsl"));
     let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
       mag_filter: wgpu::FilterMode::Linear,
       min_filter: wgpu::FilterMode::Linear,
@@ -122,8 +122,23 @@ impl Grading {
     };
     let lut = grade.active_table();
     let scale = |i: usize| 1. / (info.max[i] - info.min[i]);
+    let display = grade.space == GradeSpace::Display;
+    // Balance represents channel offsets in display stops. Keep linear
+    // exposure exact and use an SDR gamma for the display controls.
+    let balance = [
+      0.23 * grade.temperature + 0.09 * grade.tint,
+      -0.14 * grade.tint,
+      -0.23 * grade.temperature + 0.09 * grade.tint,
+    ];
+    let gains = balance.map(|offset| {
+      if display {
+        (grade.exposure / 2.2 + offset).exp2()
+      } else {
+        (grade.exposure + offset * 2.2).exp2()
+      }
+    });
     let params = [
-      vector(grade.slope, grade.exposure.exp2()),
+      vector(grade.slope, grade.glow),
       vector(grade.offset, grade.amount),
       vector(grade.power, grade.saturation),
       [
@@ -134,7 +149,14 @@ impl Grading {
       ],
       [info.min[0], info.min[1], info.min[2], info.edge as f32],
       [scale(0), scale(1), scale(2), f32::from(picture.is_none())],
-      [output.width() as f32, output.height() as f32, 0., 0.],
+      [
+        output.width() as f32,
+        output.height() as f32,
+        f32::from(display),
+        0.,
+      ],
+      vector(gains, 0.),
+      [grade.shadows as f32, grade.highlights as f32, 0., 0.],
     ];
     let buffer = gpu
       .device

@@ -32,6 +32,26 @@ pub enum TableSpace {
   Linear,
 }
 
+/// Working values for this pass. Compositing, the final mix amount and
+/// table strengths remain scene-linear in both cases.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradeSpace {
+  #[default]
+  Linear,
+  Display,
+}
+
+impl GradeSpace {
+  fn is_linear(&self) -> bool {
+    *self == Self::Linear
+  }
+}
+
+fn inactive(value: &f64) -> bool {
+  *value == 0.
+}
+
 fn full() -> f64 {
   1.
 }
@@ -55,6 +75,18 @@ pub struct Lookup<T = Id> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grade<T = Id> {
+  #[serde(default, skip_serializing_if = "GradeSpace::is_linear")]
+  pub space: GradeSpace,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub temperature: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub tint: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub shadows: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub highlights: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub glow: f64,
   #[serde(default = "full")]
   pub amount: f64,
   #[serde(default)]
@@ -80,6 +112,12 @@ impl<T> Default for Grade<T> {
     Self {
       amount: 1.,
       exposure: 0.,
+      space: GradeSpace::Linear,
+      temperature: 0.,
+      tint: 0.,
+      shadows: 0.,
+      highlights: 0.,
+      glow: 0.,
       slope: neutral(),
       offset: [0.; 3],
       power: neutral(),
@@ -104,6 +142,11 @@ impl<T> Grade<T> {
   pub fn neutral(&self) -> bool {
     self.amount == 0.
       || (self.exposure == 0.
+        && self.temperature == 0.
+        && self.tint == 0.
+        && self.shadows == 0.
+        && self.highlights == 0.
+        && self.glow == 0.
         && self.slope == neutral()
         && self.offset == [0.; 3]
         && self.power == neutral()
@@ -118,6 +161,12 @@ impl Grade {
     Grade {
       amount: self.amount,
       exposure: self.exposure,
+      space: self.space,
+      temperature: self.temperature,
+      tint: self.tint,
+      shadows: self.shadows,
+      highlights: self.highlights,
+      glow: self.glow,
       slope: self.slope,
       offset: self.offset,
       power: self.power,
@@ -141,6 +190,11 @@ impl Grade {
     for (name, v, range) in [
       ("amount", self.amount, 0.0..=1.),
       ("exposure", self.exposure, -16.0..=16.),
+      ("temperature", self.temperature, -1.0..=1.),
+      ("tint", self.tint, -1.0..=1.),
+      ("shadows", self.shadows, -1.0..=1.),
+      ("highlights", self.highlights, -1.0..=1.),
+      ("glow", self.glow, 0.0..=1.),
       ("contrast", self.contrast, 0.0..=8.),
       ("pivot", self.pivot, 0.0..=1.),
       ("saturation", self.saturation, 0.0..=8.),

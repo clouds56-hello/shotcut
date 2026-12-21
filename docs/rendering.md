@@ -20,7 +20,7 @@ Gaussian blur filters premultiplied linear channels along the two axes. The radi
 
 ## Shot transitions
 
-A validated project holds an exact schedule and an index by placement. Neither is serialized. Lookup uses the latest start at or before the requested time. During an overlap, each shot has an independent local time, camera and post-processing stack. Each picture is fitted to the sequence aspect before mixing. The [transition pass](../crates/render/src/transition.wgsl) combines all four linear premultiplied channels. A moving wipe carries its entire soft edge across the frame. At progress zero the incoming picture can skip decoding and drawing. A plain cut needs no second texture or blend pass.
+A validated project holds an exact schedule and an index by placement. Neither is serialized. Lookup uses the latest start at or before the requested time. During an overlap, each shot has an independent local time, camera and post-processing stack. Each picture is fitted to the sequence aspect before mixing. The [transition pass](../crates/render/src/transition.wgsl) combines premultiplied channels. Dissolves use linear light by default. A display dissolve converts each straight RGB value to sRGB, premultiplies, interpolates all four channels and converts back to linear light with the resulting coverage. Transparent inputs contribute no color. A moving wipe carries its entire soft edge across the frame. At progress zero the incoming picture can skip decoding and drawing. A plain cut needs no second texture or blend pass.
 
 The [GPU tests](../crates/render/tests/pixels.rs) check the four wipe directions, feathering, exposure, transparency and dissimilar gates. The [delivery test](../crates/media/tests/delivery.rs) checks both sides of joins after H.264 decoding and compares stereo samples with a continuous mix. Audio stays on sequence time through every overlap.
 
@@ -50,14 +50,22 @@ Each grade acts on the preceding two-dimensional image. Resolve each shot's pass
 
 | Field | Default | Range and meaning |
 | --- | --- | --- |
+| `space` | `linear` | Use `display` for SDR code values |
+| `glow` | 0 | 0–1 highlight diffusion |
 | `exposure` | 0 | −16 to 16 stops |
+| `temperature`, `tint` | 0 | −1 to 1 on the cool to warm and green to magenta axes |
+| `shadows`, `highlights` | 0 | −1 to 1 luma-weighted offsets |
 | `slope`, `offset`, `power` | RGB triples of ones, zeros, ones | Per-channel multiplier 0–8, addition −2 to 2 and signed power 0.1–4 |
-| `contrast`, `pivot` | 1 and 0.18 | Multiplier 0–8 around a linear gray value 0–1 |
+| `contrast`, `pivot` | 1 and 0.18 | Multiplier 0–8 around a gray value 0–1 in the working space |
 | `saturation` | 1 | 0–8 relative to Rec. 709 luminance |
 | `lut` | absent | `source` names an imported table. `space` defaults to `srgb` and also accepts `linear`. `amount` blends the lookup from 0 to 1, default 1 |
 | `amount` | 1 | 0–1 linear blend of the complete grade against its input |
 
 Controls run in table order. For a signed power, raise the magnitude and restore the sign. The lookup converts to its input transfer, maps the declared domain onto texel centers and clamps coordinates to the lattice. Sample trilinearly in a 3D half-float texture with red varying fastest. Convert the result back to linear before blending. The renderer skips neutral passes. Output can exceed the unit range up to the limits of the intermediate half-float format.
+
+The display controls adapt the balance, tonal weights and halo response of the V1 compositor to a V2 post pass. In `display` mode the pass encodes straight color using the sRGB curve, uses a 2.2 gamma approximation for exposure stops, then decodes to linear before table evaluation and the final mix. The linear default keeps direct exposure scaling. Balance changes the relative channel gains. Luma ramps weight light below 0.65 and above 0.35 in the selected space. Glow gathers premultiplied samples at three radii relative to picture height, excludes hidden color and preserves center alpha. The same pass runs in a nested picture, preview, still and movie.
+
+Check warm and cool patches, tint, dark and bright patches, transparent edges, a blended lookup with a different space and partially bypassed corrections. A neutral pass leaves out-of-range values intact. Compare an active pass against its bypassed picture and verify the working token stays fixed.
 
 Import `.cube` files using the usual media workflow. The [reader](../crates/media/src/cube.rs) accepts one `LUT_3D_SIZE` from 2 through 65, comments, an optional title, optional `DOMAIN_MIN` and `DOMAIN_MAX` triples or one `LUT_3D_INPUT_RANGE` pair. Each axis defaults to 0–1. All axes must have positive extent. Reject 1D shapers, extra rows, non-finite values, files over 32 MiB and lines over 64 KiB. A table has a portable locator, domain and full digest. It can feed a grade. A visual layer, clip or sound cannot use the table directly.
 
@@ -91,7 +99,7 @@ Tests generate temporary media with FFmpeg and use FFprobe to check encoded tags
 
 A shot camera and a scene layer each accept an optional `motion` value. Use `{"kind":"asset","id":"drift"}` to reference an animation object or `{"kind":"inline","animation": ...}` to embed the same duration and channels. Create or replace these through a normal editing batch. Object inspection returns authored values. Picture inspection returns the evaluated camera and transforms.
 
-A channel names one property and a strictly increasing list of keys. Each key includes a local time, value and optional outgoing easing of `linear`, `smooth` or `hold`. Values outside the keyed interval hold the nearest key. A direct channel supplies an absolute property value. Use X and Y on either target, zoom and roll on cameras, and Z, width, height, rotation, opacity and deformation on layers. Invalid targets and multiple drivers for the same property are rejected.
+A channel names one property and a strictly increasing list of keys. Each key includes a local time, value and optional outgoing easing of `linear`, `smooth`, `monotone` or `hold`. Monotone motion uses the harmonic mean of consecutive rates along the same direction and flattens at reversals and endpoints. This adapts the V1 camera interpolation to scalar V2 channels with exact rational key times. For a flat orthographic input the optional `keep_covered` camera policy fits the rotated gate after interpolation, then limits center movement to the available image. Values outside the keyed interval hold the nearest key. A direct channel supplies an absolute property value. Use X and Y on either target, zoom and roll on cameras, and Z, width, height, rotation, opacity and deformation on layers. Invalid targets and multiple drivers for the same property are rejected.
 
 For deformation, a layer can carry a regular mesh with 2 to 64 columns and rows. Each vertex has a local displacement expressed as fractions of width and height. The GPU interpolates texture coordinates over the displaced triangles. The deformation channel scales the offsets from zero to full strength. A nested scene must first become a filmed picture before its composite can be deformed. An attachment uses the undeformed rectangle by default. For a surface anchor, locate the UV inside the original grid, split the cell along the upper right to lower left diagonal and interpolate the three posed vertices with the same barycentric weights as the image shader. Apply the complete world transform to this point before calculating the camera or dependent constraint. Sampling a folded or hidden part still returns the material point. A lit panel can carry the same grid as an unlit drawing. Other geometry keeps its own topology.
 
