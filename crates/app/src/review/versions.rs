@@ -55,7 +55,9 @@ impl Review {
         self
           .files
           .changed(&self.model.project, self.model.status.generation);
-        self.library.refresh(&self.model.project, &self.root);
+        self
+          .library
+          .refresh(&self.model.project, &self.root, !effect.affected.is_empty());
         if effect.picture {
           self.pending_steps = 0;
           self

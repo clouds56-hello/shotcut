@@ -110,8 +110,18 @@ pub enum Request {
     folder: Option<Id>,
   },
   FindSources {
+    #[serde(default)]
     query: String,
     revision: Option<Uuid>,
+    #[serde(default)]
+    filter: review_core::SourceFilter,
+    #[serde(default)]
+    order: review_core::SourceOrder,
+    #[serde(default)]
+    include_usage: bool,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
   },
   MediaReport {
     folder: Option<Id>,
@@ -438,11 +448,35 @@ impl Session {
         }
         value(subject.point.locate(&current.project)?)
       }
-      FindSources { query, revision } => {
+      FindSources {
+        query,
+        revision,
+        filter,
+        order,
+        include_usage,
+        offset,
+        limit,
+      } => {
+        filter.validate().map_err(Error::Invalid)?;
+        if limit == Some(0) {
+          return Err(Error::Invalid("source page size must be positive"));
+        }
         let (from, project) = self.versioned(revision)?;
         let index = review_core::SourceIndex::new(&project);
         let terms = review_core::SearchTerms::new(&query);
-        Ok(json!({"from":from, "items":index.find(&terms).collect::<Vec<_>>() }))
+        let uses = (include_usage || filter.needs_uses(order))
+          .then(|| project.source_uses(filter.sequence.as_ref()))
+          .transpose()?;
+        let items = index
+          .select(&terms, &filter, order, uses.as_ref())
+          .map_err(Error::Invalid)?;
+        let total = items.len();
+        let start = offset.min(total);
+        let end = start + limit.unwrap_or(total).min(total - start);
+        let next = (end < total).then_some(end);
+        Ok(
+          json!({"from":from,"total":total,"offset":offset,"next":next, "items":&items[start..end]}),
+        )
       }
       Proxies {} => value(
         self

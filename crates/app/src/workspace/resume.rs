@@ -18,6 +18,8 @@ pub struct Presentation {
   pub panel: Panel,
   #[serde(default)]
   pub discussion: crate::review::discussion::Reading,
+  #[serde(default)]
+  pub browsing: crate::library::Browsing,
   pub audition: Audition,
   pub zoom: crate::magnify::Zoom,
   pub proxies: bool,
@@ -63,6 +65,7 @@ impl Resume {
       presentation: Presentation {
         panel: view.panel,
         discussion: view.comments.resume(),
+        browsing: view.library.browsing(),
         audition: view.audition,
         zoom: view.image_zoom,
         proxies: view.proxies.enabled,
@@ -87,6 +90,7 @@ impl Resume {
         Presentation {
           panel,
           discussion: self.presentation.discussion,
+          browsing: self.presentation.browsing,
           audition: Audition::B,
           zoom: Default::default(),
           proxies: self.presentation.proxies,

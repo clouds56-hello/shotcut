@@ -102,6 +102,7 @@ fn geometry_and_light_changes_are_explicit_and_bad_spatial_dependencies_are_atom
   assert_eq!(pic.sources().len(), 2);
   assert_eq!(p.occurrences(&id("logo")).unwrap().len(), 1);
   assert_eq!(edited.occurrences(&id("logo")).unwrap().len(), 2);
+  assert_eq!(edited.source_uses(None).unwrap().count(&id("logo")), 2);
   let snapshot = serde_json::to_vec(&p).unwrap();
   for (change, reason) in [
     (

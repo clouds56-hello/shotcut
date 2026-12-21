@@ -37,13 +37,7 @@ pub enum Audition {
   B,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-  #[default]
-  Assets,
-  Clips,
-}
+pub use review_core::SourceScope as Scope;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

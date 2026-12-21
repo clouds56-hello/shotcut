@@ -106,7 +106,13 @@ In a transition, the shot numbers beside repeated names distinguish the two came
 
 ## Find an input
 
-Use the magnifying glass or Command-F. The two tabs count matching assets and saved clips. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return leaves the filter in place. Escape clears the filter and restores the earlier scroll position.
+Use the magnifying glass or Command-F. Assets and Clips share the search words and keep independent results. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return keeps the words and releases the keyboard. Escape in the field clears the words.
+
+Use the funnel beside search to narrow either tab. On Clips, try **Image quality → 80+**, **Usage → Unused** and **Sort by → Quality**. The plus and minus buttons adjust a minimum one point at a time. `Q0` is a recorded score. A missing Q is unrated. The camera icon marks a suggestion you can preview before applying it.
+
+Count uses across **Project** or only the current **Sequence**. A sound, a hidden layer or a selection inside a nested shot can still be in the edit. A recording can have several uses while one particular clip of it is unused. Choose **Most uses** for placement counts on thumbnails. Changing sequence updates the results. Changing filters leaves the monitor and playback alone.
+
+Close the funnel to make room for pictures. Click the summary to adjust choices or the reset arrow to clear the tab's filters and sorting. The original scroll position returns when both the text and tab filters are clear. From an input in the inspector, use its funnel to restrict Clips to the same source. Existing search words still apply. **Source time** sorts the selections by their in-points in each original. An explicit source filter starts near the current clip or recording time. Removing that filter restores the previous ordering unless you changed it.
 
 The media browser has an independent filter for Issues, New and Linked. The selection button toggles all matching new files. Selecting files on another card preserves the earlier choices. The footer reports how many chosen files are outside the current filter. Clear all selections with the adjacent cross. Import applies to the entire selection.
 

@@ -3,6 +3,8 @@
 use crate::{Id, Object, Project, Time};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
+mod filters;
+pub use filters::*;
 
 fn normalize(text: &str) -> String {
   if text.is_ascii() {
@@ -78,6 +80,11 @@ pub struct SourceHit<'a> {
   pub folder: Option<&'a Id>,
   pub path: Option<&'a str>,
   pub source: Option<&'a Id>,
+  #[serde(flatten)]
+  pub facts: SourceFacts,
+  /// Omitted when the query does not request a graph walk.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub uses: Option<usize>,
   /// Clip-local time of a matching observation, if there is one.
   pub at: Option<Time>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +95,7 @@ struct Row {
   id: Id,
   name: String,
   kind: SourceKind,
+  facts: SourceFacts,
   source: Option<Id>,
   folder: Option<Id>,
   path: Option<String>,
@@ -214,7 +222,22 @@ impl SourceIndex {
       if let Some(p) = &path {
         text.push(p);
       }
+      let (underlying, clip) = match &entry.object {
+        Object::Clip(c) => (
+          &project.get(&c.source).expect("validated clip input").object,
+          Some(c),
+        ),
+        object => (object, None),
+      };
+      let facts = SourceFacts {
+        content: SourceType::of(underlying),
+        duration: project.duration(id).expect("validated source"),
+        source_start: clip.map(|c| c.span.start),
+        image_quality: clip.and_then(|c| c.image_quality),
+        suggested_camera: clip.is_some_and(|c| c.suggested_camera.is_some()),
+      };
       rows.push(Row {
+        facts,
         id: id.clone(),
         name: entry.name.clone(),
         kind,
@@ -241,9 +264,20 @@ impl SourceIndex {
 
   /// Words may span a name, folder, description and one observation.
   /// Never link to an invented time assembled from unrelated observations.
-  pub fn find<'a>(&'a self, terms: &'a SearchTerms) -> impl Iterator<Item = SourceHit<'a>> {
+  pub fn find<'a>(&'a self, terms: &SearchTerms) -> impl Iterator<Item = SourceHit<'a>> {
+    self.find_in(terms, None)
+  }
+
+  fn find_in<'a>(
+    &'a self,
+    terms: &SearchTerms,
+    scope: Option<SourceScope>,
+  ) -> impl Iterator<Item = SourceHit<'a>> {
     let mut groups: [Vec<SourceHit<'a>>; 4] = std::array::from_fn(|_| Vec::new());
     for row in &self.0 {
+      if scope.is_some_and(|s| (s == SourceScope::Clips) != (row.kind == SourceKind::Clip)) {
+        continue;
+      }
       let mixed = |field: &SearchText| {
         terms
           .0
@@ -271,6 +305,8 @@ impl SourceIndex {
         id: &row.id,
         name: &row.name,
         kind: row.kind,
+        facts: row.facts,
+        uses: None,
         source: row.source.as_ref(),
         folder: row.folder.as_ref(),
         path: row.path.as_deref(),

@@ -2,7 +2,7 @@
 //! Intersect the actual occupied intervals at every step of the graph.
 use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, TimeMap, invalid};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 mod point;
 pub use point::*;
 mod tracks;
@@ -268,78 +268,134 @@ impl Project {
       if in_sequence.is_some_and(|required| required != sequence) || !users.contains(sequence) {
         continue;
       }
-      for cut in self.cuts(sequence)? {
-        trace.record(&cut.shot, Occurrence::placed(sequence, &cut))?;
-      }
-      for (pass, grade) in s.post.iter().filter_map(Effect::grade) {
-        if let Some(lut) = &grade.lut
-          && let Some(duration) = self.duration(sequence)?
-          && duration > Time::ZERO
-        {
-          trace.record(
-            &lut.source,
-            Occurrence {
-              sequence: sequence.clone(),
-              placement: pass.clone(),
-              shot: None,
-              post: Some(sequence.clone()),
-              grade: Some(pass.clone()),
-              binding: None,
-              layers: vec![],
-              span: Span {
-                start: Time::ZERO,
-                duration,
-              },
-              offset: Time::ZERO,
-              clocks: vec![],
-              enabled: grade.active_table().is_some(),
-            },
-          )?;
-        }
-      }
-      for layer in s.post.iter().filter_map(Effect::overlay) {
-        let mut item = Occurrence {
-          sequence: sequence.clone(),
-          placement: layer.id.clone(),
-          shot: None,
-          post: Some(sequence.clone()),
-          binding: None,
-          grade: None,
-          layers: vec![layer.id.clone()],
-          span: layer.span,
-          offset: Time::ZERO,
-          clocks: vec![],
-          enabled: layer.visible,
-        };
-        trace.motion(layer.motion.as_ref(), &item)?;
-        item.map(Time::ZERO, layer.offset, &layer.time_map)?;
-        trace.record(&layer.source, item)?;
-      }
-      for sound in &s.audio {
-        trace.record(
-          &sound.source,
-          Occurrence {
-            sequence: sequence.clone(),
-            placement: sound.id.clone(),
-            shot: None,
-            post: None,
-            binding: None,
-            grade: None,
-            layers: vec![],
-            span: sound.span,
-            offset: sound.offset,
-            clocks: vec![],
-            enabled: true,
-          },
-        )?;
-      }
+      trace.sequence(sequence, s)?;
     }
     uses.sort_by(|a, b| (&a.sequence, a.span.start).cmp(&(&b.sequence, b.span.start)));
     Ok(uses)
   }
 }
 
+/// Counts authored routes, including disabled layers. Each sequence
+/// is expanded once even when thousands of selections are visible.
+/// An incomplete walk cannot be used to infer that an input is unused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceUses {
+  counts: BTreeMap<Id, usize>,
+  sequence: Option<Id>,
+}
+
+impl SourceUses {
+  pub fn sequence(&self) -> Option<&Id> {
+    self.sequence.as_ref()
+  }
+  pub fn count(&self, source: &Id) -> usize {
+    self.counts.get(source).copied().unwrap_or_default()
+  }
+}
+
+impl Project {
+  pub fn source_uses(&self, only: Option<&Id>) -> Result<SourceUses, Error> {
+    let mut counts = SourceUses {
+      counts: BTreeMap::new(),
+      sequence: only.cloned(),
+    };
+    let mut remaining = 1_048_576usize;
+    let mut count = |sequence: &Id, s: &crate::Sequence| -> Result<(), Error> {
+      let mut trace = Trace {
+        project: self,
+        origin: sequence,
+        remaining,
+        visit: &mut |id, _| {
+          *counts.counts.entry(id.clone()).or_default() += 1;
+          true
+        },
+      };
+      trace.sequence(sequence, s)?;
+      remaining = trace.remaining;
+      Ok(())
+    };
+    if let Some(sequence) = only {
+      count(sequence, self.sequence(sequence)?)?;
+    } else {
+      for (sequence, entry) in self.entries() {
+        if let Object::Sequence(s) = &entry.object {
+          count(sequence, s)?;
+        }
+      }
+    }
+    Ok(counts)
+  }
+}
+
 impl Trace<'_> {
+  fn sequence(&mut self, sequence: &Id, s: &crate::Sequence) -> Result<(), Error> {
+    for cut in self.project.cuts(sequence)? {
+      self.record(&cut.shot, Occurrence::placed(sequence, &cut))?;
+    }
+    for (pass, grade) in s.post.iter().filter_map(Effect::grade) {
+      if let Some(lut) = &grade.lut
+        && let Some(duration) = self.project.duration(sequence)?
+        && duration > Time::ZERO
+      {
+        self.record(
+          &lut.source,
+          Occurrence {
+            sequence: sequence.clone(),
+            placement: pass.clone(),
+            shot: None,
+            post: Some(sequence.clone()),
+            grade: Some(pass.clone()),
+            binding: None,
+            layers: vec![],
+            span: Span {
+              start: Time::ZERO,
+              duration,
+            },
+            offset: Time::ZERO,
+            clocks: vec![],
+            enabled: grade.active_table().is_some(),
+          },
+        )?;
+      }
+    }
+    for layer in s.post.iter().filter_map(Effect::overlay) {
+      let mut item = Occurrence {
+        sequence: sequence.clone(),
+        placement: layer.id.clone(),
+        shot: None,
+        post: Some(sequence.clone()),
+        binding: None,
+        grade: None,
+        layers: vec![layer.id.clone()],
+        span: layer.span,
+        offset: Time::ZERO,
+        clocks: vec![],
+        enabled: layer.visible,
+      };
+      self.motion(layer.motion.as_ref(), &item)?;
+      item.map(Time::ZERO, layer.offset, &layer.time_map)?;
+      self.record(&layer.source, item)?;
+    }
+    for sound in &s.audio {
+      self.record(
+        &sound.source,
+        Occurrence {
+          sequence: sequence.clone(),
+          placement: sound.id.clone(),
+          shot: None,
+          post: None,
+          binding: None,
+          grade: None,
+          layers: vec![],
+          span: sound.span,
+          offset: sound.offset,
+          clocks: vec![],
+          enabled: true,
+        },
+      )?;
+    }
+    Ok(())
+  }
   fn motion(&mut self, motion: Option<&Motion>, occurrence: &Occurrence) -> Result<(), Error> {
     if let Some(Motion::Asset { id }) = motion {
       self.record(id, occurrence.clone())?;

@@ -67,6 +67,17 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
   view.model.seek(Time::millis(4175));
   view.model.pin_scene(Some(id("crossing")))?;
   view.panel = Panel::Color;
+  view.library.search("tree line".into());
+  view.library.refine(
+    crate::model::Scope::Clips,
+    crate::library::Selection {
+      score: crate::library::Score::AtLeast(90),
+      camera: Some(true),
+      order: review_core::SourceOrder::Quality,
+      ..Default::default()
+    },
+  );
+  view.library.clips.drawer = crate::library::Drawer::Quality;
   view.scopes_open = true;
   view.show_warnings = true;
   view.proxies.enabled = false;
@@ -104,6 +115,10 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
     id("crossing")
   );
   assert_eq!(next.viewport.start, prefs.viewport.start);
+  assert_eq!(next.library.query, "tree line");
+  assert_eq!(next.library.clips.selection, view.library.clips.selection);
+  assert_eq!(next.library.clips.drawer, crate::library::Drawer::Quality);
+  assert_eq!(next.library.clips.ids, [id("summit")]);
   assert_eq!(next.model.alignment, Alignment::Timeline);
   assert_eq!(next.audition, Audition::A);
   assert!(next.scopes_open && next.show_warnings && !next.proxies.enabled);

@@ -94,6 +94,19 @@ impl Review {
     {
       return true;
     }
+    if !cmd && key == "escape" && self.show_library && !self.files.open {
+      use crate::library::Drawer;
+      let page = &mut self.library.group_mut(self.model.scope).drawer;
+      if *page != Drawer::Closed {
+        *page = if *page == Drawer::Overview {
+          Drawer::Closed
+        } else {
+          Drawer::Overview
+        };
+        c.notify();
+        return true;
+      }
+    }
     if !cmd
       && key == "escape"
       && self.show_library

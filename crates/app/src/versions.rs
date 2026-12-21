@@ -1,5 +1,6 @@
 //! History works on the snapshots shown in the monitor. Only an explicit
 //! update review freezes the working side. Ordinary A/B follows the editor.
+use crate::job::Job;
 use crate::model::{Model, Reference, ReferenceSource};
 use anyhow::{Context, Result, ensure};
 use review_core::{
@@ -9,10 +10,7 @@ use review_store::{HistoryInfo, RebasePlan, RebaseTarget, Snapshot};
 use serde_json::{Value, json};
 use std::{
   collections::{BTreeMap, BTreeSet},
-  sync::{
-    Arc,
-    mpsc::{self, Receiver, TryRecvError},
-  },
+  sync::Arc,
 };
 use uuid::Uuid;
 
@@ -37,29 +35,6 @@ pub enum Loaded {
   Reference(Reference),
   Proposal(Box<RebasePlan>),
   Written(Box<Snapshot>, Write),
-}
-
-/// Heavy comparison and database work runs outside GPUI. Only the latest
-/// read may replace a selection. A write always runs through to completion.
-pub(crate) struct Job<T>(Receiver<Result<T>>);
-
-impl<T: Send + 'static> Job<T> {
-  pub(crate) fn start(task: impl FnOnce() -> Result<T> + Send + 'static) -> Self {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-      let _ = tx.send(task());
-    });
-    Self(rx)
-  }
-  pub(crate) fn take(slot: &mut Option<Self>) -> Option<Result<T>> {
-    let result = match slot.as_ref()?.0.try_recv() {
-      Ok(out) => out,
-      Err(TryRecvError::Empty) => return None,
-      Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("History worker stopped")),
-    };
-    *slot = None;
-    Some(result)
-  }
 }
 
 pub struct Proposal {

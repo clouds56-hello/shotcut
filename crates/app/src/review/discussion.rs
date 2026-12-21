@@ -3,8 +3,8 @@
 //! never mutates the edit graph or moves the live playhead.
 use super::*;
 use crate::{
+  job::Job,
   ui::field::{Event, Field},
-  versions::Job,
 };
 use gpui::{AppContext, Entity};
 use review_core::{Id, PointRequest, Project, ReviewLayer, ReviewPoint};

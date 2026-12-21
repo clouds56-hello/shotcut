@@ -2,30 +2,79 @@
 //! thumbnail working set are independent for assets and clips.
 use crate::model::{Model, Scope};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use review_core::{Id, Project, SearchTerms, SourceIndex, SourceKind, SourceMatch, Time};
+use review_core::{Id, Project, SearchTerms, SourceIndex, SourceMatch, Time};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+mod counts;
+mod resume;
+pub use resume::Browsing;
+mod selection;
+pub use selection::{Drawer, Score, Selection};
 
 #[derive(Default)]
 pub struct Group {
   pub ids: Vec<Id>,
+  pub selection: Selection,
+  pub drawer: Drawer,
+  pub loading: bool,
+  pub error: Option<String>,
+  pending_anchor: Option<(Id, usize)>,
   pub scroll: UniformListScrollHandle,
   pub visible: Range<usize>,
   bookmark: Option<(UniformListScrollHandle, Option<Id>, usize)>,
 }
 
 impl Group {
+  pub fn count_label(&self) -> String {
+    if self.loading {
+      "…".into()
+    } else if self.error.is_some() {
+      "!".into()
+    } else if self.ids.len() >= 10_000 {
+      format!("{}k", self.ids.len() / 1000)
+    } else {
+      self.ids.len().to_string()
+    }
+  }
+
+  fn first(&self) -> Option<(Id, usize)> {
+    let start = self.visible.start;
+    self.ids.get(start).cloned().map(|id| (id, start))
+  }
+
+  /// Never expose stale IDs or an apparent empty result while counting.
+  fn unavailable(&mut self, problem: Option<String>) {
+    if self.pending_anchor.is_none() {
+      self.pending_anchor = self.first();
+    }
+    self.ids.clear();
+    self.visible = 0..0;
+    self.loading = problem.is_none();
+    self.error = problem;
+  }
+
   fn replace(&mut self, ids: Vec<Id>) {
+    self.loading = false;
+    self.error = None;
     // Follow the first visible item if another process inserts a row above it.
-    if self.visible.start > 0
-      && let Some(id) = self.ids.get(self.visible.start)
-      && let Some(next) = ids.iter().position(|other| other == id)
-      && next != self.visible.start
+    // When that item leaves the list, stay at the same ordinal.
+    let mut start = self.visible.start;
+    if let Some((id, old)) = self.pending_anchor.take().or_else(|| self.first())
+      && old > 0
     {
-      self.scroll.scroll_to_item_strict(next, ScrollStrategy::Top);
+      start = ids
+        .iter()
+        .position(|other| other == &id)
+        .unwrap_or(old)
+        .min(ids.len().saturating_sub(1));
+      if start != self.visible.start {
+        self
+          .scroll
+          .scroll_to_item_strict(start, ScrollStrategy::Top);
+      }
     }
     self.ids = ids;
-    let start = self.visible.start.min(self.ids.len().saturating_sub(1));
+    let start = start.min(self.ids.len().saturating_sub(1));
     let len = self.visible.len().max(1);
     self.visible = start..(start + len).min(self.ids.len());
   }
@@ -39,6 +88,7 @@ impl Group {
         first,
       ));
     }
+    self.pending_anchor = None;
     self.scroll = Default::default();
     self.visible = 0..0;
   }
@@ -71,26 +121,43 @@ pub struct Library {
   pub assets: Group,
   pub clips: Group,
   index: SourceIndex,
+  counts: counts::Counts,
   pub query: String,
   pub notes: BTreeMap<Id, Time>,
   pub parts: BTreeMap<Id, SourceMatch>,
   pub ambiguous: BTreeSet<Id>,
+  pub parents: BTreeSet<Id>,
   scheduled: Option<(Scope, Range<usize>)>,
 }
 
 impl Library {
   pub fn open(m: &Model, root: &review_media::MediaRoot) -> Self {
     let mut browser = Self::default();
-    browser.refresh(&m.project, root);
+    browser.counts.poll(m, false, false);
+    browser.refresh(&m.project, root, false);
     browser.reveal(m);
     browser
   }
 
-  pub fn refresh(&mut self, project: &Project, root: &review_media::MediaRoot) {
+  pub fn refresh(
+    &mut self,
+    project: &Project,
+    root: &review_media::MediaRoot,
+    changed_routes: bool,
+  ) {
+    // Rating, note and name edits have no bearing on usage. Keep the
+    // current walk and scroll handle when only metadata changed.
+    if changed_routes {
+      self.counts.invalidate();
+    }
     self.index = SourceIndex::with_folder_labels(project, |id| root.folder_label(id));
     self.ambiguous.clear();
+    self.parents.clear();
     let mut names = BTreeMap::new();
     for hit in self.index.find(&SearchTerms::default()) {
+      if let Some(id) = hit.source {
+        self.parents.insert(id.clone());
+      }
       if let Some(other) = names.insert((hit.kind, hit.name.to_lowercase()), hit.id) {
         self.ambiguous.extend([other.clone(), hit.id.clone()]);
       }
@@ -104,36 +171,107 @@ impl Library {
     }
     self.query = query;
     for group in [&mut self.assets, &mut self.clips] {
-      group.refilter(self.query.is_empty());
+      group.refilter(self.query.is_empty() && !group.selection.active());
     }
     self.filter();
-    if self.query.is_empty() {
-      self.assets.restore();
-      self.clips.restore();
+  }
+
+  pub fn refine(&mut self, scope: Scope, mut selection: Selection) {
+    if !selection.counts() {
+      selection.here = false
+    }
+    let empty = self.query.is_empty() && !selection.active();
+    let group = self.group_mut(scope);
+    if group.selection == selection {
+      return;
+    }
+    group.selection = selection;
+    group.refilter(empty);
+    self.filter();
+  }
+
+  pub fn poll(&mut self, m: &Model) -> bool {
+    let wants = |here| {
+      [&self.assets, &self.clips]
+        .iter()
+        .any(|g| g.selection.counts() && g.selection.here == here)
+    };
+    if self.counts.poll(m, wants(false), wants(true)) {
+      self.filter();
+      true
+    } else {
+      false
     }
   }
 
+  pub fn uses(&self, scope: Scope, id: &Id) -> Option<usize> {
+    let s = &self.group(scope).selection;
+    if !s.counts() {
+      return None;
+    }
+    Some(self.counts.get(s.here).ok()??.count(id))
+  }
+
   fn filter(&mut self) {
-    let mut assets = Vec::new();
-    let mut clips = Vec::new();
     self.notes.clear();
     self.parts.clear();
     let terms = SearchTerms::new(&self.query);
-    for hit in self.index.find(&terms) {
-      if let Some(at) = hit.at {
-        self.notes.insert(hit.id.clone(), at);
+    for (scope, group) in [
+      (Scope::Assets, &mut self.assets),
+      (Scope::Clips, &mut self.clips),
+    ] {
+      let mut filter = group.selection.request(scope);
+      let counts = if group.selection.counts() {
+        match self.counts.get(group.selection.here) {
+          Ok(Some(c)) => {
+            filter.sequence = c.sequence().cloned();
+            Some(c)
+          }
+          Ok(None) => {
+            group.unavailable(None);
+            continue;
+          }
+          Err(e) => {
+            group.unavailable(Some(e.to_owned()));
+            continue;
+          }
+        }
+      } else {
+        None
+      };
+      let rows = match self
+        .index
+        .select(&terms, &filter, group.selection.order, counts)
+      {
+        Ok(rows) => rows,
+        Err(e) => {
+          group.unavailable(Some(e.to_owned()));
+          continue;
+        }
+      };
+      let mut ids = Vec::with_capacity(rows.len());
+      for hit in rows {
+        if let Some(at) = hit.at {
+          self.notes.insert(hit.id.clone(), at);
+        }
+        if let Some(detail) = hit.matched {
+          self.parts.insert(hit.id.clone(), detail.clone());
+        }
+        ids.push(hit.id.clone());
       }
-      if let Some(detail) = hit.matched {
-        self.parts.insert(hit.id.clone(), detail.clone());
-      }
-      match hit.kind {
-        SourceKind::Clip => clips.push(hit.id.clone()),
-        _ => assets.push(hit.id.clone()),
+      group.replace(ids);
+      if self.query.is_empty() && !group.selection.active() {
+        group.restore();
       }
     }
-    self.assets.replace(assets);
-    self.clips.replace(clips);
     self.scheduled = None;
+  }
+
+  pub fn group_mut(&mut self, scope: Scope) -> &mut Group {
+    match scope {
+      Scope::Assets => &mut self.assets,
+      Scope::Clips => &mut self.clips,
+    }
   }
 
   pub fn group(&self, scope: Scope) -> &Group {
@@ -144,11 +282,38 @@ impl Library {
   }
 
   pub fn displayed(&mut self, scope: Scope, range: Range<usize>) {
-    let group = match scope {
-      Scope::Assets => &mut self.assets,
-      Scope::Clips => &mut self.clips,
+    self.group_mut(scope).visible = range;
+  }
+
+  /// An explicit request for neighbouring selections starts at the open
+  /// selection or at the closest preceding in-point on the recording.
+  pub fn center_selection(&self, m: &Model) {
+    let Some(active) = m.source.as_ref() else {
+      return;
     };
-    group.visible = range;
+    let group = &self.clips;
+    let selected = group.ids.iter().position(|id| id == active);
+    let preceding = || {
+      if group.selection.source.as_ref() != Some(active) {
+        return None;
+      }
+      let at = m.current();
+      group
+        .ids
+        .iter()
+        .enumerate()
+        .filter_map(|(i, id)| {
+          let c = m.project.clip(id).ok()?;
+          (c.span.start <= at).then_some((c.span.start, i))
+        })
+        .max()
+        .map(|(_, i)| i)
+    };
+    if let Some(i) = selected.or_else(preceding) {
+      group
+        .scroll
+        .scroll_to_item_strict(i, ScrollStrategy::Center);
+    }
   }
 
   pub fn reveal(&self, m: &Model) {

@@ -44,7 +44,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `branch`, `checkpoint` | `name`, `revision` | Create a new reference |
 | `status`, `state` | none | Read a working token and cursor flags, or include the full project |
 | `events` | optional `after` generation | Accepted operations, actors and changed IDs in generation order |
-| `find_sources` | `query`, optional `revision` | Return the searched state and matching assets and clips, including their original paths and any matching clip-local note time |
+| `find_sources` | Optional `query`, `filter`, `order`, `include_usage`, `offset`, `limit`, `revision` | [Search assets and clips](#search-and-rate-selections) by text, input, usage, image quality or camera proposal |
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
@@ -71,11 +71,36 @@ Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
 
 Every successful working edit rotates the working token. Export records change only project history. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
+
+### Search and rate selections
+
+For a shortlist, choose the project state, filter, order and page together. This example asks for the highest rated remaining shots of the ridge with a camera suggestion. A selection used in a different sequence still qualifies.
+
+```json
+{"op":"find_sources","query":"ridge","filter":{"scope":"clips","content":"video","min_image_quality":80,"suggested_camera":true,"usage":"unused","sequence":"film"},"order":"quality","limit":20}
+```
+
+- The text query and all filters are optional. Omit `scope` to search both `assets` and `clips`. For a clip, `content` is its input type. Supported values are `video`, `audio`, `image`, `title`, `shot`, `animation`, `geometry`, `scene_2d`, `scene_3d` and `lut_3d`. A shot is searchable here through its filmed selections. `folder` matches a registered folder ID. `source` finds selections of one input ID.
+- `scored`, `min_image_quality` and `suggested_camera` select clips only. `scored: false` finds unrated clips. A zero is a score. The inclusive minimum is an integer in 0–100. A camera proposal belongs to the clip even when no shot has copied it.
+- `usage` accepts `unused`, `used` or `repeated` (at least two placements). Supply a `sequence` ID to count only within that timeline. To just include counts, pass `"include_usage":true` at the request root. Otherwise the graph walk runs only when needed for filtering, ordering or a sequence restriction. It counts each authored interval like `occurrences`. An edit using two different clips of one recording can have one use of each and two of the recording. A count failure fails the request.
+- `order` defaults to `relevance`. `quality`, `duration` and `uses` are descending with unknown values last. `source_time` groups by folder, path and input ID, then increasing source in-point. Ties retain the original result order. Each row includes `duration`, `source_start`, `image_quality`, `suggested_camera` and, when requested, `uses`.
+- `total` counts all matches. Pass the returned `next` value as `offset` with the same query until `next` is null. A positive `limit` bounds the response. Omit it for all remaining rows. Check `from` when paging live work or use `revision` for a fixed view.
+
+A rating describes picture quality. Two independent edits in an `apply` transaction can record it and update observations. The following changes leave the camera plan, original and time range intact.
+
+```json
+[
+  {"op":"set_clip_quality","id":"summit","image_quality":92},
+  {"op":"set_clip_notes","id":"summit","description":"Opening wide shot","moments":[{"at":{"ticks":19,"scale":10},"text":"Tree line appears"}]}
+]
+```
+
+Pass `"image_quality":null` to clear a score. Notes require a description and the complete list of moments, including an empty list when removing them. Every moment is relative to the selection and must precede its end. Changes use the same working token, undo and publication rules as any other edit.
 
 ## Compare edits and update a working base
 

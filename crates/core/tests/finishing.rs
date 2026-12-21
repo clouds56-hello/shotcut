@@ -133,6 +133,9 @@ fn trace_clipped_overlays_and_change_only_the_text() {
     ])))
     .unwrap();
   assert!(!hidden.occurrences(&words).unwrap()[2].enabled);
+  let counts = hidden.source_uses(None).unwrap();
+  assert_eq!(counts.count(&words), list.len());
+  assert_eq!(counts.count(&id("slide")), 4);
   assert!(
     hidden
       .frame(&id("film"), Time::seconds(2))

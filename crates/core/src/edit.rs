@@ -61,6 +61,16 @@ pub enum Edit {
     id: Id,
     lighting: crate::Lighting,
   },
+  SetClipQuality {
+    id: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    image_quality: Option<u8>,
+  },
+  SetClipNotes {
+    id: Id,
+    description: String,
+    moments: Vec<crate::Moment>,
+  },
   SetSuggestedCamera {
     id: Id,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -384,6 +394,23 @@ impl Project {
           return Err(invalid(id, "lighting requires a 3D scene"));
         };
         scene.lighting.clone_from(lighting);
+      }
+      Edit::SetClipQuality { id, image_quality } => {
+        let Object::Clip(clip) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a clip"));
+        };
+        clip.image_quality = *image_quality;
+      }
+      Edit::SetClipNotes {
+        id,
+        description,
+        moments,
+      } => {
+        let Object::Clip(clip) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a clip"));
+        };
+        clip.description.clone_from(description);
+        clip.moments.clone_from(moments);
       }
       Edit::SetSuggestedCamera { id, suggestion } => {
         let Object::Clip(clip) = &mut self.mutable(id)?.object else {

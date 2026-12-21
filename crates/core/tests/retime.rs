@@ -92,6 +92,47 @@ fn retiming_a_layer_through_a_virtual_clip_composes_clocks_in_both_directions() 
        "shots":[{"id":"final","shot":"master"}]}}
   ])).unwrap();
   let film = id("nested");
+  let counts = q.source_uses(None).unwrap();
+  let scoped = q.source_uses(Some(&film)).unwrap();
+  assert_eq!(counts.count(&id("rush")), 4);
+  assert_eq!(counts.count(&id("select")), 3);
+  assert_eq!(scoped.count(&id("select")), 1);
+  for (source, e) in q.entries() {
+    if matches!(&e.object, Object::Sequence(_)) {
+      continue;
+    }
+    let rows = q.occurrences(source).unwrap();
+    assert_eq!(counts.count(source), rows.len());
+    assert_eq!(
+      scoped.count(source),
+      rows.iter().filter(|o| o.sequence == film).count()
+    );
+  }
+  let index = SourceIndex::new(&q);
+  let filter = SourceFilter {
+    usage: Some(SourceUsage::Used),
+    sequence: Some(film.clone()),
+    ..Default::default()
+  };
+  let query = SearchTerms::default();
+  assert!(
+    index
+      .select(&query, &filter, SourceOrder::Uses, None)
+      .is_err()
+  );
+  assert!(
+    index
+      .select(&query, &filter, SourceOrder::Uses, Some(&counts))
+      .is_err()
+  );
+  let selected = index
+    .select(&query, &filter, SourceOrder::Uses, Some(&scoped))
+    .unwrap();
+  assert_eq!(selected.len(), 4);
+  let found = selected.iter().find(|h| h.id == &id("insert")).unwrap();
+  assert_eq!(found.facts.content, SourceType::Shot);
+  assert_eq!(found.uses, Some(1));
+
   let found = q.occurrences(&id("rush")).unwrap();
   let u = found.iter().find(|u| u.sequence == film).unwrap();
   assert_eq!(

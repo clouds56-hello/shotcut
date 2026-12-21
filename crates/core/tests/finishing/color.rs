@@ -24,6 +24,7 @@ fn follow_a_static_table_through_a_join_a_nested_clip_and_the_final_pass() -> Re
   let film = id("film");
   let table = id("table");
   let uses = p.occurrences(&table)?;
+  assert_eq!(p.source_uses(None)?.count(&table), uses.len());
   assert_eq!(uses.len(), 3);
   let at = Time::millis(2700);
   for occurrence in &uses {
@@ -103,6 +104,7 @@ fn follow_a_static_table_through_a_join_a_nested_clip_and_the_final_pass() -> Re
       .count(),
     1
   );
+  assert_eq!(q.source_uses(Some(&film))?.count(&table), 3);
   assert_eq!(
     q.occurrences(&table)?.iter().filter(|o| !o.enabled).count(),
     2

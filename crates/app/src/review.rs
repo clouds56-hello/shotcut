@@ -232,6 +232,7 @@ impl Review {
     if let Some((settings, proposal)) = resumed {
       view.versions.proposal = proposal;
       view.panel = settings.panel;
+      view.library.resume(settings.browsing);
       view.comments.restore(settings.discussion, &view.model);
       view.audition = settings.audition;
       view.image_zoom = settings.zoom;
@@ -604,7 +605,7 @@ impl Review {
       .is_some_and(|r| !changed(&r.project).is_empty());
     self.files.folders_changed(previous, &next);
     self.root = next.bind(self.root.clone());
-    self.library.refresh(&self.model.project, &self.root);
+    self.library.refresh(&self.model.project, &self.root, false);
     self.transport.root = self.root.clone();
     self.preview.update_root(self.root.clone());
     self.folders.locations = next;
@@ -833,6 +834,7 @@ impl Review {
       changed = true;
     }
     changed |= self.poll_versions();
+    changed |= self.library.poll(&self.model);
     changed |= self.poll_comments();
     changed |= self.poll_folders();
     changed |= self.poll_proxies();
@@ -1022,6 +1024,11 @@ impl Review {
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
       "library_query":self.library.query,
+      "library_filter":self.library.group(m.scope).selection,
+      "library_drawer":self.library.group(m.scope).drawer,
+      "library_counting":self.library.group(m.scope).loading,
+      "library_problem":self.library.group(m.scope).error,
+      "library_first":self.library.group(m.scope).ids.get(self.library.group(m.scope).visible.start),
       "find_open":self.find.is_some(),
       "media_files":self.files.status(), "folder_panel":self.folders.status(),
       "file_tiles":p.files.samples.len(), "file_tiles_pending":p.files.pending,
@@ -1894,6 +1901,7 @@ impl Review {
       self.close_grade_pair();
     }
     self.error = None;
+    thumbs |= self.library.poll(&self.model);
     if reposition && self.scrub.is_none() {
       self.viewport.follow(&self.model);
       self.layout.view = self.viewport;

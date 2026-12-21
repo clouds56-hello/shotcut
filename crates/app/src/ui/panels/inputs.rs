@@ -161,6 +161,36 @@ impl Review {
           })),
       );
     }
+    let parent = match &entry.object {
+      Object::Clip(clip) => &clip.source,
+      _ => id,
+    };
+    if self.library.parents.contains(parent) && !self.files.open {
+      let id = parent.clone();
+      let scope = Scope::Clips;
+      let selected = self.library.clips.selection.source.as_ref() == Some(&id);
+      let label = if selected {
+        "Remove source filter".to_owned()
+      } else {
+        format!("Filter clips from {}", m.label(&id))
+      };
+      let button = super::icon("same-source", Icon::Filter, label, selected)
+        .size(px(23.))
+        .on_click(cx.listener(move |v, _, _, c| {
+          let mut selection = v.library.clips.selection.clone();
+          selection.original((!selected).then(|| id.clone()));
+          v.model.scope = scope;
+          v.show_library = true;
+          v.library.clips.drawer = crate::library::Drawer::Closed;
+          v.library.refine(scope, selection);
+          if !selected {
+            v.library.center_selection(&v.model);
+          }
+          v.thumbnails(None);
+          c.notify()
+        }));
+      header = header.child(self.trace_control("same-source", div().flex_none().child(button)))
+    }
     let mut info = section()
       .child(header)
       .child(strong(entry.name.clone(), TEXT, 17.));

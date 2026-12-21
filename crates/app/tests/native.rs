@@ -710,6 +710,8 @@ mod alternatives;
 mod find;
 #[path = "native/media_files.rs"]
 mod media_files;
+#[path = "native/shortlist.rs"]
+mod shortlist;
 
 #[path = "native/folders.rs"]
 mod folders;

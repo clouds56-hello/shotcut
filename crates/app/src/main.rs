@@ -4,6 +4,7 @@
 mod alternatives;
 mod control;
 mod folders;
+mod job;
 mod library;
 mod magnify;
 mod media_files;

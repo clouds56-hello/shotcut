@@ -140,6 +140,7 @@ fn a_filmed_excerpt_intersects_cues_in_scene_time_once_per_binding() {
   assert_eq!(matches("echo body glove"), [id("stage")]);
   assert_eq!(matches("duet width hand"), [id("duet")]);
   let uses = p.occurrences(&id("duet")).unwrap();
+  assert_eq!(p.source_uses(None).unwrap().count(&id("duet")), uses.len());
   assert_eq!(uses.len(), 6);
   let r: Vec<_> = uses.iter().filter(|o| o.placement == id("third")).collect();
   assert_eq!(r.len(), 2);
