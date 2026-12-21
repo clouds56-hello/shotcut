@@ -243,6 +243,7 @@ fn adopt_only_the_exact_prepared_input_after_a_seek_or_folder_change() -> Result
       let frame = engine.playback_frame(Some(pending), |e| e.picture(&project, &pic, size))?;
       let cost = engine.finish_measurement().unwrap().inputs;
       let hint = cost.preparation.unwrap();
+      assert_eq!(hint.advanced, 0);
       assert_eq!(hint.offered, 1);
       assert_eq!(hint.adopted, u32::from(used));
       assert!(hint.video_bytes > 0 && hint.elapsed_us > 0);
@@ -266,6 +267,52 @@ fn adopt_only_the_exact_prepared_input_after_a_seek_or_folder_change() -> Result
   std::fs::copy(second.path().join("take.mp4"), &file)?;
   render(root.clone(), old, at, false)?;
   assert!(prime(Time::seconds(1)).is_err());
+  // The playhead missed the cut. A permitted forward decode must
+  // cross the actual change of color and keep that sample's PTS.
+  let after = Time::millis(500);
+  for (prepared, at, adopted, advanced) in [
+    (
+      vec![prime(Time::millis(499))?.after_skipped_entry()],
+      after,
+      1,
+      1,
+    ),
+    (
+      vec![
+        prime(Time::millis(499))?.after_skipped_entry(),
+        prime(after)?,
+      ],
+      after,
+      1,
+      0,
+    ),
+    (
+      vec![prime(after)?.after_skipped_entry()],
+      Time::millis(499),
+      0,
+      0,
+    ),
+    (
+      vec![prime(Time::millis(300))?.after_skipped_entry()],
+      after,
+      0,
+      0,
+    ),
+  ] {
+    engine.playback_frame(None, |_| ());
+    let pic = picture(at)?;
+    engine.start_measurement();
+    let frame = engine.playback_frame(prepared, |e| e.picture(&project, &pic, size))?;
+    let cost = engine.finish_measurement().unwrap().inputs;
+    let prep = cost.preparation.unwrap();
+    assert_eq!((prep.adopted, prep.advanced), (adopted, advanced));
+    assert_eq!(cost.opened, 1 - adopted);
+    assert_eq!(cost.reader.seeks, 1 - adopted);
+    let pixels = engine.renderer.capture(&frame)?;
+    let color = pixels.pixel(160, 90);
+    assert_eq!(color[0] > 200, at < after);
+    assert_eq!(color[2] > 200, at >= after);
+  }
   // Two different instants of one original. Offer them in reverse order
   // and again with only one ready, then verify each actual image.
   let red = Time::millis(140);

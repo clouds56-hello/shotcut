@@ -152,10 +152,17 @@ impl Incoming {
       return Vec::new();
     }
     let pending = self.pending.take().expect("pending cut");
-    if pending.due != at {
-      return Vec::new();
+    let ready = pending.ready.try_iter();
+    if pending.due == at {
+      ready.collect()
+    } else if at
+      .sample_since(pending.due)
+      .is_ok_and(|d| d <= Time::millis(200))
+    {
+      ready.map(PreparedVideo::after_skipped_entry).collect()
+    } else {
+      Vec::new()
     }
-    pending.ready.try_iter().collect()
   }
 
   pub(super) fn schedule(&mut self, job: &Request, root: &MediaRoot) {

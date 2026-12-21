@@ -192,6 +192,9 @@ impl Model {
     }
   }
   pub fn position(&self, reference: bool) -> Option<Result<Position<'_>, Gap>> {
+    self.position_at(reference, self.at)
+  }
+  fn position_at(&self, reference: bool, at: Time) -> Option<Result<Position<'_>, Gap>> {
     if self.source.is_some() {
       return None;
     }
@@ -205,11 +208,14 @@ impl Model {
       .inspect_outgoing
       .as_ref()
       .filter(|_| self.mode != Mode::Camera);
-    Some(alignment.locate(project, &self.project, id, self.at, outgoing))
+    Some(alignment.locate(project, &self.project, id, at, outgoing))
   }
   /// Source inspections have their own clock. The sequence stays parked
   /// behind the source and cannot supply the monitor time or duration.
   pub fn monitor_time(&self, reference: bool) -> Option<Time> {
+    self.pane_at(reference, self.current())
+  }
+  pub fn pane_at(&self, reference: bool, at: Time) -> Option<Time> {
     if let Some(id) = &self.source {
       let project = if reference {
         &self.reference.as_ref()?.project
@@ -217,10 +223,9 @@ impl Model {
         &self.project
       };
       let end = project.duration(id).ok()?;
-      let at = self.current();
       return end.is_none_or(|d| at < d).then_some(at);
     }
-    self.position(reference)?.ok().map(|p| p.at)
+    self.position_at(reference, at)?.ok().map(|p| p.at)
   }
   pub fn monitor_duration(&self, reference: bool) -> Option<Time> {
     if let Some(id) = &self.source {
@@ -238,8 +243,11 @@ impl Model {
     }
   }
   pub fn gap(&self, reference: bool) -> Option<Gap> {
+    self.gap_at(reference, self.at)
+  }
+  pub fn gap_at(&self, reference: bool, at: Time) -> Option<Gap> {
     self.reference.as_ref()?;
-    self.position(reference)?.err()
+    self.position_at(reference, at)?.err()
   }
   pub fn constrain_comparison(&mut self) -> Result<bool> {
     let mut restored = false;

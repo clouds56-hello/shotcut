@@ -15,6 +15,7 @@ use std::{
 pub struct Preparation {
   pub offered: u32,
   pub adopted: u32,
+  pub advanced: u32,
   pub elapsed_us: u64,
   pub ready_us: u64,
   pub video_bytes: u64,
@@ -24,6 +25,7 @@ pub struct PreparedVideo {
   path: PathBuf,
   item: Cached<Video>,
   at: Time,
+  may_advance: bool,
   measured: Option<(Instant, u64)>,
 }
 
@@ -39,6 +41,14 @@ impl PreparedVideo {
   /// Keep prospective readers separate from the active decoder cache.
   pub const LIMIT: usize = 2;
   pub const SAMPLE_BUDGET: u64 = 80 * 1024 * 1024;
+
+  /// The playhead skipped the entry sample. Offer the reader for a
+  /// bounded forward decode only. The caller still requests the precise
+  /// input time and the ordinary selector owns the returned image.
+  pub fn after_skipped_entry(mut self) -> Self {
+    self.may_advance = true;
+    self
+  }
 
   pub fn retained_bytes(&self) -> u64 {
     self.item.source.retained_bytes()
@@ -74,6 +84,7 @@ impl MediaRoot {
     Ok(PreparedVideo {
       path,
       at,
+      may_advance: false,
       measured,
       item: Cached {
         source,
@@ -116,15 +127,31 @@ impl Sources {
     media: &Media,
     at: Time,
   ) -> Option<Cached<Video>> {
+    // Prefer an exact match even if another occurrence of the same
+    // recording was offered first. Never rewind or search within a
+    // prepared reader here. A distant jump uses normal resolution.
     let index = self
       .prepared
       .iter()
-      .position(|p| p.path == path && p.item.matches(media, stamp) && p.at == at)?;
+      .enumerate()
+      .filter(|(_, p)| p.path == path && p.item.matches(media, stamp))
+      .filter(|(_, p)| {
+        p.at == at
+          || (p.may_advance
+            && p.at < at
+            && at
+              .sample_since(p.at)
+              .is_ok_and(|dt| dt <= Time::millis(125))
+            && p.item.source.can_continue(at))
+      })
+      .max_by_key(|(_, p)| p.at)?
+      .0;
     let reader = self.prepared.swap_remove(index);
     if reader.measured.is_some()
       && let Some(metrics) = self.cost.as_mut().and_then(|c| c.preparation.as_mut())
     {
       metrics.adopted += 1;
+      metrics.advanced += u32::from(at != reader.at);
     }
     Some(reader.item)
   }

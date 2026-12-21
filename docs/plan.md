@@ -375,6 +375,10 @@ Play and seek near both ends of a selection, through retimes, transitions, held 
 
 When four output frames fill the screen, dense thumbnails can suggest dozens of changes that will never appear in the movie. Derive the detailed ruler and pictures from each sequence's output grid. Only show one thumbnail per visible output frame at high zoom and preserve its aspect ratio. Handle an unaligned trim, a partial last frame, a pan into the middle of a single frame and different rates in a comparison. The input clock still has to go through layer offsets and speed curves. Avoid changing the authored times or the seek policy.
 
+### Show the clock of each displayed picture
+
+When the renderer is late, the playhead and the current image can refer to different samples. Keep the requested time on the transport. The caption, comparison gap and time on each side of the monitor must refer to the picture actually on screen, including under a stall and placement alignment. Preserve both observations in the agent response. Recheck clock changes when seeking, crossing unequal edits and resuming sound.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

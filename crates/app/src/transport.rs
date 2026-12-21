@@ -291,6 +291,8 @@ pub struct Transport {
   pub queued: u64,
   pub buffering: bool,
   pub rebuffers: u64,
+  pub video_buffering: bool,
+  pub video_rebuffers: u64,
   pub peak: f32,
   pub levels: [f32; 2],
   pub warning: Option<String>,
@@ -323,6 +325,8 @@ impl Transport {
       queued: 0,
       buffering: false,
       rebuffers: 0,
+      video_buffering: false,
+      video_rebuffers: 0,
       peak: 0.,
       levels: [0.; 2],
       warning: None,
@@ -358,6 +362,7 @@ impl Transport {
     self.sample = None;
     self.queued = 0;
     self.buffering = false;
+    self.video_buffering = false;
     self.levels = [0.; 2];
   }
   pub fn play(
@@ -370,6 +375,7 @@ impl Transport {
   ) {
     self.stop();
     self.rebuffers = 0;
+    self.video_rebuffers = 0;
     self.peak = 0.;
     self.solo = solo.clone();
     self.warning = None;
@@ -408,12 +414,28 @@ impl Transport {
     }
   }
 
-  pub fn position(&mut self) -> Option<Time> {
+  /// The audio clock remains authoritative while the device is running.
+  /// Without sound a stalled decoder must not let the wall clock skip
+  /// whole shots. Freeze at the last requested slot until it is ready.
+  pub fn position(&mut self, target: Time, ready: bool, shown: Option<Time>) -> Option<Time> {
     let (start, tick) = self.anchor?;
     if self.sample.is_none() {
-      return start
-        .sample_plus(Time::new(tick.elapsed().as_micros() as u64, 1_000_000).ok()?)
-        .ok();
+      let now = Instant::now();
+      let elapsed = Time::new(now.duration_since(tick).as_micros() as u64, 1_000_000).ok()?;
+      let at = start.sample_plus(elapsed).ok()?;
+      let shown = shown
+        .filter(|s| (start..=target).contains(s))
+        .unwrap_or(start);
+      let behind = !ready && at.sample_since(shown).is_ok_and(|d| d >= Time::millis(150));
+      if self.video_buffering || behind {
+        if !self.video_buffering {
+          self.video_rebuffers += 1;
+        }
+        self.video_buffering = !ready;
+        self.anchor = Some((target, now));
+        return Some(target);
+      }
+      return Some(at);
     }
     while let Ok(pulse) = self.rx.try_recv() {
       if pulse.key != self.key {

@@ -610,6 +610,8 @@ pub struct Preview {
   pub hits: u64,
   epoch: u64,
   active_epoch: Arc<AtomicU64>,
+  #[cfg(feature = "visual-tests")]
+  withheld: Option<u64>,
   batch: u64,
   latest: Option<Displayed>,
   pub thumbs: BTreeMap<Id, Image>,
@@ -660,6 +662,8 @@ impl Preview {
       hits: 0,
       epoch: 0,
       active_epoch,
+      #[cfg(feature = "visual-tests")]
+      withheld: None,
       batch: 0,
       latest: None,
       thumbs: BTreeMap::new(),
@@ -906,7 +910,19 @@ impl Preview {
     }
   }
 
+  #[cfg(feature = "visual-tests")]
+  pub fn withhold_frames(&mut self, blocked: bool) {
+    self.withheld = blocked.then_some(self.epoch);
+  }
+
   pub fn poll(&mut self, playing: bool) -> bool {
+    #[cfg(feature = "visual-tests")]
+    {
+      if playing && self.withheld == Some(self.epoch) {
+        return false;
+      }
+      self.withheld = None;
+    }
     let mut changed = false;
     while let Ok(item) = self.rx.try_recv() {
       match item {
@@ -971,6 +987,16 @@ impl Preview {
   pub fn at(&self) -> Option<Time> {
     self.latest.as_ref().map(|s| s.at)
   }
+  /// The two monitors share a displayed slot. Each caption uses its
+  /// own mapping from that slot, independently of the requested time.
+  pub fn shown_time(&self, m: &Model, reference: bool) -> Option<Time> {
+    if m.plot_source().is_some() {
+      return m.monitor_time(reference);
+    }
+    self.image(reference)?.as_ref().ok()?;
+    m.pane_at(reference, self.at()?)
+  }
+
   pub fn latency_ms(&self) -> Option<u128> {
     self.latest.as_ref().map(|s| s.latency.as_millis())
   }

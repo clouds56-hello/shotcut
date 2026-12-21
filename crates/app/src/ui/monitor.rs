@@ -597,7 +597,7 @@ impl Review {
             if reference { 0x2c3a55 } else { SELECTED },
           ))
           .child(strong(choice, TEXT, 12.))
-          .when_some(m.monitor_time(reference), |row, at| {
+          .when_some(self.preview.shown_time(m, reference), |row, at| {
             row.child(mono(elapsed(at), SOFT, 10.5).flex_none())
           })
           .when(m.audio_pair(), |row| {
@@ -633,7 +633,7 @@ impl Review {
       .overflow_hidden();
     if let Some(id) = m.plot_source() {
       surface = surface.child(self.plot(id, reference));
-    } else if let Some(gap) = m.gap(reference) {
+    } else if let Some(gap) = m.gap_at(reference, self.preview.at().unwrap_or(m.at)) {
       let color = if reference { BLUE } else { MINT };
       let extent = if reference {
         m.reference_total()
@@ -830,7 +830,7 @@ impl Review {
       .px(px(12.))
       .h(px(46.))
       .bg(rgb(PANEL))
-      .child(if t.buffering && width <= 525. {
+      .child(if (t.buffering || t.video_buffering) && width <= 525. {
         strong("Buffering…", AMBER, 12.)
       } else {
         mono(stamp(m.current()), MINT, 13.)
@@ -838,6 +838,8 @@ impl Review {
     if width > 525. {
       bar = bar.child(if t.buffering {
         strong("Buffering audio…", AMBER, 12.).ml(px(6.))
+      } else if t.video_buffering {
+        strong("Buffering video…", AMBER, 12.).ml(px(6.))
       } else {
         mono(format!(" / {}", stamp(m.duration())), DIM, 12.)
       });

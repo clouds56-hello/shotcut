@@ -298,3 +298,69 @@ fn audio_starvation_parks_both_panes_and_a_seek_cancels_the_wait() -> Result<()>
   assert!(before == docs());
   app.quit()
 }
+
+#[test]
+fn a_silent_stall_keeps_the_requested_pair_and_seeks_can_interrupt_it() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("picture-gap")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let files = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
+  let original = files();
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  app.send(json!({"op":"mute","muted":true}))?;
+  app.ready()?;
+  app.send(json!({"op":"start_trace","capacity":1024}))?;
+  let block = |blocked: bool| app.send(json!({"op":"delay_video_test","blocked":blocked}));
+  let park = |n: u64| -> Result<_> {
+    block(true)?;
+    let v = app.wait(|v| v["video_buffering"] == true && v["video_rebuffers"] == n)?;
+    assert_eq!(v["playing"], true);
+    assert_eq!(v["ready"], false);
+    assert_eq!(v["audio_buffering"], false);
+    assert_eq!(v["audio_clock"], false);
+    assert_eq!(v["sides"], 2);
+    Ok(v)
+  };
+  app.send(json!({"op":"play"}))?;
+  let start = app.wait(|v| v["playing"] == true && v["at"] != seek(0, 1)["at"])?;
+  let stalled = park(1)?;
+  for side in ["shown_a_at", "shown_b_at"] {
+    assert_eq!(stalled[side], stalled["shown_at"]);
+    assert_ne!(stalled[side], stalled["at"]);
+  }
+  app.readback("stalled")?;
+  thread::sleep(Duration::from_millis(260));
+  assert_eq!(app.view()?["at"], stalled["at"]);
+  block(false)?;
+  let renewed = app.wait(|v| v["video_buffering"] == false && v["at"] != stalled["at"])?;
+  assert_eq!(renewed["video_rebuffers"], 1);
+  assert_eq!(renewed["clock_generation"], start["clock_generation"]);
+  park(2)?;
+  app.send(seek(6, 1))?;
+  let moved = app.wait(|v| {
+    v["playing"] == true && v["video_buffering"] == false && v["at"] != seek(6, 1)["at"]
+  })?;
+  assert_eq!(moved["video_rebuffers"], 0);
+  assert_ne!(moved["clock_generation"], start["clock_generation"]);
+  park(1)?;
+  app.send(json!({"op":"pause"}))?;
+  let stopped = app.ready()?;
+  assert_eq!(stopped["video_buffering"], false);
+  assert_eq!(stopped["shown_at"], stopped["at"]);
+  app.capture("recovered")?;
+  let trace = app.send(json!({"op":"finish_trace"}))?;
+  let paints = trace["paints"].as_array().unwrap();
+  for side in [true, false] {
+    assert!(paints.iter().any(|p| p["reference"] == side
+      && p["video_buffering"] == true
+      && p["target"] == stalled["at"]
+      && p["video_rebuffers"] == 1));
+  }
+  assert!(original == files());
+  app.quit()
+}

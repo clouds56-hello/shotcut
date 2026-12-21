@@ -774,8 +774,12 @@ impl Review {
       }
       changed = true;
     }
-    let was_buffering = self.transport.buffering;
-    if let Some(at) = self.transport.position() {
+    let was_buffering = (self.transport.buffering, self.transport.video_buffering);
+    if let Some(at) = self.transport.position(
+      self.model.current(),
+      self.preview.ready(&self.model),
+      self.preview.at(),
+    ) {
       let end = self.model.duration();
       let old = self.model.current();
       if at >= end {
@@ -801,7 +805,7 @@ impl Review {
         }
       }
     }
-    changed |= was_buffering != self.transport.buffering;
+    changed |= was_buffering != (self.transport.buffering, self.transport.video_buffering);
     let mut layout = crate::timeline::Layout::from_window(window);
     if self.transport.playing() {
       self.viewport.follow(&self.model);
@@ -917,11 +921,12 @@ impl Review {
       "monitor_size":p.monitor_size(false),"reference_size":p.monitor_size(true),
       "quality_menu":self.quality_menu && self.can_choose_quality(),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
-      "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
+      "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"shown_a_at":p.shown_time(m,true),"shown_b_at":p.shown_time(m,false),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,
+      "video_buffering":t.video_buffering,"video_rebuffers":t.video_rebuffers,
       "audio_buffering":t.buffering,"audio_rebuffers":t.rebuffers,"muted":t.muted,"audio_peak":t.peak,
       "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
       "clip_view":m.suggestion().map(|_|m.clip_view),
@@ -1614,6 +1619,18 @@ impl Review {
           window,
           self.socket.as_deref().context("test socket missing")?,
         );
+      }
+      #[cfg(feature = "visual-tests")]
+      DelayVideoTest { blocked } => {
+        ensure!(
+          self.offscreen && !window.is_visible() && !window.is_window_active(),
+          "a hidden test window is required"
+        );
+        ensure!(
+          self.transport.playing() && !self.transport.uses_audio(),
+          "play without audio first"
+        );
+        self.preview.withhold_frames(blocked);
       }
       #[cfg(feature = "visual-tests")]
       DelayAudioTest { blocked } => {
