@@ -17,7 +17,11 @@ use std::{
   thread,
   time::{Duration, Instant},
 };
+mod budget;
+use budget::Screen;
 mod files;
+mod trace;
+pub(crate) use trace::Paint;
 mod waveform;
 pub use files::FileSample;
 use files::FileTiles;
@@ -46,6 +50,9 @@ pub struct Still {
 }
 
 struct Request {
+  advancing: bool,
+  screen: Screen,
+  measure: bool,
   epoch: u64,
   start: Instant,
   subject: Subject,
@@ -125,7 +132,7 @@ impl Request {
     sample: ViewSample,
     reference: bool,
   ) -> Result<Still> {
-    let max = if self.reference.is_some() { 800 } else { 1280 };
+    let max = self.screen.edge;
     let mut first;
     let visibility = if reference && self.delivered {
       // A is the picture the user delivered. The working side can keep its
@@ -231,17 +238,7 @@ impl Request {
         )
       }
       Mode::Scene => {
-        let target = if self.reference.is_some() {
-          Size {
-            width: 768,
-            height: 540,
-          }
-        } else {
-          Size {
-            width: 1280,
-            height: 720,
-          }
-        };
+        let target = self.screen.observer;
         let (frame, mut guides) = engine.observe(project, &picture, target, pose)?;
         if let Subject::Source(id) = &self.subject
           && matches!(project.get(id)?.object, review_core::Object::Geometry(_))
@@ -364,6 +361,8 @@ enum Command {
 }
 
 struct Displayed {
+  prefetched: bool,
+  cost: Option<Box<trace::Work>>,
   epoch: u64,
   at: Time,
   latency: Duration,
@@ -421,9 +420,27 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
       }
     }
     let ready = if let Some(job) = pictures.pop_front() {
-      let image = job.render(&mut engine, false);
-      let reference = job.render(&mut engine, true);
+      let started = job.measure.then(|| {
+        engine.measure_inputs();
+        Instant::now()
+      });
+      let render = |engine: &mut Engine| (job.render(engine, false), job.render(engine, true));
+      let (image, reference) = if job.advancing {
+        engine.playback_frame(render)
+      } else {
+        render(&mut engine)
+      };
+      let cost = started.and_then(|start| {
+        Some(Box::new(trace::Work {
+          queued: job.start,
+          started: start,
+          finished: Instant::now(),
+          inputs: engine.finish_measurement()?,
+        }))
+      });
       Ready::Frame(Displayed {
+        cost,
+        prefetched: false,
         epoch: job.epoch,
         at: job.at,
         latency: job.start.elapsed(),
@@ -460,6 +477,7 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
 }
 
 pub struct Preview {
+  trace: trace::Trace,
   pub scopes: bool,
   pub warnings: bool,
   tx: Sender<Command>,
@@ -508,6 +526,7 @@ impl Preview {
       tx,
       rx,
       target: Time::ZERO,
+      trace: Default::default(),
       scopes: false,
       warnings: false,
       scheduled: Default::default(),
@@ -546,31 +565,31 @@ impl Preview {
       }
     }
     self.target = now;
-    let playing = playing && m.duration() > Time::ZERO;
-    let count = if playing {
-      if m.reference.is_some() { 4 } else { 8 }
-    } else {
-      0
-    };
+    let duration = m.duration();
+    let playing = playing && duration > Time::ZERO;
     let step = m.step();
+    let screen = Screen::new(m.reference.is_some());
+    let count = if playing { screen.count(m, step) } else { 0 };
     let start = m.frame_start(now);
-    let mut times = vec![now];
+    let mut times = Vec::with_capacity(count as usize + 1);
+    times.push(now);
     for n in 1..=count {
       if let Ok(t) = step.times(n).and_then(|t| start.plus(t))
-        && t < m.duration()
+        && t < duration
       {
         times.push(t);
       }
     }
     let until = *times.last().unwrap();
     self.scheduled.retain(|t| *t >= now && *t <= until);
-    if let Some(frame) = take_buffered(&mut self.future, now, playing)
+    if let Some(mut frame) = take_buffered(&mut self.future, now, playing)
       && self
         .latest
         .as_ref()
         .is_none_or(|old| frame.epoch != old.epoch || frame.at > old.at)
     {
       self.hits += 1;
+      frame.prefetched = true;
       self.present(frame);
     }
     self.future.retain(|t, _| *t > now && *t <= until);
@@ -586,6 +605,9 @@ impl Preview {
           continue;
         }
         pictures.push(Request {
+          advancing: playing,
+          screen,
+          measure: self.tracing(),
           epoch: self.epoch,
           start: Instant::now(),
           subject: subject.clone(),

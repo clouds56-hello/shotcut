@@ -233,10 +233,15 @@ pub(super) fn still(image: Still) -> impl IntoElement {
 }
 
 pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
-  selected_surface(image, cover, None)
+  selected_surface(image, cover, None, None)
 }
 
-fn selected_surface(image: Still, cover: bool, active: Option<(Id, Id)>) -> impl IntoElement {
+fn selected_surface(
+  image: Still,
+  cover: bool,
+  active: Option<(Id, Id)>,
+  paint: Option<Box<crate::preview::Paint>>,
+) -> impl IntoElement {
   canvas(
     |_, _, _| (),
     move |bounds, _, window, _| {
@@ -261,6 +266,9 @@ fn selected_surface(image: Still, cover: bool, active: Option<(Id, Id)>) -> impl
         );
       let frame = Bounds::new(origin, extent);
       window.paint_surface(frame, image.surface.buffer());
+      if let Some(event) = paint {
+        event.submit();
+      }
       if !matches!(&image.overlay, Overlay::None) {
         window.with_content_mask(Some(gpui::ContentMask { bounds: frame }), |window| {
           draw_overlay(window, frame, &image.overlay, active.as_ref());
@@ -580,7 +588,12 @@ impl Review {
           if !m.guides {
             image.overlay = Overlay::None;
           }
-          surface.child(selected_surface(image, false, m.expanded_layer.clone()))
+          surface.child(selected_surface(
+            image,
+            false,
+            m.expanded_layer.clone(),
+            self.preview.monitor_paint(m, &self.transport, reference),
+          ))
         }
         Some(Err(err)) => surface
           .gap_2()

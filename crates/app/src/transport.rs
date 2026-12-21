@@ -1,7 +1,10 @@
 //! Playback is tied to audio sample positions when a mix is present.
 //! The window only consumes clock updates. A sink, reader or device call
 //! never runs on the window thread.
+mod buffer;
 mod meter;
+#[cfg(test)]
+mod tests;
 use anyhow::{Result, ensure};
 use review_core::{Id, Project, Time};
 use review_media::{MediaRoot, Mixer, Playback, SAMPLE_RATE};
@@ -57,88 +60,117 @@ enum Command {
 
 struct Stream {
   key: u64,
-  mixer: Mixer,
+  pending: buffer::Buffer,
   sink: Playback,
   origin: u64,
   next: u64,
   end: u64,
-  start: Instant,
+  start: Option<Instant>,
   manual: bool,
   peak: f32,
   meter: meter::Meter,
 }
 
+const DEVICE_AHEAD: u64 = 3 * buffer::BLOCK;
+
 impl Stream {
-  fn start(plan: Plan, manual: bool) -> Result<Self> {
-    let mut mixer = plan.subject.mixer(&plan.project, &plan.root)?;
-    mixer.solo(plan.solo.as_ref())?;
+  fn start(plan: Plan, manual: bool, decoder: &buffer::Decoder) -> Result<Self> {
     let origin = plan.at.units_ceil(SAMPLE_RATE)?;
-    let mut stream = Self {
-      key: plan.key,
-      mixer,
+    let end = plan.end.units_ceil(SAMPLE_RATE)?;
+    let key = plan.key;
+    let pending = decoder.prepare(plan, origin, end)?;
+    Self::connect(key, pending, origin, end, manual)
+  }
+
+  fn connect(
+    key: u64,
+    pending: buffer::Buffer,
+    origin: u64,
+    end: u64,
+    manual: bool,
+  ) -> Result<Self> {
+    Ok(Self {
+      key,
+      pending,
       sink: Playback::open(manual)?,
       origin,
       next: origin,
-      end: plan.end.units_ceil(SAMPLE_RATE)?,
-      start: Instant::now(),
+      end,
+      start: None,
       manual,
       peak: 0.,
       meter: meter::Meter::new(origin),
-    };
-    stream.fill(origin)?;
-    stream.sink.start()?;
-    stream.start = Instant::now();
-    Ok(stream)
+    })
   }
 
+  /// No media reads, waiting for channel messages or mixing on this thread.
   fn fill(&mut self, at: u64) -> Result<()> {
     ensure!(at <= self.next, "preview audio underrun");
-    while self.next < self.end && self.next - at < 12288 {
-      let n = (self.next + 4096).min(self.end);
-      let data = self.mixer.render_tapped(self.next..n, |tap, at, data| {
-        if matches!(tap, review_media::Tap::BeforeClamp) {
-          self.meter.push(at, data);
-        }
-      })?;
-      self.sink.queue(&data)?;
-      self.next = n;
+    while self.next < self.end && self.next - at < DEVICE_AHEAD {
+      let Some(block) = self.pending.poll()? else {
+        break;
+      };
+      ensure!(block.at == self.next, "audio block out of order");
+      self.sink.queue(&block.mix)?;
+      self.meter.push(block.at, &block.meter);
+      self.next += block.mix.len() as u64;
     }
     Ok(())
   }
 
-  fn pulse(&mut self) -> Result<Reading> {
-    let mut at = self.origin + self.sink.position()?;
+  fn pulse(&mut self) -> Result<Option<Reading>> {
+    if self.origin >= self.end {
+      return Ok(Some(Reading {
+        at: self.end,
+        peak: 0.,
+        levels: [0.; 2],
+        queued: 0,
+      }));
+    }
+    let start = if let Some(t) = self.start {
+      t
+    } else {
+      self.fill(self.origin)?;
+      if self.next < self.end && self.next - self.origin < DEVICE_AHEAD {
+        return Ok(None);
+      }
+      self.sink.start()?;
+      *self.start.insert(Instant::now())
+    };
+    let mut at = (self.origin + self.sink.position()?).min(self.end);
+    self.fill(at)?;
     if self.manual {
-      let target = (self.origin
-        + (self.start.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as u64)
+      let target = (self.origin + (start.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as u64)
         .min(self.end);
-      let mut samples = [[0.; 2]; 4096];
+      let mut samples = [[0.; 2]; buffer::BLOCK as usize];
       while at < target {
         self.fill(at)?;
-        let chunk = &mut samples[..(target - at).min(4096) as usize];
+        ensure!(self.next > at, "preview audio underrun");
+        let count = (target.min(self.next) - at).min(buffer::BLOCK);
+        let chunk = &mut samples[..count as usize];
         self.sink.read(chunk)?;
         self.peak = chunk
           .iter()
           .flatten()
           .fold(self.peak, |a, b| a.max(b.abs()));
-        at += chunk.len() as u64;
+        at += count;
       }
     }
-    at = at.min(self.end);
-    self.fill(at)?;
     let levels = self.meter.at(at);
     if !self.manual {
       self.peak = self.peak.max(levels[0].max(levels[1]).min(1.));
     }
-    Ok(Reading {
+    Ok(Some(Reading {
       at,
       peak: self.peak,
       levels,
-    })
+      queued: self.next - at,
+    }))
   }
 }
 
 struct Reading {
+  queued: u64,
   at: u64,
   peak: f32,
   levels: [f32; 2],
@@ -149,7 +181,7 @@ struct Pulse {
   value: Result<Reading>,
 }
 
-fn audio(manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>) {
+fn audio(manual: bool, decoder: buffer::Decoder, rx: Receiver<Command>, tx: Sender<Pulse>) {
   let mut active: Option<Stream> = None;
   loop {
     let command = if active.is_none() {
@@ -167,7 +199,7 @@ fn audio(manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>) {
       let item = rx.try_iter().last().unwrap_or(item);
       if let Command::Play(plan) = item {
         let key = plan.key;
-        match Stream::start(plan, manual) {
+        match Stream::start(plan, manual, &decoder) {
           Ok(stream) => active = Some(stream),
           Err(e) => {
             let _ = tx.send(Pulse { key, value: Err(e) });
@@ -176,7 +208,9 @@ fn audio(manual: bool, rx: Receiver<Command>, tx: Sender<Pulse>) {
       }
     }
     if let Some(stream) = &mut active {
-      let value = stream.pulse();
+      let Some(value) = stream.pulse().transpose() else {
+        continue;
+      };
       let done = !value.as_ref().is_ok_and(|reading| reading.at < stream.end);
       if tx
         .send(Pulse {
@@ -206,6 +240,7 @@ pub struct Transport {
   pub solo: Option<Id>,
   pub muted: bool,
   pub looping: bool,
+  pub queued: u64,
   pub peak: f32,
   pub levels: [f32; 2],
   pub warning: Option<String>,
@@ -215,9 +250,10 @@ impl Transport {
   pub fn new(root: MediaRoot, manual: bool) -> Result<Self> {
     let (tx, control) = mpsc::channel();
     let (events, rx) = mpsc::channel();
+    let decoder = buffer::Decoder::new()?;
     thread::Builder::new()
       .name("preview audio".into())
-      .spawn(move || audio(manual, control, events))?;
+      .spawn(move || audio(manual, decoder, control, events))?;
     Ok(Self {
       root,
       tx,
@@ -230,6 +266,7 @@ impl Transport {
       solo: None,
       muted: false,
       looping: false,
+      queued: 0,
       peak: 0.,
       levels: [0.; 2],
       warning: None,
@@ -254,6 +291,7 @@ impl Transport {
     self.solo = None;
     self.anchor = None;
     self.sample = None;
+    self.queued = 0;
     self.levels = [0.; 2];
   }
   pub fn play(
@@ -293,6 +331,7 @@ impl Transport {
 
   fn fallback(&mut self, message: String) {
     self.warning = Some(message);
+    self.queued = 0;
     self.levels = [0.; 2];
     if let Some(pos) = self.sample.take() {
       let _ = self.tx.send(Command::Stop);
@@ -313,7 +352,13 @@ impl Transport {
         continue;
       }
       match pulse.value {
-        Ok(Reading { at, peak, levels }) => {
+        Ok(Reading {
+          at,
+          peak,
+          levels,
+          queued,
+        }) => {
+          self.queued = queued;
           self.sample = Time::new(at, SAMPLE_RATE).ok();
           self.peak = peak;
           self.levels = levels;

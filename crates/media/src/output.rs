@@ -39,6 +39,26 @@ impl Engine {
     })
   }
 
+  /// Keep the readers used in this advancing frame, including both
+  /// monitors and every layer of a transition. A superseded 4K cursor
+  /// can otherwise hold two large surfaces and its own decoder queue
+  /// through an entire unrelated shot. Scrubbing uses a separate policy.
+  pub fn playback_frame<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+    let marker = self.sources.marker();
+    let result = draw(self);
+    self.sources.retire_unused(marker);
+    result
+  }
+
+  /// Collect timing for an explicitly requested measurement. Regular
+  /// rendering has no input timers or memory queries.
+  pub fn measure_inputs(&mut self) {
+    self.sources.cost = Some(Default::default());
+  }
+  pub fn finish_measurement(&mut self) -> Option<crate::SourceCost> {
+    self.sources.finish_cost(self.renderer.gpu())
+  }
+
   /// Replace host locations while keeping the device and unaffected inputs alive.
   pub fn update_root(&mut self, root: MediaRoot) {
     self.sources.update_root(root);

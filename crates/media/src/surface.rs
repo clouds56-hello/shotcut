@@ -11,7 +11,39 @@ use review_render::{Gpu, Input};
 use std::ptr::NonNull;
 use wgpu::{TextureFormat as Format, TextureUsages as Uses, hal::api::Metal};
 
+/// Process allocations reported by this Metal device. Driver caches and
+/// other users of the same device can contribute to the reading.
+pub(crate) fn device_bytes(gpu: &Gpu) -> Option<u64> {
+  // SAFETY: Inspect the Metal device through wgpu's read guard. Do not
+  // change it, submit work or retain the borrowed handle after returning.
+  let guard = unsafe { gpu.device.as_hal::<Metal>() }?;
+  Some(guard.raw_device().currentAllocatedSize() as u64)
+}
+
+/// Simultaneous process values in bytes. Their accounting overlaps.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Memory {
+  pub resident: u64,
+  pub footprint: u64,
+  pub compressed: u64,
+}
+
+pub fn process_memory() -> Option<Memory> {
+  let mut size = Memory::default();
+  // SAFETY: The helper writes three distinct u64s owned by this call.
+  // It does not retain any pointers.
+  let ok = unsafe {
+    rv_memory(
+      &mut size.resident,
+      &mut size.footprint,
+      &mut size.compressed,
+    )
+  };
+  (ok != 0).then_some(size)
+}
+
 unsafe extern "C" {
+  fn rv_memory(resident: *mut u64, footprint: *mut u64, compressed: *mut u64) -> i32;
   fn rv_buffer_create(width: u32, height: u32, format: u32) -> *mut CVPixelBuffer;
 }
 
@@ -42,6 +74,10 @@ impl Buffer {
     let ptr = unsafe { rv_buffer_create(size.width, size.height, format) };
     let ptr = NonNull::new(ptr).context("could not create a Core Video surface")?;
     Ok(Self(unsafe { CFRetained::from_raw(ptr) }))
+  }
+
+  pub(crate) fn bytes(&self) -> u64 {
+    CVPixelBufferGetDataSize(&self.0) as u64
   }
 
   pub(crate) fn sampled(&self, gpu: &Gpu) -> Result<Input> {

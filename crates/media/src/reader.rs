@@ -212,6 +212,15 @@ impl Video {
     )
   }
 
+  pub(crate) fn retained_bytes(&self) -> u64 {
+    self
+      .current
+      .iter()
+      .chain(&self.next)
+      .map(|f| f.pixels.bytes())
+      .sum()
+  }
+
   pub fn selected_time(&self) -> Option<Time> {
     self.current.as_ref().map(|s| s.at)
   }

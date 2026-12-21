@@ -21,6 +21,10 @@ pub use review_core::GradeTarget;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
+  StartTrace {
+    capacity: Option<usize>,
+  },
+  FinishTrace {},
   Seek {
     at: Time,
   },

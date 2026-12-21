@@ -72,7 +72,7 @@ This is a working map of the product. The starting review was based on `c3621da`
 | P5 · Motion | [Rig evaluation](../crates/core/src/rig) supports timed role bindings, parenting, following, aiming, planar two-bone IK and per-shot tracking. [Native inspection](../crates/app/tests/native/rig.rs) follows a moving part and compares named curves. | The [moving lift](../crates/demo/tests/spatial.rs) exercises spatial tracking across cuts. Refine motion paths and attachments where artwork deforms under the anchor. |
 | P6 · Spatial scenes | [Scenes and models](../crates/core/src/spatial) share one rig and time model. [GPU surfaces](../crates/render/src/spatial) resolve depth, shading, textures and independent lenses. [Native inspection](../crates/app/tests/native/spatial.rs) follows a lit instance back to its geometry and material. | Check larger assemblies, transparent intersections, motion under directional lighting, extreme blur and long-running performance. Rendered Blender media and indexed meshes have separate inputs. |
 | P7 · Finishing | [Hardware delivery](../crates/media/tests/delivery.rs) and the stereo mixer share source timing with playback. [Input timing](../crates/core/tests/retime.rs) supports ramps and holds inside individual shots, layers and overlays. [Volume curves and balance](../crates/core/tests/sound.rs) apply per placement. [Named grades](../crates/core/tests/finishing/color.rs), 3D tables and [monitor scopes](../crates/app/tests/native/color.rs) work on shots and the combined sequence. Output is SDR H.264 with optional AAC. | [Export replay](../crates/app/tests/native/delivery.rs) now follows a movie back to its saved graph. Measure color, sync and playback over sustained edits. Verify HDR and wide gamut separately. |
-| P8 · Product and performance | [4K and variable-rate sampling](../crates/media/tests/video.rs), preview lookahead, bounded decode cursors and the worker measurement below cover short material. | Profile a sustained cut, repeated source switches, seek tails, memory including GPU allocations, display intervals, dropped frames and slow or absent drives. Use the results to improve the same workflows. |
+| P8 · Product and performance | [4K and variable-rate sampling](../crates/media/tests/video.rs), [bounded monitor recording](../crates/app/tests/native/trace.rs), [sustained playback](#sustained-monitor-measurement) and reading audio independently of the sink cover playback across repeated cuts. | Continue measuring slow storage, frequent jumps, multi-layer playback, high resolution, A/B, input precision and physical display pacing. |
 
 ### Recent product review
 
@@ -251,6 +251,20 @@ A reviewer should see an uninterrupted run through cuts, immediately recognize a
 3. Scrub rapidly past compressed frames, settle on a requested source time and compare the decoded result to a known still. Change an inactive shot and a visible one. Inspect the end of a shortened edit, pause, resume, mute, switch comparison and reconnect a missing original. An earlier seek repainting over the last choice, an incorrect frame, a silent audio restart or a view action writing a project file fails the workflow.
 4. Track resource use through long runs, including resident memory, GPU estimates when available, active decoders, pending pictures, thumbnail pressure and retained surfaces. Keep instrumentation bounded and off by default. Use the results to prioritize cuts, monitor responsiveness and useful preview quality. Recheck the same workloads after a change.
 
+### Keep original color and edges during a long preview
+
+Opening the recording, scrubbing to a frame and placing it in a scene should retrieve the same sample. Avoid decoding obsolete 4K buffers. Test a compact native video path with synthetic patches, moving detail, video and full range, tagged matrices, rotation, an alpha source and a variable hold. Compare known colors and the existing system decode. Check a film and a spatial texture. Reject a speedup that shifts source times or changes the transfer curve, clips visible colors, rounds paths to assumed frame rates, loses transparency or diverges between monitor and delivery. Keep the native RGB path for unsupported inputs. Measure repeated switches and long runs before adopting a new default.
+
+### Judge detail while playing
+
+A reviewer who notices a soft edge should know what resolution they are seeing. Let them raise the monitor resolution, revisit the same frame and compare scopes, without editing the shot or losing playback. Let them lower it on a slow composite. Keep an ordinary viewing default. Distinguish the project's dimensions from the rendered monitor dimensions, keep both A and B understandable when their sizes differ, and never claim a scaled image is the full source.
+
+Exercise the toolbar and the viewer command on footage, an animated canvas, a perspective scene and an A/B pair. Use a separate local workspace for the preference. Check the requested frame against an independent render at that size. Verify that switching while playing preserves the audio clock, viewpoint, playhead and live edits. Include a narrow window, an empty or audio-only monitor, very large inputs and a rapid change of mind. A view setting changing the export, edit files, measured scene geometry or projection, a misleading size label or stale frames left in the queue fails this pass.
+
+### Distinguish the playhead from an inspected change
+
+A history detail can describe a different placement than the one on screen. A person browsing differences must be able to tell which one they are watching and how to visit the affected picture. Preserve the deliberately independent playhead when inspecting a row. In an unfamiliar comparison with removals and insertions, show the identity of the current shot and whether the inspected difference affects it. Offer precise navigation to the side that still contains a deleted placement. Check a shorter cut, a reordered cut, changes to shared room assets and a stationary inspector while playback advances. A preview silently jumping on selection, contradictory gap text without context or an affected shot going unreachable is a failure.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
@@ -308,3 +322,33 @@ The [worker measurement](#reproduce-the-worker-measurement) produced the followi
 The direct case ran first. Device and codec warmup can affect both cases. Peak resident size was about 348 MiB before and 349 MiB after. This measure cannot isolate GPU allocations. The compositor used one and two intermediate textures respectively. The Metal bridge shares video and preview surfaces. Images still require an initial upload. The worker waits for GPU completion before handing the surface to GPUI. See [media and transfer details](rendering.md#macos-media-path).
 
 Both runs exceeded a single 60 Hz frame budget at the cut. The second run completed 14 of 24 jumps within budget in each case. This short fixture often revisits nearby times. It cannot predict the cost of random access across an entire recording. The direct cut and the slowest direct seek took longer on the second run. Repeat the test before drawing conclusions about cold starts or isolated jumps. Measure the viewer separately with a presentation trace before claiming sustained 60 fps.
+
+### Sustained monitor measurement
+
+On macOS with Metal and FFmpeg, run the following separately from other tests or builds.
+
+```sh
+cargo test --release --locked -p clip-review-v2 --features visual-tests --test native \
+  measure_sustained -- --ignored --test-threads=1 --nocapture
+```
+
+The [test](../crates/app/tests/native/trace/performance.rs) generates an eight-second UHD H.264 pattern at 60 fps. Four different sections play in sixteen placements on a 1920 × 1080 sequence. The default camera preview is 1280 × 720. Keep the original recording at 3840 × 2160. The optimized viewer runs in a hidden 1400 × 890 window. The test saves its [monitor trace](agent.md#measure-native-playback) in the capture directory and checks the selected picture after 55 rapid jumps. It uses no live user project or screen input.
+
+A separate local exercise uses nine recordings, 16 placements, four dissolves, composited shots and 48 kHz stereo across the full cut. There are 1,872 timeline slots at 30000/1001 fps. Seek to 18 distant positions and issue 55 rapid jumps before playing to the end. Use the same media and view settings for each build.
+
+The table shows individual runs in milliseconds. Count dropped slots between distinct GPUI submissions, even when the same picture was submitted more than once. Include initial playback in the maximum. Compare by input. These runs illustrate problems and their variability. They are neither production guarantees nor physical scanout measurements.
+
+| Input | Change | Missing slots | Interval p95 | Longest hold | Longest cut interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4K60 pattern | Original eight-frame queue | 158 / 3840 | 22.22 | 313.21 | 313.21 |
+| 4K60 pattern | Time and memory based window | 221 / 3840 | 22.12 | 705.38 | 517.40 |
+| 4K60 pattern | Also retire idle decoders | 1 / 3840 | 22.67 | 49.61 | 22.80 |
+| 4K60 pattern | Repeated with the checked-in test | 3 / 3840 | 21.92 | 64.31 | 20.88 |
+| Mixed recordings | Original eight-frame queue | 124 / 1872 | 44.54 | 867.15 | 50.63 |
+| Mixed recordings | Time and memory based window | 81 / 1872 | 44.31 | 631.36 | 39.87 |
+| Mixed recordings | Also separate mixing and playback | 31 / 1872 | 41.78 | 200.42 | 166.59 |
+| Mixed recordings | Also retire idle decoders | 18 / 1872 | 41.59 | 179.71 | 114.64 |
+
+A longer queue alone did not fix the problem. During the slowest hold in the second pattern run, video preparation reached 691 ms and the monitor fell 73 slots behind. Once the worker retired unrelated readers, the pattern kept one advancing reader and about 32 MiB in retained decoded samples. The sampled process footprint peaked near 187 MiB and Metal allocations near 30 MiB. The last mixed run peaked near 175 MiB in process footprint and 45 MiB for Metal. The numbers can overlap and exclude some memory used by system services.
+
+The last mixed run still encountered a cold 372 ms video read. The first image of that shot took 425 ms in the worker and missed its planned slot. The 18 seek round trips, including command dispatch and status polling, had a median of 131 ms and a maximum of 254 ms. Slow cuts and long seeks still need work. Test both immediate playback while tiles are loading and playback after they settle. Keep measurement out of the saved edit and use the image and time checks even when the timing varies.

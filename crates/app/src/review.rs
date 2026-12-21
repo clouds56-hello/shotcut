@@ -225,9 +225,9 @@ impl Review {
     cx.spawn_in(window, async move |view, cx| {
       let mut delay = 6;
       loop {
-        cx.background_executor()
-          .timer(Duration::from_millis(delay))
-          .await;
+        let wait = Duration::from_millis(delay);
+        let deadline = Instant::now() + wait;
+        cx.background_executor().timer(wait).await;
         let mut draw_hidden = false;
         let result = cx.update(|window, cx| {
           if hidden && (window.is_window_active() || window.is_visible()) {
@@ -236,7 +236,9 @@ impl Review {
             return false;
           }
           let Ok((changed, playing, busy)) = view.update(cx, |review, cx| {
+            let started = Instant::now();
             let changed = review.tick(window);
+            review.preview.trace_tick(deadline, started);
             if changed {
               cx.notify();
             }
@@ -874,12 +876,13 @@ impl Review {
       "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
+      "trace":p.trace_status(),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
-      "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"muted":t.muted,"audio_peak":t.peak,
+      "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,"muted":t.muted,"audio_peak":t.peak,
       "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
       "color_warnings":p.warnings,
       "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
@@ -930,6 +933,8 @@ impl Review {
     let mut visiting_a = false;
     match action {
       View {} => return Ok(self.status(window)),
+      StartTrace { capacity } => return self.preview.start_trace(capacity),
+      FinishTrace {} => return self.preview.finish_trace(),
       Play {} => {
         self.pending_steps = 0;
         ensure!(

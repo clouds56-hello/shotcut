@@ -10,6 +10,22 @@ use std::{
   path::{Path, PathBuf},
 };
 
+/// Optional measurement of a single monitor request. Includes only this
+/// worker's synchronous input preparation. Device totals are wider in scope.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct SourceCost {
+  pub inputs: u32,
+  pub video_inputs: u32,
+  pub cold_cursors: u32,
+  pub opened: u32,
+  pub source_us: u64,
+  pub video_us: u64,
+  pub cursors: usize,
+  pub video_bytes: u64,
+  pub image_bytes: u64,
+  pub metal_bytes: Option<u64>,
+}
+
 /// A local root is separate from the authored file. Resolve symlinks and
 /// reject paths that escape that root before contacting a decoder.
 #[derive(Clone)]
@@ -223,6 +239,7 @@ pub struct Sources {
   /// recency and compare complete text and style before reusing a texture.
   titles: BTreeMap<u64, (Title, Input)>,
   videos: VecDeque<Cached<Video>>,
+  pub(crate) cost: Option<SourceCost>,
   last_video: Option<Id>,
   clock: u64,
 }
@@ -234,6 +251,7 @@ impl Sources {
       images: BTreeMap::new(),
       titles: BTreeMap::new(),
       videos: VecDeque::new(),
+      cost: None,
       last_video: None,
       clock: 0,
     }
@@ -252,6 +270,43 @@ impl Sources {
   }
 
   pub fn input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
+    if self.cost.is_none() {
+      return self.resolve_input(project, gpu, sample);
+    }
+    let start = std::time::Instant::now();
+    let result = self.resolve_input(project, gpu, sample);
+    if let Some(cost) = &mut self.cost {
+      cost.inputs += 1;
+      cost.source_us += start.elapsed().as_micros() as u64;
+    }
+    result
+  }
+
+  pub(crate) fn marker(&self) -> u64 {
+    self.clock
+  }
+  pub(crate) fn retire_unused(&mut self, marker: u64) {
+    self.videos.retain(|reader| reader.used > marker);
+    if self.videos.is_empty() {
+      self.last_video = None;
+    }
+  }
+
+  pub(crate) fn finish_cost(&mut self, gpu: &Gpu) -> Option<SourceCost> {
+    let mut cost = self.cost.take()?;
+    cost.cursors = self.videos.len();
+    cost.video_bytes = self.videos.iter().map(|v| v.source.retained_bytes()).sum();
+    cost.image_bytes = self
+      .images
+      .values()
+      .map(|v| v.source.bytes())
+      .chain(self.titles.values().map(|(_, i)| i.bytes()))
+      .sum();
+    cost.metal_bytes = crate::surface::device_bytes(gpu);
+    Some(cost)
+  }
+
+  fn resolve_input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
     self.clock += 1;
     self.last_video = None;
     let media = match &project.get(&sample.media)?.object {
@@ -312,9 +367,14 @@ impl Sources {
         Ok(source)
       }
       MediaKind::Video { .. } => {
+        let start = self.cost.as_ref().map(|_| std::time::Instant::now());
         let result = self
           .video(&path, stamp, media, sample.at)?
           .frame(gpu, sample.at)?;
+        if let (Some(start), Some(cost)) = (start, &mut self.cost) {
+          cost.video_inputs += 1;
+          cost.video_us += start.elapsed().as_micros() as u64;
+        }
         self.last_video = Some(sample.media.clone());
         Ok(result)
       }
@@ -339,6 +399,11 @@ impl Sources {
       .filter(|(_, item)| item.matches(media, stamp) && item.source.can_continue(at))
       .max_by_key(|(_, item)| item.source.selected_time())
       .map(|(i, _)| i);
+    if nearest.is_none()
+      && let Some(cost) = &mut self.cost
+    {
+      cost.cold_cursors += 1;
+    }
     let old = if let Some(i) = nearest {
       self.videos.remove(i)
     } else if self.videos.len() == VIDEO_LIMIT {
@@ -349,6 +414,9 @@ impl Sources {
     let mut item = match old {
       Some(item) => item,
       None => {
+        if let Some(cost) = &mut self.cost {
+          cost.opened += 1;
+        }
         if !self.videos.iter().any(|c| c.matches(media, stamp)) {
           verify(path, stamp, media)?;
         }

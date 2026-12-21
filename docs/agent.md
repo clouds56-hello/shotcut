@@ -523,6 +523,29 @@ Use `{"kind":"delivery","id":"…"}` for `from` in `render_frame`, `measure_colo
 
 After an interrupted publication, `{"op":"deliveries","pending":true}` lists unfinished records. Match the existing file with `--movie`. If a matching entry has `complete: false`, `{"op":"recover_movie","id":"…"}` with the same file and project rechecks its bytes and finishes that record. A missing or changed movie leaves the pending entry untouched. A `delivery_pending` reply means that the movie was published but the last project transaction failed. Keep the file and inspect the returned ID before retrying. [Review can do the same check](review.md#find-a-movie-in-history).
 
+## Measure native playback
+
+Use a private window and socket as described [below](#test-the-native-workflow). Start from a settled picture. Send each JSON object separately to the viewer. Let the clock advance between `play` and `pause`. For a complete run turn looping off, then inspect `view` periodically until playback stops and the final picture is ready.
+
+```json
+{"op":"loop","enabled":false}
+{"op":"start_trace","capacity":16384}
+{"op":"play"}
+{"op":"view"}
+{"op":"pause"}
+{"op":"finish_trace"}
+```
+
+The recorder is off by default. An active `view.trace` includes the retained paint count, capacity and number discarded. Capacity defaults to 8,192 and accepts 1 through 16,384. Starting a second trace preserves the first and reports an error. Finishing returns `duration_us`, `capacity`, `discarded` and the retained `paints` in order. It stops recording without changing playback or the edit.
+
+- Each row represents a picture submitted to a GPUI monitor. `at_us` measures time from the start of the trace. Ignore thumbnails and empty monitors, which produce no rows. Split by `reference` to distinguish A from B. Group continuous playback by `playing`, `clock` and `epoch` to separate transport restarts and invalidated requests. `audio` indicates the use of the audio clock. `audio_queued` counts stereo sample frames already scheduled at the device, excluding additional blocks on the decoder thread. Keep seeks and loop boundaries out of the count of skipped frames.
+- `target` is the playhead. `visible` is the shared timeline time of the image, including on A when comparing by placement. `slot` and `target_slot` are zero-based indices at `step`. The same `accepted` value may be painted more than once. Count distinct slots per side to measure coverage. Compare consecutive `at_us` values at changes of slot to measure holds. A held source can occupy several timeline slots.
+- `prefetched` indicates a frame taken from the ready queue. `scheduled` includes the rolling window and `buffered` counts future results. `timing` is absent on pictures requested before instrumentation began. It reports microseconds waiting for the worker, rendering the request and waiting after completion until this submission, including planned lookahead. Both panes share one request. Do not add the times twice.
+- `size` gives the rendered monitor dimensions. `refresh` records microseconds between the last two viewer ticks, time past the latest requested wakeup, the duration of the latest tick and the interval from that tick's end to the monitor submission. A tick can occur without a paint. Optional `memory` samples at most four times per second report process resident, physical footprint and compressed bytes together. These quantities overlap.
+- `timing.inputs` covers synchronous source preparation within that request. Video time includes file and decoder work. `cold_cursors` counts requests without a nearby advancing cursor. `opened` counts newly opened readers. `video_bytes` counts the decoded samples retained by these cursors, excluding the decoder's private buffers. `image_bytes` estimates cached images, tables and titles. The optional `metal_bytes` is the device's allocation estimate for this process. It includes other work on the device and can overlap resident memory.
+
+The trace records submissions to the window. Compositor delays, physical display refresh and requests that never reach a monitor need separate measurements. A completed worker request or a lookahead hit alone cannot establish smooth playback.
+
 ## Test the native workflow
 
 Use a disposable project or an isolated copy, a private socket and a hidden, inactive GPUI window. Run the viewer with `--offscreen` and a dedicated `--agent-socket` in a build with the `visual-tests` feature. Verify both visibility and activation after launch, navigation, focus requests and playback. Read back the real GPUI scene and inspect rendered content, layout and state transitions. Check the project and working file for unintended writes.

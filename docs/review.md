@@ -79,7 +79,7 @@ A visible layer or shot reference must retain its own picture when the library c
 
 ## Playback and recovery checks
 
-A rolling queue can prepare up to eight future pictures or four pairs across a cut. The audio clock decides which picture to present. Changes to the viewpoint or document retire the previous generation. A skipped display tick can retire obsolete work. The viewer reports its requested time, shown time, number of queued pictures and count of prefetched pictures used. These counters do not measure physical display scanout.
+The viewer prepares about 400 ms of pictures across a cut, subject to the [shared memory and slot limits](architecture.md#keep-the-player-clock-independent-of-decoding). At a typical 1280 × 720 preview this allows 12 future frames at 29.97 fps or 24 at 60 fps. The audio clock decides which picture to present. Changes to the viewpoint or document retire the previous generation. A skipped display tick can retire obsolete work. The viewer reports its requested time, shown time, number of queued pictures and count of prefetched pictures used. Use the [monitor trace](agent.md#measure-native-playback) to distinguish a prepared picture from an image submitted to the window. Neither measures physical display scanout.
 
 Test input dispatch uses the hidden GPUI window directly. Input simulation and scene capture require both the visual test feature and an inactive, invisible test window. No operating system input is synthesized.
 
