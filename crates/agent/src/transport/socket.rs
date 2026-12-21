@@ -96,17 +96,66 @@ impl BoundSocket {
       Err(error) => return Err(error.into()),
       Ok(_) => return Err(io::Error::other("Choose an unused socket path.")),
     }
-    let listener = UnixListener::bind(path)?;
-    let identity = location.socket()?;
-    let guard = Self { location, identity };
-    fs::chmodat(
-      &guard.location.dir,
-      &guard.location.name,
-      Mode::RUSR | Mode::WUSR,
-      AtFlags::SYMLINK_NOFOLLOW,
-    )?;
-    listener.set_nonblocking(true)?;
+    let (mut guard, listener) = Self::prepare(path, location)?;
+    guard.publish(path.file_name().expect("checked socket name"))?;
     Ok((guard, listener))
+  }
+
+  // The requested path is also a readiness signal. Binding creates
+  // the directory entry before chmod can make it private. Stage it in
+  // the checked directory so a watcher cannot see that interval.
+  fn prepare(path: &Path, mut location: Location) -> io::Result<(Self, UnixListener)> {
+    let available = 103 - path.as_os_str().len() + location.name.len();
+    let mut last = io::ErrorKind::AddrInUse.into();
+    for _ in 0..32 {
+      let nonce = uuid::Uuid::new_v4().simple().to_string();
+      let name = &nonce[..available.min(nonce.len())];
+      if location
+        .name
+        .as_encoded_bytes()
+        .eq_ignore_ascii_case(name.as_bytes())
+      {
+        continue;
+      }
+      let listener = match UnixListener::bind(path.with_file_name(name)) {
+        Ok(listener) => listener,
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+          last = e;
+          continue;
+        }
+        Err(e) => return Err(e),
+      };
+      location.name = OsString::from(name);
+      let identity = location.socket()?;
+      let guard = Self { location, identity };
+      fs::chmodat(
+        &guard.location.dir,
+        &guard.location.name,
+        Mode::RUSR | Mode::WUSR,
+        AtFlags::SYMLINK_NOFOLLOW,
+      )?;
+      listener.set_nonblocking(true)?;
+      return Ok((guard, listener));
+    }
+    Err(last)
+  }
+
+  fn publish(&mut self, name: &std::ffi::OsStr) -> io::Result<()> {
+    let current = self.location.socket()?;
+    if !same_socket(&current, &self.identity) || current.st_mode & 0o7777 != 0o600 {
+      return Err(io::Error::other("Socket changed before publication."));
+    }
+    // Another editor may have arrived since the original path check.
+    let dir = &self.location.dir;
+    fs::renameat_with(
+      dir,
+      &self.location.name,
+      dir,
+      name,
+      fs::RenameFlags::NOREPLACE,
+    )?;
+    self.location.name = name.to_owned();
+    Ok(())
   }
 }
 
@@ -189,4 +238,57 @@ pub(super) fn connect(path: &Path) -> io::Result<UnixStream> {
   check_peer(&stream).map_err(|e| io::Error::other(format!("Could not verify the viewer. {e}")))?;
   stream.set_nonblocking(true)?;
   Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::unix::fs::PermissionsExt;
+
+  #[test]
+  fn the_published_name_only_appears_when_ready_and_never_replaces_another_file() -> io::Result<()>
+  {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+    let path = root.join("agent");
+    let prepare = || BoundSocket::prepare(&path, Location::check(&path)?);
+    let (mut first, listener) = prepare()?;
+    let (mut second, _) = prepare()?;
+    assert!(!path.exists());
+    let name = path.file_name().unwrap();
+    first.publish(name)?;
+    let _client = connect(&path)?;
+    let (peer, _) = listener.accept()?;
+    check_peer(&peer)?;
+    assert!(second.publish(name).is_err());
+    drop(second);
+    assert!(same_socket(
+      &first.identity,
+      &Location::check(&path)?.socket()?
+    ));
+    drop(first);
+    let (mut third, _) = prepare()?;
+    std::fs::write(&path, b"keep")?;
+    assert!(third.publish(name).is_err());
+    drop(third);
+    assert_eq!(std::fs::read(&path)?, b"keep");
+    assert_eq!(std::fs::read_dir(&root)?.count(), 1);
+    Ok(())
+  }
+
+  #[test]
+  fn a_one_byte_name_at_the_darwin_limit_is_usable() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let parent = temp.path().canonicalize()?;
+    let root = parent.join("n".repeat(100 - parent.as_os_str().len()));
+    std::fs::create_dir(&root)?;
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+    let path = root.join("a");
+    assert_eq!(path.as_os_str().len(), 103);
+    let (_guard, listener) = BoundSocket::bind(&path)?;
+    let _client = connect(&path)?;
+    let (peer, _) = listener.accept()?;
+    check_peer(&peer)
+  }
 }
