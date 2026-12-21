@@ -83,8 +83,19 @@ impl Engine {
   }
 
   pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
+    self.render_while(project, frame, size, &|| true)
+  }
+
+  /// Abandon the frame at a source boundary if the view has moved on.
+  pub fn render_while(
+    &mut self,
+    project: &Project,
+    frame: &Frame,
+    size: Size,
+    current: &dyn Fn() -> bool,
+  ) -> Result<Rendered> {
     self.renderer.render_frame(frame, size, &mut |gpu, sample| {
-      self.sources.input(project, gpu, sample)
+      self.sources.input_while(project, gpu, sample, current)
     })
   }
 
@@ -95,16 +106,39 @@ impl Engine {
     size: Size,
     observer: review_render::Observer,
   ) -> Result<(Rendered, review_render::Guides)> {
+    self.observe_while(project, picture, size, observer, &|| true)
+  }
+
+  /// Apply the same cancellation rule to spatial observation.
+  pub fn observe_while(
+    &mut self,
+    project: &Project,
+    picture: &Picture,
+    size: Size,
+    observer: review_render::Observer,
+    current: &dyn Fn() -> bool,
+  ) -> Result<(Rendered, review_render::Guides)> {
     self
       .renderer
       .observe(picture, size, observer, &mut |gpu, sample| {
-        self.sources.input(project, gpu, sample)
+        self.sources.input_while(project, gpu, sample, current)
       })
   }
 
   pub fn picture(&mut self, project: &Project, picture: &Picture, size: Size) -> Result<Rendered> {
+    self.picture_while(project, picture, size, &|| true)
+  }
+
+  /// Apply the same cancellation rule to a source or isolated shot.
+  pub fn picture_while(
+    &mut self,
+    project: &Project,
+    picture: &Picture,
+    size: Size,
+    current: &dyn Fn() -> bool,
+  ) -> Result<Rendered> {
     self.renderer.render(picture, size, &mut |gpu, sample| {
-      self.sources.input(project, gpu, sample)
+      self.sources.input_while(project, gpu, sample, current)
     })
   }
 

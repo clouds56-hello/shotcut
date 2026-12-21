@@ -12,6 +12,7 @@ use std::{
   collections::{BTreeMap, VecDeque},
   sync::{
     Arc,
+    atomic::{AtomicU64, Ordering},
     mpsc::{self, Receiver, Sender},
   },
   thread,
@@ -137,7 +138,15 @@ impl Request {
     }
   }
 
-  fn render(&self, engine: &mut Engine, reference: bool) -> Option<Image> {
+  fn render(
+    &self,
+    engine: &mut Engine,
+    reference: bool,
+    current: &dyn Fn() -> bool,
+  ) -> Option<Image> {
+    if !current() {
+      return None;
+    }
     let project = if reference {
       self.reference.as_ref()?
     } else {
@@ -145,7 +154,7 @@ impl Request {
     };
     self.resolve(project, reference).transpose().map(|sample| {
       sample
-        .and_then(|s| self.render_sample(engine, project, s, reference))
+        .and_then(|s| self.render_sample(engine, project, s, reference, current))
         .map_err(format_error)
     })
   }
@@ -156,6 +165,7 @@ impl Request {
     project: &Project,
     sample: ViewSample,
     reference: bool,
+    current: &dyn Fn() -> bool,
   ) -> Result<Still> {
     let max = self.screen.edge;
     let mut first;
@@ -174,7 +184,8 @@ impl Request {
     let mut picture = match sample {
       ViewSample::Sequence(mut frame) => {
         visibility.frame(&mut frame);
-        let rendered = engine.render(project, &frame, fit(frame.size, max))?;
+        let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
+        anyhow::ensure!(current(), "render superseded");
         let present = |gpu: &review_render::Gpu| {
           if self.warnings {
             engine.display.warnings(gpu, &rendered)
@@ -245,7 +256,7 @@ impl Request {
     };
     let (frame, overlay) = match self.mode {
       Mode::Camera => (
-        engine.picture(project, &picture, fit(picture.size, max))?,
+        engine.picture_while(project, &picture, fit(picture.size, max), current)?,
         framing,
       ),
       Mode::Canvas => {
@@ -256,7 +267,7 @@ impl Request {
         picture.post.clear();
         let target = fit(picture.size, max);
         (
-          engine.picture(project, &picture, target)?,
+          engine.picture_while(project, &picture, target, current)?,
           Overlay::Gate {
             ratio: ratio as f32,
             target: picture
@@ -272,7 +283,7 @@ impl Request {
       }
       Mode::Scene => {
         let target = self.screen.observer;
-        let (frame, mut guides) = engine.observe(project, &picture, target, pose)?;
+        let (frame, mut guides) = engine.observe_while(project, &picture, target, pose, current)?;
         if let Subject::Source(id) = &self.subject
           && matches!(project.get(id)?.object, review_core::Object::Geometry(_))
         {
@@ -282,6 +293,7 @@ impl Request {
         (frame, Overlay::Scene(Arc::new(guides)))
       }
     };
+    anyhow::ensure!(current(), "render superseded");
     let timing = match (&self.subject, &picture.content) {
       (Subject::Source(id), review_core::Content::Media { input, .. })
         if !reference && !matches!(project.get(id)?.object, review_core::Object::Shot(_)) =>
@@ -421,16 +433,36 @@ fn format_error(error: anyhow::Error) -> String {
   format!("{error:#}")
 }
 
-fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
+// A second jump often arrives just after the monitor is painted. Let
+// that request interrupt the wait instead of starting an unrelated GOP.
+// Advancing playback has its own bounded queue and never waits here.
+const SEEK_SETTLE: Duration = Duration::from_millis(125);
+
+fn run(
+  mut root: MediaRoot,
+  rx: Receiver<Command>,
+  tx: Sender<Ready>,
+  epoch: &AtomicU64,
+) -> Result<()> {
   let mut engine = Engine::new(root.clone())?;
   let mut incoming = incoming::Incoming::default();
+  let mut last = trace::LastTask::default();
   let mut files = (0, VecDeque::new(), root.clone());
   let mut thumbs: Option<Thumbs> = None;
   let mut pictures = VecDeque::<Request>::new();
+  let mut settle = Instant::now();
   loop {
-    let first = if thumbs.is_none() && pictures.is_empty() && files.1.is_empty() {
+    let first = if !pictures.is_empty() {
+      None
+    } else if thumbs.is_none() && files.1.is_empty() {
       let Ok(command) = rx.recv() else { break };
       Some(command)
+    } else if let Some(wait) = settle.checked_duration_since(Instant::now()) {
+      match rx.recv_timeout(wait) {
+        Ok(msg) => Some(msg),
+        Err(mpsc::RecvTimeoutError::Timeout) => None,
+        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+      }
     } else {
       None
     };
@@ -462,19 +494,48 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
         Command::Files(batch, jobs, folder) => files = (batch, jobs, root.select(folder.as_ref())),
       }
     }
+    let began = Instant::now();
+    if pictures.is_empty() && began < settle {
+      continue;
+    }
+    let task;
     let ready = if let Some(job) = pictures.pop_front() {
+      task = trace::Task::Picture;
       let started = job.measurement.map(|request| {
         engine.start_measurement();
         (request, Instant::now())
       });
-      let render = |engine: &mut Engine| (job.render(engine, false), job.render(engine, true));
+      // The main thread can invalidate a request while this worker
+      // is synchronously reading. No partial pair can enter presentation.
+      let cancelled = std::cell::Cell::new(false);
+      let current = || {
+        let valid = job.epoch == epoch.load(Ordering::Relaxed);
+        if !valid {
+          cancelled.set(true);
+        }
+        valid
+      };
+      let render = |engine: &mut Engine| {
+        (
+          job.render(engine, false, &current),
+          job.render(engine, true, &current),
+        )
+      };
       let (image, reference) = if job.advancing {
         engine.playback_frame(incoming.take(job.epoch, job.at), render)
       } else {
         render(&mut engine)
       };
+      let stopped = cancelled.get();
+      let (image, reference) = if stopped {
+        (None, None)
+      } else {
+        (image, reference)
+      };
       let cost = started.and_then(|(request, start)| {
         Some(Box::new(trace::Work {
+          behind: last.since(job.start),
+          cancelled: stopped,
           request,
           advancing: job.advancing,
           queued: job.start,
@@ -483,7 +544,14 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
           measurement: engine.finish_measurement()?,
         }))
       });
-      incoming.schedule(&job, &root);
+      if !stopped {
+        incoming.schedule(&job, &root);
+      }
+      settle = if job.advancing {
+        began
+      } else {
+        Instant::now() + SEEK_SETTLE
+      };
       Ready::Frame(Displayed {
         cost,
         prefetched: false,
@@ -496,6 +564,11 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
     } else if let Some(queue) = &mut thumbs
       && let Some(id) = queue.todo.pop_front()
     {
+      task = if id.time.is_some() {
+        trace::Task::Strip
+      } else {
+        trace::Task::Thumbnail
+      };
       let project = if id.reference {
         queue
           .reference
@@ -509,12 +582,14 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
         .map_err(format_error);
       Ready::Thumbnail(queue.epoch, id, image)
     } else if let Some(path) = files.1.pop_front() {
+      task = trace::Task::File;
       let sample = FileSample::read(&files.2, &mut engine, &path).map_err(format_error);
       Ready::File(files.0, path, sample)
     } else {
       thumbs = None;
       continue;
     };
+    last.finish(task, began);
     if tx.send(ready).is_err() {
       break;
     }
@@ -534,6 +609,7 @@ pub struct Preview {
   future: BTreeMap<Time, Displayed>,
   pub hits: u64,
   epoch: u64,
+  active_epoch: Arc<AtomicU64>,
   batch: u64,
   latest: Option<Displayed>,
   pub thumbs: BTreeMap<Id, Image>,
@@ -562,10 +638,12 @@ impl Preview {
   pub fn new(root: MediaRoot) -> Result<Self> {
     let (tx, requests) = mpsc::channel();
     let (ready, rx) = mpsc::channel();
+    let active_epoch = Arc::new(AtomicU64::new(0));
+    let worker_epoch = active_epoch.clone();
     thread::Builder::new()
       .name("preview renderer".into())
       .spawn(move || {
-        if let Err(error) = run(root, requests, ready.clone()) {
+        if let Err(error) = run(root, requests, ready.clone(), &worker_epoch) {
           let _ = ready.send(Ready::Failed(format_error(error)));
         }
       })?;
@@ -581,6 +659,7 @@ impl Preview {
       future: Default::default(),
       hits: 0,
       epoch: 0,
+      active_epoch,
       batch: 0,
       latest: None,
       thumbs: BTreeMap::new(),
@@ -615,6 +694,7 @@ impl Preview {
 
   fn advance_epoch(&mut self) {
     self.epoch += 1;
+    self.active_epoch.store(self.epoch, Ordering::Relaxed);
     self.scheduled.clear();
     self.future.clear();
   }
@@ -624,7 +704,10 @@ impl Preview {
   /// window. Presentation stays on the audio clock even when decoding races ahead.
   pub fn request(&mut self, m: &Model, reset: bool, playing: bool) {
     let now = m.current();
-    if reset || now < self.target {
+    // During a forward drag we keep the last visible image but no
+    // longer want the previous in-flight request. A pause at the same
+    // instant can still use a scheduled sample from playback.
+    if reset || now < self.target || (!playing && now != self.target) {
       self.advance_epoch();
       if reset {
         self.latest = None;

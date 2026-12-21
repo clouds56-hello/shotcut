@@ -37,7 +37,7 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   })?;
   app.send(json!({"op":"pause"}))?;
   app.send(seek(4, 1))?;
-  app.capture("paused")?;
+  let paired = app.capture("paused")?;
   let trace = app.send(json!({"op":"finish_trace"}))?;
   assert_eq!(trace["discarded"], 0);
   let paints = trace["paints"].as_array().unwrap();
@@ -52,9 +52,22 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
       ["queued_us", "started_us", "finished_us", "received_us"]
         .map(|k| render[k].as_u64().unwrap());
     assert!(queued <= start && start <= finish && finish <= received);
+    if let Some(wait) = render["behind"].as_object() {
+      assert!(matches!(
+        wait["kind"].as_str(),
+        Some("picture" | "strip" | "file" | "thumbnail")
+      ));
+      let us = wait["us"].as_u64().unwrap();
+      assert!(us > 0 && us <= start - queued);
+    }
     assert_eq!(render["failed"], false);
     let display = &render["presentation"];
-    assert_eq!(display["surfaces"], 2);
+    if render["cancelled"] == true {
+      assert_eq!(render["obsolete"], true);
+      assert!(display["surfaces"].as_u64().unwrap() < 2);
+    } else {
+      assert_eq!(display["surfaces"], 2);
+    }
     let sources = &render["inputs"];
     let video = sources["video_us"].as_u64().unwrap();
     let preparation: u64 = ["cursor_us", "seek_us", "read_us", "import_us"]
@@ -75,6 +88,7 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   for paint in paints.iter().filter(|p| !p["timing"].is_null()) {
     let timing = &paint["timing"];
     let job = requests[&timing["request"].as_u64().unwrap()];
+    assert_eq!(job["cancelled"], false);
     assert_eq!(job["epoch"], paint["epoch"]);
     assert_eq!(job["at"], paint["visible"]);
     assert_eq!(job["presentation"], timing["presentation"]);
@@ -136,6 +150,42 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
     );
   }
   assert!(app.view()?["trace"].is_null());
+
+  // Alternate direction across the cut. An interrupted pair must never
+  // paint either monitor and the final seek must settle on both sides.
+  app.send(json!({"op":"start_trace","capacity":1024}))?;
+  for i in 0..55 {
+    app.send(seek(if i % 2 == 0 { i } else { 203 - i }, 24))?;
+  }
+  app.send(seek(4, 1))?;
+  let settled = app.ready()?;
+  assert_eq!(settled["shown_at"], seek(4, 1)["at"]);
+  assert_eq!(settled["sides"], 2);
+  assert_eq!(settled["token"], initial["token"]);
+  let after = app.capture("settled")?;
+  assert!(monitor_distance(&paired, &after) < 0.2);
+  let burst = app.send(json!({"op":"finish_trace"}))?;
+  let paints = burst["paints"].as_array().unwrap();
+  let last = |side| paints.iter().rfind(|p| p["reference"] == side).unwrap();
+  for side in [true, false] {
+    assert_eq!(last(side)["visible"], seek(4, 1)["at"]);
+    assert_eq!(last(side)["timing"]["presentation"]["surfaces"], 2);
+  }
+  assert_eq!(
+    last(true)["timing"]["request"],
+    last(false)["timing"]["request"]
+  );
+  for job in burst["renders"].as_array().unwrap() {
+    assert_eq!(job["failed"], false);
+    if job["cancelled"] == true {
+      assert_eq!(job["obsolete"], true);
+      assert!(
+        paints
+          .iter()
+          .all(|p| p["timing"]["request"] != job["request"])
+      );
+    }
+  }
   app.send(json!({"op":"compare","revision":null}))?;
   app.ready()?;
   app.send(json!({"op":"start_trace","capacity":128}))?;

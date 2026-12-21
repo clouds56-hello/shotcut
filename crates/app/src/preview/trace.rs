@@ -18,8 +18,68 @@ use std::{
 const MAX_PAINTS: usize = 16_384;
 const DEFAULT_PAINTS: usize = 8_192;
 
+/// The last completed task can occupy the worker while a request waits
+/// in the queue. Only count the part after enqueue. Additional earlier
+/// work and scheduling delays remain part of the total queue interval.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Task {
+  Picture,
+  Thumbnail,
+  Strip,
+  File,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub(super) struct Overlap {
+  kind: Task,
+  us: u64,
+}
+
+#[derive(Default)]
+pub(super) struct LastTask(Option<(Task, Instant, Instant)>);
+
+impl LastTask {
+  pub(super) fn finish(&mut self, kind: Task, started: Instant) {
+    self.0 = Some((kind, started, Instant::now()));
+  }
+
+  pub(super) fn since(&self, queued: Instant) -> Option<Overlap> {
+    let (kind, start, end) = self.0?;
+    let us = micros(end.saturating_duration_since(queued.max(start)));
+    (us > 0).then_some(Overlap { kind, us })
+  }
+}
+
+#[test]
+fn count_only_work_during_the_wait() {
+  use Task::*;
+  let tick = Instant::now();
+  let ms = |n| tick + Duration::from_millis(n);
+  let last = LastTask(Some((Thumbnail, ms(4), ms(11))));
+  assert_eq!(LastTask::default().since(ms(0)), None);
+  assert_eq!(
+    last.since(ms(0)),
+    Some(Overlap {
+      kind: Thumbnail,
+      us: 7000
+    })
+  );
+  assert_eq!(
+    last.since(ms(9)),
+    Some(Overlap {
+      kind: Thumbnail,
+      us: 2000
+    })
+  );
+  assert_eq!(last.since(ms(11)), None);
+  assert_eq!(last.since(ms(15)), None);
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Work {
+  pub behind: Option<Overlap>,
+  pub cancelled: bool,
   pub request: u64,
   pub advancing: bool,
   pub queued: Instant,
@@ -42,11 +102,14 @@ struct Timings {
 /// monitor. One request may produce two images and any number of paints.
 #[derive(Serialize)]
 struct Completed {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  behind: Option<Overlap>,
   request: u64,
   epoch: u64,
   at: Time,
   advancing: bool,
   obsolete: bool,
+  cancelled: bool,
   failed: bool,
   queued_us: u64,
   started_us: u64,
@@ -134,11 +197,13 @@ impl Trace {
       log.discarded_renders += 1;
     }
     log.renders.push_back(Completed {
+      behind: work.behind,
       request: work.request,
       epoch: frame.epoch,
       at: frame.at,
       advancing: work.advancing,
       obsolete: frame.epoch != epoch,
+      cancelled: work.cancelled,
       failed: frame.image.as_ref().is_some_and(Result::is_err)
         || frame.reference.as_ref().is_some_and(Result::is_err),
       queued_us: micros(work.queued.duration_since(log.start)),

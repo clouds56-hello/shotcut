@@ -335,6 +335,42 @@ A 120-frame test at 30000/1001 fps had 120120 media ticks at 30000 Hz. The 600 H
 
 A regression on a 120-frame clip reproduced the shorter duration both through the independent reader and on reimport. Seven cases now check complete frames at 24000/1001, 30000/1001 and 60000/1001 fps, partial frames at 24 and 25 fps, and a 30 fps cut just one audio sample into its final frame. Each test cuts the last frame from the encoded movie and writes it again at the exact remaining duration. Audio track lengths are checked within one sample.
 
+### Stop a seek from queuing behind its own thumbnail
+
+On an eightfold zoom, 18 of 18 individual jumps in a local multi-camera cut waited behind a thumbnail. In a separate run mostly free of queueing, a slow read accounted for 563 ms of a 707 ms jump. These are different problems. Record the type and overlap of the most recent work before each traced monitor job. Issue the main picture before any new still work on navigation, comparison, edits and reconnection. Avoid scheduling an unseen midpoint for every shot. Protect rapid follow-up requests from thumbnail work while ensuring that a pause fills all visible cells. Retest the idle state, a rolling film, high zoom, 55 rapid changes and a jump into a transition with a second monitor. Track time to the selected frame separately from time to finish the strip. Check that no thumbnail is stale after an edit, that the hidden window stays inactive and that neither saved document changes.
+
+### Stop work on renders the viewer has abandoned
+
+If the operator drags past an in-flight two-pane request, stop before starting the second pane or reading more layers. Discard both panes together. A stopped request is obsolete and cannot be shown, cached as the current result or reported as a decode error. Leave currently running native decoder calls on their owning thread. Check new forward and backward jumps, switching revisions, an ordinary pause on an already scheduled frame, and decoding a new image immediately after a cancelled multi-layer job. Keep exact export, color measurement and the stable audio clock independent.
+
+### Maintain detail when zooming into a long shot
+
+The old strip capped the number of picture samples for the entire shot, so one sample could fill several screens at high zoom. Keep the picture width tied to lane height. At 256× zoom pan through the middle and the final portion of a single long shot. Check that neighboring samples stay distinct, shared slots survive panning, and the last sample precedes the cut. Only generate requests for visible slots. Repeat for the two sides of a transition and a retimed overlay, including high precision clocks.
+
+### Keep the next shot available when playback stalls
+
+The first slow run had already exhausted the picture queue before a cut. A long read skipped the planned handoff. Preserve the benefit of a prepared decoder when a few display slots go missing. Always select the actual requested time, never the earlier primed pixels. Check changed paths and stamps, two simultaneous uses of a recording, forward progress across a sample boundary, a long jump and a seek. Keep the normal exact path as the first choice. Avoid decoding a long GOP on the assumption that a prime is always faster than a seek.
+
+On a silent review the monotonic clock can race past an entire shot while the first picture is blocked. Exercise a slow input with a deterministic interruption. Keep play, pause, seek and the final sample responsive and show the reason for waiting. Verify that temporary silence or a muted preview does not change the authored audio. Keep the device clock authoritative whenever sound is playing.
+
+### See the inputs and motion inside a filmed scene
+
+A row of screen overlays only answers what was added after the shot. Opening a scene in the inspector should also let the reviewer locate the actual layers of a four-way split or an animated figure in time. In the native editor, offer an explicit view of scene inputs with the name of their owner, real isolated pictures, timing, layer visibility and authored motion cues. Keep ordinary sequence review compact. Avoid a layout jump while a cut is playing. Return to the overview at the same instant and magnification.
+
+Check a shot with an offset, speed changes and a hold. The layer interval in scene time has to map to the shot clock before drawing it in the sequence. Check overlapping placements, a reused scene, hidden and inactive parts, a source opened independently, an incoming change and a layer that disappears. Keep the inspector and the current layer in agreement. Scrolling or switching the display must preserve both files. Presenting the entire scene in every row, guessing a frame by linear interpolation through a speed ramp, or switching to an unrelated project page is a failure.
+
+### Attach a point to a deforming panel
+
+A camera operator can follow the rigid placement of a drawing today. To keep a prop, a focus mark or another part of the rig on a moving feature in the artwork, also offer an anchor that follows a material point through the mesh. Keep the existing rigid choice available for framing the whole figure. Make the choice visible in the inspector. Carry it through the agent, working state, comparison, restoration, observation and delivery.
+
+Check both triangles of a nonplanar displacement field, other cells and the outermost vertex. Compare the solved point with the GPU on a flat layer and on a tilted, lit panel. Exercise a named deformation channel, the parent, an independent follower, aim, a two-bone goal, an off-center tracking shot and a focus target. A point that drifts over the drawing, follows an axis-aligned bounding box, ignores depth, changes with preview visibility or alters a rigid binding is a failure.
+
+### Local preview copies for slow recordings
+
+Keep large recordings in their current directories. On explicit request, make lighter local copies for selected clips and shots. Reuse overlapping requests, report progress, allow interruption and deletion, and leave the working file and revision history intact. Show which picture is in use. Allow the reviewer to return to the recording for a color or detail check. Use the original for delivery and for hearing the source.
+
+Play and seek near both ends of a selection, through retimes, transitions, held frames, a variable-rate source and compared revisions. Check mapped folders, a changed recording, a missing or damaged preview, repeated requests and cache removal. Measure extra space, cold and warm seeks and picture differences. A neighboring sample, an unannounced substitution, a link to the wrong take, stale frames after reconnection, an edit on observation or an export from a reduced copy is a failure.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
@@ -469,3 +505,27 @@ The following runs use two spare readers at most. Cut work measures the first co
 No audio refill was needed in these three runs with sound. A previous run exhausted the queue and lost its audio clock, which motivated the interruption test. For the seeks, the median time until the requested slot was ready was 114 ms. A separate [seek test](#keep-the-selected-picture-ahead-of-thumbnails) must account for the long wait behind other work.
 
 The separate untagged 4K60 check exercised the RGB fallback. All 15 incoming samples arrived. The longest preparation took 246.61 ms and the largest handoff retained 31.64 MiB. The monitor covered 3,837 of 3,840 slots with a 27.27 ms maximum interval over a cut. After 55 rapid seeks the selected region matched the direct seek pixel for pixel and matched again after a visit to a distant frame.
+
+### Seek under load
+
+Use 18 individual jumps followed by 55 rapid moves, release and a return to the beginning. The earlier eightfold zoom run waited behind thumbnails on all 18 jumps for up to 147 ms. After prioritizing the monitor and delaying low priority work, the same zoom run waited behind no thumbnail on those jumps. A cold run still encountered a thumbnail already in progress for 90 ms. These are measurements from a single local machine, with nine linked recordings.
+
+| View | Median jump, ms | Slowest jump, ms | Last move to ready, ms | Interrupted renders |
+| --- | --- | --- | --- | --- |
+| Paired, scopes | 127 | 290 | 161 | 25 |
+| Eightfold zoom | 115 | 285 | 59 | 29 |
+| Eightfold zoom, cold | 116 | 177 | 111 | 25 |
+| Normal | 106 | 551 | 67 | 28 |
+
+No interrupted request reached either monitor or raised an error. The cold zoom run needed a further 1,578 ms for 28 thumbnails after release. The slowest individual jump in the normal view needed 406 ms to read the source. Use the same measurements to assess local copies built on request for specific clips or shots.
+
+Repeat continuous playback with a paired cut and a tagged 4K60 pattern. Each run reached the final slot. These counts describe native scene paints in a hidden window. They exclude physical display scanout.
+
+| Material | Unpainted slots | Longest cut interval, ms | Longest interval, ms | Backward steps |
+| --- | --- | --- | --- | --- |
+| Paired with sound and scopes | 4 / 1,872 | 43.05 | 80.86 | 0 |
+| 4K60 | 210 / 3,840 | 1850.82 | 1850.82 | 0 |
+| 4K60, repeat | 2 / 3,840 | 22.71 | 43.11 | 0 |
+| 4K60, earlier queue | 99 / 3,840 | 201.83 | 461.03 | 0 |
+
+During the slowest interval in the first 4K run, a read took 747 ms before the cut. The first request after it landed 35 slots past the planned entry point. Opening, seeking and reading took a further 1,660 ms. The repeat adopted all 15 planned readers. The variability calls for a reproducible interruption and recovery test. A single smooth run cannot establish a worst-case delay.

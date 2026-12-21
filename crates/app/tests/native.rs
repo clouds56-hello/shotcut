@@ -163,10 +163,16 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let initial = (fs::read(&working)?, fs::read(&history)?);
   let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
   let status = app.ready()?;
-  ensure!(
-    status["tiles"].as_u64().unwrap_or_default() >= 10 && status["waveform"] == 1100,
-    "{status}"
+  // The library has eight image-bearing inputs. Each visible shot gets
+  // its own timed strip without an extra, unused midpoint decode.
+  assert_eq!(
+    status["tile_ids"],
+    json!([
+      "cabin", "cables", "clouds", "crossing", "forest", "peaks", "ridge", "sky"
+    ])
   );
+  assert_eq!(status["waveform"], 1100);
+  ensure!(status["strip"].as_u64().unwrap_or_default() > 8);
   let token = status["token"].clone();
   app.send(json!({"op":"focus"}))?;
   app.capture("opening")?;

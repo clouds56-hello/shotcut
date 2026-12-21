@@ -434,12 +434,11 @@ impl Review {
     let mut samples = vec![];
     self.inspector_thumbnails.schedule(&mut samples);
     samples.extend(self.layout.tiles(&self.model));
-    let mut ids = self.layout.shots(&self.model);
+    // Shots are already sampled at their displayed times. Only request
+    // a separate midpoint when a library or inspector row needs one.
+    let mut ids = Vec::new();
     if self.show_library && !self.files.open {
       self.library.schedule(self.model.scope, &mut ids);
-    }
-    if let Some(c) = self.model.cut() {
-      ids.push(c.shot.clone());
     }
     if let Some(id) = &self.model.source {
       ids.push(id.clone());
@@ -478,7 +477,6 @@ impl Review {
     });
     self.viewport.follow(&self.model);
     self.layout.view = self.viewport;
-    self.thumbnails(None);
     if restored {
       self.audition = model::Audition::B;
       self.update_waveforms(true, true);
@@ -495,6 +493,7 @@ impl Review {
     self
       .preview
       .request(&self.model, true, self.transport.playing());
+    self.thumbnails(None);
   }
 
   fn close_match(&mut self) {
@@ -622,9 +621,6 @@ impl Review {
     if reference_changed {
       self.preview.invalidate_reference();
     }
-    if !affected.is_empty() || reference_changed {
-      self.thumbnails(Some(&affected));
-    }
     let m = &self.model;
     let failed = [true, false]
       .iter()
@@ -657,6 +653,9 @@ impl Review {
       Some(id) => source && m.project.source_sound(id).ok().flatten().is_some(),
       None => sequence,
     };
+    if !affected.is_empty() || reference_changed {
+      self.thumbnails(Some(&affected));
+    }
     self.update_waveforms(sequence, source);
     if audible || self.transport.warning.is_some() {
       self.transport.warning = None;
@@ -943,6 +942,7 @@ impl Review {
     #[cfg(feature = "visual-tests")]
     if self.offscreen {
       status["inspector_rows"] = self.inspector_thumbnails.status(p);
+      status["tile_ids"] = json!(p.thumbs.keys().collect::<Vec<_>>());
     }
     status
   }
@@ -1643,9 +1643,6 @@ impl Review {
       self.layout.view = self.viewport;
       thumbs = true;
     }
-    if sources || thumbs {
-      self.thumbnails(None);
-    }
     if sources {
       if let Some((id, _)) = self.model.candidate()
         && self.model.source.as_ref().is_some_and(|next| next != id)
@@ -1673,6 +1670,9 @@ impl Review {
       self
         .preview
         .request(&self.model, self.scrub.is_none(), self.transport.playing());
+    }
+    if sources || thumbs {
+      self.thumbnails(None);
     }
     cx.notify();
     Ok(self.status(window))

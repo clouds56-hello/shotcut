@@ -247,6 +247,50 @@ fn writer_keeps_both_encoders_moving_beyond_the_initial_buffers() -> Result<()> 
 }
 
 #[test]
+fn superseded_dissolve_skips_the_next_input_and_leaves_the_engine_usable() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let base = cut(dir.path())?;
+  let seq = id("film");
+  let mut film = base.sequence(&seq)?.clone();
+  film.audio.clear();
+  film.shots[1].transition = Some(Transition {
+    from: id("red"),
+    duration: Time::millis(250),
+    blend: Blend::Dissolve,
+    easing: Easing::Linear,
+  });
+  let project = base.edit(&[Edit::Replace {
+    id: seq.clone(),
+    object: Object::Sequence(film),
+  }])?;
+  let at = Time::millis(375);
+  let frame = project.frame(&seq, at)?;
+  let mut engine = Engine::new(MediaRoot::new(dir.path())?)?;
+  for count in [0, 1] {
+    let remaining = std::cell::Cell::new(count);
+    let current = || match remaining.get() {
+      0 => false,
+      n => {
+        remaining.set(n - 1);
+        true
+      }
+    };
+    engine.start_measurement();
+    let result = engine.render_while(&project, &frame, SIZE, &current);
+    assert!(result.is_err());
+    let stats = engine.finish_measurement().unwrap();
+    assert_eq!(stats.inputs.inputs, count);
+    assert_eq!(stats.presentation.surfaces, 0);
+  }
+  engine.start_measurement();
+  let pixels = engine.pixels(&project, &seq, at)?;
+  assert_eq!(engine.finish_measurement().unwrap().inputs.inputs, 2);
+  let p = pixels.pixel(131, 80);
+  assert!(p[0] > 140 && p[1] > 128);
+  Ok(())
+}
+
+#[test]
 fn decoded_transitions_and_music_match_the_frame_schedule() -> Result<()> {
   let dir = tempfile::tempdir()?;
   let base = cut(dir.path())?;

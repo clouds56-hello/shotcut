@@ -279,6 +279,22 @@ impl Sources {
     self.root = root;
   }
 
+  // Check on both sides of synchronous decoder work. A blocked call must
+  // return on this worker, but an expired draw can release its textures
+  // without submitting the rest of a composite.
+  pub(crate) fn input_while(
+    &mut self,
+    project: &Project,
+    gpu: &Gpu,
+    sample: &Sample,
+    current: &dyn Fn() -> bool,
+  ) -> Result<Input> {
+    ensure!(current(), "render superseded");
+    let input = self.input(project, gpu, sample)?;
+    ensure!(current(), "render superseded");
+    Ok(input)
+  }
+
   pub fn input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
     if self.cost.is_none() {
       return self.resolve_input(project, gpu, sample);

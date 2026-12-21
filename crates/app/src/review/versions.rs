@@ -56,13 +56,13 @@ impl Review {
           .files
           .changed(&self.model.project, self.model.status.generation);
         self.library.refresh(&self.model.project, &self.root);
-        self.thumbnails(Some(&effect.affected));
         if effect.picture {
           self.pending_steps = 0;
           self
             .preview
             .request(&self.model, true, self.transport.playing());
         }
+        self.thumbnails(Some(&effect.affected));
         let same_pair = paired
           && self.model.audio_pair()
           && before_subject == self.model.subject()

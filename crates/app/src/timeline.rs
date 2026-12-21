@@ -196,18 +196,6 @@ impl Layout {
     }
     out
   }
-  pub fn shots(&self, m: &Model) -> Vec<Id> {
-    self
-      .cells(m, false)
-      .iter()
-      .filter(|cell| cell.width > 5.)
-      .flat_map(|cell| {
-        let incoming = m.cuts[cell.index].shot.clone();
-        let outgoing = cell.overlap.then(|| m.cuts[cell.index - 1].shot.clone());
-        std::iter::once(incoming).chain(outgoing)
-      })
-      .collect()
-  }
   pub fn tiles(&self, m: &Model) -> Vec<Tile> {
     [false, true]
       .into_iter()
