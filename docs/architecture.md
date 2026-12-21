@@ -78,6 +78,14 @@ Use a common time base for the MP4 movie and video track that represents the fra
 
 A media reader selects frames in presentation order before importing their IOSurfaces. For supported progressive opaque SDR recordings, the device samples the retained luma and chroma textures directly using the declared matrix and range. The same conversion feeds filmed layers and textured geometry. Keep the original presentation timestamp, transform and hold duration on both paths. A failed import retries that time with system RGB conversion and keeps that reader on RGB. Unknown matrices, unsupported profiles, variable color descriptions, interlacing, alpha, HDR and higher bit depths stay on the system path. See [input sampling](rendering.md) for precision checks.
 
+### Keep local preview time out of the edit
+
+For an explicit selection, trace the visible layers through scene, filmed clip, overlay and retime clocks to source windows. An ordinary cut excludes its right endpoint. A terminal hold can include its last instant. Combine touching trims within a selection and reuse covered regions between selections. Keep disjoint intervals separate. Store all owners of a shared movie.
+
+Use the GPU to reduce opaque progressive 8-bit SDR H.264 and HEVC inputs to a long edge of at most 960 pixels. The H.264 storage stream has an independent picture for every original sample, including variable frame rate samples. Its private 30 Hz clock indexes frames by ordinal. A sorted list of original presentation times plus the neighboring samples makes a seek or step return exactly the original position. The camera and composition still execute at review time.
+
+Build movies privately, recheck the recording, working token, folder generation and preview generation, then publish a single index. Store the movie IDs and sampled identities locally. The project carries no proxy paths. Only a viewer engine explicitly supplied with this pool can use it. A changed or missing camera original still fails original validation. A broken local movie falls back to the original. No proxy contains sound.
+
 ### Keep the player clock independent of decoding
 
 A decoder thread mixes the requested range into a bounded queue. The device thread owns the sink, meters samples as they pass and reports the playback cursor. It can answer while a slow source read is still in progress. Each play or seek replaces the receiver. A blocked producer wakes up when the previous receiver goes away. At most one source read can still be in progress on that thread. A late block cannot enter the new stream. The device starts after three blocks or at the end of a shorter selection. While playing it aims to schedule six blocks ahead and can finish scheduling a block already started. The mix queue holds at most thirty blocks. Each block contains up to 4,096 stereo sample frames with the output and unclipped meter values.

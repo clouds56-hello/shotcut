@@ -47,6 +47,7 @@ typedef struct {
   double transform[4];
   uint32_t matrix;
   uint32_t pixel_format;
+  uint32_t proxy_eligible;
 } RVInfo;
 
 static void fail(char *message, NSString *reason) {
@@ -119,6 +120,12 @@ static void rv_planar_options(AVAssetTrack *track, RVInfo *info) {
   if (chroma && ![chroma isEqual:(__bridge NSString *)kCVImageBufferChromaLocation_Left]
       && ![chroma isEqual:(__bridge NSString *)kCVImageBufferChromaLocation_Center]) return;
   id matrix = tags[(__bridge NSString *)kCVImageBufferYCbCrMatrixKey];
+  // Untagged SDR can be decoded through the system RGB path.
+  // A different explicit matrix needs separate color validation.
+  if (!matrix) {
+    info->proxy_eligible = 1;
+    return;
+  }
   if ([matrix isEqual:(__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_709_2]) {
     info->matrix = 709;
   } else if ([matrix isEqual:(__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_601_4]) {
@@ -126,6 +133,7 @@ static void rv_planar_options(AVAssetTrack *track, RVInfo *info) {
   } else {
     return;
   }
+  info->proxy_eligible = 1;
   info->pixel_format = [tags[(__bridge NSString *)kCMFormatDescriptionExtension_FullRangeVideo] isEqual:@YES]
     ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
     : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
@@ -156,6 +164,7 @@ void *rv_source_open(const char *path, RVInfo *info, char *message) {
           // Optional color metadata must never prevent an ordinary RGB read.
           info->matrix = 0;
           info->pixel_format = 0;
+          info->proxy_eligible = 0;
         }
         CGAffineTransform t = source.track.preferredTransform;
         CGSize size = source.track.naturalSize;
@@ -315,7 +324,7 @@ int rv_next(void *handle, RVTime *pts, CVPixelBufferRef *buffer, char *message) 
 @end
 
 void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime step,
-                     int32_t movieScale, int32_t videoScale, int sound, int hardware, char *message) {
+                     int32_t movieScale, int32_t videoScale, int sound, int hardware, int intra, char *message) {
   @autoreleasepool {
     @try {
       RVWriter *w = [RVWriter new];
@@ -324,6 +333,12 @@ void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime s
       if (!w.writer) { fail(message,error.localizedDescription); return NULL; }
       w.writer.movieTimeScale = movieScale;
       double rate = (double)step.scale / step.ticks;
+      NSMutableDictionary *compression = [@{
+        AVVideoAverageBitRateKey: @(llround(fmax(500000, width * (double)height * rate * (intra ? 0.95 : 0.19)))),
+        AVVideoExpectedSourceFrameRateKey: @(rate),
+        AVVideoAllowFrameReorderingKey: @NO
+      } mutableCopy];
+      if (intra) compression[AVVideoMaxKeyFrameIntervalKey] = @1;
       NSDictionary *settings = @{
         AVVideoCodecKey: AVVideoCodecTypeH264,
         AVVideoWidthKey: @(width), AVVideoHeightKey: @(height),
@@ -338,11 +353,7 @@ void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime s
           (id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
           (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @(hardware != 0)
         },
-        AVVideoCompressionPropertiesKey: @{
-          AVVideoAverageBitRateKey: @(llround(fmax(500000, width * (double)height * rate * 0.19))),
-          AVVideoExpectedSourceFrameRateKey: @(rate),
-          AVVideoAllowFrameReorderingKey: @NO
-        }
+        AVVideoCompressionPropertiesKey: compression
       };
       w.video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
       w.video.mediaTimeScale = videoScale;

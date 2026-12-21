@@ -19,6 +19,7 @@ mod search;
 mod sound;
 mod spatial;
 mod validate;
+mod windows;
 
 pub use clock::{Span, Time, TimeError};
 pub use color::*;
@@ -37,6 +38,7 @@ pub use schedule::*;
 pub use search::*;
 pub use sound::*;
 pub use spatial::*;
+pub use windows::SampleWindow;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {

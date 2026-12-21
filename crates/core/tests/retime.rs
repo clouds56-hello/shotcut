@@ -255,3 +255,67 @@ fn continuous_held_intervals_and_directional_rounding_at_mixed_scales() {
     Time::new(1, 3_528_000_000).unwrap()
   );
 }
+
+#[test]
+fn prepare_only_selected_video_windows_and_keep_the_last_held_sample() -> Result<(), Error> {
+  let p = fixture();
+  let windows = |a, b, includes_end| SampleWindow {
+    start: t(a),
+    end: t(b),
+    includes_end,
+  };
+  let rush = id("rush");
+  assert!(p.video_windows(&rush).is_err());
+  assert!(p.video_windows(&id("film")).is_err());
+  assert_eq!(
+    p.video_windows(&id("select"))?[&rush],
+    [windows(1, 9, false)]
+  );
+  assert_eq!(p.video_windows(&id("raw"))?[&rush], [windows(2, 6, false)]);
+  let size = json!({"width":640,"height":360});
+  let layer = |name: &str, source: &str, start: u64, duration: u64, offset: u64| {
+    json!({
+      "id":name,"source":source,"span":{"start":t(start),"duration":t(duration)},"offset":t(offset),
+      "transform":{"width":640,"height":360}
+    })
+  };
+  let mut hidden = layer("disabled", "rush", 0, 4, 5);
+  hidden["visible"] = json!(false);
+  let q = edit(
+    &p,
+    json!([
+      {"op":"create","id":"hold","name":"Wait","object":{"kind":"clip","source":"raw","span":{"start":t(1),"duration":t(1)}}},
+      {"op":"create","id":"trim","name":"Ready","object":{"kind":"clip","source":"raw","span":{"start":t(0),"duration":t(2)}}},
+      {"op":"create","id":"scene","name":"Dawn","object":{"kind":"scene_2d","size":size,"duration":t(4),"layers":[
+        layer("replay","insert",0,4,0),layer("late","rush",2,2,10),hidden
+      ]}},
+      {"op":"create","id":"final","name":"Intro","object":{"kind":"shot","source":"scene","size":size,"duration":t(4),
+        "time_map":scale(4,2),"post":[
+          {"kind":"overlay","layer":layer("cutaway","rush",3,1,8)},
+          {"kind":"overlay","layer":layer("overlap","rush",2,1,3)}
+        ]}}
+    ]),
+  )?;
+  assert_eq!(q.video_windows(&id("hold"))?[&rush], [windows(4, 4, true)]);
+  assert_eq!(q.video_windows(&id("trim"))?[&rush], [windows(2, 4, true)]);
+  let final_id = id("final");
+  let wanted = q.video_windows(&final_id)?;
+  assert_eq!(wanted[&rush], [windows(2, 4, true), windows(8, 9, false)]);
+  for i in 0..4000 {
+    for input in q.picture(&final_id, ms(i))?.sources() {
+      assert!(wanted[&input.media].iter().any(|w| w.contains(input.at)));
+    }
+  }
+  let mut intervals = vec![
+    windows(4, 5, false),
+    windows(2, 3, false),
+    windows(2, 4, true),
+    windows(5, 5, true),
+    windows(7, 8, false),
+  ];
+  SampleWindow::merge(&mut intervals);
+  assert_eq!(intervals, [windows(2, 5, true), windows(7, 8, false)]);
+  assert!(intervals[0].covers(windows(5, 5, true)));
+  assert!(!intervals[1].covers(windows(8, 8, true)));
+  Ok(())
+}

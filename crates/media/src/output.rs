@@ -82,6 +82,16 @@ impl Engine {
     self.sources.update_root(root);
   }
 
+  /// Install the local preview set explicitly on a viewer engine.
+  pub fn use_proxies(&mut self, files: crate::ProxyFiles) {
+    self.sources.use_proxies(files);
+  }
+
+  /// Input choices for the last composed picture, independent of tracing.
+  pub fn preview_inputs(&self) -> crate::PreviewInputs {
+    self.sources.proxies.counts
+  }
+
   pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
     self.render_while(project, frame, size, &|| true)
   }
@@ -94,6 +104,7 @@ impl Engine {
     size: Size,
     current: &dyn Fn() -> bool,
   ) -> Result<Rendered> {
+    self.sources.proxies.counts = Default::default();
     self.renderer.render_frame(frame, size, &mut |gpu, sample| {
       self.sources.input_while(project, gpu, sample, current)
     })
@@ -118,6 +129,7 @@ impl Engine {
     observer: review_render::Observer,
     current: &dyn Fn() -> bool,
   ) -> Result<(Rendered, review_render::Guides)> {
+    self.sources.proxies.counts = Default::default();
     self
       .renderer
       .observe(picture, size, observer, &mut |gpu, sample| {
@@ -137,6 +149,7 @@ impl Engine {
     size: Size,
     current: &dyn Fn() -> bool,
   ) -> Result<Rendered> {
+    self.sources.proxies.counts = Default::default();
     self.renderer.render(picture, size, &mut |gpu, sample| {
       self.sources.input_while(project, gpu, sample, current)
     })

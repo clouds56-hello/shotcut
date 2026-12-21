@@ -513,6 +513,36 @@ The two path flags are host configuration and never accepted over a socket. Only
 
 Use the returned generation as `folder_generation` with `import` and `relink` for external selections. An outdated selection fails even when the working token still matches. Either operation checks again at the time of the write. To verify the saved locator, omit `path` and `folder`. For a candidate, supply its `path` and optional target `folder`. A single-file relink always checks the full digest when saved. A folder move leaves portable locators unchanged and takes effect for every working file and revision on this Mac.
 
+### Make a local video proxy
+
+Use `plan_proxies` with a fresh working token and a nonempty `ids` list of clip and shot IDs. Read `tasks` for the recording ID, source time window, selections using each piece and `reuse`. Read `skipped` for incompatible recordings. A source file, a placement ID and an entire sequence are invalid selections. This query creates no movies.
+
+`prepare_proxies` accepts the same arguments in a direct call and waits for the job. The response includes its plan and the updated local summary. For example, try the recording and shot in the First Light example.
+
+```sh
+sample=local/first-light
+agent=target/debug/review-agent
+work=$sample/take.changes
+token=$("$agent" --working "$work" '{"op":"status"}' | jq -er .data.token)
+for op in plan_proxies prepare_proxies
+do
+  "$agent" --working "$work" --media-root "$sample" <<JSON
+{"op":"$op","token":"$token","ids":["summit","opening"]}
+JSON
+done
+```
+
+Call `{"op":"proxies"}` with the working file to read the independent cache generation and total bytes. Each piece includes the media ID, selected owners, time range, frame count, bytes and a basic availability check. Actual playback also verifies the recording and movie against their saved samples. Clear one or more owners with `clear_proxies`. This works while media is disconnected and after old selections disappear from the current working file. Removing the last owner deletes its movie.
+
+```sh
+generation=$("$agent" --working "$work" '{"op":"proxies"}' | jq -er .data.generation)
+"$agent" --working "$work" <<JSON
+{"op":"clear_proxies","generation":"$generation","ids":["summit","opening"]}
+JSON
+```
+
+The app uses a separate local preview directory per project on this Mac. A custom `--locations` stores the local previews under that private directory as well. A changed project token, folder mapping or cache generation during generation requires a fresh request. No preview action changes project history. The viewer can use a prepared interval anywhere it finds the same original ID, verified recording and time. Audio, direct frame renders, meter readings requested through the editing API and movie exports always use originals.
+
 ### Render a saved state
 
 For delivery specify a new file via `--output FILE` on the standalone process. Socket clients cannot supply arbitrary destinations. Pin a working token or a saved revision. The result identifies the input, its base, the sequence and frame or movie details. The output is never placed in the JSON reply. For example, after generating [First Light](../README.md#try-a-cut) run the following.

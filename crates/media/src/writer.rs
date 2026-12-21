@@ -28,6 +28,7 @@ unsafe extern "C" {
     video_scale: i32,
     sound: i32,
     hardware: i32,
+    intra: i32,
     message: *mut u8,
   ) -> *mut c_void;
   fn rv_write_frame(
@@ -92,7 +93,7 @@ impl Clocks {
 
 pub(crate) struct Writer {
   handle: Handle,
-  end: Stamp,
+  end: Option<Stamp>,
 }
 
 impl Writer {
@@ -101,6 +102,23 @@ impl Writer {
     size: Size,
     step: Time,
     duration: Time,
+    sound: bool,
+    hardware: bool,
+  ) -> Result<Self> {
+    Self::open(path, size, step, Some(duration), sound, hardware)
+  }
+
+  /// Frame indices in a local all-intra movie have a fixed storage
+  /// clock. The sample table maps each one to its original PTS.
+  pub fn proxy(path: &Path, size: Size, step: Time) -> Result<Self> {
+    Self::open(path, size, step, None, false, false)
+  }
+
+  fn open(
+    path: &Path,
+    size: Size,
+    step: Time,
+    duration: Option<Time>,
     sound: bool,
     hardware: bool,
   ) -> Result<Self> {
@@ -117,8 +135,8 @@ impl Writer {
       "unsupported frame rate"
     );
     let path = path_bytes(path)?;
-    let end = duration.try_into()?;
-    let clocks = Clocks::new(step, duration, sound)?;
+    let end = duration.map(Stamp::try_from).transpose()?;
+    let clocks = Clocks::new(step, duration.unwrap_or(step), sound)?;
     let mut message = [0; 512];
     // SAFETY: The URL source is NUL terminated and all outputs match the
     // native function. An owned writer is retained until finish or drop.
@@ -132,6 +150,7 @@ impl Writer {
         clocks.video,
         sound.into(),
         hardware.into(),
+        duration.is_none().into(),
         message.as_mut_ptr(),
       )
     };
@@ -199,10 +218,19 @@ impl Writer {
     Ok(())
   }
 
+  pub fn finish_proxy(mut self, duration: Time) -> Result<()> {
+    ensure!(self.end.is_none(), "delivery end already fixed");
+    self.end = Some(duration.try_into()?);
+    self.finish()
+  }
+
   pub fn finish(self) -> Result<()> {
+    let end = self
+      .end
+      .ok_or_else(|| anyhow::anyhow!("missing movie end"))?;
     let mut message = [0; 512];
     // SAFETY: This consumes the writer. Its handle lives through finalization.
-    if unsafe { rv_writer_finish(self.handle.0.as_ptr(), self.end, message.as_mut_ptr()) } == 0 {
+    if unsafe { rv_writer_finish(self.handle.0.as_ptr(), end, message.as_mut_ptr()) } == 0 {
       return Err(failure(&message));
     }
     Ok(())

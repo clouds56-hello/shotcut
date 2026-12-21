@@ -45,6 +45,7 @@ struct Info {
   transform: [f64; 4],
   matrix: u32,
   pixel_format: u32,
+  proxy_eligible: u32,
 }
 
 unsafe extern "C" {
@@ -293,6 +294,25 @@ impl Video {
       .chain(&self.next)
       .map(|f| f.pixels.bytes())
       .sum()
+  }
+
+  pub fn proxy_eligible(&self) -> bool {
+    self.info.proxy_eligible != 0
+  }
+
+  /// Advance the decoder by at most one sample. A preview copy uses
+  /// every actual presentation timestamp, including variable cadence.
+  pub(crate) fn next_sample_time(&mut self) -> Result<Option<Time>> {
+    let at = self.selected_time().context("no selected video sample")?;
+    if self.next.is_none() && !self.ended {
+      self.next = self.decode(&mut None)?;
+      self.ended = self.next.is_none();
+    }
+    ensure!(
+      self.next.as_ref().is_none_or(|n| n.at > at),
+      "video samples out of order"
+    );
+    Ok(self.next.as_ref().map(|f| f.at))
   }
 
   pub fn selected_time(&self) -> Option<Time> {

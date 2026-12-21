@@ -15,6 +15,8 @@ mod identity;
 pub use identity::file_identity;
 mod report;
 pub use report::{Link, LinkState, MediaFile, MediaReport};
+mod proxy;
+pub use proxy::{PROXY_EDGE, PreviewInputs, ProxyEncoder, ProxyFile, ProxyFiles, ProxyIndex};
 mod sources;
 pub use sources::{MediaRoot, Preparation, PreparedVideo, SourceCost, Sources, supported_file};
 mod mix;

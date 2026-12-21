@@ -17,6 +17,11 @@ pub use delivery::{
   recover_delivery,
 };
 mod media;
+mod proxies;
+pub use proxies::{
+  LocalProxies, ProxyPiece, ProxyPlan, ProxyProgress, ProxyReport, ProxyStamp, ProxyStore,
+  ProxySummary, ProxyTask,
+};
 mod response;
 pub use media::{ImportItem, MediaWrite};
 pub use review_store::Origin;
@@ -30,6 +35,19 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+  Proxies {},
+  PlanProxies {
+    token: Uuid,
+    ids: Vec<Id>,
+  },
+  PrepareProxies {
+    token: Uuid,
+    ids: Vec<Id>,
+  },
+  ClearProxies {
+    generation: Uuid,
+    ids: Vec<Id>,
+  },
   Folders {},
   CheckFolder {
     token: Uuid,
@@ -321,6 +339,19 @@ impl Session {
         let terms = review_core::SearchTerms::new(&query);
         Ok(json!({"from":from, "items":index.find(&terms).collect::<Vec<_>>() }))
       }
+      Proxies {} => value(
+        self
+          .proxy_store(self.work()?.status()?.project)
+          .load()?
+          .summary,
+      ),
+      PlanProxies { token, ids } => value(self.plan_proxies(token, &ids)?),
+      PrepareProxies { token, ids } => value(self.prepare_proxies(token, &ids, |_| true)?),
+      ClearProxies { generation, ids } => value(
+        self
+          .proxy_store(self.work()?.status()?.project)
+          .clear(generation, &ids)?,
+      ),
       Folders {} => {
         let snapshot = self.work()?.state()?;
         let local = self.folder_store(snapshot.status.project).load()?;

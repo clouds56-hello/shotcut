@@ -11,6 +11,7 @@ use std::{
 };
 
 mod prepare;
+mod proxies;
 pub use prepare::{Preparation, PreparedVideo};
 
 /// Timing fields cover synchronous work only. A speculative read is
@@ -19,6 +20,8 @@ pub use prepare::{Preparation, PreparedVideo};
 pub struct SourceCost {
   pub inputs: u32,
   pub video_inputs: u32,
+  pub proxy_inputs: u32,
+  pub proxy_fallbacks: u32,
   pub planar_inputs: u32,
   pub cold_cursors: u32,
   pub opened: u32,
@@ -249,6 +252,7 @@ pub struct Sources {
   prepared: Vec<PreparedVideo>,
   pub(crate) cost: Option<SourceCost>,
   last_video: Option<Id>,
+  pub(crate) proxies: proxies::LocalPreviews,
   clock: u64,
 }
 
@@ -262,6 +266,7 @@ impl Sources {
       prepared: Vec::new(),
       cost: None,
       last_video: None,
+      proxies: Default::default(),
       clock: 0,
     }
   }
@@ -276,6 +281,10 @@ impl Sources {
     self.videos.retain(|entry| same(&entry.media));
     self.last_video = None;
     self.prepared.clear();
+    self.proxies = proxies::LocalPreviews {
+      files: self.proxies.files.clone(),
+      ..Default::default()
+    };
     self.root = root;
   }
 
@@ -336,6 +345,7 @@ impl Sources {
   fn resolve_input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
     self.clock += 1;
     self.last_video = None;
+    self.proxies.timing = None;
     let media = match &project.get(&sample.media)?.object {
       Object::Title(title) => return self.title(gpu, &sample.media, title),
       Object::Media(media) => media,
@@ -396,13 +406,13 @@ impl Sources {
       MediaKind::Video { .. } => {
         let start = self.cost.as_ref().map(|_| std::time::Instant::now());
         let mut stats = self.cost.map(|c| c.reader);
-        let result = crate::reader::timed(stats.as_mut().map(|s| &mut s.cursor_us), || {
-          self.video(&path, stamp, media, sample.at)
-        })
-        .and_then(|v| v.measured_frame(gpu, sample.at, &mut stats));
+        let before = self.proxies.counts;
+        let result = self.recorded_input(gpu, sample, &path, stamp, media, &mut stats);
         if let (Some(start), Some(cost), Some(reader)) = (start, &mut self.cost, stats) {
           cost.reader = reader;
           cost.video_inputs += 1;
+          cost.proxy_inputs += self.proxies.counts.proxies - before.proxies;
+          cost.proxy_fallbacks += self.proxies.counts.fallbacks - before.fallbacks;
           cost.planar_inputs += u32::from(result.as_ref().is_ok_and(Input::is_planar));
           cost.video_us += start.elapsed().as_micros() as u64;
         }
@@ -473,7 +483,10 @@ impl Sources {
     if self.last_video.as_ref() != Some(id) {
       return None;
     }
-    self.videos.back()?.source.frame_times()
+    self
+      .proxies
+      .timing
+      .or_else(|| self.videos.back()?.source.frame_times())
   }
 
   fn title(&mut self, gpu: &Gpu, id: &Id, title: &Title) -> Result<Input> {

@@ -379,6 +379,24 @@ When four output frames fill the screen, dense thumbnails can suggest dozens of 
 
 When the renderer is late, the playhead and the current image can refer to different samples. Keep the requested time on the transport. The caption, comparison gap and time on each side of the monitor must refer to the picture actually on screen, including under a stall and placement alignment. Preserve both observations in the agent response. Recheck clock changes when seeking, crossing unequal edits and resuming sound.
 
+### Select the camera originals for a preview
+
+The unit of work is one chosen clip or shot. Trace through the time maps of the shot, filmed clips, screen overlays, nested scenes and textured planes. Intersect each time window on its own clock. Merge overlapping intervals of the same recording while retaining disjoint trims. Include the last source instant reached by a hold. A picture sampled exactly at an exclusive cut belongs to the next span. Keep the time of each source sample separately from any encoded preview clock.
+
+Use the original file for current identity, audio, export and detail checks. A local proxy replaces only the video decode on demand. Leave projection, cropping, animation, opacity, lighting, grades and transitions live. A change to the camera alone should reuse an unchanged selection. A change to the trim must never substitute frames outside a prepared range. Test duplicate placements, hidden layers, clipped holds and multiple trim windows on one long input.
+
+### Share and remove selected previews
+
+Show which recordings and trims a request would prepare, which parts can already play locally, and why a recording is unavailable. A clip and a shot can share frames. Keep a movie until its last owner is removed. Give the reviewer the total space on disk, the amount shared and a way to clear old selections after renaming, deleting, moving or editing their sources. Do not scan or copy a whole folder.
+
+Use an independent, private local directory for each project. Never accept an output path in a preview request. A cancelled job, an old working version, a simultaneous cleanup, a reconnected folder, a modified recording or an encoder failure must leave the previous usable set intact. Verify these cases with two clients, check private file handling and inspect the actual movies and project files after publication and removal.
+
+### Know which picture is on the monitor
+
+Prepare the current clip or shot in the native viewer. Place the control alongside monitor quality. Explain when only part of a cut is covered, make the actual input visible on both monitors and label fallbacks. Provide original-only viewing, progress, cancellation, release per selection and a way to release the project cache. Keep the media browser, camera, playhead and sound independent.
+
+Use a second client to build or remove a selection during review. Recheck at the same time, at an uncovered time, in a layered scene and with both sides compared. Confirm that moving through the project while a worker runs is safe. The existing picture may remain while a replacement arrives, with its own label. A stale thumbnail, scope or displayed time, lost selection, unexpected panel change, audio reset or extra undo step is a failure.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
@@ -543,3 +561,9 @@ During the slowest interval in the first 4K run, a read took 747 ms before the c
 A hidden viewer at 1,400 × 890 showed two selections of the same video and a filmed moving detail over a transition. The first selection held at half a second. The second read two seconds at half speed. At 64× zoom the visible interval spanned output frames 94 through 97. The four exact samples from each moving layer and one held input accounted for all nine overlay requests. Scrolling to rows 22 through 24 left only three still images. Clicking the lane moved the main transport. Both documents were unchanged.
 
 Undo restored the title and backing plate. The historical film later used its own thumbnail set after the working edit removed that sequence and reused the title ID with different text. At 860 × 580 the two caption rows, both sides of a wipe, the sound track and transport remained on screen. The first visual pass showed the playhead time under an earlier grid picture. Use the picture's own input time in the frame grid and keep the playhead value in the tooltip.
+
+### Late pictures and a held silent clock
+
+A delayed pair now reports the actual time of each visible image while the playhead requests a later slot. A hidden viewer with artificial video delay held both images at 0.333 s while waiting for frame 11 of a 24 Hz sequence. A resumed silent sequence completed without skipping a shot. Active sound keeps its own clock.
+
+The installed build ran the 64 s tagged 4K60 test and the 62.46 s two-monitor recording with scopes. Both reached the last slot with no reverse presentations. The tagged run missed 49 of 3,840 slots, with four video waits and a maximum gap of 1,375 ms. All 15 cut intervals were below 25 ms. The worst delays were inside shots. A GPU submission took 460 ms and a later source read took 669 ms. The paired run missed 67 of 1,872 slots and the maximum gap was 240 ms. The variance across runs still matters. Recheck source decoding separately from display scheduling with and without local previews.

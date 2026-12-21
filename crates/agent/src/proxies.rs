@@ -1,0 +1,254 @@
+//! Local, opt-in preview movies. A request is limited to the exact
+//! recording intervals of the chosen clips and shots. All file names
+//! come from the host and locally generated UUIDs.
+use crate::{Error, Result, Session};
+use anyhow::{Context, ensure};
+use review_core::{Id, Object, Project, SampleWindow, SourceIdentity, Time};
+use review_media::{
+  MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles, ProxyIndex, Video, file_identity,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+  collections::{BTreeMap, BTreeSet},
+  fs::{self, File},
+  os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+  path::PathBuf,
+  sync::Arc,
+};
+use uuid::Uuid;
+
+mod plan;
+mod storage;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProxyPiece {
+  pub media: Id,
+  pub window: SampleWindow,
+  pub owners: BTreeSet<Id>,
+  pub bytes: u64,
+  pub frames: usize,
+  pub available: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ProxySummary {
+  pub generation: Uuid,
+  pub pieces: Vec<ProxyPiece>,
+  pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LocalProxies {
+  pub summary: ProxySummary,
+  pub files: ProxyFiles,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProxyTask {
+  pub media: Id,
+  pub window: SampleWindow,
+  pub owners: BTreeSet<Id>,
+  pub reuse: bool,
+  #[serde(skip)]
+  movie: Uuid,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProxyPlan {
+  pub generation: Uuid,
+  pub tasks: Vec<ProxyTask>,
+  pub skipped: BTreeMap<Id, String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProxyReport {
+  pub local: ProxySummary,
+  pub plan: ProxyPlan,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProxyProgress {
+  pub media: Id,
+  pub window: SampleWindow,
+  pub at: Time,
+  pub frames: u64,
+  pub piece: usize,
+  pub total: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProxyStore {
+  dir: PathBuf,
+  project: Uuid,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+  schema: u32,
+  project: Uuid,
+  generation: Uuid,
+  movies: BTreeMap<Uuid, Record>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+  index: Arc<ProxyIndex>,
+  owners: BTreeSet<Id>,
+}
+
+impl Session {
+  pub fn proxy_store(&self, project: Uuid) -> ProxyStore {
+    let root = self.locations.clone().unwrap_or_else(|| {
+      std::env::home_dir()
+        .expect("a home directory is required for preview copies")
+        .join("Library")
+        .join("Caches")
+        .join("Clip Review V2")
+    });
+    ProxyStore {
+      dir: root.join("Previews").join(project.to_string()),
+      project,
+    }
+  }
+}
+
+pub use storage::ProxyStamp;
+
+impl Session {
+  pub fn plan_proxies(&self, token: Uuid, ids: &[Id]) -> Result<ProxyPlan> {
+    let state = self.checked(token)?;
+    let store = self.proxy_store(state.status.project);
+    let root = self
+      .folder_store(state.status.project)
+      .load()?
+      .bind(self.primary_root()?);
+    Ok(store.plan(&state.project, &root, ids)?.plan)
+  }
+
+  /// Prepare into a private staging directory. The callback may stop
+  /// between samples by returning false. Replacing a selection keeps
+  /// other owners of the same interval.
+  pub fn prepare_proxies(
+    &self,
+    token: Uuid,
+    ids: &[Id],
+    mut progress: impl FnMut(ProxyProgress) -> bool,
+  ) -> Result<ProxyReport> {
+    let state = self.checked(token)?;
+    let store = self.proxy_store(state.status.project);
+    let folders = self.folder_store(state.status.project);
+    let mapping = folders.load()?;
+    let root = mapping.bind(self.primary_root()?);
+    let plan::Selection {
+      plan,
+      originals,
+      damaged,
+    } = store.plan(&state.project, &root, ids)?;
+    if plan.tasks.is_empty() {
+      return Ok(ProxyReport {
+        local: store.load()?.summary,
+        plan,
+      });
+    }
+    let total = plan.tasks.iter().filter(|t| !t.reuse).count();
+    let mut prepared = BTreeMap::new();
+    let mut staged = BTreeMap::new();
+    store.directory(true)?;
+    let staging = tempfile::Builder::new()
+      .prefix(".prepare-")
+      .tempdir_in(&store.dir)?;
+    let mut last = None;
+    if total > 0 {
+      let mut encoder = ProxyEncoder::new()?;
+      for (i, task) in plan.tasks.iter().filter(|task| !task.reuse).enumerate() {
+        let path = staging.path().join(format!("{}.mp4", task.movie));
+        let index = encoder.encode(
+          &root,
+          &state.project,
+          &task.media,
+          task.window,
+          &path,
+          |at, frames| {
+            let update = ProxyProgress {
+              media: task.media.clone(),
+              window: task.window,
+              at,
+              frames,
+              piece: i + 1,
+              total,
+            };
+            ensure!(progress(update.clone()), "Preview preparation cancelled");
+            last = Some(update);
+            Ok(())
+          },
+        )?;
+        if index.source != originals[&task.media] {
+          return Err(Error::Invalid(
+            "recording changed during preview preparation",
+          ));
+        }
+        let file = File::open(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.sync_all()?;
+        prepared.insert(
+          task.movie,
+          Record {
+            index: Arc::new(index),
+            owners: task.owners.clone(),
+          },
+        );
+        staged.insert(task.movie, path);
+      }
+    }
+    plan::verify(&state.project, &root, &originals)?;
+    let final_check = last.unwrap_or_else(|| {
+      let first = &plan.tasks[0];
+      ProxyProgress {
+        media: first.media.clone(),
+        window: first.window,
+        at: first.window.end,
+        frames: 0,
+        piece: 0,
+        total,
+      }
+    });
+    if !progress(final_check) {
+      return Err(Error::Invalid("Preview preparation cancelled"));
+    }
+    let _mapping = folders.guard(mapping.generation)?;
+    let (_guard, previous) = store.guard(plan.generation)?;
+    self.checked(token)?;
+    let mut next = previous.clone();
+    let selected = plan
+      .tasks
+      .iter()
+      .flat_map(|t| &t.owners)
+      .collect::<BTreeSet<_>>();
+    next.movies.retain(|id, _| !damaged.contains(id));
+    for record in next.movies.values_mut() {
+      record.owners.retain(|id| !selected.contains(id));
+    }
+    for task in plan.tasks.iter().filter(|task| task.reuse) {
+      let record = next
+        .movies
+        .get_mut(&task.movie)
+        .context("Preview no longer available")?;
+      record.owners.extend(task.owners.iter().cloned());
+    }
+    next.movies.append(&mut prepared);
+    let unchanged = staged.is_empty()
+      && damaged.is_empty()
+      && next
+        .movies
+        .iter()
+        .all(|(id, record)| record.owners == previous.movies[id].owners);
+    let local = if unchanged {
+      store.local(&previous)?.summary
+    } else {
+      store.save(next, &previous, &staged)?
+    };
+    Ok(ProxyReport { local, plan })
+  }
+}

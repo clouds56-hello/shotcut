@@ -1,0 +1,154 @@
+//! Map a selected clip or shot to its camera-original intervals. This
+//! deliberately walks production clocks, independent of the playhead,
+//! output frame rate, preview visibility and the state of other edits.
+use crate::{Error, Id, Layer, MediaKind, Object, Project, Span, Time, TimeMap, invalid};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Most source intervals are half-open. A speed curve that ends by
+/// holding a frame also reaches the right limit. A fully held interval
+/// can be a single instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SampleWindow {
+  pub start: Time,
+  pub end: Time,
+  pub includes_end: bool,
+}
+
+impl SampleWindow {
+  pub fn contains(self, at: Time) -> bool {
+    self.start <= at && (at < self.end || self.includes_end && at == self.end)
+  }
+
+  pub fn covers(self, other: Self) -> bool {
+    self.start <= other.start
+      && (other.end < self.end
+        || other.end == self.end && (self.includes_end || !other.includes_end))
+  }
+
+  fn local(self, span: Span) -> Result<Option<Self>, Error> {
+    let start = self.start.max(span.start);
+    let until = span.end()?;
+    let end = self.end.min(until);
+    let includes_end = self.includes_end && self.end < until;
+    if start > end || start == end && !includes_end {
+      return Ok(None);
+    }
+    Ok(Some(Self {
+      start: start.sample_since(span.start)?,
+      end: end.sample_since(span.start)?,
+      includes_end,
+    }))
+  }
+
+  fn map(self, offset: Time, clock: &TimeMap) -> Result<Self, Error> {
+    let start = clock.with_offset(self.start, offset)?.input;
+    let end = clock.with_offset(self.end, offset)?.input;
+    // Inspect the interval on the left of an exact key. The speed at
+    // the key itself may describe the next interval instead.
+    let keys = &clock.0;
+    let i = keys.partition_point(|k| k.at < self.end);
+    let held = i > 0 && i < keys.len() && keys[i - 1].input == keys[i].input;
+    Ok(Self {
+      start,
+      end,
+      includes_end: self.includes_end || held || start == end,
+    })
+  }
+
+  /// Coalesce adjacent trims without filling gaps between selections.
+  pub fn merge(windows: &mut Vec<Self>) {
+    windows.sort_unstable();
+    windows.dedup_by(|next, previous| {
+      if next.start > previous.end {
+        return false;
+      }
+      if next.end > previous.end {
+        previous.end = next.end;
+        previous.includes_end = next.includes_end;
+      } else if next.end == previous.end {
+        previous.includes_end |= next.includes_end;
+      }
+      true
+    });
+  }
+}
+
+struct Walk<'a> {
+  project: &'a Project,
+  remaining: usize,
+  inputs: BTreeMap<Id, Vec<SampleWindow>>,
+}
+
+impl Project {
+  /// Resolve intervals for local preparation, including virtual clips
+  /// and moving video textures. An untrimmed recording or whole
+  /// sequence is not a selection.
+  pub fn video_windows(&self, selection: &Id) -> Result<BTreeMap<Id, Vec<SampleWindow>>, Error> {
+    let end = match &self.get(selection)?.object {
+      Object::Clip(c) => c.span.duration,
+      Object::Shot(s) => s.duration,
+      _ => return Err(invalid(selection, "select a clip or shot")),
+    };
+    let mut walk = Walk {
+      project: self,
+      remaining: 65_536,
+      inputs: Default::default(),
+    };
+    walk.trace(
+      selection,
+      SampleWindow {
+        start: Time::ZERO,
+        end,
+        includes_end: false,
+      },
+    )?;
+    for windows in walk.inputs.values_mut() {
+      SampleWindow::merge(windows);
+    }
+    Ok(walk.inputs)
+  }
+}
+
+impl Walk<'_> {
+  fn layer(&mut self, layer: &Layer, window: SampleWindow) -> Result<(), Error> {
+    if layer.visible
+      && let Some(local) = window.local(layer.span)?
+    {
+      let input = local.map(layer.offset, &layer.time_map)?;
+      if let Some(texture) = layer.material.as_ref().and_then(|m| m.texture.as_ref()) {
+        self.trace(texture, input)?;
+      }
+      self.trace(&layer.source, input)?;
+    }
+    Ok(())
+  }
+
+  fn trace(&mut self, id: &Id, window: SampleWindow) -> Result<(), Error> {
+    self.remaining = self
+      .remaining
+      .checked_sub(1)
+      .ok_or_else(|| invalid(id, "too many inputs in this selection"))?;
+    match &self.project.get(id)?.object {
+      Object::Clip(c) => self.trace(&c.source, window.map(c.span.start, &TimeMap::default())?)?,
+      Object::Shot(shot) => {
+        // Screen overlays use the shot clock before the camera retime.
+        for layer in shot.post.iter().filter_map(crate::Effect::overlay) {
+          self.layer(layer, window)?;
+        }
+        self.trace(&shot.source, window.map(shot.offset, &shot.time_map)?)?;
+      }
+      Object::Scene2D(scene) | Object::Scene3D(crate::Scene3D { stage: scene, .. }) => {
+        for layer in &scene.layers {
+          self.layer(layer, window)?;
+        }
+      }
+      Object::Media(m) if matches!(m.media, MediaKind::Video { .. }) => {
+        self.inputs.entry(id.clone()).or_default().push(window);
+      }
+      _ => {}
+    }
+    Ok(())
+  }
+}

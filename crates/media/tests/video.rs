@@ -109,35 +109,7 @@ fn decode_4k_by_timestamp_in_both_directions_and_present_on_iosurface() -> Resul
 fn seeking_into_a_long_variable_rate_hold_uses_the_preceding_sample() -> Result<()> {
   let dir = tempfile::tempdir()?;
   let path = dir.path().join("variable.mp4");
-  let status = Command::new("ffmpeg")
-    .args([
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "testsrc2=size=320x180:rate=25:duration=3",
-      "-vf",
-      "select='eq(n,0)+eq(n,4)+eq(n,36)+eq(n,37)+eq(n,50)+eq(n,70)'",
-      "-fps_mode",
-      "vfr",
-      "-c:v",
-      "libx264",
-      "-threads",
-      "2",
-      "-g",
-      "60",
-      "-bf",
-      "2",
-      "-pix_fmt",
-      "yuv420p",
-    ])
-    .arg(&path)
-    .status()?;
-  ensure!(
-    status.success(),
-    "could not generate a variable rate recording"
-  );
+  variable_recording(&path)?;
   let renderer = Renderer::new()?;
   let mut video = Video::open(&path)?;
   for (at, expected) in [
@@ -166,6 +138,39 @@ fn seeking_into_a_long_variable_rate_hold_uses_the_preceding_sample() -> Result<
     );
     assert_eq!(timing.next, pts.get(index + 1).map(|x| Time::millis(*x)));
   }
+  Ok(())
+}
+
+fn variable_recording(path: &Path) -> Result<()> {
+  let status = Command::new("ffmpeg")
+    .args([
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=25:duration=3",
+      "-vf",
+      "select='eq(n,0)+eq(n,4)+eq(n,36)+eq(n,37)+eq(n,50)+eq(n,70)'",
+      "-fps_mode",
+      "vfr",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "2",
+      "-g",
+      "60",
+      "-bf",
+      "2",
+      "-pix_fmt",
+      "yuv420p",
+    ])
+    .arg(path)
+    .status()?;
+  ensure!(
+    status.success(),
+    "could not generate a variable rate recording"
+  );
   Ok(())
 }
 
@@ -339,5 +344,174 @@ fn adopt_only_the_exact_prepared_input_after_a_seek_or_folder_change() -> Result
     assert!(pixels[0].pixel(160, 90)[0] > 200);
     assert!(pixels[1].pixel(160, 90)[2] > 200);
   }
+  Ok(())
+}
+
+fn proxy_fixture(
+  root: &review_media::MediaRoot,
+  file: &str,
+) -> Result<(review_core::Project, review_core::Id)> {
+  use review_core::{Edit, Id, Object, Project};
+  let id: Id = "take".parse().unwrap();
+  let project = Project::default().edit(&[Edit::Create {
+    id: id.clone(),
+    name: "Original".into(),
+    object: Object::Media(root.import(file, false)?),
+  }])?;
+  Ok((project, id))
+}
+
+#[test]
+fn a_local_copy_selects_the_original_variable_sample_and_exact_neighbors() -> Result<()> {
+  use review_core::SampleWindow;
+  use review_media::{Engine, MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles};
+  let dir = tempfile::tempdir()?;
+  variable_recording(&dir.path().join("variable.mp4"))?;
+  let root = MediaRoot::new(dir.path())?;
+  let (p, id) = proxy_fixture(&root, "variable.mp4")?;
+  let path = dir.path().join("copy.mp4");
+  let ms = Time::millis;
+  let window = SampleWindow {
+    start: ms(310),
+    end: ms(2000),
+    includes_end: false,
+  };
+  let mut encoder = ProxyEncoder::new()?;
+  let index = encoder.encode(&root, &p, &id, window, &path, |_, _| Ok(()))?;
+  assert_eq!(&*index.pts, &[ms(160), ms(1440), ms(1480)]);
+  assert_eq!(index.previous, Some(ms(0)));
+  assert_eq!(index.next, Some(ms(2000)));
+  let mut broken = index.clone();
+  broken.pts = vec![ms(160), ms(1440), ms(1440)].into();
+  assert!(broken.validate().is_err());
+  let mut view = Engine::new(root.clone())?;
+  let mut original = Engine::new(root.clone())?;
+  view.use_proxies(ProxyFiles::new([ProxyFile {
+    path,
+    index: index.into(),
+  }])?);
+  for t in [1439, 1440, 1479, 1999, 2000, 310, 309, 1480, 2800] {
+    let at = ms(t);
+    let pic = p.source_picture(&id, at)?;
+    let a = view.picture(&p, &pic, pic.size)?;
+    let b = original.picture(&p, &pic, pic.size)?;
+    let now = view.frame_times(&id).unwrap();
+    let expected = original.frame_times(&id).unwrap();
+    assert_eq!(
+      (now.current, now.previous, now.next),
+      (expected.current, expected.previous, expected.next)
+    );
+    assert_eq!(
+      view.preview_inputs().proxies,
+      u32::from(window.contains(at))
+    );
+    assert_eq!(original.preview_inputs().proxies, 0);
+    let a = view.renderer.capture(&a)?;
+    let b = original.renderer.capture(&b)?;
+    let mut sum = 0u64;
+    for y in (0..180).step_by(4) {
+      for x in (0..320).step_by(4) {
+        sum += a
+          .pixel(x, y)
+          .iter()
+          .zip(b.pixel(x, y))
+          .map(|(&x, &y)| u64::from(x.abs_diff(y)))
+          .sum::<u64>();
+      }
+    }
+    assert!(sum < 80 * 45 * 3 * 10, "at {at}, total error {sum}");
+  }
+  let held = SampleWindow {
+    start: ms(1440),
+    end: ms(1440),
+    includes_end: true,
+  };
+  let one = encoder.encode(
+    &root,
+    &p,
+    &id,
+    held,
+    &dir.path().join("held.mp4"),
+    |_, _| Ok(()),
+  )?;
+  assert_eq!(&*one.pts, &[ms(1440)]);
+  assert!(one.sample(ms(1440)).is_some());
+  assert!(one.sample(ms(1441)).is_none());
+  Ok(())
+}
+
+#[test]
+fn local_copies_are_optional_and_cannot_mask_a_changed_original() -> Result<()> {
+  use review_core::SampleWindow;
+  use review_media::{Engine, MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles};
+  let dir = tempfile::tempdir()?;
+  let input = dir.path().join("take.mp4");
+  recording(&input, "1920x1080")?;
+  let root = MediaRoot::new(dir.path())?;
+  let (p, id) = proxy_fixture(&root, "take.mp4")?;
+  let copy = dir.path().join("reduced.mp4");
+  let ms = Time::millis;
+  let window = SampleWindow {
+    start: ms(360),
+    end: ms(600),
+    includes_end: true,
+  };
+  let mut encoder = ProxyEncoder::new()?;
+  let table = encoder.encode(&root, &p, &id, window, &copy, |_, _| Ok(()))?;
+  assert_eq!(&*table.pts, &[ms(300), ms(400), ms(500), ms(600)]);
+  assert_eq!(
+    table.size,
+    Size {
+      width: 960,
+      height: 540
+    }
+  );
+  let files = ProxyFiles::new([ProxyFile {
+    path: copy.clone(),
+    index: table.into(),
+  }])?;
+  let mut engine = Engine::new(root.clone())?;
+  engine.use_proxies(files.clone());
+  let check = |engine: &mut Engine, at: Time, proxies: u32, failures: u32| -> Result<()> {
+    let pic = p.source_picture(&id, at)?;
+    engine.start_measurement();
+    let f = engine.picture(
+      &p,
+      &pic,
+      Size {
+        width: 320,
+        height: 180,
+      },
+    )?;
+    let cost = engine.finish_measurement().unwrap().inputs;
+    assert_eq!(
+      (cost.proxy_inputs, cost.proxy_fallbacks),
+      (proxies, failures)
+    );
+    let px = engine.renderer.capture(&f)?;
+    let color = px.pixel(160, 90);
+    assert_eq!(color[0] > 200, at < ms(500));
+    assert_eq!(color[2] > 200, at >= ms(500));
+    Ok(())
+  };
+  for t in [359, 360, 499, 500, 600, 601, 750, 415] {
+    check(&mut engine, ms(t), u32::from(window.contains(ms(t))), 0)?;
+  }
+  engine.use_proxies(Default::default());
+  check(&mut engine, ms(499), 0, 0)?;
+  engine.use_proxies(files.clone());
+  std::fs::rename(&copy, dir.path().join("moved.mp4"))?;
+  check(&mut engine, ms(499), 0, 1)?;
+  std::fs::write(&copy, b"wrong movie")?;
+  engine.use_proxies(files.clone());
+  check(&mut engine, ms(500), 0, 1)?;
+  std::fs::rename(dir.path().join("moved.mp4"), &copy)?;
+  engine.use_proxies(files);
+  check(&mut engine, ms(500), 1, 0)?;
+  std::fs::rename(&input, dir.path().join("backup.mp4"))?;
+  let pic = p.source_picture(&id, ms(500))?;
+  assert!(engine.picture(&p, &pic, pic.size).is_err());
+  std::fs::write(input, b"replaced recording")?;
+  assert!(engine.picture(&p, &pic, pic.size).is_err());
   Ok(())
 }
