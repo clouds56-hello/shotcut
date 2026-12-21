@@ -368,6 +368,54 @@ impl Project {
     })
   }
 
+  /// Fit the connected artwork into a square without the shot's crop.
+  /// Evaluate the whole rig, including goals outside the branch. Only
+  /// the selected descendants contribute pictures and framing bounds.
+  pub fn branch_picture(&self, scene: &Id, layer: &Id, at: Time) -> Result<Picture, Error> {
+    let stage = self
+      .get(scene)?
+      .object
+      .stage()
+      .ok_or_else(|| invalid(scene, "expected a scene"))?;
+    if at >= stage.duration {
+      return Err(invalid(scene, "time outside the scene"));
+    }
+    let mut indices = self
+      .scene_parts(scene)?
+      .branch(layer)
+      .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?
+      .map(|item| item.index)
+      .collect::<Vec<_>>();
+    // Sibling order in the inspector is independent of equal-depth paint order.
+    indices.sort_unstable();
+    let content =
+      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false)?;
+    let size = Size {
+      width: 512,
+      height: 512,
+    };
+    let mut camera = Camera::default();
+    if let Content::Scene { layers, .. } = &content
+      && !layers.is_empty()
+    {
+      let bounds = Bounds3::placed(layers);
+      [camera.x, camera.y, camera.z] =
+        std::array::from_fn(|i| 0.5 * (bounds.low[i] + bounds.high[i]));
+      let length = (bounds.high[0] - bounds.low[0]).max(bounds.high[1] - bounds.low[1]);
+      camera.zoom =
+        0.92 * f64::from(size.width) / (length.max(1e-10) * camera.fit(stage.size, size));
+    }
+    Ok(Picture {
+      shot: scene.clone(),
+      at,
+      size,
+      camera,
+      target: None,
+      content,
+      post: vec![],
+    })
+  }
+
   /// Frame a single placed model at a scene instant. Its own lighting,
   /// rig, material, deformation and alpha still apply. Leave disabled
   /// instances inspectable without rendering their neighbours.
@@ -625,6 +673,50 @@ impl<'a> Evaluator<'a> {
     }))
   }
 
+  fn stage_content(
+    &mut self,
+    id: &Id,
+    s: &Stage,
+    at: Time,
+    indices: impl Iterator<Item = usize>,
+    include_links: bool,
+  ) -> Result<Content, Error> {
+    let posed = if s.rig.is_empty() {
+      self.poses.get(&(id.clone(), at)).cloned()
+    } else {
+      Some(self.pose(id, at)?)
+    };
+    let mut layers = Vec::new();
+    for i in indices {
+      let layer = &s.layers[i];
+      if let Some(plane) = self.plane(
+        layer,
+        at,
+        posed.as_ref().map(|p| &p.layers[i]),
+        PlaneMode::Composited,
+      )? {
+        layers.push(plane);
+      }
+    }
+    // Stable sort preserves the authored paint order at equal depth.
+    layers.sort_by(|a, b| {
+      a.transform
+        .z
+        .partial_cmp(&b.transform.z)
+        .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(Content::Scene {
+      lighting: self.project.get(id)?.object.lighting().cloned(),
+      scene: id.clone(),
+      at,
+      size: s.size,
+      links: posed
+        .filter(|_| include_links)
+        .map_or_else(Vec::new, |p| p.links.clone()),
+      layers,
+    })
+  }
+
   fn content(&mut self, id: &Id, at: Time) -> Result<Content, Error> {
     self.remaining = self
       .remaining
@@ -658,37 +750,7 @@ impl<'a> Evaluator<'a> {
         texture: None,
       }),
       Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => {
-        let posed = if s.rig.is_empty() {
-          self.poses.get(&(id.clone(), at)).cloned()
-        } else {
-          Some(self.pose(id, at)?)
-        };
-        let mut layers = Vec::new();
-        for (i, layer) in s.layers.iter().enumerate() {
-          if let Some(plane) = self.plane(
-            layer,
-            at,
-            posed.as_ref().map(|p| &p.layers[i]),
-            PlaneMode::Composited,
-          )? {
-            layers.push(plane);
-          }
-        }
-        // Stable sort preserves the authored paint order at equal depth.
-        layers.sort_by(|a, b| {
-          a.transform
-            .z
-            .partial_cmp(&b.transform.z)
-            .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        Ok(Content::Scene {
-          lighting: self.project.get(id)?.object.lighting().cloned(),
-          scene: id.clone(),
-          at,
-          size: s.size,
-          links: posed.map_or_else(Vec::new, |p| p.links.clone()),
-          layers,
-        })
+        self.stage_content(id, s, at, 0..s.layers.len(), true)
       }
       Object::Shot(_) => Ok(Content::Filmed {
         clip: id.clone(),

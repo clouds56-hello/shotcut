@@ -22,6 +22,17 @@ impl Bounds3 {
     })
   }
 
+  /// The caller supplies a nonempty set of evaluated layers.
+  pub(crate) fn placed(layers: &[Plane]) -> Self {
+    debug_assert!(!layers.is_empty());
+    Self::from_points(layers.iter().flat_map(|layer| {
+      layer
+        .model_bounds()
+        .corners()
+        .map(|p| layer.transform.point3(p.map(|v| v + 0.5)))
+    }))
+  }
+
   fn include(&mut self, point: [f64; 3]) {
     for (i, v) in point.into_iter().enumerate() {
       self.low[i] = self.low[i].min(v);
@@ -63,12 +74,7 @@ impl Plane {
     match &self.content {
       Content::Geometry { bounds, .. } => *bounds,
       Content::Scene { layers, size, .. } if !layers.is_empty() => {
-        let bounds = Bounds3::from_points(layers.iter().flat_map(|layer| {
-          layer
-            .model_bounds()
-            .corners()
-            .map(|p| layer.transform.point3(p.map(|v| v + 0.5)))
-        }));
+        let bounds = Bounds3::placed(layers);
         bounds.scaled([1. / f64::from(size.width), 1. / f64::from(size.height), 1.])
       }
       _ => Geometry::Panel.bounds(),

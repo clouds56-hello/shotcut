@@ -269,6 +269,10 @@ pub enum Request {
     at: Time,
     revision: Option<Uuid>,
   },
+  SceneParts {
+    scene: Id,
+    revision: Option<Uuid>,
+  },
   SceneTracks {
     scene: Id,
     sequence: Id,
@@ -727,6 +731,25 @@ impl Session {
           }
         }
         value(hits)
+      }
+      SceneParts { scene, revision } => {
+        let (from, project) = self.versioned(revision)?;
+        let parts = project.scene_parts(&scene)?;
+        let bindings = parts
+          .bindings()
+          .iter()
+          .map(|b| {
+            let animation = match &b.motion {
+              review_core::Motion::Asset { id } => Some(id),
+              _ => None,
+            };
+            json!({"id":b.id, "animation":animation, "targets":b.targets,
+            "span":b.span, "offset":b.offset, "mode":b.mode})
+          })
+          .collect::<Vec<_>>();
+        Ok(
+          json!({"from":from,"scene":scene,"parts":parts.rows().collect::<Vec<_>>(),"bindings":bindings}),
+        )
       }
       SceneTracks {
         scene,

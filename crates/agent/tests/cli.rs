@@ -171,6 +171,18 @@ fn inspect_motion_and_camera_history_without_loading_a_media_file() {
   );
   let data = || fs::read(dir.path().join("cut.changes")).unwrap();
   let unmodified = data();
+  let lookup = run(json!({"op":"scene_parts","scene":"stage"}));
+  assert_eq!(lookup["from"]["token"], driven["token"]);
+  assert_eq!(lookup["parts"][0]["descendants"], 1);
+  assert_eq!(lookup["parts"][1]["layer"], "flag");
+  assert_eq!(lookup["parts"][1]["parent"], "sled");
+  assert_eq!(lookup["bindings"][0]["targets"]["root"], "sled");
+  assert_eq!(lookup["bindings"][0]["animation"], "move");
+  let plain = run(json!({"op":"scene_parts","scene":"stage","revision":first["base"]}));
+  assert_eq!(plain["from"]["revision"], first["base"]);
+  assert_eq!(plain["parts"][0]["layer"], "flag");
+  assert!(plain["parts"][0]["parent"].is_null());
+  assert_eq!(plain["bindings"], json!([]));
   let mut query = json!({"op":"motion_path","scope":{"kind":"placement","sequence":"cut","placement":"slide"},"at":t(1),"samples":2});
   let answer = run(query.clone());
   let path = &answer["path"];

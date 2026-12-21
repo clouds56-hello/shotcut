@@ -1363,7 +1363,11 @@ impl Review {
             m.expanded_layer
               .as_ref()
               .filter(|(scene, _)| m.guides && width > 390. && m.inspected_scene() == Some(scene)),
-            |b, (_, part)| b.child(txt(part.to_string(), TEXT, 11.)),
+            |b, (scene, part)| {
+              b.child(
+                txt(crate::model::part_name(&m.project, scene, part), TEXT, 11.).max_w(px(165.)),
+              )
+            },
           )
           .when(width > 555., |b| {
             b.child(txt("Drag to orbit  ·  Scroll to zoom", DIM, 11.))

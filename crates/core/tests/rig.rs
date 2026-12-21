@@ -1,6 +1,8 @@
 use review_core::*;
 use serde_json::{Value, json};
 
+#[path = "rig/parts.rs"]
+mod parts;
 #[path = "rig/paths.rs"]
 mod paths;
 
@@ -469,6 +471,10 @@ fn deep_reversed_hierarchies_use_an_iterative_schedule_after_reloading() {
   let encoded = serde_json::to_vec(&p).unwrap();
   let reloaded = serde_json::from_slice(&encoded).unwrap();
   assert_eq!(at(&reloaded, 811), actual);
+  let parts = reloaded.scene_parts(&id("stage")).unwrap();
+  let mut rows = parts.rows();
+  assert_eq!(rows.next().unwrap().descendants, n - 1);
+  assert_eq!(rows.last().unwrap().depth, n - 1);
 }
 
 #[test]
@@ -616,6 +622,13 @@ fn a_material_point_drives_the_rig_and_camera_through_an_animated_fold() -> Resu
     {"op":"set_tracking","id":"close","tracking":{"target":target,"screen":[0.4,0.7]}},
     {"op":"set_lens","id":"close","lens":{"focus_distance":400,"aperture":23},"target":target}
   ])))?;
+  let parts = p.scene_parts(&id("stage"))?;
+  assert_eq!(parts.get(&id("wrist")).unwrap().root, &id("cloth"));
+  assert_eq!(
+    parts.get(&id("mark")).unwrap().via,
+    Some(Attachment::Follow)
+  );
+  assert_eq!(parts.get(&id("pointer")).unwrap().root, &id("pointer"));
   let surface: Anchor = serde_json::from_value(target).unwrap();
   let legacy: Anchor = serde_json::from_value(rigid.clone()).unwrap();
   assert_eq!(

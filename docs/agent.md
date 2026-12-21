@@ -292,6 +292,29 @@ To follow a specific appearance, supply the scene in `visit.scene_lanes`. Read t
 
 During a transition pass the active `placement` to `layer_details` to inspect the layer on that side without seeking. It must be one of the two cameras filming the requested scene. Omit `placement` and pass `layer:null` to close the details. These operations change only the viewer.
 
+### Resolve a scene's parts and animation bindings
+
+For the [two skiers](../README.md#follow-an-articulated-subject), ask for the hierarchy without rendering or loading a media file.
+
+```json
+{"op":"scene_parts","scene":"downhill"}
+```
+
+The optional `revision` selects a historical state. `from` identifies the returned state. `parts` contains every layer, including disabled controllers. Children immediately follow their parent, with `descendants` counting the full subtree. Siblings follow front-to-back stack order. Use the layer IDs within this scene for commands. The display order and depth can change on the next edit.
+
+`via` is `parent`, `follow`, `ik_root` or `ik_joint`. A root has no parent. `goal` and `look_at` are separate control targets. `bindings` maps each named animation role to the receiving layer, with the offset, scene span and mode. An embedded cue has a null `animation`. Use `pose` at the desired scene time to read evaluated positions and active cues.
+
+The native viewer can open the same hierarchy on an inspected scene. These requests only affect the local workspace.
+
+```json
+{"op":"layer_tree","scene":"downhill","enabled":true}
+{"op":"layer_branch","scene":"downhill","layer":"lead-skis","open":true}
+{"op":"binding_details","scene":"downhill","binding":"lead-turns","open":true}
+{"op":"layer_details","scene":"downhill","layer":"lead-glove"}
+```
+
+`layer_details` opens the path to the part even through folded branches. Set `layer_tree.enabled` to false to see the entire stack. `view.layer_browser` reports the open branches and bindings, row counts and the selected root. A scene with no groups or bindings has no browser state.
+
 ### Follow a moving detail on a deformed layer
 
 An anchor accepts a layer ID, normalized `uv` and an optional `space`. On a rigid target, omitting `space` follows the rectangle defined by its world transform. The optional depth is 0.5 by default. Set `space` to `surface` to follow the same point in the texture as the grid moves. This requires a mesh on the target and a point on the panel, with depth 0.5. Both flat artwork and the panel shape in a 3D scene can carry a grid. Lighting and texture remain properties of the material on the panel.

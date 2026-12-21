@@ -222,7 +222,16 @@ impl Review {
         },
       );
     };
-    let label = t.data.target.as_ref().map(|x| x.layer.to_string());
+    let project = m
+      .reference
+      .as_ref()
+      .filter(|_| reference)
+      .map_or(&m.project, |a| &a.project);
+    let label = t
+      .data
+      .target
+      .as_ref()
+      .map(|x| crate::model::part_name(project, &t.data.source, &x.layer));
     let sample = t.exact();
     let part = sample.and_then(|v| v.point.as_ref());
     let gate = part.and_then(|p| p.gate);

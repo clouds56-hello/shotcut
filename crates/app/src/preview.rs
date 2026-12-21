@@ -388,6 +388,23 @@ impl Request {
 
 use review_media::preview_size as fit;
 
+/// A single placed model and a picture of its complete branch can share
+/// the same scene, layer and time. Never substitute one for the other.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum TileLayer {
+  Instance(Id),
+  Branch(Id),
+}
+
+impl TileLayer {
+  #[cfg(feature = "visual-tests")]
+  pub fn id(&self) -> &Id {
+    match self {
+      Self::Instance(id) | Self::Branch(id) => id,
+    }
+  }
+}
+
 /// A timeline tile carries an exact shot time. Library tiles request the
 /// midpoint. A short overlap at the end of a long shot must stay visible.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -395,11 +412,24 @@ pub struct Tile {
   pub reference: bool,
   pub id: Id,
   /// Key by the scene that owns the material and rig, not by its asset.
-  pub layer: Option<Id>,
+  pub layer: Option<TileLayer>,
   pub time: Option<Time>,
 }
 
 impl Tile {
+  pub fn branch(scene: &Id, layer: &Id, at: Time) -> Self {
+    Self {
+      reference: false,
+      id: scene.clone(),
+      layer: Some(TileLayer::Branch(layer.clone())),
+      time: Some(at),
+    }
+  }
+
+  fn same_subject(&self, other: &Self) -> bool {
+    self.reference == other.reference && self.id == other.id && self.layer == other.layer
+  }
+
   pub fn live(id: Id, time: Option<Time>) -> Self {
     Self {
       reference: false,
@@ -448,7 +478,7 @@ impl<'a> ModelTile<'a> {
     Tile {
       reference,
       id: self.scene.clone(),
-      layer: Some(self.layer.id.clone()),
+      layer: Some(TileLayer::Instance(self.layer.id.clone())),
       time: Some(if self.animated {
         scene_at
       } else {
@@ -487,12 +517,10 @@ fn thumbnail(
       overlay: Overlay::None,
     });
   }
-  let picture = if let Some(layer) = layer {
-    p.instance_picture(id, layer, at)?
-  } else if p.shot(id).is_ok() {
-    p.picture(id, at)?
-  } else {
-    p.source_picture(id, at)?
+  let picture = match layer {
+    Some(TileLayer::Instance(layer)) => p.instance_picture(id, layer, at)?,
+    Some(TileLayer::Branch(layer)) => p.branch_picture(id, layer, at)?,
+    None => p.source_picture(id, at)?,
   };
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
@@ -1055,6 +1083,12 @@ impl Preview {
     }));
   }
 
+  /// Reuse the first queued sample during playback even if decoding has
+  /// not finished. A changing requested instant would cancel every batch.
+  pub fn queued_sample(&self, key: &Tile) -> Option<Time> {
+    self.wants.iter().find(|t| t.same_subject(key))?.time
+  }
+
   pub fn nearest(&self, key: &Tile) -> Option<(&Tile, &Image)> {
     let time = key.time?.as_seconds();
     let before = self.strip.range(..=key).next_back();
@@ -1062,7 +1096,7 @@ impl Preview {
     [before, after]
       .into_iter()
       .flatten()
-      .filter(|(t, _)| t.reference == key.reference && t.id == key.id && t.layer == key.layer)
+      .filter(|(t, _)| t.same_subject(key))
       .min_by(|a, b| {
         let distance = |t: &Tile| (t.time.unwrap_or_default().as_seconds() - time).abs();
         distance(a.0).total_cmp(&distance(b.0))

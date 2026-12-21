@@ -3,12 +3,13 @@ mod color;
 mod discussion;
 mod history;
 mod inputs;
+mod parts;
 mod rig;
 mod shots;
 mod spatial;
 
 use super::*;
-use crate::preview::{ModelTile, Tile};
+use crate::preview::{ModelTile, Tile, TileLayer};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 /// Show the selected layer in long inspectors once, then leave scrolling
@@ -16,15 +17,20 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 #[derive(Default, Clone)]
 pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
+  selected_in_view: Rc<std::cell::Cell<bool>>,
   requested: Rc<RefCell<Option<SharedString>>>,
 }
 
 impl InspectorScroll {
+  pub fn following_selection(&self) -> bool {
+    self.selected_in_view.get()
+  }
+
   pub fn reveal(&self) {
     self.reveal_section("expanded-layer".into());
   }
 
-  pub(super) fn reveal_section(&self, name: SharedString) {
+  pub(crate) fn reveal_section(&self, name: SharedString) {
     self.requested.replace(Some(name));
   }
 
@@ -38,7 +44,15 @@ impl InspectorScroll {
   pub(super) fn section(&self, name: SharedString, content: Div) -> Div {
     let handle = self.handle.clone();
     let requested = self.requested.clone();
-    content.on_children_prepainted(move |rows, window, _| {
+    let selected_in_view = self.selected_in_view.clone();
+    content.on_children_prepainted(move |rows, window, cx| {
+      if name.as_ref() == "expanded-layer" {
+        selected_in_view.set(
+          rows
+            .first()
+            .is_some_and(|r| window.content_mask().bounds.contains(&r.center())),
+        );
+      }
       if requested.borrow().as_ref() != Some(&name) {
         return;
       }
@@ -55,7 +69,10 @@ impl InspectorScroll {
             visible.bottom() - bottom
           };
           handle.set_offset(point(offset.x, offset.y + dy));
-          window.on_next_frame(|window, _| window.refresh());
+          // An idle hidden viewer receives no platform frames. Send
+          // one notification after layout so the new offset is painted.
+          let view = window.current_view();
+          cx.defer(move |cx| cx.notify(view));
         }
       }
     })
@@ -143,7 +160,7 @@ impl VisibleThumbnails {
       .count();
     let samples = visible
       .iter()
-      .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer, "time":tile.time, "reference":tile.reference}))
+      .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer.as_ref().map(TileLayer::id), "branch":matches!(tile.layer,Some(TileLayer::Branch(_))), "time":tile.time, "reference":tile.reference}))
       .collect::<Vec<_>>();
     serde_json::json!({"visible":visible.len(),"ready":ready,"links":*self.links.borrow(),"samples":samples})
   }
@@ -265,12 +282,20 @@ impl Review {
         tile = key.clone();
         Some(image)
       } else {
-        if let Some(item) = tile
-          .layer
-          .as_ref()
-          .and_then(|l| self.model.project.get(&tile.id).ok()?.object.layer(l))
-        {
-          tile.time = Some(item.span.start);
+        match &tile.layer {
+          Some(TileLayer::Branch(_)) => tile.time = self.preview.queued_sample(&tile).or(tile.time),
+          Some(TileLayer::Instance(id)) => {
+            if let Some(item) = self
+              .model
+              .project
+              .get(&tile.id)
+              .ok()
+              .and_then(|e| e.object.layer(id))
+            {
+              tile.time = Some(item.span.start);
+            }
+          }
+          None => {}
         }
         self.preview.tile(&tile)
       }
@@ -457,6 +482,9 @@ impl Review {
     }
     if self.history_open() && self.model.reference.is_none() && self.versions.exports_open {
       return frame.child(self.exports_panel(cx));
+    }
+    if self.active_panel() == Panel::Picture {
+      self.detail_scroll().selected_in_view.set(false);
     }
     let (key, body) = if self.coloring() {
       (self.detail_key(), self.color_details(cx))

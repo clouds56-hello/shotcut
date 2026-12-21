@@ -296,3 +296,37 @@ fn single_instance_follows_the_rig_and_correct_texture_clock_in_isolation() {
       .is_err()
   );
 }
+
+#[test]
+fn a_connected_assembly_includes_a_rotated_model_and_its_attachment() -> Result<(), Error> {
+  let p = setup();
+  let space = id("space");
+  for t in [0, 1, 2, 3] {
+    let at = Time::seconds(t);
+    let picture = p.branch_picture(&space, &id("base"), at)?;
+    let Content::Scene {
+      layers,
+      lighting,
+      size,
+      ..
+    } = &picture.content
+    else {
+      panic!()
+    };
+    assert_eq!(lighting.as_ref(), p.get(&space)?.object.lighting());
+    assert_eq!(layers.len(), 2);
+    for layer in layers {
+      let isolated = p.instance_picture(&space, &layer.layer, at)?;
+      let Content::Scene { layers: one, .. } = &isolated.content else {
+        panic!()
+      };
+      assert_eq!(layer, &one[0]);
+      for corner in layer.model_bounds().corners() {
+        let pos = layer.transform.point3(corner.map(|x| x + 0.5));
+        let uv = picture.camera.project(pos, *size, picture.size).unwrap();
+        assert!(uv.iter().all(|v| (0.039..=0.961).contains(v)));
+      }
+    }
+  }
+  Ok(())
+}

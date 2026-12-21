@@ -1,0 +1,263 @@
+use super::*;
+
+/// Follow controls by their on-screen bounds. The inspector can be quite
+/// short with scene lanes pinned, and the pose itself varies with time.
+fn find(app: &Hidden, x: u32, key: &str) -> Result<Value> {
+  let scroll = |delta: f32| app.send(json!({"op":"scroll_test","at":[x,228],"delta":delta}));
+  scroll(8000.)?;
+  for _ in 0..40 {
+    if app.view()?["inspector_rows"]["links"][key].is_array() {
+      return app.click_control(key);
+    }
+    scroll(-154.)?;
+  }
+  bail!("Missing inspector control {key}")
+}
+
+fn portraits_ready(v: &Value, at: &Value) -> bool {
+  let rows = &v["inspector_rows"];
+  v["pending"] == 0
+    && rows["ready"] == rows["visible"]
+    && ["lead-skis", "echo-skis"].iter().all(|layer| {
+      rows["links"][format!("portrait-{layer}")].is_array()
+        && rows["samples"].as_array().is_some_and(|samples| {
+          samples.iter().any(|s| {
+            s["branch"] == true && s["id"] == "downhill" && s["layer"] == *layer && s["time"] == *at
+          })
+        })
+    })
+}
+
+/// Both subjects have the same root artwork. Measure their jackets in the
+/// actual GPUI squares, without relying on fixed inspector coordinates.
+fn jacket_pixels(frame: &image::RgbImage, center: &Value) -> [usize; 2] {
+  let [x, y] = [0, 1].map(|i| center[i].as_f64().unwrap().round() as u32);
+  let mut counts = [0, 0];
+  for pixel in image::imageops::crop_imm(frame, x - 18, y - 18, 36, 36)
+    .to_image()
+    .pixels()
+  {
+    let [r, g, b] = pixel.0.map(i16::from);
+    counts[0] += usize::from(r > 145 && r > g + 70 && r > b + 64);
+    counts[1] += usize::from(g > 110 && b > 115 && g > r + 55);
+  }
+  counts
+}
+
+fn listed(v: &Value, layer: &str) -> bool {
+  v["layer_browser"]["open"]
+    .as_array()
+    .is_some_and(|ids| ids.iter().any(|id| id == layer))
+}
+
+#[test]
+fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_motion(&project)?;
+  let out = capture_directory("parts")?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let before = docs();
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  app.send(seek(7, 1))?;
+  let start = app.ready()?;
+  let lookup = app.send(json!({"op":"scene_parts","scene":"downhill"}))?;
+  let initial = &start["layer_browser"];
+  assert_eq!(initial["tree"], true);
+  let count = lookup["parts"].as_array().unwrap().len();
+  assert_eq!(initial["total"], count);
+  assert_eq!(count, 45);
+  assert_eq!(initial["shown"], 7);
+  let main = app.capture("movie")?;
+  let cue = app.click_control("binding-lead-turns")?;
+  assert_eq!(cue["layer_browser"]["bindings"], json!(["lead-turns"]));
+  app.wait(|v| v["inspector_rows"]["links"]["role-lead-turns-grip"].is_array())?;
+  app.capture("roles")?;
+  let hand = app.click_control("role-lead-turns-grip")?;
+  assert_eq!(hand["expanded_layer"], json!(["downhill", "lead-glove"]));
+  assert_eq!(hand["layer_browser"]["root"], "lead-skis");
+  assert!(listed(&hand, "lead-skis") && !listed(&hand, "echo-skis"));
+  app.wait(|v| v["inspector_rows"]["links"]["selected-input"].is_array())?;
+  ensure!(monitor_distance(&main, &app.capture("hand")?) < 0.5);
+  let back = app.click_control("related-Parent-lead-skis")?;
+  assert_eq!(back["expanded_layer"][1], "lead-skis");
+  let folded = app.click_control("branch-lead-skis")?;
+  assert!(!listed(&folded, "lead-skis"));
+  app.send(json!({"op":"layer_details","scene":"downhill","layer":null}))?;
+  find(&app, 1294, "binding-lead-turns")?;
+  let flat = find(&app, 1294, "layer-tree")?;
+  assert_eq!(flat["layer_browser"]["tree"], false);
+  assert_eq!(flat["layer_browser"]["shown"], count);
+  app.capture("stack")?;
+  let tree = find(&app, 1294, "layer-tree")?;
+  assert_eq!(tree["layer_browser"]["shown"], initial["shown"]);
+  let both = app.wait(|v| portraits_ready(v, &seek(9, 2)["at"]))?;
+  let roots = app.capture("roots")?;
+  let links = &both["inspector_rows"]["links"];
+  let red = jacket_pixels(&roots, &links["portrait-lead-skis"]);
+  let teal = jacket_pixels(&roots, &links["portrait-echo-skis"]);
+  ensure!(
+    red[0] > teal[0] + 6 && teal[1] > red[1] + 6,
+    "Jacket colors {red:?} and {teal:?}"
+  );
+  let boards = app.click_control("portrait-lead-skis")?;
+  assert_eq!(boards["source"], "boards");
+  app.send(json!({"op":"source_back"}))?;
+  let parent = app.ready()?;
+  assert_eq!(parent["at"], start["at"]);
+  assert_eq!(parent["layer_browser"], tree["layer_browser"]);
+  let pose = find(&app, 1294, "pose-downhill-lead-skis")?;
+  assert_eq!(pose["expanded_layer"][1], "lead-skis");
+  let collapsed = app.click_control("pose-downhill-lead-skis")?;
+  assert!(collapsed["expanded_layer"].is_null());
+  let arms = find(&app, 1294, "branch-lead-skis")?;
+  assert!(listed(&arms, "lead-skis"));
+  app.capture("children")?;
+  find(&app, 1294, "binding-echo-turns")?;
+  let echo = app.click_control("role-echo-turns-grip")?;
+  assert_eq!(echo["expanded_layer"][1], "echo-glove");
+  assert_eq!(echo["layer_browser"]["root"], "echo-skis");
+  ensure!(monitor_distance(&main, &app.capture("echo")?) < 0.5);
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  app.send(json!({"op":"frame_layer","enabled":true}))?;
+  let focus = app.capture("focus")?;
+  let closed = find(&app, 1294, "branch-echo-skis")?;
+  assert_eq!(closed["expanded_layer"], echo["expanded_layer"]);
+  assert_eq!(closed["frame_layer"], true);
+  assert!(!listed(&closed, "echo-skis"));
+  ensure!(monitor_distance(&focus, &app.capture("folded")?) < 0.5);
+  let reopen = find(&app, 1294, "folded-selection")?;
+  assert!(listed(&reopen, "echo-skis"));
+  assert_eq!(reopen["expanded_layer"], echo["expanded_layer"]);
+  let curve = find(&app, 1294, "cue-echo-turns")?;
+  assert_eq!(curve["source"], "carve");
+  assert_eq!(curve["at"], json!({"ticks":101,"scale":20}));
+  app.send(json!({"op":"source_back"}))?;
+  let returned = app.ready()?;
+  assert_eq!(returned["expanded_layer"], echo["expanded_layer"]);
+  assert_eq!(returned["layer_browser"], reopen["layer_browser"]);
+  assert_eq!(returned["at"], start["at"]);
+  assert_eq!(returned["token"], start["token"]);
+  app.send(json!({"op":"select_source","id":"downhill","at":seek(1,1)["at"]}))?;
+  app.send(json!({"op":"layer_details","scene":"downhill","layer":null}))?;
+  app.send(json!({"op":"layer_branch","scene":"downhill","layer":"echo-skis","open":false}))?;
+  app.send(json!({"op":"scroll_test","at":[1294,228],"delta":8000.0}))?;
+  let partial = app.wait(|v| {
+    v["inspector_rows"]["links"]["portrait-lead-glove"].is_array() && v["pending"] == 0
+  })?;
+  assert!(
+    !partial["inspector_rows"]["samples"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .any(|s| s["layer"] == "echo-skis")
+  );
+  app.send(json!({"op":"layer_branch","scene":"downhill","layer":"lead-skis","open":false}))?;
+  let parked = app.wait(|v| portraits_ready(v, &seek(1, 1)["at"]))?;
+  app.send(json!({"op":"play"}))?;
+  let playing = app.wait(|v| {
+    v["playing"] == true
+      && v["presented"].as_u64().unwrap() >= parked["presented"].as_u64().unwrap() + 4
+  })?;
+  assert_ne!(parked["at"], playing["at"]);
+  assert!(portraits_ready(&playing, &parked["at"]));
+  app.send(json!({"op":"pause"}))?;
+  let paused = app.wait(|v| v["ready"] == true && portraits_ready(v, &v["at"]))?;
+  assert_ne!(parked["at"], paused["at"]);
+  assert_eq!(before, docs());
+  app.quit()
+}
+
+#[test]
+fn track_a_reparented_part_during_playback_without_taking_over_scroll() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_motion(&project)?;
+  let out = capture_directory("parts-compact")?;
+  let app = Hidden::open(&dir, &project, 860, 580, &out)?;
+  app.send(seek(3, 1))?;
+  let start = app.ready()?;
+  let parts = |v: &Value| v["inspector_rows"]["links"]["selected-input"].is_array();
+  let select = json!({"op":"layer_details","scene":"downhill","layer":"lead-helmet"});
+  app.send(select.clone())?;
+  let old = app.wait(parts)?;
+  assert_eq!(old["layer_browser"]["root"], "lead-skis");
+  assert!(listed(&old, "lead-skis") && listed(&old, "lead-coat"));
+  app.capture("selected")?;
+  let root = app.click_control("root-pose")?;
+  assert_eq!(root["expanded_layer"][1], "lead-skis");
+  app.send(select.clone())?;
+  app.wait(parts)?;
+  let mut stage = app.send(json!({"op":"object","id":"downhill"}))?["object"].clone();
+  let helmet = stage["rig"]["constraints"]
+    .as_array_mut()
+    .unwrap()
+    .iter_mut()
+    .find(|link| link["layer"] == "lead-helmet")
+    .unwrap();
+  helmet["target"]["layer"] = json!("echo-coat");
+  stage["layers"].as_array_mut().unwrap().rotate_right(4);
+  app.send(json!({"op":"play"}))?;
+  let playing = app.wait(|v| v["playing"] == true && v["at"] != start["at"])?;
+  let edited = app.send(json!({"op":"apply","token":old["token"],"edits":[
+    {"op":"replace","id":"downhill","object":stage}
+  ]}))?;
+  let after = app.wait(|v| v["token"] == edited["token"] && listed(v, "echo-coat") && parts(v))?;
+  assert_eq!(after["expanded_layer"], old["expanded_layer"]);
+  assert_eq!(after["clock_generation"], playing["clock_generation"]);
+  assert_eq!(after["playing"], true);
+  assert_eq!(after["layer_browser"]["root"], "echo-skis");
+  app.send(json!({"op":"pause"}))?;
+  app.capture("relinked")?;
+  app.send(json!({"op":"scroll_test","at":[780,240],"delta":7000.0}))?;
+  app.wait(|v| !parts(v))?;
+  let undone = app.send(json!({"op":"undo","token":edited["token"]}))?;
+  app.wait(|v| v["token"] == undone["token"] && v["layer_browser"]["root"] == "lead-skis")?;
+  let reverted = app.ready()?;
+  assert!(!parts(&reverted));
+  app.capture("still-at-top")?;
+  app.send(select)?;
+  app.wait(parts)?;
+  app.send(json!({"op":"compare","revision":old["base"]}))?;
+  let ab = app.ready()?;
+  assert_eq!(ab["sides"], 2);
+  assert_eq!(ab["layer_browser"]["root"], "lead-skis");
+  app.capture("compact-pair")?;
+  app.send(json!({"op":"compare","revision":null}))?;
+  app.send(json!({"op":"layer_branch","scene":"downhill","layer":"lead-skis","open":false}))?;
+  app.send(json!({"op":"layer_details","scene":"downhill","layer":null}))?;
+  app.send(json!({"op":"scene_lanes","scene":"downhill"}))?;
+  app.send(seek(4, 1))?;
+  let lanes = app.ready()?;
+  let actual = lanes["scene_lanes"]["rows"].as_u64().unwrap();
+  assert!(actual >= lanes["layer_browser"]["total"].as_u64().unwrap());
+  let first = "lane-name-0";
+  let lane = app.click_control(first)?;
+  assert_eq!(lane["expanded_layer"][0], "downhill");
+  assert_eq!(lane["layer_browser"]["root"], "lead-skis");
+  assert!(listed(&lane, "lead-skis"));
+  app.wait(parts)?;
+  app.capture("lane")?;
+  app.send(json!({"op":"scene_lanes","scene":null}))?;
+  let edit = app.send(json!({"op":"apply","token":undone["token"],"edits":[
+    {"op":"create","id":"saved","name":"Saved pass","object":{"kind":"clip","source":"detail",
+     "span":{"start":{"ticks":1,"scale":2},"duration":{"ticks":2,"scale":1}}}}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let docs = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
+  let after = docs();
+  for source in ["downhill", "saved"] {
+    app.send(json!({"op":"select_source","id":source,"layer":"lead-sleeve"}))?;
+    let active = app.wait(parts)?;
+    assert_eq!(active["layer_browser"]["root"], "lead-skis");
+    assert!(listed(&active, "lead-arm"));
+    app.capture(source)?;
+  }
+  assert_eq!(after, docs());
+  app.quit()
+}

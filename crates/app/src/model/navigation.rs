@@ -75,6 +75,7 @@ struct Parent {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Navigation {
+  pub(super) parts: super::parts::PartNavigation,
   poses: BTreeMap<Id, [f64; 3]>,
   modes: BTreeMap<Id, Mode>,
   parents: Vec<Parent>,
@@ -127,8 +128,8 @@ impl Viewpoints {
     }
   }
 
-  /// Only a picture can fall back to another viewpoint. Sound, curves
-  /// and tables do not have a frame to identify in the A/B caption.
+  /// Only a picture can fall back to another viewpoint. Sound and curves
+  /// do not have a frame to identify in the A/B caption.
   pub fn fallback(self, requested: Mode) -> Option<Mode> {
     (!self.modes().is_empty() && !self.modes().contains(&requested)).then(|| self.default_mode())
   }
@@ -341,6 +342,7 @@ impl Model {
     if self.source.take().is_some() {
       let parked = std::mem::take(&mut self.navigation.parked);
       self.restore_detail(parked);
+      self.reveal_part();
     }
     self.source_at = Time::ZERO;
     self.cadence = None;
@@ -360,6 +362,7 @@ impl Model {
       self.map_occurrences();
       self.seek(parent.at);
       self.restore_detail(parent.detail);
+      self.reveal_part();
       Ok(())
     } else {
       self.select_source(None)
@@ -369,6 +372,7 @@ impl Model {
   /// Ignore missing assets and stale point-of-view settings in a local
   /// workspace. On deletion keep the closest surviving source visible.
   pub fn reconcile_navigation(&mut self) -> Result<()> {
+    self.navigation.parts.reconcile(&self.project);
     self.navigation.poses.retain(|id, pose| {
       Viewpoints::of(&self.project, id)
         .modes()

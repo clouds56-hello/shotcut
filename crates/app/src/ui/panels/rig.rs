@@ -30,7 +30,8 @@ impl Review {
   ) -> Div {
     let target = layer.clone();
     let scene = scene.clone();
-    let link = clickable(id, format!("Inspect {role} · {layer}"))
+    let name = crate::model::part_name(&self.model.project, &scene, layer);
+    let link = clickable(id, format!("Inspect {role} · {name}    {layer}"))
       .h(px(23.))
       .w_full()
       .gap_1()
@@ -38,7 +39,7 @@ impl Review {
       .hover(|s| s.bg(rgb(HOVER)))
       .child(txt(role, SOFT, 11.).flex_none())
       .child(space())
-      .child(txt(layer.to_string(), BLUE, 11.))
+      .child(txt(name, BLUE, 11.))
       .child(Icon::Arrow.draw(BLUE, 11.))
       .on_click(cx.listener(move |v, _, w, c| {
         v.apply(
@@ -57,7 +58,13 @@ impl Review {
     )
   }
 
-  pub(super) fn rig_details(&self, s: &Stage, pose: &ScenePose, cx: &mut Context<Self>) -> Div {
+  pub(super) fn rig_details(
+    &self,
+    s: &Stage,
+    pose: &ScenePose,
+    list: crate::model::PartList<'_>,
+    cx: &mut Context<Self>,
+  ) -> Div {
     if s.rig.is_empty() {
       return div();
     }
@@ -87,10 +94,29 @@ impl Review {
       } else {
         format!("At {}", seconds(b.span.start))
       };
+      let opened = list.binding_open(&b.id);
+      let toggle = button(
+        cx,
+        ("binding", i),
+        if opened { Icon::Down } else { Icon::Arrow },
+        format!(
+          "{} roles in {}",
+          if opened { "Collapse" } else { "Inspect" },
+          b.id
+        ),
+        opened,
+        Action::BindingDetails {
+          scene: pose.scene.clone(),
+          binding: b.id.clone(),
+          open: !opened,
+        },
+      )
+      .size(px(19.));
       let mut line = row()
         .gap_1()
         .flex_none()
         .h(px(44.))
+        .child(self.trace_control(format!("binding-{}", b.id), div().flex_none().child(toggle)))
         .child(
           column()
             .min_w_0()
@@ -112,7 +138,44 @@ impl Review {
         line =
           line.child(self.trace_control(format!("cue-{}", b.id), div().flex_none().child(cue)));
       }
-      panel = panel.child(line);
+      if opened {
+        let mut block = column().flex_none().child(line);
+        for (role, target) in &b.targets {
+          let name = crate::model::part_name(&self.model.project, &pose.scene, target);
+          let action = Action::LayerDetails {
+            scene: pose.scene.clone(),
+            layer: Some(target.clone()),
+            placement: None,
+          };
+          let id = SharedString::from(format!("role/{}/{}", b.id, role));
+          let link = clickable(
+            id,
+            format!("Inspect {name} · {role} in {}    {target}", b.id),
+          )
+          .h(px(24.))
+          .w_full()
+          .pl(px(22.))
+          .gap_1()
+          .rounded(px(4.))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(txt(role.to_string(), SOFT, 11.))
+          .child(space())
+          .child(txt(name, BLUE, 11.))
+          .child(Icon::Arrow.draw(BLUE, 11.))
+          .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+          block = block.child(self.trace_control(
+            format!("role-{}-{role}", b.id),
+            div().w_full().flex_none().child(link),
+          ));
+        }
+        panel = panel.child(
+          self
+            .detail_scroll()
+            .section(format!("binding-{}", b.id).into(), block),
+        );
+      } else {
+        panel = panel.child(line);
+      }
     }
     if !s.rig.constraints.is_empty() {
       panel = panel.child(field("Constraints", s.rig.constraints.len().to_string()));

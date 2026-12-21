@@ -8,6 +8,7 @@ struct LayerRow<'a> {
   z: Option<f64>,
   opacity: f64,
   focus: Option<String>,
+  tree: Option<(Time, usize)>,
 }
 
 pub(super) fn opacity_field(authored: f64, now: f64) -> Div {
@@ -41,9 +42,13 @@ impl Review {
       Ok(pose) => pose,
       Err(e) => return body.child(detail(e.to_string())),
     };
-    let motion = self.rig_details(s, &pose, cx);
-    body = body.child(
+    let Some(list) = m.part_list(scene) else {
+      return body;
+    };
+    let motion = self.rig_details(s, &pose, list, cx);
+    body = body.px(px(9.)).child(
       row()
+        .gap_1()
         .child(
           if !s.layers.is_empty() && m.source.is_none() && !m.reference_only() {
             row()
@@ -56,16 +61,20 @@ impl Review {
           },
         )
         .child(space())
-        .child(txt("Preview only", SOFT, 10.5)),
+        .child(txt("Preview only", SOFT, 10.5))
+        .child(self.hierarchy_button(scene, list, cx)),
     );
-    // Keep the pinned lane order through crossings. The renderer and
-    // the depth readout use the sampled Z independently of these rows.
-    for (layer, sample) in s.layers.iter().zip(&pose.layers).rev() {
+    // Both orders address the same pose slots. Animated depth never
+    // reorders controls under the pointer.
+    let draw = |i: usize, part: Option<crate::model::PartRow<'_>>, cx: &mut Context<Self>| {
+      let layer = &s.layers[i];
+      let sample = &pose.layers[i];
       let line = self.layer_row(
         LayerRow {
           owner: scene,
           layer,
           local: sample.local,
+          tree: part.map(|p| (at, p.part.descendants)),
           z: Some(sample.world.z),
           opacity: sample.opacity,
           focus: picture.filter(|p| p.camera.lens.is_some()).map(|p| {
@@ -90,6 +99,10 @@ impl Review {
         },
         cx,
       );
+      let line = match part {
+        Some(item) => self.part_row(scene, item, line, cx),
+        None => line,
+      };
       if m
         .expanded_layer
         .as_ref()
@@ -116,22 +129,32 @@ impl Review {
               )),
           );
         }
-        body = body.child(
-          self.detail_scroll().expanded(
-            line,
-            column()
-              .flex_none()
-              .child(self.trace_control("layer-surface", readout))
-              .when(illumination.is_some(), |c| {
-                c.child(self.instance_details(layer, sample.local, cx))
-              })
-              .child(self.pose_details(s, sample, &pose, cx)),
-          ),
-        );
+        self.detail_scroll().expanded(
+          line,
+          column()
+            .flex_none()
+            .child(self.trace_control("layer-surface", readout))
+            .when(illumination.is_some(), |c| {
+              c.child(self.instance_details(layer, sample.local, cx))
+            })
+            .when_some(part.filter(|r| r.part.parent.is_some()), |c, r| {
+              c.child(self.attachment_reading(scene, r.part, cx))
+            })
+            .child(self.pose_details(s, sample, &pose, cx)),
+        )
       } else {
-        body = body.child(line);
+        line
       }
-    }
+    };
+    body = if list.tree {
+      body.children(
+        list
+          .rows()
+          .map(|part| draw(part.part.index, Some(part), cx)),
+      )
+    } else {
+      body.children((0..s.layers.len()).rev().map(|i| draw(i, None, cx)))
+    };
     column()
       .flex_none()
       .child(motion)
@@ -197,6 +220,7 @@ impl Review {
               .and_then(|local| self.model.project.layer_at(layer, local).ok())
               .map_or(layer.opacity, |(_, value, _)| value),
             focus: None,
+            tree: None,
           },
           cx,
         ),
@@ -214,7 +238,9 @@ impl Review {
       z,
       opacity,
       focus,
+      tree,
     } = row_data;
+    let branch = tree.filter(|(_, n)| *n > 0);
     let key = (owner.clone(), layer.id.clone());
     let element = |role: &str| SharedString::from(format!("{role}-{owner}-{}", layer.id));
     let hidden = m.visibility.hidden.contains(&key);
@@ -224,13 +250,16 @@ impl Review {
       .solo
       .as_ref()
       .is_some_and(|(group, id)| group == owner && *id != layer.id);
-    let mut line = row()
-      .flex_none()
-      .gap(px(4.))
-      .h(px(if focus.is_some() { 28. } else { 38. }));
+    let mut line = row().flex_none().gap(px(3.)).h(px(if branch.is_some() {
+      46.
+    } else if focus.is_some() {
+      28.
+    } else {
+      38.
+    }));
     let name = m.label(&layer.source);
-    let label = if z.is_some() && layer.id != layer.source {
-      layer.id.as_str().replace(['-', '_'], " ")
+    let label = if z.is_some() {
+      crate::model::part_label(&m.project, &layer.id, &layer.source)
     } else {
       name.clone()
     };
@@ -265,7 +294,12 @@ impl Review {
     };
     let readout = row()
       .gap_1()
-      .child(mono(depth, DIM, 10.))
+      .when_some(branch, |line, (_, count)| {
+        line.child(txt(count_label(count + 1, "part"), BLUE, 10.5).flex_none())
+      })
+      .when(branch.is_none() || !active || focus.is_some(), |line| {
+        line.child(mono(depth, DIM, 10.))
+      })
       .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.)))
       .when_some(
         timing.filter(|_| mapped && !opened && z.is_some()),
@@ -283,79 +317,106 @@ impl Review {
       ),
       None => (Some(readout), None),
     };
-    if z.is_some() {
-      let show = opened;
+    let inspect = Action::InspectInput {
+      id: source,
+      at: source_time,
+    };
+    let pose = Action::LayerDetails {
+      placement: None,
+      scene: owner.clone(),
+      layer: (!opened).then(|| layer.id.clone()),
+    };
+    let hint = format!(
+      "{} pose for {label}    {owner} / {}",
+      if opened { "Collapse" } else { "Inspect" },
+      layer.id
+    );
+    if z.is_some() && tree.is_none() {
       line = line.child(
         button(
           cx,
-          element("pose"),
-          if show { Icon::Down } else { Icon::Arrow },
-          format!(
-            "{} pose for {label}",
-            if show { "Collapse" } else { "Inspect" }
-          ),
-          show,
-          Action::LayerDetails {
-            placement: None,
-            scene: owner.clone(),
-            layer: (!show).then(|| layer.id.clone()),
-          },
+          element("disclose"),
+          if opened { Icon::Down } else { Icon::Arrow },
+          hint.clone(),
+          opened,
+          pose.clone(),
         )
-        .size(px(19.)),
+        .size(px(18.)),
       );
     }
+    let tile = if let Some((at, _)) = branch {
+      self.detail_tile(Tile::branch(owner, &layer.id, at), 40., 40.)
+    } else if let Some(model) = ModelTile::for_layer(&m.project, owner, layer) {
+      let at = layer
+        .span
+        .start
+        .sample_plus(local.unwrap_or_default())
+        .unwrap_or(layer.span.start);
+      self.detail_tile(model.tile(false, at), 34., 22.)
+    } else if show_input {
+      self.sample_thumbnail(&layer.source, source_time, 34., 22.)
+    } else {
+      self.inspector_thumbnail(&layer.source, 34., 22.)
+    };
+    let tile = if opened {
+      self.trace_control("selected-input", div().flex_none().child(tile))
+    } else {
+      tile
+    };
+    let tile = if branch.is_some() {
+      self.trace_control(
+        format!("portrait-{}", layer.id),
+        div().flex_none().child(tile),
+      )
+    } else {
+      tile
+    };
+    let tip = if branch.is_some() {
+      format!("Open root artwork · {name}")
+    } else {
+      format!("Open {name}")
+    };
+    let input = inspect.clone();
     line = line.child(
-      clickable(element("layer"), format!("Inspect {name}"))
-        .flex_1()
-        .min_w_0()
-        .gap(px(7.))
+      clickable(element("layer"), format!("{tip}    {owner} / {}", layer.id))
+        .flex_none()
         .rounded(px(4.))
         .hover(|s| s.bg(rgb(HOVER)))
-        .child({
-          let tile = if let Some(model) = ModelTile::for_layer(&m.project, owner, layer) {
-            let at = layer
-              .span
-              .start
-              .sample_plus(local.unwrap_or_default())
-              .unwrap_or(layer.span.start);
-            self.detail_tile(model.tile(false, at), 34., 22.)
-          } else if show_input {
-            self.sample_thumbnail(&layer.source, source_time, 34., 22.)
-          } else {
-            self.inspector_thumbnail(&layer.source, 34., 22.)
-          };
-          if opened {
-            self.trace_control("selected-input", div().flex_none().child(tile))
-          } else {
-            tile
-          }
-        })
-        .child(
-          column()
-            .flex_1()
-            .min_w_0()
-            .child(txt(
-              label,
-              if !active || hidden || suppressed {
-                DIM
-              } else {
-                TEXT
-              },
-              12.,
-            ))
-            .children(readout),
-        )
-        .on_click(cx.listener(move |v, _, w, c| {
-          v.apply(
-            Action::InspectInput {
-              id: source.clone(),
-              at: source_time,
-            },
-            w,
-            c,
-          )
-        })),
+        .child(tile)
+        .on_click(cx.listener(move |v, _, w, c| v.apply(input.clone(), w, c))),
     );
+    let (action, tip) = if z.is_some() {
+      (pose, hint)
+    } else {
+      (inspect, tip)
+    };
+    let color = if !active || hidden || suppressed {
+      DIM
+    } else if opened {
+      MINT
+    } else {
+      TEXT
+    };
+    let toggle = clickable(element("pose"), tip)
+      .w_full()
+      .min_w_0()
+      .h_full()
+      .rounded(px(4.))
+      .px(px(2.))
+      .when(opened, |b| b.bg(rgb(SELECTED)))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(
+        column()
+          .flex_1()
+          .min_w_0()
+          .child(txt(label, color, 12.))
+          .children(readout),
+      )
+      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+    line = line.child(self.trace_control(
+      format!("pose-{owner}-{}", layer.id),
+      div().min_w_0().flex_1().h_full().child(toggle),
+    ));
     if let Some(Motion::Asset { id }) = &layer.motion {
       line = line.child(
         button(
@@ -386,6 +447,8 @@ impl Review {
             Icon::Solo,
             if solo {
               "End solo"
+            } else if branch.is_some() {
+              "Solo this layer without its attached parts"
             } else if z.is_some() {
               "Solo in preview"
             } else {
@@ -412,10 +475,13 @@ impl Review {
                 } else {
                   Icon::Eye
                 },
-                if hidden || suppressed {
-                  "Show in preview"
-                } else {
-                  "Hide in preview"
+                match (hidden || suppressed, branch.is_some()) {
+                  (true, true) => {
+                    "Show this layer in preview · attached parts have their own switches"
+                  }
+                  (false, true) => "Hide this layer only · keep attached parts",
+                  (true, false) => "Show in preview",
+                  (false, false) => "Hide in preview",
                 },
                 hidden,
                 op(if hidden || suppressed {

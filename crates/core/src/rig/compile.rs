@@ -9,12 +9,15 @@ pub(crate) struct Plan {
   pub(super) nodes: Vec<Node>,
   pub(super) indices: BTreeMap<Id, usize>,
   pub(super) order: Vec<usize>,
+  pub(super) tree_order: Vec<usize>,
+  pub(super) grouped: bool,
   pub(super) bindings: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Node {
   pub role: bool,
+  pub part: super::parts::Branch,
   pub attachment: Option<usize>,
   pub aim: Option<usize>,
   pub arm: Option<usize>,
@@ -90,6 +93,7 @@ impl Plan {
       &drivers,
       project.get(id)?.object.lighting().is_some(),
     )?;
+    result.arrange_parts();
     Ok(result)
   }
 
@@ -215,8 +219,15 @@ impl Plan {
         } => {
           let i = self.index(id, layer)?;
           unit_square(id, *pivot)?;
-          parents[i].push(resolve(target)?);
+          let p = resolve(target)?;
+          parents[i].push(p);
           let node = &mut self.nodes[i];
+          let via = if matches!(link, Constraint::Parent { .. }) {
+            Attachment::Parent
+          } else {
+            Attachment::Follow
+          };
+          node.part.parent = Some((p, via));
           if node.attachment.replace(k).is_some() || node.arm.is_some() {
             return Err(conflict(i));
           }
@@ -255,6 +266,8 @@ impl Plan {
           // segment is visited. Descendants wait for their own segment.
           parents[a].extend([from, to]);
           parents[b].push(a);
+          self.nodes[a].part.parent = Some((from, Attachment::IkRoot));
+          self.nodes[b].part.parent = Some((a, Attachment::IkJoint));
           for i in [a, b] {
             for p in [Property::X, Property::Y, Property::Rotation] {
               driven(i, p)?;

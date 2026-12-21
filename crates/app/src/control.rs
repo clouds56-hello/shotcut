@@ -164,6 +164,20 @@ pub enum Action {
   FrameLayer {
     enabled: bool,
   },
+  LayerTree {
+    scene: Id,
+    enabled: bool,
+  },
+  LayerBranch {
+    scene: Id,
+    layer: Id,
+    open: bool,
+  },
+  BindingDetails {
+    scene: Id,
+    binding: Id,
+    open: bool,
+  },
   LayerDetails {
     scene: Id,
     placement: Option<Id>,

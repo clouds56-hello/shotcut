@@ -256,9 +256,11 @@ impl Review {
       item.texture.as_ref().unwrap_or(&item.source),
       count_label(line.intervals.len(), "appearance")
     );
-    let mut label_text = column()
-      .w_full()
-      .child(strong(item.layer.to_string(), accent, 10.5));
+    let mut label_text = column().w_full().child(strong(
+      crate::model::part_label(&m.project, &item.layer, &item.source),
+      accent,
+      10.5,
+    ));
     if line.repeated
       && let Some(route) = route
     {

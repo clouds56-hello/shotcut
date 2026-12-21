@@ -1,0 +1,227 @@
+//! Layer order and disclosures belong to this workstation. The scene and
+//! its poses retain their own stable layer identities and draw order.
+use super::*;
+use review_core::{ScenePart, SceneParts};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct PartNavigation(BTreeMap<Id, Disclosure>);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Disclosure {
+  stack: bool,
+  open: BTreeSet<Id>,
+  bindings: BTreeSet<Id>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PartList<'a> {
+  scene: &'a Id,
+  parts: SceneParts<'a>,
+  state: Option<&'a Disclosure>,
+  selected: Option<ScenePart<'a>>,
+  pub grouped: bool,
+  pub tree: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct PartRow<'a> {
+  pub part: ScenePart<'a>,
+  pub open: bool,
+  /// The reviewer explicitly closed an ancestor of the selection. Keep
+  /// a link to it in the folded row, including while following the part.
+  pub folded: Option<&'a Id>,
+}
+
+impl<'a> PartList<'a> {
+  pub fn binding_open(self, id: &Id) -> bool {
+    self.state.is_some_and(|s| s.bindings.contains(id))
+  }
+
+  pub fn rows(self) -> impl Iterator<Item = PartRow<'a>> {
+    let mut rows = self.parts.rows();
+    let mut skip = 0;
+    std::iter::from_fn(move || {
+      let part = rows.nth(std::mem::take(&mut skip))?;
+      let open = self.state.is_some_and(|s| s.open.contains(part.layer));
+      let mut folded = None;
+      if !open && part.descendants != 0 {
+        skip = part.descendants;
+        folded = self
+          .selected
+          .filter(|s| part.order < s.order && s.order <= part.order + skip)
+          .map(|s| s.layer);
+      }
+      Some(PartRow { part, open, folded })
+    })
+  }
+}
+
+impl PartNavigation {
+  pub(super) fn reconcile(&mut self, p: &Project) {
+    self.0.retain(|id, state| {
+      let Ok(parts) = p.scene_parts(id) else {
+        return false;
+      };
+      state
+        .open
+        .retain(|layer| parts.get(layer).is_some_and(|part| part.descendants > 0));
+      state
+        .bindings
+        .retain(|b| parts.bindings().iter().any(|item| item.id == *b));
+      if !parts.grouped() {
+        state.stack = false;
+      }
+      state.stack || !state.open.is_empty() || !state.bindings.is_empty()
+    });
+  }
+}
+
+impl Model {
+  pub fn part_list<'a>(&'a self, scene: &'a Id) -> Option<PartList<'a>> {
+    let parts = self.project.scene_parts(scene).ok()?;
+    let state = self.navigation.parts.0.get(scene);
+    let grouped = parts.grouped();
+    let tree = grouped && !state.is_some_and(|s| s.stack);
+    let selected = self
+      .expanded_layer
+      .as_ref()
+      .filter(|(s, _)| s == scene)
+      .and_then(|(_, l)| parts.get(l));
+    Some(PartList {
+      scene,
+      parts,
+      state,
+      selected,
+      grouped,
+      tree,
+    })
+  }
+
+  pub fn part_status(&self) -> Option<serde_json::Value> {
+    let list = self.part_list(self.inspected_scene()?)?;
+    if !list.grouped && list.parts.bindings().is_empty() {
+      return None;
+    }
+    let total = list.parts.rows().len();
+    let shown = if list.tree {
+      list.rows().count()
+    } else {
+      total
+    };
+    let empty = Disclosure::default();
+    let state = list.state.unwrap_or(&empty);
+    Some(serde_json::json!({
+      "scene":list.scene,"tree":list.tree,"total":total,"shown":shown,
+      "open":state.open,"bindings":state.bindings,
+      "root":list.selected.map(|v|v.root)
+    }))
+  }
+
+  pub fn select_part(&mut self, selection: (Id, Id)) {
+    self.expanded_layer = Some(selection);
+    self.reveal_part();
+  }
+
+  pub fn reveal_part(&mut self) {
+    let Some((scene, layer)) = &self.expanded_layer else {
+      return;
+    };
+    let Ok(parts) = self.project.scene_parts(scene) else {
+      return;
+    };
+    let mut cursor = parts.get(layer).and_then(|p| p.parent);
+    if cursor.is_none() {
+      return;
+    }
+    let state = self.navigation.parts.0.entry(scene.clone()).or_default();
+    while let Some(parent) = cursor {
+      state.open.insert(parent.clone());
+      cursor = parts.get(parent).and_then(|p| p.parent);
+    }
+  }
+
+  fn current_parts(&self, scene: &Id) -> Result<SceneParts<'_>> {
+    ensure!(
+      self.inspected_scene() == Some(scene),
+      "inspect this scene first"
+    );
+    Ok(self.project.scene_parts(scene)?)
+  }
+
+  pub fn layer_tree(&mut self, scene: Id, enabled: bool) -> Result<()> {
+    ensure!(
+      self.current_parts(&scene)?.grouped(),
+      "this scene has no attached parts"
+    );
+    self.navigation.parts.0.entry(scene).or_default().stack = !enabled;
+    if enabled {
+      self.reveal_part();
+    }
+    Ok(())
+  }
+
+  pub fn layer_branch(&mut self, scene: Id, layer: Id, open: bool) -> Result<()> {
+    ensure!(
+      self
+        .current_parts(&scene)?
+        .get(&layer)
+        .is_some_and(|p| p.descendants > 0),
+      "expected a layer with attached parts"
+    );
+    ensure!(
+      self.part_list(&scene).is_some_and(|v| v.tree),
+      "open the layer hierarchy first"
+    );
+    let branches = &mut self.navigation.parts.0.entry(scene).or_default().open;
+    if open {
+      branches.insert(layer);
+    } else {
+      branches.remove(&layer);
+    }
+    Ok(())
+  }
+
+  pub fn binding_details(&mut self, scene: Id, binding: Id, open: bool) -> Result<()> {
+    ensure!(
+      self
+        .current_parts(&scene)?
+        .bindings()
+        .iter()
+        .any(|b| b.id == binding),
+      "unknown motion binding"
+    );
+    let bindings = &mut self.navigation.parts.0.entry(scene).or_default().bindings;
+    if open {
+      bindings.insert(binding);
+    } else {
+      bindings.remove(&binding);
+    }
+    Ok(())
+  }
+}
+
+/// A reused drawing is identifiable by its local instance. Use the
+/// source's display name when the instance has the same ID.
+pub fn part_label(project: &Project, layer: &Id, source: &Id) -> String {
+  if layer == source
+    && let Ok(e) = project.get(source)
+  {
+    e.name.clone()
+  } else {
+    layer.as_str().replace(['-', '_'], " ")
+  }
+}
+
+pub fn part_name(project: &Project, scene: &Id, layer: &Id) -> String {
+  project
+    .scene_parts(scene)
+    .ok()
+    .and_then(|parts| parts.get(layer))
+    .map_or_else(
+      || layer.to_string(),
+      |part| part_label(project, layer, part.source),
+    )
+}

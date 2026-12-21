@@ -41,12 +41,22 @@ impl Review {
         return;
       }
     }
+    // Follow a visible part through reparenting and reorder. A reviewer
+    // reading another section must be able to scroll away from it.
+    let following = self.show_inspector
+      && self.active_panel() == Panel::Picture
+      && self.model.selected_part().is_some()
+      && self.detail_scroll().following_selection();
     let before_subject = self.model.subject();
     let paired = self.model.audio_pair();
     let was_a = self.audition == model::Audition::A;
     match self.model.refresh(state) {
       Ok(effect) => {
         self.document_error = None;
+        if following && !effect.affected.is_empty() && self.model.selected_part().is_some() {
+          self.model.reveal_part();
+          self.detail_scroll().reveal();
+        }
         self.folders.refresh(&self.model.project);
         if self.folders.proposal.is_some() || self.folders.forget.is_some() {
           self.folders.reset();

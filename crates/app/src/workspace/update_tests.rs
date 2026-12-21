@@ -424,3 +424,52 @@ fn handoff_keeps_the_lens_and_observer_separate_on_every_clock() -> Result<()> {
   ensure!(docs()? == before);
   Ok(())
 }
+
+#[test]
+fn keep_folded_limbs_and_motion_links_between_review_builds() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?.join("project");
+  review_demo::create_motion(&dir)?;
+  let mut view = viewer(&dir)?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(dir.join(name)).unwrap());
+  let before = docs();
+  let path = dir.join("motion.workspace");
+  let m = &mut view.model;
+  m.seek(Time::seconds(7));
+  let scene = id("downhill");
+  m.select_part((scene.clone(), id("lead-sleeve")));
+  m.binding_details(scene.clone(), id("echo-turns"), true)?;
+  m.layer_branch(scene.clone(), id("lead-coat"), false)?;
+  let folded = m.part_status().unwrap();
+  assert_eq!(folded["root"], "lead-skis");
+  assert!(
+    !folded["open"]
+      .as_array()
+      .unwrap()
+      .contains(&serde_json::json!("lead-coat"))
+  );
+  assert_eq!(folded["bindings"][0], "echo-turns");
+  save_update(&path, &view, Preferences::default())?;
+  let mut resume = reopen(&path)?;
+  assert_eq!(resume.model.part_status().unwrap(), folded);
+  resume.model.layer_tree(scene.clone(), false)?;
+  assert!(
+    resume
+      .model
+      .layer_branch(scene.clone(), id("lead-skis"), false)
+      .is_err()
+  );
+  assert!(
+    resume
+      .model
+      .binding_details(scene, id("missing"), true)
+      .is_err()
+  );
+  save_update(&path, &resume, Preferences::default())?;
+  let stack = read(&path)?.0.model.part_status().unwrap();
+  assert_eq!(stack["tree"], false);
+  assert_eq!(stack["shown"], stack["total"]);
+  ensure!(before == docs());
+  Ok(())
+}

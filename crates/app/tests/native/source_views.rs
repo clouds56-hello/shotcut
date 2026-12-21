@@ -160,6 +160,8 @@ fn compare_trimmed_films_while_changing_view_and_previewing_a_suggested_crop() -
     initial["motion_trails"]["a"]["exact"],
     initial["motion_trails"]["b"]["exact"]
   );
+  let selected = |v: &Value| v["inspector_rows"]["links"]["selected-input"].is_array();
+  app.wait(selected)?;
   let mut clip = read("near-view")?;
   clip["span"]["start"] = json!(t(500));
   clip["suggested_camera"] = read("summit")?["suggested_camera"].clone();
@@ -177,6 +179,7 @@ fn compare_trimmed_films_while_changing_view_and_previewing_a_suggested_crop() -
     traces["b"]["exact"]["camera"]
   );
   assert_eq!(both["mode"], "scene");
+  app.wait(selected)?;
   app.capture("unequal-trims")?;
   app.send(json!({"op":"compare","revision":null}))?;
   app.send(json!({"op":"clip_view","mode":"framed"}))?;

@@ -1059,7 +1059,7 @@ impl Review {
       "alternatives_error":self.alternatives.error,
       "motion_trails":self.trails.status(m,p),
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
-      "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
+      "layer_browser":m.part_status(),"expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
       "guides":m.guides,"observing":m.observing(),"observer":{"include_camera":m.pose().include_camera,"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
@@ -1317,7 +1317,7 @@ impl Review {
           self.open_color(Some(target));
         }
         if let Some(selection) = selection {
-          self.model.expanded_layer = Some(selection);
+          self.model.select_part(selection);
           self.detail_scroll().reveal();
           self.reveal_selected_lane();
         }
@@ -1372,7 +1372,7 @@ impl Review {
         );
         self.model.select_source(id)?;
         if let Some(selection) = selection {
-          self.model.expanded_layer = Some(selection);
+          self.model.select_part(selection);
           self.detail_scroll().reveal();
           self.show_inspector = true;
           self.panel = Panel::Picture;
@@ -1578,6 +1578,27 @@ impl Review {
         self.model.frame_layer = enabled;
         reframe = true;
       }
+      LayerTree { scene, enabled } => {
+        self.model.layer_tree(scene, enabled)?;
+        if self.model.selected_part().is_some() {
+          self.detail_scroll().reveal();
+        }
+      }
+      LayerBranch { scene, layer, open } => {
+        self.model.layer_branch(scene, layer, open)?;
+      }
+      BindingDetails {
+        scene,
+        binding,
+        open,
+      } => {
+        self.model.binding_details(scene, binding.clone(), open)?;
+        if open {
+          self
+            .detail_scroll()
+            .reveal_section(format!("binding-{binding}").into());
+        }
+      }
       LayerDetails {
         scene,
         layer,
@@ -1611,7 +1632,7 @@ impl Review {
               "inspect a shot or scene containing this layer first"
             );
           }
-          self.model.expanded_layer = Some((scene, layer));
+          self.model.select_part((scene, layer));
           self.reveal_selected_lane();
           self.detail_scroll().reveal();
           self.panel = Panel::Picture;
@@ -1749,7 +1770,7 @@ impl Review {
           .layer
           .filter(|l| l.via.as_ref().is_some_and(Vec::is_empty) && l.post.is_none())
         {
-          self.model.expanded_layer = Some((layer.scene, layer.layer));
+          self.model.select_part((layer.scene, layer.layer));
         }
         sequence = true;
         sources = true;

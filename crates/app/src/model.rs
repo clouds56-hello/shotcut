@@ -2,10 +2,12 @@
 //! working copy. A placement ID anchors the playhead across live edits.
 mod comparison;
 mod navigation;
+mod parts;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
 pub use navigation::{Navigation, Viewpoints};
+pub use parts::{PartList, PartRow, part_label, part_name};
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
 };
