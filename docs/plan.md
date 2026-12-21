@@ -895,6 +895,10 @@ Sixteen 1920 × 1080 frames from mixed recordings included both composites and t
 
 A separate run with 1,872 mixed slots and sound missed 22 slots with system RGB and eight with the two-plane path. Peak retained video samples fell from 124.03 to 47.30 MiB. The median of 18 seek round trips fell from 138 to 111 ms while the longest rose from 504 to 524 ms. An earlier two-plane run missed 21 slots and reached 258 ms on the last cut. Keep testing both slow and fast launches.
 
+### Keep the displayed time with its picture
+
+Block the next [pair of pictures](../crates/app/tests/native/trace/position.rs) during a jump over a cut. Confirm that the playhead advances, the visible times and guides stay on the earlier pair and no comment can be attached to the new shot. Step a compressed source in both directions. Check the counter pixels before and after release. Follow the clip to its original and back into the sequence while different times are pending. Each link must use the frame still on screen. Repeat with a variable-rate hold and several queued keystrokes. A replacement source or projection clears the old pair. The working file and project must remain byte-identical through navigation.
+
 ### Finish a drag at the release position
 
 A mouse-up can arrive over a different panel before another move event. [Native gestures](../crates/app/tests/native/gestures.rs) compare the resulting monitor image and time against a direct click on the timeline, a layer or an input. Check a zoomed ruler in reverse, both sides of a magnified comparison, a release with no move, resuming playback, a separate seek and a change of subject. Hold the renderer through several changes of direction. Verify the previously presented pair and the new images submitted while the pointer is still down. The release must reach the new target with no stale intermediate step afterwards.

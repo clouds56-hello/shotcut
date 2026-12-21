@@ -300,7 +300,7 @@ impl Trails {
       })
     {
       p.advance_epoch();
-      p.request(m, false, false);
+      p.request(m, super::FrameChange::Continue, false);
       changed = true;
     }
     changed

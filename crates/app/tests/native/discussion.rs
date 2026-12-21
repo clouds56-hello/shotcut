@@ -1,23 +1,5 @@
 use super::*;
 
-fn fixture(label: &str, width: u32, height: u32) -> Result<(tempfile::TempDir, PathBuf, Hidden)> {
-  let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-  let out = capture_directory(label)?;
-  let project = dir.join("sample");
-  review_demo::create(&project)?;
-  let app = Hidden::open(&dir, &project, width, height, &out)?;
-  Ok((tmp, project, app))
-}
-
-fn documents(project: &Path) -> Result<[Vec<u8>; 2]> {
-  Ok([
-    fs::read(project.join("first-light.review"))?,
-    fs::read(project.join("take.changes"))?,
-  ])
-}
-
 fn key(app: &Hidden, name: &str) -> Result<Value> {
   app.send(json!({"op":"key_test","key":name}))
 }

@@ -139,6 +139,7 @@ struct Dispatch {
   ticks: u64,
   turn_wakes: u64,
   scrub_wakes: u64,
+  seek_wakes: u64,
   interval_us: u64,
   late_us: u64,
   tick_us: u64,
@@ -153,6 +154,7 @@ impl Dispatch {
   fn observe(&mut self, refresh: Refresh, t: crate::transport::Timing, wake: Option<Wake>) {
     self.turn_wakes += u64::from(wake == Some(Wake::Turn));
     self.scrub_wakes += u64::from(wake == Some(Wake::Scrub));
+    self.seek_wakes += u64::from(wake == Some(Wake::Seek));
     self.ticks += 1;
     self.interval_us = self.interval_us.max(refresh.interval_us);
     self.late_us = self.late_us.max(refresh.late_us);

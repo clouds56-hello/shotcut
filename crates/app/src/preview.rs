@@ -86,6 +86,15 @@ pub use observer::ViewAngle;
 pub(crate) enum Wake {
   Turn,
   Scrub,
+  Seek,
+}
+
+/// Whether an existing pair or its queued successors are still valid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameChange {
+  Continue,
+  Seek,
+  Replace,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -938,7 +947,7 @@ impl Preview {
     self.strip.clear();
     self.pending = 0;
     let _ = self.tx.send(Command::Proxies(files));
-    self.request(m, false, playing);
+    self.request(m, FrameChange::Continue, playing);
   }
 
   pub fn solo_frame(&self, reference: bool) -> Option<model::SoloFrame> {
@@ -960,7 +969,7 @@ impl Preview {
     if self.quality != quality {
       self.quality = quality;
       self.advance_epoch();
-      self.request(m, false, playing);
+      self.request(m, FrameChange::Continue, playing);
     }
   }
 
@@ -976,10 +985,10 @@ impl Preview {
   /// Queue a short rolling window in sequence time, including inputs on
   /// the far side of a cut. A seek or a new document invalidates the whole
   /// window. Presentation stays on the audio clock even when decoding races ahead.
-  pub fn request(&mut self, m: &Model, reset: bool, playing: bool) {
+  pub fn request(&mut self, m: &Model, change: FrameChange, playing: bool) {
     self.schedule(
       m,
-      reset,
+      change,
       if playing {
         Demand::Playback
       } else {
@@ -992,32 +1001,43 @@ impl Preview {
   /// the latest pointer position, including a reversal in direction.
   pub fn scrub(&mut self, m: &Model) {
     if !self.scrub_in_flight {
-      self.schedule(m, false, Demand::Scrub);
+      self.schedule(m, FrameChange::Continue, Demand::Scrub);
     }
   }
 
   pub fn end_scrub(&mut self, m: &Model, resume: bool) {
     if resume || self.scrub_in_flight {
-      self.request(m, false, resume);
+      self.request(m, FrameChange::Continue, resume);
     }
   }
 
-  fn schedule(&mut self, m: &Model, reset: bool, demand: Demand) {
+  fn schedule(&mut self, m: &Model, change: FrameChange, demand: Demand) {
     let now = m.current();
     let playing = demand == Demand::Playback;
     let leaving_scrub = std::mem::take(&mut self.scrub_in_flight);
     // A release can replace an unfinished scrub. Schedule the exact
     // release slot before resuming the transport in either direction.
-    if reset || now < self.target || ((!playing || leaving_scrub) && now != self.target) {
+    if change != FrameChange::Continue
+      || now < self.target
+      || ((!playing || leaving_scrub) && now != self.target)
+    {
       #[cfg(feature = "visual-tests")]
-      let holding_scrub =
-        demand == Demand::Scrub && self.delay_start && self.withheld == Some(self.epoch);
+      let holding_move = (demand == Demand::Scrub || change == FrameChange::Seek)
+        && self.delay_start
+        && self.withheld == Some(self.epoch);
       self.advance_epoch();
       #[cfg(feature = "visual-tests")]
-      if holding_scrub {
+      if holding_move {
         self.withheld = Some(self.epoch);
       }
-      if reset {
+      // A seek discards old work but the last complete picture can
+      // remain on screen. Never relabel an error as a different shot.
+      if change == FrameChange::Replace
+        || self.latest.as_ref().is_some_and(|frame| {
+          frame.image.as_ref().is_some_and(Result::is_err)
+            || frame.reference.as_ref().is_some_and(Result::is_err)
+        })
+      {
         self.latest = None;
       }
     }
@@ -1054,10 +1074,7 @@ impl Preview {
     let until = *times.last().unwrap();
     self.scheduled.retain(|t| *t >= now && *t <= until);
     if let Some(mut frame) = take_buffered(&mut self.future, now, playing)
-      && self
-        .latest
-        .as_ref()
-        .is_none_or(|old| frame.epoch != old.epoch || frame.at > old.at)
+      && self.current_slot().is_none_or(|at| frame.at > at)
     {
       self.hits += 1;
       frame.prefetched = true;
@@ -1068,6 +1085,8 @@ impl Preview {
       Some(Wake::Turn)
     } else if demand == Demand::Scrub {
       Some(Wake::Scrub)
+    } else if !playing && (change == FrameChange::Seek || leaving_scrub) {
+      Some(Wake::Seek)
     } else {
       None
     };
@@ -1291,7 +1310,7 @@ impl Preview {
             continue;
           }
           if frame.at == self.target
-            || (playing && self.latest.as_ref().is_none_or(|p| p.at < frame.at))
+            || (playing && self.current_slot().is_none_or(|at| at < frame.at))
           {
             scrubbed |= std::mem::take(&mut self.scrub_in_flight);
             self.present(frame);
@@ -1325,7 +1344,7 @@ impl Preview {
     } else if turned
       && (self.at() != Some(self.target) || self.orbit.scheduled != ViewAngle::requested(m))
     {
-      self.request(m, false, playing);
+      self.request(m, FrameChange::Continue, playing);
     }
     changed
   }
@@ -1370,6 +1389,16 @@ impl Preview {
     m.pane_at(false, at)
   }
 
+  /// A retained front picture belongs to an older clock after a jump.
+  /// It cannot determine lateness, even if the two times happen to match.
+  pub fn current_slot(&self) -> Option<Time> {
+    self
+      .latest
+      .as_ref()
+      .filter(|s| s.epoch == self.epoch)
+      .map(|s| s.at)
+  }
+
   pub fn at(&self) -> Option<Time> {
     self.latest.as_ref().map(|s| s.at)
   }
@@ -1396,6 +1425,12 @@ impl Preview {
     }
     self.image(reference)?.as_ref().ok()?;
     m.pane_at(reference, self.at()?)
+  }
+
+  /// Use the visible slot for labels and links next to the picture.
+  /// Audio, animation plots and a first load have no front surface.
+  pub fn monitor_slot(&self, m: &Model) -> Time {
+    self.at().unwrap_or_else(|| m.current())
   }
 
   /// A saved selection and its filmed shot have different clocks.
@@ -1431,10 +1466,7 @@ impl Preview {
         .source
         .as_ref()
         .is_some_and(|id| !model::is_picture(&m.project, id))
-      || self
-        .latest
-        .as_ref()
-        .is_some_and(|s| s.epoch == self.epoch && s.at == m.current())
+      || self.current_slot() == Some(m.current())
   }
 }
 

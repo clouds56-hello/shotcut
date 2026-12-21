@@ -5,7 +5,7 @@ use crate::{
   library::Library,
   media_files::MediaFiles,
   model::{self, Model, Watcher},
-  preview::{Preview, Tile, Waveform},
+  preview::{FrameChange, Preview, Tile, Waveform},
   transport::{Subject, Transport},
 };
 #[cfg(feature = "visual-tests")]
@@ -248,7 +248,9 @@ impl Review {
     }
     view.error = view.model.lane_notice.take();
     view.reveal_selected_lane();
-    view.preview.request(&view.model, true, false);
+    view
+      .preview
+      .request(&view.model, FrameChange::Replace, false);
     view.thumbnails(None);
     Ok(view)
   }
@@ -292,7 +294,7 @@ impl Review {
           .saturating_duration_since(Instant::now())
           .max(Duration::from_micros(500));
         // A pointer gesture can start just after a paused tick. Wake on
-        // a finished turn or scrub even if the idle timer is still pending.
+        // an interactive result even if the idle timer is still pending.
         let timer = cx.background_executor().timer(wait);
         let wake = futures_lite::future::or(async { completions.recv().await.ok() }, async {
           timer.await;
@@ -622,7 +624,7 @@ impl Review {
     self.pending_steps = 0;
     self
       .preview
-      .request(&self.model, true, self.transport.playing());
+      .request(&self.model, FrameChange::Replace, self.transport.playing());
     self.thumbnails(None);
   }
 
@@ -765,7 +767,9 @@ impl Review {
       .any(|&a| self.preview.image(a).is_some_and(|i| i.is_err()));
     if failed || reference_changed || m.subject().is_some_and(|s| affected.contains(s.id())) {
       self.pending_steps = 0;
-      self.preview.request(m, true, self.transport.playing());
+      self
+        .preview
+        .request(m, FrameChange::Replace, self.transport.playing());
     }
     let sequence = self.waveform.error.is_some()
       || m
@@ -855,7 +859,7 @@ impl Review {
     if changed {
       self
         .preview
-        .request(&self.model, true, self.transport.playing());
+        .request(&self.model, FrameChange::Replace, self.transport.playing());
     }
     if let Some(result) = self.alternatives.poll() {
       if let crate::alternatives::Update::Compare(reference) = result {
@@ -917,7 +921,7 @@ impl Review {
     if let Some(at) = self.transport.position(
       self.model.current(),
       self.preview.time_ready(&self.model),
-      self.preview.at(),
+      self.preview.current_slot(),
       !self.transport.preparing() || self.preview.first_motion_ready(),
     ) {
       let end = self.model.duration();
@@ -933,14 +937,14 @@ impl Review {
         changed = true;
         self
           .preview
-          .request(&self.model, false, self.transport.playing());
+          .request(&self.model, FrameChange::Continue, self.transport.playing());
       } else {
         let next = self.model.frame_start(at);
         if next > old {
           self.model.seek(next);
           self
             .preview
-            .request(&self.model, false, self.transport.playing());
+            .request(&self.model, FrameChange::Continue, self.transport.playing());
           changed = true;
         }
       }
@@ -974,7 +978,7 @@ impl Review {
       let direction = self.pending_steps.signum();
       self.pending_steps -= direction;
       if self.step(direction > 0) {
-        self.preview.request(&self.model, true, false);
+        self.preview.request(&self.model, FrameChange::Seek, false);
       } else {
         self.pending_steps = 0;
       }
@@ -1229,6 +1233,8 @@ impl Review {
     let mut sequence = false;
     let mut thumbs = false;
     let scrubbing = matches!(action, Scrub { .. });
+    let time_only = matches!(action, Seek { .. } | Step { .. } | SelectShot { .. });
+    let prior_overlap = self.model.inspect_outgoing.clone();
     let prior_mode = self.model.view_mode();
     let prior_subject = self.model.subject();
     let prior_pair = self.model.audio_pair();
@@ -1305,7 +1311,9 @@ impl Review {
         }
         self.play();
         if !reframe {
-          self.preview.request(&self.model, false, true);
+          self
+            .preview
+            .request(&self.model, FrameChange::Continue, true);
         }
       }
       Pause {} => {
@@ -1313,7 +1321,7 @@ impl Review {
         self.transport.stop();
         self
           .preview
-          .request(&self.model, false, self.transport.playing());
+          .request(&self.model, FrameChange::Continue, self.transport.playing());
       }
       Step { forward } => {
         self.cancel_scrub();
@@ -1605,7 +1613,7 @@ impl Review {
           self.model.set_pose(pose);
           self
             .preview
-            .request(&self.model, false, self.transport.playing());
+            .request(&self.model, FrameChange::Continue, self.transport.playing());
           // The next completed pair notifies the window. Repainting here
           // would just draw the old pair again for every pointer event.
         }
@@ -2149,7 +2157,8 @@ impl Review {
     if self.model.framing_pair() && prior_subject != self.model.subject() {
       self.compare_version(None)?;
     }
-    if prior_subject != self.model.subject() || prior_mode != self.model.view_mode() {
+    let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();
+    if new_view {
       self.image_zoom = Default::default();
       self.drag = None;
       self.quality_menu = false;
@@ -2198,9 +2207,15 @@ impl Review {
       if scrubbing {
         self.preview.scrub(&self.model);
       } else {
+        let change =
+          if time_only && !new_view && !reframe && prior_overlap == self.model.inspect_outgoing {
+            FrameChange::Seek
+          } else {
+            FrameChange::Replace
+          };
         self
           .preview
-          .request(&self.model, true, self.transport.playing());
+          .request(&self.model, change, self.transport.playing());
       }
     }
     if sources || thumbs {

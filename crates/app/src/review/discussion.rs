@@ -365,7 +365,9 @@ impl Review {
         self.model.seek(at);
         self.model.follow_playhead();
         self.layout.view = self.model.viewport;
-        self.preview.request(&self.model, false, false);
+        self
+          .preview
+          .request(&self.model, crate::preview::FrameChange::Continue, false);
         self.comments.captured = Some(self.model.project.clone());
         self.comments.error = None;
         self.comments.discard = false;

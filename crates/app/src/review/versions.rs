@@ -91,7 +91,7 @@ impl Review {
           self.pending_steps = 0;
           self
             .preview
-            .request(&self.model, true, self.transport.playing());
+            .request(&self.model, FrameChange::Replace, self.transport.playing());
         }
         self.thumbnails(Some(&effect.affected));
         let same_pair = paired

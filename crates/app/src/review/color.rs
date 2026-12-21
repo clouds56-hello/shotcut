@@ -77,7 +77,7 @@ impl Review {
   }
 
   pub(super) fn scope_status(&self, reference: bool) -> Option<Value> {
-    if !self.preview.scopes || self.model.gap(reference).is_some() {
+    if !self.preview.scopes || self.preview.shown_time(&self.model, reference).is_none() {
       return None;
     }
     let frame = self.preview.image(reference)?.as_ref().ok()?;

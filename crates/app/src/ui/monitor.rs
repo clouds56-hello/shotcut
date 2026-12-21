@@ -1140,7 +1140,10 @@ impl Review {
       .child(if (t.buffering || t.video_buffering) && width <= 525. {
         strong("Buffering…", AMBER, 12.)
       } else {
-        mono(stamp(m.current()), MINT, 13.)
+        // The playhead or source handle follows the pointer immediately.
+        // Keep this counter on the picture, including during a slow seek.
+        let shown = self.preview.monitor_slot(m);
+        self.trace_control("monitor-time", mono(stamp(shown), MINT, 13.))
       });
     if width > 525. {
       bar = bar.child(if t.buffering {

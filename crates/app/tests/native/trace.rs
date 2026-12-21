@@ -2,6 +2,9 @@
 //! functional check. Leave performance thresholds to an optimized build.
 use super::*;
 
+#[path = "trace/position.rs"]
+mod position;
+
 #[test]
 fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   let tmp = tempfile::tempdir()?;
@@ -172,6 +175,7 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   let after = app.capture("settled")?;
   assert!(monitor_distance(&paired, &after) < 0.2);
   let burst = app.send(json!({"op":"finish_trace"}))?;
+  assert_eq!(burst["loading_paints"], json!({"primary":0,"reference":0}));
   let paints = burst["paints"].as_array().unwrap();
   let last = |side| paints.iter().rfind(|p| p["reference"] == side).unwrap();
   for side in [true, false] {

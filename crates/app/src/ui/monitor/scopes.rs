@@ -88,7 +88,7 @@ impl Review {
       .and_then(|f| f.as_ref().ok())
       .and_then(|f| f.color.as_ref());
     match reading {
-      Some(Ok(data)) if self.model.gap(reference).is_none() => {
+      Some(Ok(data)) if self.preview.shown_time(&self.model, reference).is_some() => {
         let legend = row()
           .h(px(20.))
           .flex_none()

@@ -179,6 +179,7 @@ impl Review {
 
   pub(super) fn source_details(&self, id: &Id, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
+    let shown = self.preview.monitor_slot(m);
     let Ok(entry) = m.project.get(id) else {
       return column();
     };
@@ -336,7 +337,7 @@ impl Review {
         info = info
           .child(self.link(
             &clip.source,
-            clip.span.start.sample_plus(m.current()).unwrap_or_default(),
+            clip.span.start.sample_plus(shown).unwrap_or_default(),
             "clip-original",
             cx,
           ))
@@ -366,7 +367,7 @@ impl Review {
               ))
               .child(space())
               .child(mono(
-                format!("{:.2}", channel.sample(m.current()).unwrap_or_default()),
+                format!("{:.2}", channel.sample(shown).unwrap_or_default()),
                 TEXT,
                 11.,
               )),
@@ -403,12 +404,12 @@ impl Review {
       }
     }
     let mut body = if matches!(entry.object, Object::Shot(_)) {
-      self.take_details(id, m.current(), info, cx)
+      self.take_details(id, shown, info, cx)
     } else {
       column().flex_none().child(info)
     };
     if let Some(path) = m.suggestion()
-      && let Ok(frame) = m.project.camera_suggestion_at(id, m.current(), None)
+      && let Ok(frame) = m.project.camera_suggestion_at(id, shown, None)
     {
       body = body.child(self.suggested_camera(path, &frame, cx));
     }
@@ -433,11 +434,11 @@ impl Review {
       body = body.child(notes);
     }
     if entry.object.stage().is_some() {
-      body = body.child(self.scene_details(id, m.current(), None, cx));
+      body = body.child(self.scene_details(id, shown, None, cx));
     } else if (m.view_mode() != Mode::Camera || m.selected_part().is_some())
       && matches!(&entry.object, Object::Clip(_))
       && let Some(film) = m.project.filmed_input(id)
-      && let Ok(at) = film.shot_at(m.current())
+      && let Ok(at) = film.shot_at(shown)
     {
       let title = self.take_title(film.id, at, format!("Shot · {}", seconds(at)), cx);
       body = body.child(self.take_details(film.id, at, title, cx));
@@ -472,7 +473,7 @@ impl Review {
       let matched = if m.duration() == Time::ZERO {
         None
       } else {
-        usage.sequence_time(m.current()).ok().flatten()
+        usage.sequence_time(shown).ok().flatten()
       };
       let still = m.duration() == Time::ZERO;
       // A single source frame can occupy a long hold. Keep the reviewer's
@@ -482,7 +483,7 @@ impl Review {
           .input_time(m.at)
           .ok()
           .flatten()
-          .is_some_and(|time| still || time == m.current());
+          .is_some_and(|time| still || time == shown);
       let middle = || {
         usage
           .span
