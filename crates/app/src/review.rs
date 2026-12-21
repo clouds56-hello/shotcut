@@ -26,7 +26,9 @@ use std::{
 mod color;
 mod exports;
 mod mix;
+mod proxies;
 pub use exports::MovieSearch;
+pub use proxies::Proxies;
 mod versions;
 pub use mix::{MixSelection, MixView};
 
@@ -51,6 +53,7 @@ pub struct Review {
   pub overlay_thumbnails: crate::ui::VisibleThumbnails,
   pub overlay_scroll: gpui::UniformListScrollHandle,
   pub preview: Preview,
+  pub proxies: Proxies,
   pub transport: Transport,
   pub waveform: Waveform,
   pub source_wave: Waveform,
@@ -125,6 +128,7 @@ impl Review {
         .ok_or_else(|| anyhow::anyhow!("Missing working file"))?,
       model.status.project,
     );
+    let proxies = Proxies::new(session.proxy_store(model.status.project))?;
     let store = session.folder_store(model.status.project);
     let locations = store.load()?;
     let generation = locations.generation;
@@ -173,6 +177,7 @@ impl Review {
       overlay_scroll: Default::default(),
       model,
       preview,
+      proxies,
       transport,
       waveform,
       source_wave,
@@ -763,6 +768,7 @@ impl Review {
     }
     changed |= self.poll_versions();
     changed |= self.poll_folders();
+    changed |= self.poll_proxies();
     if let Some(update) = self.files.poll(
       &self.model.project,
       self.model.status.generation,
@@ -915,6 +921,7 @@ impl Review {
       "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
+      "proxy":self.proxies.status(m), "a_inputs":p.inputs(true), "b_inputs":p.inputs(false),
       "trace":p.trace_status(),"preview_quality":p.quality,
       "monitor_zoom":self.image_zoom,"display_scale":window.scale_factor(),
       "preview_edge":p.quality.limit(m.reference.is_some()),
@@ -984,6 +991,14 @@ impl Review {
     let mut visiting_a = false;
     match action {
       View {} => return Ok(self.status(window)),
+      StartProxies { token, ids } => {
+        self.prepare_selected(token, ids)?;
+      }
+      CancelProxies { job } => self.proxies.cancel(job)?,
+      UseProxies { enabled } => self.set_proxies(enabled),
+      RemoveProxies { generation, ids } => {
+        self.clear_selected(generation, ids)?;
+      }
       StartTrace { capacity } => return self.preview.start_trace(capacity),
       FinishTrace {} => return self.preview.finish_trace(),
       Play {} => {
@@ -1656,6 +1671,7 @@ impl Review {
       self.image_zoom = Default::default();
       self.pan = None;
       self.quality_menu = false;
+      self.proxies.close();
     }
     if self.model.grade_comparison().is_some()
       && (self.model.mode != model::Mode::Camera || self.model.subject() != prior_subject)

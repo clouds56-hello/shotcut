@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use review_core::{Id, Picture, Project, Size, Time};
-use review_media::{Engine, FrameTimes, MediaRoot, PreviewSurface};
+use review_media::{Engine, FrameTimes, MediaRoot, PreviewInputs, PreviewSurface, ProxyFiles};
 use review_render::{Guides, Observer};
 use std::{
   collections::{BTreeMap, VecDeque},
@@ -45,6 +45,7 @@ pub enum Overlay {
 }
 #[derive(Clone)]
 pub struct Still {
+  pub inputs: PreviewInputs,
   pub grades: Arc<[review_core::GradeUse]>,
   pub color: Option<ColorReading>,
   pub timing: Option<FrameTimes>,
@@ -154,7 +155,13 @@ impl Request {
     };
     self.resolve(project, reference).transpose().map(|sample| {
       sample
-        .and_then(|s| self.render_sample(engine, project, s, reference, current))
+        .and_then(|sample| {
+          let render=|engine:&mut Engine|self.render_sample(engine,project,sample,reference,current);
+          if reference && self.delivered
+            || matches!(&self.subject,Subject::Source(id) if project.clip(id).is_err() && project.shot(id).is_err()){
+            engine.with_originals(render)
+          }else{render(engine)}
+        })
         .map_err(format_error)
     })
   }
@@ -203,6 +210,7 @@ impl Request {
           (present(engine.renderer.gpu())?, None)
         };
         return Ok(Still {
+          inputs: engine.preview_inputs(),
           grades: frame.grade_uses().into(),
           color,
           timing: None,
@@ -315,6 +323,7 @@ impl Request {
       _ => None,
     };
     Ok(Still {
+      inputs: engine.preview_inputs(),
       grades: Default::default(),
       color: None,
       timing,
@@ -364,6 +373,7 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
     let size = fit(seq.size, 224);
     let rendered = engine.render(p, &p.frame(id, at)?, size)?;
     return Ok(Still {
+      inputs: engine.preview_inputs(),
       grades: Default::default(),
       color: None,
       timing: None,
@@ -380,6 +390,7 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
   Ok(Still {
+    inputs: engine.preview_inputs(),
     grades: Default::default(),
     color: None,
     timing: None,
@@ -394,6 +405,7 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
 }
 
 enum Command {
+  Proxies(ProxyFiles),
   Locations(MediaRoot),
   Schedule {
     epoch: u64,
@@ -446,6 +458,7 @@ fn run(
 ) -> Result<()> {
   let mut engine = Engine::new(root.clone())?;
   let mut incoming = incoming::Incoming::default();
+  let mut proxies = ProxyFiles::default();
   let mut last = trace::LastTask::default();
   let mut files = (0, VecDeque::new(), root.clone());
   let mut thumbs: Option<Thumbs> = None;
@@ -468,6 +481,13 @@ fn run(
     };
     for request in first.into_iter().chain(rx.try_iter()) {
       match request {
+        Command::Proxies(files) => {
+          incoming.cancel();
+          thumbs = None;
+          pictures.clear();
+          proxies = files;
+          engine.use_proxies(proxies.clone());
+        }
         Command::Locations(updated) => {
           incoming.cancel();
           root = updated;
@@ -545,7 +565,7 @@ fn run(
         }))
       });
       if !stopped {
-        incoming.schedule(&job, &root);
+        incoming.schedule(&job, &root, &proxies);
       }
       settle = if job.advancing {
         began
@@ -578,12 +598,20 @@ fn run(
         Ok(queue.project.as_ref())
       };
       let image = project
-        .and_then(|p| thumbnail(&mut engine, p, &id))
+        .and_then(|p| {
+          if id.time.is_none() && p.clip(&id.id).is_err() && p.shot(&id.id).is_err() {
+            engine.with_originals(|engine| thumbnail(engine, p, &id))
+          } else {
+            thumbnail(&mut engine, p, &id)
+          }
+        })
         .map_err(format_error);
       Ready::Thumbnail(queue.epoch, id, image)
     } else if let Some(path) = files.1.pop_front() {
       task = trace::Task::File;
-      let sample = FileSample::read(&files.2, &mut engine, &path).map_err(format_error);
+      let sample = engine
+        .with_originals(|engine| FileSample::read(&files.2, engine, &path))
+        .map_err(format_error);
       Ready::File(files.0, path, sample)
     } else {
       thumbs = None;
@@ -680,6 +708,21 @@ impl Preview {
   pub fn update_root(&mut self, root: MediaRoot) {
     let _ = self.tx.send(Command::Locations(root));
     self.file_tiles(None, std::iter::empty(), true);
+  }
+
+  pub fn use_proxies(&mut self, m: &Model, playing: bool, files: ProxyFiles) {
+    self.advance_epoch();
+    self.batch += 1;
+    self.wants.clear();
+    self.thumbs.clear();
+    self.strip.clear();
+    self.pending = 0;
+    let _ = self.tx.send(Command::Proxies(files));
+    self.request(m, false, playing);
+  }
+
+  pub fn inputs(&self, reference: bool) -> Option<PreviewInputs> {
+    Some(self.image(reference)?.as_ref().ok()?.inputs)
   }
 
   pub fn monitor_size(&self, reference: bool) -> Option<Size> {

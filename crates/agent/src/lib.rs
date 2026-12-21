@@ -19,8 +19,8 @@ pub use delivery::{
 mod media;
 mod proxies;
 pub use proxies::{
-  LocalProxies, ProxyPiece, ProxyPlan, ProxyProgress, ProxyReport, ProxyStamp, ProxyStore,
-  ProxySummary, ProxyTask,
+  LocalProxies, ProxyCoverage, ProxyPiece, ProxyPlan, ProxyProgress, ProxyReport, ProxyStamp,
+  ProxyStore, ProxySummary, ProxyTask,
 };
 mod response;
 pub use media::{ImportItem, MediaWrite};

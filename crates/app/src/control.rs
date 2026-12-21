@@ -21,6 +21,20 @@ pub use review_core::GradeTarget;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
+  StartProxies {
+    token: Uuid,
+    ids: Vec<Id>,
+  },
+  CancelProxies {
+    job: Uuid,
+  },
+  UseProxies {
+    enabled: bool,
+  },
+  RemoveProxies {
+    generation: Uuid,
+    ids: Vec<Id>,
+  },
   ClipView {
     mode: crate::model::ClipView,
   },
@@ -299,6 +313,12 @@ pub fn listen(
       let Ok(session) = sessions.read().map(|s| s.clone()) else {
         return error("session unavailable");
       };
+      // Encoding can outlive a socket timeout. Assign it a job ID
+      // and keep the direct waiting call exclusive to the CLI.
+      if matches!(serde_json::from_slice::<serde_json::Value>(bytes),Ok(value) if value["op"]=="prepare_proxies")
+      {
+        return error("Use start_proxies in the viewer or prepare_proxies in a direct call");
+      }
       return session.respond(bytes);
     };
     let (reply, answer) = mpsc::sync_channel(1);

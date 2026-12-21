@@ -152,12 +152,64 @@ impl Occurrence {
   }
 }
 
+impl Occurrence {
+  fn placed(sequence: &Id, cut: &crate::Cut) -> Self {
+    Self {
+      sequence: sequence.clone(),
+      placement: cut.placement.clone(),
+      shot: Some(cut.shot.clone()),
+      post: None,
+      binding: None,
+      grade: None,
+      layers: vec![],
+      span: cut.span,
+      offset: Time::ZERO,
+      clocks: vec![],
+      enabled: true,
+    }
+  }
+}
+
+impl Project {
+  /// Map a single cut to camera recording clocks. This is also useful
+  /// for upcoming input changes inside a shot. Walk this cut only,
+  /// regardless of how many other sequences use the same recordings.
+  pub fn recording_routes(
+    &self,
+    sequence: &Id,
+    cut: &crate::Cut,
+  ) -> Result<Vec<(Id, Occurrence)>, Error> {
+    let mut paths = Vec::new();
+    let mut trace = Trace {
+      project: self,
+      origin: &cut.shot,
+      remaining: 65_536,
+      visit: &mut |id, item| {
+        if !item.enabled {
+          return false;
+        }
+        match self.get(id).map(|entry| &entry.object) {
+          Ok(Object::Media(media)) => {
+            if matches!(media.media, crate::MediaKind::Video { .. }) {
+              paths.push((id.clone(), item.clone()));
+            }
+            false
+          }
+          Ok(Object::Shot(_) | Object::Clip(_) | Object::Scene2D(_) | Object::Scene3D(_)) => true,
+          _ => false,
+        }
+      },
+    };
+    trace.record(&cut.shot, Occurrence::placed(sequence, cut))?;
+    Ok(paths)
+  }
+}
+
 struct Trace<'a> {
   project: &'a Project,
-  wanted: &'a Id,
-  users: BTreeSet<Id>,
+  origin: &'a Id,
   remaining: usize,
-  uses: Vec<Occurrence>,
+  visit: &'a mut dyn FnMut(&Id, &Occurrence) -> bool,
 }
 
 impl Project {
@@ -165,37 +217,29 @@ impl Project {
   /// They describe time mapping, independent of occlusion or opacity.
   pub fn occurrences(&self, id: &Id) -> Result<Vec<Occurrence>, Error> {
     let users = self.dependents(id)?;
+    let mut uses = Vec::new();
     let mut trace = Trace {
       project: self,
-      wanted: id,
-      users,
+      origin: id,
       remaining: 65_536,
-      uses: vec![],
+      visit: &mut |current, item| {
+        if current == id {
+          uses.push(item.clone());
+          false
+        } else {
+          users.contains(current)
+        }
+      },
     };
     for (sequence, entry) in self.entries() {
       let Object::Sequence(s) = &entry.object else {
         continue;
       };
-      if !trace.users.contains(sequence) {
+      if !users.contains(sequence) {
         continue;
       }
       for cut in self.cuts(sequence)? {
-        trace.record(
-          &cut.shot,
-          Occurrence {
-            sequence: sequence.clone(),
-            placement: cut.placement,
-            shot: Some(cut.shot.clone()),
-            post: None,
-            binding: None,
-            grade: None,
-            layers: vec![],
-            span: cut.span,
-            offset: Time::ZERO,
-            clocks: vec![],
-            enabled: true,
-          },
-        )?;
+        trace.record(&cut.shot, Occurrence::placed(sequence, &cut))?;
       }
       for (pass, grade) in s.post.iter().filter_map(Effect::grade) {
         if let Some(lut) = &grade.lut
@@ -260,10 +304,8 @@ impl Project {
         )?;
       }
     }
-    trace
-      .uses
-      .sort_by(|a, b| (&a.sequence, a.span.start).cmp(&(&b.sequence, b.span.start)));
-    Ok(trace.uses)
+    uses.sort_by(|a, b| (&a.sequence, a.span.start).cmp(&(&b.sequence, b.span.start)));
+    Ok(uses)
   }
 }
 
@@ -296,12 +338,8 @@ impl Trace<'_> {
     self.remaining = self
       .remaining
       .checked_sub(1)
-      .ok_or_else(|| invalid(self.wanted, "too many placements to expand"))?;
-    if id == self.wanted {
-      self.uses.push(item);
-      return Ok(());
-    }
-    if !self.users.contains(id) {
+      .ok_or_else(|| invalid(self.origin, "too many placements to expand"))?;
+    if !(self.visit)(id, &item) {
       return Ok(());
     }
     match &self.project.get(id)?.object {

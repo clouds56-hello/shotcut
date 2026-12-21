@@ -98,6 +98,7 @@ impl ProxyStore {
       let bytes = self.present(id);
       summary.bytes += bytes.unwrap_or_default();
       summary.pieces.push(ProxyPiece {
+        index: index.clone(),
         media: index.media.clone(),
         window: index.window,
         owners: record.owners.clone(),

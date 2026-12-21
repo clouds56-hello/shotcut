@@ -515,3 +515,86 @@ fn local_copies_are_optional_and_cannot_mask_a_changed_original() -> Result<()> 
   assert!(engine.picture(&p, &pic, pic.size).is_err());
   Ok(())
 }
+
+#[test]
+fn prime_a_local_movie_and_reject_an_original_changed_after_priming() -> Result<()> {
+  use review_core::{Object, SampleWindow};
+  use review_media::{Engine, MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles};
+  let d = tempfile::tempdir()?;
+  let input = d.path().join("take.mp4");
+  recording(&input, "1920x1080")?;
+  let root = MediaRoot::new(d.path())?;
+  let (p, id) = proxy_fixture(&root, "take.mp4")?;
+  let Object::Media(media) = &p.get(&id)?.object else {
+    unreachable!()
+  };
+  let ms = Time::millis;
+  let window = SampleWindow {
+    start: ms(360),
+    end: ms(600),
+    includes_end: true,
+  };
+  let path = d.path().join("local.mp4");
+  let index = ProxyEncoder::new()?
+    .encode(&root, &p, &id, window, &path, |_, _| Ok(()))?
+    .into();
+  let file = ProxyFile {
+    path: path.clone(),
+    index,
+  };
+  let pool = ProxyFiles::new([file.clone()])?;
+  let picture = p.source_picture(&id, ms(500))?;
+  let mut engine = Engine::new(root.clone())?;
+  engine.use_proxies(pool.clone());
+  let reader = root
+    .prepare_proxy(media, &file, ms(420), true)?
+    .after_skipped_entry();
+  engine.start_measurement();
+  let surface = engine.playback_frame([reader], |e| {
+    e.picture(
+      &p,
+      &picture,
+      Size {
+        width: 320,
+        height: 180,
+      },
+    )
+  })?;
+  let result = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(result.proxy_inputs, 1);
+  assert_eq!(result.preparation.unwrap().advanced, 1);
+  assert_eq!(result.opened, 0);
+  assert!(engine.renderer.capture(&surface)?.pixel(160, 90)[2] > 200);
+  engine.use_proxies(pool.clone());
+  let reader = root.prepare_proxy(media, &file, ms(500), true)?;
+  std::fs::rename(&path, d.path().join("survivor.mp4"))?;
+  std::fs::write(&path, b"damaged preview")?;
+  engine.playback_frame([reader], |e| {
+    e.picture(
+      &p,
+      &picture,
+      Size {
+        width: 320,
+        height: 180,
+      },
+    )
+  })?;
+  assert_eq!(engine.preview_inputs().fallbacks, 1);
+  std::fs::rename(d.path().join("survivor.mp4"), &path)?;
+  engine.use_proxies(pool);
+  let reader = root.prepare_proxy(media, &file, ms(500), true)?;
+  std::fs::rename(&input, d.path().join("before.mp4"))?;
+  std::fs::write(&input, b"different original")?;
+  let missing = engine.playback_frame([reader], |e| {
+    e.picture(
+      &p,
+      &picture,
+      Size {
+        width: 320,
+        height: 180,
+      },
+    )
+  });
+  assert!(missing.is_err());
+  Ok(())
+}

@@ -38,6 +38,13 @@ pub struct ProxyFile {
 }
 
 impl ProxyIndex {
+  pub fn matches(&self, media: &review_core::Media) -> bool {
+    self.original == media.media
+      && media.identity.as_ref().is_none_or(|v| {
+        v.bytes == self.source.bytes && v.sample_sha256 == self.source.sample_sha256
+      })
+  }
+
   pub fn validate(&self) -> Result<()> {
     let MediaKind::Video { duration, size, .. } = self.original else {
       anyhow::bail!("expected a recording")
@@ -88,6 +95,15 @@ impl ProxyIndex {
         cadence: self.cadence,
       },
     ))
+  }
+
+  pub(crate) fn movie_media(&self) -> Result<review_core::Media> {
+    Ok(review_core::Media {
+      folder: None,
+      path: self.movie.sample_sha256.clone(),
+      identity: Some(self.movie.clone()),
+      media: self.encoded_kind()?,
+    })
   }
 
   pub(crate) fn encoded_kind(&self) -> Result<MediaKind> {
@@ -242,16 +258,30 @@ impl ProxyFiles {
     }
     Ok(Self(Arc::new(all)))
   }
+  pub fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
+  pub fn windows<'a>(
+    &'a self,
+    id: &Id,
+    media: &'a review_core::Media,
+  ) -> impl Iterator<Item = SampleWindow> + 'a {
+    self
+      .0
+      .get(id)
+      .into_iter()
+      .flatten()
+      .filter(|f| f.index.matches(media))
+      .map(|f| f.index.window)
+  }
+
   pub fn find(&self, id: &Id, media: &review_core::Media, at: Time) -> Option<&ProxyFile> {
     let candidates = self.0.get(id)?;
     let n = candidates.partition_point(|item| item.index.window.start <= at);
     candidates[..n].iter().rev().find(|item| {
       let index = &item.index;
-      index.window.contains(at)
-        && index.original == media.media
-        && media.identity.as_ref().is_none_or(|v| {
-          v.bytes == index.source.bytes && v.sample_sha256 == index.source.sample_sha256
-        })
+      index.window.contains(at) && index.matches(media)
     })
   }
 }

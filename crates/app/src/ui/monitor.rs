@@ -285,16 +285,16 @@ impl Review {
       (
         ClipView::Original,
         Icon::Image,
-        "Original",
+        "Full frame",
         "clip-view-original",
-        "Show the original image    1",
+        "Show the full frame without a camera crop    1",
       ),
       (
         ClipView::Gate,
         Icon::Guides,
         "Gate",
         "clip-gate",
-        "Show the camera gate and subject on the original    2",
+        "Show the camera gate and subject on the full frame    2",
       ),
       (
         ClipView::Framed,
@@ -412,6 +412,12 @@ impl Review {
       }
     }
     bar = bar.child(space());
+    if self.proxies.busy()
+      || !self.proxies.local.summary.pieces.is_empty()
+      || self.can_choose_quality()
+    {
+      bar = bar.child(self.proxy_button(width, cx));
+    }
     if self.can_choose_quality() {
       bar = bar.child(self.quality_button(width, cx));
     }
@@ -478,7 +484,7 @@ impl Review {
           cx,
           "compare-framing",
           Icon::Compare,
-          "Compare the suggested camera with the original    B",
+          "Compare the suggested camera with the full frame    B",
           false,
           Action::CompareFraming {},
         )),
@@ -515,9 +521,9 @@ impl Review {
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
         (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {
-          "Original · Gate"
+          "Full frame · Gate"
         } else {
-          "Original"
+          "Full frame"
         }
         .into(),
         (ReferenceSource::ClipFraming { .. }, false) => if m.clip_view == ClipView::Framed {
@@ -580,7 +586,7 @@ impl Review {
           .clip(id)
           .is_ok_and(|c| c.suggested_camera.is_none())
       {
-        format!("{choice} · Original")
+        format!("{choice} · Full frame")
       } else {
         choice
       };
@@ -597,6 +603,7 @@ impl Review {
             if reference { 0x2c3a55 } else { SELECTED },
           ))
           .child(strong(choice, TEXT, 12.))
+          .when_some(self.proxy_label(reference), |row, label| row.child(label))
           .when_some(self.preview.shown_time(m, reference), |row, at| {
             row.child(mono(elapsed(at), SOFT, 10.5).flex_none())
           })

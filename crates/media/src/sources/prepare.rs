@@ -26,6 +26,7 @@ pub struct PreparedVideo {
   item: Cached<Video>,
   at: Time,
   may_advance: bool,
+  original: Option<(PathBuf, Stamp, review_core::SourceIdentity)>,
   measured: Option<(Instant, u64)>,
 }
 
@@ -61,6 +62,43 @@ impl MediaRoot {
   pub fn prepare_video(&self, media: &Media, at: Time, measure: bool) -> Result<PreparedVideo> {
     let start = measure.then(Instant::now);
     let path = self.select(media.folder.as_ref()).resolve(&media.path)?;
+    Self::prepare_path(path, media, at, start)
+  }
+
+  /// A local movie reader is primed at a private ordinal. The viewer
+  /// checks the original stat and movie identity before adoption, just
+  /// as it does when opening both on demand.
+  pub fn prepare_proxy(
+    &self,
+    media: &Media,
+    file: &crate::ProxyFile,
+    at: Time,
+    measure: bool,
+  ) -> Result<PreparedVideo> {
+    let start = measure.then(Instant::now);
+    let original = self.select(media.folder.as_ref()).resolve(&media.path)?;
+    let stamp = Stamp::from(original.metadata()?);
+    crate::identity::check(&original, stamp, &file.index.source, false)?;
+    let (slot, _) = file
+      .index
+      .sample(at)
+      .ok_or_else(|| anyhow::anyhow!("uncovered preview time"))?;
+    ensure!(
+      file.path.symlink_metadata()?.is_file(),
+      "invalid preview file"
+    );
+    let mut prepared =
+      Self::prepare_path(file.path.clone(), &file.index.movie_media()?, slot, start)?;
+    prepared.original = Some((original, stamp, file.index.source.clone()));
+    Ok(prepared)
+  }
+
+  fn prepare_path(
+    path: PathBuf,
+    media: &Media,
+    at: Time,
+    start: Option<Instant>,
+  ) -> Result<PreparedVideo> {
     let stamp = Stamp::from(path.metadata()?);
     verify(&path, stamp, media)?;
     let mut source = Video::open(&path)?;
@@ -85,6 +123,7 @@ impl MediaRoot {
       path,
       at,
       may_advance: false,
+      original: None,
       measured,
       item: Cached {
         source,
@@ -100,7 +139,7 @@ impl Sources {
   pub(crate) fn prepare_frame(&mut self, readers: impl IntoIterator<Item = PreparedVideo>) {
     self.prepared.clear();
     let mut remaining = PreparedVideo::SAMPLE_BUDGET;
-    for reader in readers.into_iter().take(PreparedVideo::LIMIT) {
+    for mut reader in readers.into_iter().take(PreparedVideo::LIMIT) {
       let bytes = reader.retained_bytes();
       if bytes > remaining {
         continue;
@@ -115,6 +154,9 @@ impl Sources {
         total.elapsed_us += measured;
         // Results come from one worker in completion order.
         total.ready_us = when.elapsed().as_micros() as u64;
+      }
+      if let Some((path, stamp, expected)) = reader.original.take() {
+        self.proxies.verified.insert(path, (stamp, expected));
       }
       self.prepared.push(reader);
     }

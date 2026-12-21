@@ -92,6 +92,15 @@ impl Engine {
     self.sources.proxies.counts
   }
 
+  /// File inspection, original comparisons and archived delivery
+  /// previews may bypass a pool without flushing other readers.
+  pub fn with_originals<T>(&mut self, render: impl FnOnce(&mut Self) -> T) -> T {
+    let files = std::mem::take(&mut self.sources.proxies.files);
+    let result = render(self);
+    self.sources.proxies.files = files;
+    result
+  }
+
   pub fn render(&mut self, project: &Project, frame: &Frame, size: Size) -> Result<Rendered> {
     self.render_while(project, frame, size, &|| true)
   }

@@ -9,7 +9,7 @@ pub(crate) struct LocalPreviews {
   pub files: ProxyFiles,
   pub counts: PreviewInputs,
   pub timing: Option<FrameTimes>,
-  pub(super) verified: BTreeMap<PathBuf, Stamp>,
+  pub(super) verified: BTreeMap<PathBuf, (Stamp, review_core::SourceIdentity)>,
   pub(super) broken: BTreeMap<PathBuf, Stamp>,
 }
 
@@ -38,19 +38,22 @@ impl Sources {
       self.proxies.broken.get(&file.path) != Some(&stamp),
       "unavailable preview"
     );
-    if self.proxies.verified.get(&file.path) != Some(&stamp) {
+    if !self
+      .proxies
+      .verified
+      .get(path)
+      .is_some_and(|(saved, identity)| *saved == stamp && *identity == index.source)
+    {
       check(path, stamp, &index.source, false)?;
-      self.proxies.verified.insert(file.path.clone(), stamp);
+      self
+        .proxies
+        .verified
+        .insert(path.to_path_buf(), (stamp, index.source.clone()));
     }
     let (slot, timing) = index.sample(at).context("no preview sample")?;
     let metadata = file.path.symlink_metadata()?;
     ensure!(metadata.is_file(), "expected ordinary preview movie");
-    let media = Media {
-      folder: None,
-      path: index.movie.sample_sha256.clone(),
-      identity: Some(index.movie.clone()),
-      media: index.encoded_kind()?,
-    };
+    let media = index.movie_media()?;
     let cursor = crate::reader::timed(stats.as_mut().map(|s| &mut s.cursor_us), || {
       self.video(&file.path, Stamp::from(metadata), &media, slot)
     })?;

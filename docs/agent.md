@@ -543,6 +543,22 @@ JSON
 
 The app uses a separate local preview directory per project on this Mac. A custom `--locations` stores the local previews under that private directory as well. A changed project token, folder mapping or cache generation during generation requires a fresh request. No preview action changes project history. The viewer can use a prepared interval anywhere it finds the same original ID, verified recording and time. Audio, direct frame renders, meter readings requested through the editing API and movie exports always use originals.
 
+### Control local previews during review
+
+A socket request starts a background job so that encoding can outlive a command timeout.
+
+| Request | Effect |
+| --- | --- |
+| `{"op":"start_proxies","token":"…","ids":["opening","summit"]}` | Prepare explicit selections. Read `proxy.job` from the returned view. |
+| `{"op":"cancel_proxies","job":"…"}` | Interrupt this job between samples. A stale job ID cannot cancel a later job. |
+| `{"op":"use_proxies","enabled":false}` | Bypass the prepared pictures in this viewer. Use `true` to resume automatic selection. |
+| `{"op":"remove_proxies","generation":"…","ids":["opening"]}` | Release the selected owners on a background worker. |
+| `{"op":"view"}` | Read `proxy.phase`, `proxy.busy`, `proxy.progress`, `proxy.error`, current generation, piece count and bytes. |
+
+Use `plan_proxies` for a read-only check or `proxies` to list owners and pieces. The direct blocking `prepare_proxies` command is unavailable over the socket. A direct client can use the same folder settings while the viewer is open. The monitor watches the local index independently of working file events.
+
+Read `a_inputs` and `b_inputs` for each visible image. Each reports `originals`, `proxies` and `fallbacks` as video input counts. A fallback is already included in `originals`. An absent pane has no counts. Compare the cache generation and wait for `ready` after a change. Full recording inspection and the archived side of delivery comparison always use the recording.
+
 ### Render a saved state
 
 For delivery specify a new file via `--output FILE` on the standalone process. Socket clients cannot supply arbitrary destinations. Pin a working token or a saved revision. The result identifies the input, its base, the sequence and frame or movie details. The output is never placed in the JSON reply. For example, after generating [First Light](../README.md#try-a-cut) run the following.

@@ -11,11 +11,15 @@ use std::sync::{
   mpsc::{self, Receiver, SyncSender},
 };
 
+mod seams;
+use seams::Seams;
+
 const LEAD_MS: u64 = 900;
 
 struct Plan {
   project: Arc<Project>,
   root: MediaRoot,
+  proxies: review_media::ProxyFiles,
   visibility: Visibility,
   shot: Id,
   local: Time,
@@ -42,6 +46,7 @@ impl Drop for Pending {
 pub(super) struct Incoming {
   worker: Option<SyncSender<Plan>>,
   pending: Option<Pending>,
+  seams: Option<Seams>,
 }
 
 // First grid sample of the incoming picture. At an exact dissolve
@@ -89,6 +94,8 @@ impl Plan {
       let MediaKind::Video { size, .. } = media.media else {
         continue;
       };
+      let proxy = self.proxies.find(&sample.media, media, sample.at);
+      let size = proxy.map_or(size, |file| file.index.size);
       // Reserve for two padded BGRA frames before asking a decoder for
       // the second layer. Debit actual plane sizes once they are ready.
       let row = (u64::from(size.width) * 4).next_multiple_of(128);
@@ -97,15 +104,24 @@ impl Plan {
         continue;
       }
       if last.get(&sample.media).is_some_and(|at| {
-        sample
-          .at
-          .sample_since(*at)
-          .is_ok_and(|gap| gap <= Time::millis(100))
+        let from = self.proxies.find(&sample.media, media, *at);
+        let continuous = from.map(|f| &f.path) == proxy.map(|f| &f.path);
+        continuous
+          && sample
+            .at
+            .sample_since(*at)
+            .is_ok_and(|gap| gap <= Time::millis(100))
       }) {
         continue;
       }
       attempts += 1;
-      let Ok(prepared) = self.root.prepare_video(media, sample.at, self.measure) else {
+      let prepared = match proxy {
+        Some(file) => self
+          .root
+          .prepare_proxy(media, file, sample.at, self.measure),
+        None => self.root.prepare_video(media, sample.at, self.measure),
+      };
+      let Ok(prepared) = prepared else {
         continue;
       };
       let Some(left) = remaining.checked_sub(prepared.retained_bytes()) else {
@@ -137,6 +153,7 @@ fn launch() -> Option<SyncSender<Plan>> {
 
 impl Incoming {
   pub(super) fn cancel(&mut self) {
+    self.seams = None;
     self.pending = None;
   }
 
@@ -165,7 +182,12 @@ impl Incoming {
     }
   }
 
-  pub(super) fn schedule(&mut self, job: &Request, root: &MediaRoot) {
+  pub(super) fn schedule(
+    &mut self,
+    job: &Request,
+    root: &MediaRoot,
+    proxies: &review_media::ProxyFiles,
+  ) {
     let Subject::Sequence(id) = &job.subject else {
       return;
     };
@@ -184,8 +206,27 @@ impl Incoming {
     };
     let step = seq.frame_duration;
     let n = cuts.partition_point(|cut| cut.span.start <= job.at);
-    let Some(cut) = cuts.get(n) else { return };
-    let Some(due) = first_sample(cut, step, job.mode) else {
+    let previous = n.checked_sub(1).and_then(|i| cuts.get(i));
+    let next = cuts
+      .get(n)
+      .and_then(|cut| Some((cut, first_sample(cut, step, job.mode)?)));
+    let mut change = next;
+    if !proxies.is_empty()
+      && let Some(cut) = previous
+    {
+      if !self.seams.as_ref().is_some_and(|s| s.on(job.epoch, cut)) {
+        self.seams = Some(Seams::build(job.epoch, project, id, cut, step, proxies));
+      }
+      if let Some(due) = self.seams.as_ref().and_then(|s| s.next(job.at))
+        && next.is_none_or(|(_, cut_due)| due < cut_due)
+        && due
+          .sample_since(job.at)
+          .is_ok_and(|lead| lead >= Time::millis(80))
+      {
+        change = Some((cut, due));
+      }
+    }
+    let Some((cut, due)) = change else {
       return;
     };
     let Ok(lead) = due.sample_since(job.at) else {
@@ -198,7 +239,7 @@ impl Incoming {
       return;
     };
     let previous = due.minus(step).ok().and_then(|t| {
-      let c = cuts.get(n.checked_sub(1)?)?;
+      let c = previous?;
       Some((c.shot.clone(), t.sample_since(c.span.start).ok()?))
     });
     if self.worker.is_none() {
@@ -212,6 +253,7 @@ impl Incoming {
     let plan = Plan {
       project: project.clone(),
       root: root.clone(),
+      proxies: proxies.clone(),
       visibility: job.visibility.clone(),
       shot: cut.shot.clone(),
       local,

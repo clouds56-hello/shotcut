@@ -18,6 +18,9 @@ pub(super) enum Icon {
   PanelRight,
   Camera,
   Monitor,
+  Proxy,
+  Prepare,
+  Trash,
   Guides,
   Scene,
   Light,
@@ -72,6 +75,9 @@ macro_rules! glyph{
 impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
+      Self::Proxy => glyph!("M4 14H2V3h13v2M6 7h12v10H6z M11 10v4l3-2z"),
+      Self::Prepare => glyph!("M3 13v4h14v-4 M10 2v11 M5.5 8.5 10 13l4.5-4.5"),
+      Self::Trash => glyph!("M3 5h14M7 5V2h6v3M5 5l1 12h8l1-12M8 8l.4 6M12 8l-.4 6"),
       Self::Monitor => {
         glyph!("M3 3h14q1 0 1 1v9q0 1-1 1H3q-1 0-1-1V4q0-1 1-1M10 14v3M6.5 17h7M5 8V6h3M12 11h3V9")
       }

@@ -22,6 +22,8 @@ mod storage;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ProxyPiece {
+  #[serde(skip)]
+  index: Arc<ProxyIndex>,
   pub media: Id,
   pub window: SampleWindow,
   pub owners: BTreeSet<Id>,
@@ -35,6 +37,66 @@ pub struct ProxySummary {
   pub generation: Uuid,
   pub pieces: Vec<ProxyPiece>,
   pub bytes: u64,
+}
+
+/// Coverage of the current selection by indexed files. Actual input
+/// verification still happens on a worker before the picture is shown.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyCoverage {
+  #[default]
+  NoVideo,
+  Empty,
+  Partial,
+  Full,
+}
+
+impl ProxySummary {
+  pub fn coverage(&self, project: &Project, id: &Id) -> Result<ProxyCoverage> {
+    let needed = project.video_windows(id)?;
+    if needed.is_empty() {
+      return Ok(ProxyCoverage::NoVideo);
+    }
+    let mut ready = BTreeMap::<&Id, Vec<SampleWindow>>::new();
+    for piece in &self.pieces {
+      if piece.available
+        && needed.contains_key(&piece.media)
+        && let Object::Media(media) = &project.get(&piece.media)?.object
+        && piece.index.matches(media)
+      {
+        ready.entry(&piece.media).or_default().push(piece.window);
+      }
+    }
+    let mut complete = true;
+    let mut any = false;
+    for (input, ranges) in needed {
+      let Some(ready) = ready.get_mut(&input) else {
+        complete = false;
+        continue;
+      };
+      SampleWindow::merge(ready);
+      let mut at = 0;
+      for wanted in ranges {
+        while at < ready.len() && ready[at].end <= wanted.start && !ready[at].contains(wanted.start)
+        {
+          at += 1;
+        }
+        let Some(available) = ready.get(at) else {
+          complete = false;
+          break;
+        };
+        any |= available.contains(wanted.start) || wanted.contains(available.start);
+        complete &= available.covers(wanted);
+      }
+    }
+    Ok(if complete {
+      ProxyCoverage::Full
+    } else if any {
+      ProxyCoverage::Partial
+    } else {
+      ProxyCoverage::Empty
+    })
+  }
 }
 
 #[derive(Clone, Debug, Default)]

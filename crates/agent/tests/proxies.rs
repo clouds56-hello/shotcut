@@ -303,3 +303,43 @@ fn private_storage_never_follows_links_for_read_or_cleanup() -> Result<()> {
   assert_eq!(test.docs()?, docs);
   Ok(())
 }
+
+#[test]
+fn direct_frame_and_movie_delivery_do_not_use_the_viewer_pool() -> Result<()> {
+  let test = Test::new()?;
+  let before = test.docs()?;
+  let render = |stem: &str| -> Result<_> {
+    let mut session = test.session.clone();
+    let dir = test.card.parent().unwrap();
+    let still = dir.join(format!("{stem}.png"));
+    let movie = dir.join(format!("{stem}.mp4"));
+    let from = json!({"kind":"working","token":test.token});
+    session.output = Some(still.clone());
+    run(
+      &session,
+      json!({"op":"render_frame","from":from,"sequence":"film","at":Time::millis(100)}),
+    )?;
+    session.output = Some(movie.clone());
+    let exported = run(
+      &session,
+      json!({"op":"export","sequence":"film","from":from,"hardware":false,"record":false}),
+    )?;
+    assert_eq!(exported["output"]["frames"], 9);
+    let pixels = Command::new("ffmpeg")
+      .args(["-v", "error", "-i"])
+      .arg(movie)
+      .args(["-map", "0:v", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+      .output()?;
+    ensure!(pixels.status.success(), "cannot read delivered frames");
+    assert_eq!(pixels.stdout.len(), 640 * 360 * 3 * 9);
+    Ok((fs::read(still)?, pixels.stdout))
+  };
+  let direct = render("before")?;
+  let prepared = test.prepare(&["pass", "exit"])?;
+  assert!(prepared["local"]["bytes"].as_u64() > Some(0));
+  let cached = render("after")?;
+  assert!(cached.0 == direct.0);
+  assert!(cached.1 == direct.1);
+  assert!(test.docs()? == before);
+  Ok(())
+}

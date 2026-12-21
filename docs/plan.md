@@ -397,6 +397,28 @@ Prepare the current clip or shot in the native viewer. Place the control alongsi
 
 Use a second client to build or remove a selection during review. Recheck at the same time, at an uncovered time, in a layered scene and with both sides compared. Confirm that moving through the project while a worker runs is safe. The existing picture may remain while a replacement arrives, with its own label. A stale thumbnail, scope or displayed time, lost selection, unexpected panel change, audio reset or extra undo step is a failure.
 
+### Carry fast cuts through prepared video
+
+A local preview can move a slow decode away from the camera recording and still stall at a new movie. Trace each foreground open, source check and decoded sample. Exercise a split trim with a new local file inside one shot as well as a cut between two recordings. Reuse the incoming reader budget for eligible local inputs. Recheck both the source stamp and the staged movie stamp at presentation. Keep the original fallback observable. Confirm accurate samples after short skips and test a replacement after preparation.
+
+Keep an explicit distinction between full frame composition, output resolution and the recording used to supply pixels. A clip shared with a shot should show its coverage and shared cost. After a trim edit, explain partial coverage. Refresh file sizes when the menu opens. Selecting or clearing a neighboring interval must not retain an unrelated adjacent selection.
+
+### Follow one scene across the cut
+
+Make the sequence header the entry to the scene currently under inspection. Keep the shot strips and audio context. Replace the overlay area with a vertically scrollable set of source rows for that scene, identified by layer. Pin the scene as the playhead moves. Keep a row aligned across all shots using that scene, splitting simultaneous appearances into distinct rows. Show the placement of inactive or hidden layers and expose controls for inspection. Close or change the pinned scene explicitly. A different sequence or a removed scene must not inherit stale rows.
+
+Trace scene-local motion independently of layer input retiming. Carry authored layer keys, role bindings and hold boundaries back to output times with the same inverse clocks as source navigation. Keep terminal keys, inactive spans, trims and overlaps distinguishable. Use a bounded, visible set of thumbnails, with exact source samples at deep zoom. Check the interaction in a small window and with simultaneous version review. Include an agent query for the same timing and cue data.
+
+### Connect as soon as the editor starts
+
+A client watching the requested socket path must be able to make its first request when the path appears. Under load, an early client observed the interval between binding and making the socket private, and the first comparison check failed. Publish only a configured listener. Preserve mode, owner, peer and directory checks. A collision must leave the other endpoint or ordinary file intact. Cover a live first request, a very short name at the path length limit and the installed editor's private directory. Do not depend on delays or a relaxed client check.
+
+### Begin playback from the picture that is already visible
+
+If a recording is sitting on its first picture, pressing play should not leave that picture stuck while the next one opens another decoder. Measure the first two displayed slots separately from the rest, along with cold open, a prepared clip that starts inside a movie, a recent seek, the return from the library and a pause at a cut. Keep timeline and audio clocks aligned and keep seeking ahead of speculative work. Do not generate any movie on disk to warm up a viewer.
+
+Check repeated play and pause, an isolated source, both sides of version comparison, a selected camera and different output frame rates. Change the placement and the local preview pool while waiting. Discard stale results promptly. Running an idle decode loop, delaying an explicit seek, growing the picture queue without a limit, trusting an old working token or showing a frame before its proper time is a failure.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
@@ -567,3 +589,24 @@ Undo restored the title and backing plate. The historical film later used its ow
 A delayed pair now reports the actual time of each visible image while the playhead requests a later slot. A hidden viewer with artificial video delay held both images at 0.333 s while waiting for frame 11 of a 24 Hz sequence. A resumed silent sequence completed without skipping a shot. Active sound keeps its own clock.
 
 The installed build ran the 64 s tagged 4K60 test and the 62.46 s two-monitor recording with scopes. Both reached the last slot with no reverse presentations. The tagged run missed 49 of 3,840 slots, with four video waits and a maximum gap of 1,375 ms. All 15 cut intervals were below 25 ms. The worst delays were inside shots. A GPU submission took 460 ms and a later source read took 669 ms. The paired run missed 67 of 1,872 slots and the maximum gap was 240 ms. The variance across runs still matters. Recheck source decoding separately from display scheduling with and without local previews.
+
+### What a selected preview replaces
+
+The local video cache covers the union of the requested original presentation intervals. A synthetic tagged 4K60 source used 451 distinct pictures across four movies, about 23 MB. A minute of outdoor footage shot on an action camera used 1,936 pictures across 16 movies, about 119 MB. The runs took about 2.2 s and 6.5 s to prepare on this machine. View proxies downsize video to a maximum 960-pixel edge. A held frame and a trim inside a variable-rate interval still refer to the original presentation clock.
+
+The native checks pin the selection through a seek, inspect the original, compare versions, share a local movie, remove a selection and check an external cleanup and damaged movie while the project is open. Local preview use leaves both documents alone. A separate [delivery check](../crates/agent/tests/proxies.rs) compares a rendered frame and the decoded pictures of an exported movie before and after preparation.
+
+A private native session played 3,840 output slots of tagged 4K60 material, reusing those four preview movies over 16 placements. A second played 1,872 slots across two versions of an outdoor edit with color scopes. Each pass used its own isolated working file. The alternate view used the base revision. Measurements count the first appearance of each new picture in GPUI. A late picture retained for a second display can raise the longest interval without skipping an output frame.
+
+| Playback | Reader preparation | Missing B slots | Backward B steps | Longest interval ms | Longest cut ms | Render thread opens | Prepared readers used / offered | Fallbacks | Peak footprint MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tagged 4K60 | Shot boundaries | 60 | 0 | 785.16 | 22.58 | 24 | 15 / 15 | 0 | 112.52 |
+| Tagged 4K60 | Shot and local movie boundaries | 6 | 0 | 103.54 | 21.33 | 0 | 39 / 39 | 0 | 113.53 |
+| Tagged 4K60 | Repeat on same build | 13 | 0 | 328.25 | 26.29 | 0 | 39 / 39 | 0 | 112.46 |
+| Two views and scopes | Shot boundaries | 31 | 0 | 348.42 | 52.91 | 1 | 17 / 17 | 0 | 156.33 |
+| Two views and scopes | Shot and local movie boundaries | 82 | 0 | 418.44 | 362.96 | 2 | 16 / 16 | 0 | 156.91 |
+| Two views and scopes | Repeat on same build | 119 | 0 | 1377.06 | 140.78 | 3 | 17 / 17 | 0 | 159.94 |
+
+The first two-view run including local movie boundaries sampled local video 4180 times. Its first image arrived at 464 ms and the initial thumbnail and waveform requests completed at 2142 ms. A separate test of 18 independent jumps on the same build measured median / maximum arrival times of 63 / 125 ms with previews and 108 / 287 ms on originals. Earlier pairs varied from 62 / 111 vs 130 / 351 ms to 113 / 184 vs 107 / 159 ms. Load, file position and decoder startup matter. Repeat a workload on the target storage before predicting an improvement. These are observations in a hidden window on one machine. Physical scanout and sound at a speaker have separate latency.
+
+On both tagged repeats the longest interval was between the first two pictures. All 39 incoming readers were adopted and the foreground worker opened none during the run. The two-view slowdown occurred at different positions on each pass, with no proxy fallbacks. During one pass it involved both GPU submission and reading near seconds 6 to 8. During the next it hit around second 45. Of the slowest 1,379 ms worker request, 990 ms were spent positioning a reader and 281 ms reading. A prepared cut does not cover a large later jump while catching up. Improve the initial handoff and measure whether continuing or repositioning a cursor is cheaper under load.

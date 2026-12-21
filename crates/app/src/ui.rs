@@ -7,6 +7,7 @@ mod mix;
 mod monitor;
 mod panels;
 mod plots;
+mod proxies;
 mod resolution;
 mod retime;
 mod timeline;
@@ -327,6 +328,13 @@ impl Review {
   fn keyboard(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let key = event.keystroke.key.as_str();
     let cmd = event.keystroke.modifiers.platform;
+    if self.proxies.open {
+      self.proxies.close();
+      cx.notify();
+      if key == "escape" {
+        return;
+      }
+    }
     if self.quality_menu {
       self.quality_menu = false;
       cx.notify();
@@ -568,6 +576,9 @@ impl Render for Review {
       })
       .child(self.timeline(compact, cx))
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
+      .when(self.proxies.open, |el| {
+        el.child(self.proxy_choices(right, cx))
+      })
       .when(self.quality_menu, |el| {
         el.child(self.resolution_choices(right, cx))
       })

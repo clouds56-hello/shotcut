@@ -734,6 +734,8 @@ mod trace;
 
 #[path = "native/detail.rs"]
 mod detail;
+#[path = "native/proxies.rs"]
+mod proxies;
 
 #[path = "native/framing.rs"]
 mod framing;
