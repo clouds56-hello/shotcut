@@ -109,3 +109,77 @@ fn only_the_installed_app_can_reclaim_its_abandoned_socket() -> anyhow::Result<(
   assert_eq!(fs::read(&socket)?, b"preserve");
   Ok(())
 }
+
+#[test]
+fn the_last_request_cannot_interrupt_an_edit_or_lose_its_reply() -> anyhow::Result<()> {
+  use std::{
+    sync::{Arc, Mutex, OnceLock, Weak, mpsc},
+    thread,
+    time::{Duration, Instant},
+  };
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let socket = dir.join("handoff");
+  let handle = Arc::new(OnceLock::<Weak<Server>>::new());
+  let owner = handle.clone();
+  let (started, running) = mpsc::sync_channel(1);
+  let (finish, wait) = mpsc::sync_channel(1);
+  let wait = Mutex::new(wait);
+  let server = Arc::new(Server::bind(&socket, move |bytes| {
+    let server = owner.get().unwrap().upgrade().unwrap();
+    let data = match bytes {
+      br#"{"op":"write"}"# => {
+        started.send(()).unwrap();
+        wait
+          .lock()
+          .unwrap()
+          .recv_timeout(Duration::from_secs(5))
+          .unwrap();
+        json!("saved")
+      }
+      br#"{"op":"fail"}"# => match server.finish_request(|| Err::<(), _>("save failed")) {
+        Err("save failed") => json!("retry"),
+        Ok(None) => json!("busy"),
+        _ => unreachable!(),
+      },
+      _ => {
+        let reply = server.finish_request(|| Ok::<_, ()>(json!("bye"))).unwrap();
+        assert!(!server.drained());
+        reply.unwrap_or(json!("busy"))
+      }
+    };
+    review_agent::Response {
+      ok: true,
+      data: Some(data),
+      error: None,
+    }
+  })?);
+  handle.set(Arc::downgrade(&server)).unwrap();
+  let path = socket.clone();
+  let job = thread::spawn(move || call(&path, br#"{"op":"write"}"#));
+  running.recv_timeout(Duration::from_secs(5))?;
+  assert_eq!(
+    call(&socket, br#"{"op":"handoff"}"#)?.data,
+    Some(json!("busy"))
+  );
+  finish.send(())?;
+  assert_eq!(job.join().unwrap()?.data, Some(json!("saved")));
+  let until = Instant::now() + Duration::from_secs(5);
+  while call(&socket, br#"{"op":"fail"}"#)?.data != Some(json!("retry")) {
+    assert!(Instant::now() < until);
+    thread::yield_now();
+  }
+  assert!(!server.drained());
+  while call(&socket, br#"{"op":"handoff"}"#)?.data != Some(json!("bye")) {
+    assert!(Instant::now() < until);
+    thread::yield_now();
+  }
+  while !server.drained() {
+    assert!(Instant::now() < until);
+    thread::yield_now();
+  }
+  drop(server);
+  assert!(!socket.exists());
+  Ok(())
+}

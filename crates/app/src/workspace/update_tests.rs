@@ -1,0 +1,247 @@
+use super::*;
+use crate::{
+  Review,
+  magnify::Scale,
+  model::{Alignment, Audition, Reference, ReferenceSource},
+  review::Panel,
+  versions::Proposal,
+};
+use review_core::{Edit, Resolution, Side};
+use review_store::{Actor, RebaseTarget};
+
+fn id(s: &str) -> Id {
+  s.parse().unwrap()
+}
+
+fn viewer(dir: &Path) -> Result<Review> {
+  let mut doc = Document::discover(&dir.join("take.changes"))?;
+  doc.session.locations = Some(dir.join("locations"));
+  Review::new(doc, Preferences::default(), None, None, true)
+}
+
+fn reopen(path: &Path) -> Result<Review> {
+  let (mut copy, prefs) = read(path)?;
+  copy.session.locations = Some(path.with_file_name("locations"));
+  Review::new(copy, prefs, None, None, true)
+}
+
+fn fixture(root: &Path) -> Result<(History, WorkingCopy, WorkingCopy)> {
+  let h = History::create(root.join("film.review"))?;
+  let w = h.checkout(h.head(&id("main"))?, root.join("take.changes"))?;
+  let state = w.apply(w.status()?.token, Actor::Agent, &super::tests::fixture()?)?;
+  let state = w.publish(
+    state.status.token,
+    &h,
+    &id("main"),
+    Actor::Agent,
+    "Original",
+  )?;
+  let other = h.checkout(state.status.base, root.join("second.changes"))?;
+  Ok((h, w, other))
+}
+
+fn rename(w: &WorkingCopy, name: &str) -> Result<()> {
+  w.apply(
+    w.status()?.token,
+    Actor::Agent,
+    &[Edit::Rename {
+      id: id("film"),
+      name: name.into(),
+    }],
+  )?;
+  Ok(())
+}
+
+#[test]
+fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  let dir = dir.join("sample");
+  review_demo::create(&dir)?;
+  let h = History::open(dir.join("first-light.review"))?;
+  let w = WorkingCopy::open(dir.join("take.changes"))?;
+  let other = h.checkout(w.status()?.base, dir.join("second.changes"))?;
+  rename(&w, "My edit")?;
+  let path = dir.join("current.workspace");
+  let mut view = viewer(&dir)?;
+  view.model.seek(Time::millis(4175));
+  view.panel = Panel::Color;
+  view.scopes_open = true;
+  view.show_warnings = true;
+  view.proxies.enabled = false;
+  view.image_zoom.select(Scale::Double, Some([0.6, 0.2]))?;
+  view
+    .model
+    .visibility
+    .hidden
+    .insert((id("crossing"), id("cabin")));
+  view.model.mode = Mode::Camera;
+  view.model.alignment = Alignment::Timeline;
+  view.audition = Audition::A;
+  let active = dir.join("take.changes");
+  view.model.reference = Some(crate::alternatives::open_snapshot(
+    &active,
+    "second.changes".into(),
+    other.status()?,
+  )?);
+  assert!(view.model.audio_pair());
+  let files = || {
+    ["take.changes", "second.changes", "first-light.review"].map(|f| fs::read(dir.join(f)).unwrap())
+  };
+  let before = files();
+  let prefs = Preferences {
+    viewport: Viewport::new(4., 0.32)?,
+    ..Default::default()
+  };
+  save_update(&path, &view, prefs)?;
+  let next = reopen(&path)?;
+  assert!(next.model.status.dirty);
+  assert_eq!(next.model.status.token, w.status()?.token);
+  assert_eq!(next.model.at, Time::millis(4175));
+  assert_eq!(next.viewport.start, prefs.viewport.start);
+  assert_eq!(next.model.alignment, Alignment::Timeline);
+  assert_eq!(next.audition, Audition::A);
+  assert!(next.scopes_open && next.show_warnings && !next.proxies.enabled);
+  assert!(next.panel == Panel::Color && next.model.visibility == view.model.visibility);
+  assert_eq!(next.image_zoom, view.image_zoom);
+  assert!(
+    matches!(next.model.reference.unwrap().source,ReferenceSource::Working{status,..} if status==other.status()?)
+  );
+  assert_eq!(before, files());
+  // A recording can have a different clock from both its parent clip
+  // and the placement parked on the timeline.
+  let source_path = dir.join("inspect.workspace");
+  let mut source = viewer(&dir)?;
+  source.model.seek(Time::millis(5300));
+  source.model.select_source(Some(id("summit")))?;
+  source.model.seek(Time::millis(400));
+  source
+    .model
+    .inspect_input(id("ridge"), Time::millis(2200))?;
+  source.model.mode = Mode::Scene;
+  source.model.observer.yaw = 39.;
+  source.model.guides = false;
+  save_update(&source_path, &source, prefs)?;
+  let mut restored = read(&source_path)?.0.model;
+  assert_eq!(restored.mode, Mode::Scene);
+  assert_eq!(restored.observer.yaw, 39.);
+  assert!(!restored.guides);
+  assert_eq!(restored.source, Some(id("ridge")));
+  assert_eq!(restored.current(), Time::millis(2200));
+  restored.back()?;
+  assert_eq!(restored.source, Some(id("summit")));
+  assert_eq!(restored.current(), Time::millis(400));
+  restored.back()?;
+  assert_eq!(restored.current(), Time::millis(5300));
+  let saved = fs::read(&path)?;
+  assert!(!String::from_utf8_lossy(&saved).contains("My edit"));
+  rename(&other, "Changed elsewhere")?;
+  assert!(save_update(&path, &view, prefs).is_err());
+  assert_eq!(saved, fs::read(&path)?);
+  let (fallback, _) = read(&path)?;
+  assert!(fallback.model.reference.is_none());
+  assert_eq!(fallback.model.status.token, w.status()?.token);
+  assert_eq!(fallback.model.at, view.model.at);
+  assert!(
+    crate::alternatives::open_snapshot(&active, "../second.changes".into(), other.status()?)
+      .is_err()
+  );
+  assert_eq!(h.head(&id("main"))?, w.status()?.base);
+  save(&path, &view.active_session()?, &view.model, prefs)?;
+  assert!(
+    serde_json::from_slice::<serde_json::Value>(&fs::read(&path)?)?
+      .get("resume")
+      .is_none()
+  );
+  Ok(())
+}
+
+#[test]
+fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  let (h, w, _) = fixture(&dir)?;
+  let path = dir.join("current.workspace");
+  let revision = w.status()?.base;
+  let (_, project) = h.snapshot(revision)?;
+  let mut new = super::tests::fixture()?.pop().unwrap();
+  let Edit::Create { id: key, .. } = &mut new else {
+    unreachable!()
+  };
+  *key = id("live");
+  w.apply(
+    w.status()?.token,
+    Actor::Agent,
+    &[Edit::Remove { id: id("film") }, new],
+  )?;
+  let mut view = viewer(&dir)?;
+  let m = &mut view.model;
+  m.seek(Time::millis(6250));
+  m.reference = Some(Reference {
+    project: project.into(),
+    source: ReferenceSource::Revision { revision },
+  });
+  m.visit_reference(id("film"), Time::millis(4725))?;
+  assert!(m.reference_only());
+  save_update(&path, &view, Preferences::default())?;
+  let mut copy = read(&path)?.0.model;
+  assert!(copy.reference_only());
+  assert_eq!(copy.sequence, Some(id("film")));
+  assert_eq!(copy.at, Time::millis(4725));
+  copy.reference = None;
+  assert!(copy.constrain_comparison()?);
+  assert_eq!(copy.sequence, Some(id("live")));
+  assert_eq!(copy.at, Time::millis(6250));
+  Ok(())
+}
+
+#[test]
+fn handoff_recreates_a_merge_preview_without_applying_its_choices() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  let (h, w, other) = fixture(&dir)?;
+  let path = dir.join("current.workspace");
+  rename(&w, "Local")?;
+  rename(&other, "Published")?;
+  let branch = id("main");
+  other.publish(
+    other.status()?.token,
+    &h,
+    &branch,
+    Actor::Agent,
+    "Alternate",
+  )?;
+  let target = RebaseTarget {
+    token: w.status()?.token,
+    head: h.head(&branch)?,
+    branch,
+  };
+  let pending = w.plan_rebase(&h, &target, &[])?;
+  assert_eq!(pending.result.unresolved, 1);
+  let choice = Resolution {
+    at: pending.result.changes[0].at.clone(),
+    take: Side::Working,
+  };
+  let mut view = viewer(&dir)?;
+  let mut choices = vec![];
+  for combined in [false, true] {
+    let proposal = Proposal::new(w.plan_rebase(&h, &target, &choices)?, None);
+    view.model.reference = Some(proposal.reference());
+    view.versions.proposal = Some(proposal);
+    save_update(&path, &view, Preferences::default())?;
+    let mut restored = read(&path)?.0;
+    let (_, plan) = restored.resumed.take().unwrap();
+    let plan = plan.unwrap();
+    assert_eq!(plan.resolutions(), choices);
+    assert_eq!(plan.show_combined, combined);
+    assert_eq!(plan.unresolved, usize::from(!combined));
+    assert_eq!(w.status()?.token, target.token);
+    assert_eq!(h.head(&target.branch)?, target.head);
+    choices.push(choice.clone());
+  }
+  rename(&w, "Edited during launch")?;
+  let doc = read(&path)?.0;
+  assert!(doc.resumed.is_none() && doc.model.reference.is_none());
+  assert_eq!(doc.model.status, w.status()?);
+  Ok(())
+}

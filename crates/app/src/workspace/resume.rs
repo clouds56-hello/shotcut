@@ -1,0 +1,212 @@
+//! A replacement build can continue the same inspection. Record checked
+//! identities and local view choices only. The next normal close clears
+//! these transient choices. Never put an edit graph in a workspace.
+use super::Document;
+use crate::{
+  model::{Alignment, Audition, ClipView, Model, Reference, ReferenceSource, Visibility},
+  review::{Panel, Review},
+  versions::Proposal,
+};
+use anyhow::{Context as _, Result, ensure};
+use review_core::{Id, Resolution, TableSpace, Time};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Presentation {
+  pub panel: Panel,
+  pub audition: Audition,
+  pub zoom: crate::magnify::Zoom,
+  pub proxies: bool,
+  pub scopes: bool,
+  pub warnings: bool,
+  pub sound: Option<Id>,
+  pub solo: Option<Id>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Resume {
+  token: Uuid,
+  sequence: Option<Id>,
+  sequence_at: Time,
+  visibility: Visibility,
+  clip_view: ClipView,
+  table_space: TableSpace,
+  alignment: Alignment,
+  reference: Option<ReferenceSource>,
+  prior: Option<ReferenceSource>,
+  choices: Vec<Resolution>,
+  presentation: Presentation,
+}
+
+impl Resume {
+  pub(super) fn capture(view: &Review) -> Self {
+    let m = &view.model;
+    let proposal = view.versions.proposal.as_ref();
+    Self {
+      token: m.status.token,
+      sequence: m.sequence.clone(),
+      sequence_at: m.at,
+      visibility: m.visibility.clone(),
+      clip_view: m.clip_view,
+      table_space: m.table_space,
+      alignment: m.alignment,
+      reference: m.reference.as_ref().map(|r| r.source.clone()),
+      prior: proposal
+        .and_then(|p| p.prior.as_ref())
+        .map(|r| r.source.clone()),
+      choices: proposal.map(Proposal::resolutions).unwrap_or_default(),
+      presentation: Presentation {
+        panel: view.panel,
+        audition: view.audition,
+        zoom: view.image_zoom,
+        proxies: view.proxies.enabled,
+        scopes: view.scopes_open,
+        warnings: view.show_warnings,
+        sound: view.selected_sound().cloned(),
+        solo: view.solo_sound().cloned(),
+      },
+    }
+  }
+
+  pub(super) fn restore(self, doc: &mut Document) -> Result<()> {
+    if doc.model.status.token != self.token {
+      return Ok(());
+    }
+    let mut zoom = crate::magnify::Zoom::default();
+    zoom.select(
+      self.presentation.zoom.scale,
+      Some(self.presentation.zoom.center),
+    )?;
+    let mut proposal = None;
+    let reference = match self.reference {
+      None => None,
+      Some(ReferenceSource::Update { target, combined }) => {
+        let history = doc
+          .model
+          .history
+          .as_ref()
+          .context("Missing project history")?;
+        let plan = doc.work.plan_rebase(history, &target, &self.choices)?;
+        let prior = self.prior.map(|s| open_reference(doc, s)).transpose()?;
+        let mut pending = Proposal::new(plan, prior);
+        ensure!(
+          !combined || pending.combined.is_some(),
+          "Changed merge preview"
+        );
+        pending.show_combined = combined;
+        let reference = pending.reference();
+        proposal = Some(pending);
+        Some(reference)
+      }
+      Some(source) => Some(open_reference(doc, source)?),
+    };
+    let m = &mut doc.model;
+    m.reference = reference;
+    if let Some(sequence) = self.sequence
+      && m.sequence.as_ref() != Some(&sequence)
+    {
+      m.visit_reference(sequence, self.sequence_at)?;
+    }
+    m.alignment = self.alignment;
+    m.at = self.sequence_at;
+    m.constrain_comparison()?;
+    m.visibility = self.visibility;
+    m.clip_view = self.clip_view;
+    m.table_space = self.table_space;
+    doc.resumed = Some((
+      Presentation {
+        zoom,
+        ..self.presentation
+      },
+      proposal,
+    ));
+    Ok(())
+  }
+
+  pub(super) fn matches(&self, restored: &Document, m: &Model) -> bool {
+    let r = &restored.model;
+    r.status.id == m.status.id
+      && r.status.token == self.token
+      && r.sequence == self.sequence
+      && r.at == self.sequence_at
+      && r.current() == m.current()
+      && r.source == m.source
+      && r.mode == m.mode
+      && r.alignment == m.alignment
+      && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()
+      && r.clip_view == self.clip_view
+      && r.visibility == self.visibility
+      && restored
+        .resumed
+        .as_ref()
+        .is_some_and(|(settings, _)| settings == &self.presentation)
+  }
+}
+
+fn open_reference(doc: &Document, source: ReferenceSource) -> Result<Reference> {
+  let m = &doc.model;
+  let history = || m.history.as_ref().context("Missing project history");
+  let project = match &source {
+    ReferenceSource::Revision { revision } => {
+      let (id, project) = history()?.snapshot(*revision)?;
+      ensure!(id == m.status.project, "Changed project history");
+      project.into()
+    }
+    ReferenceSource::Base { revision } => {
+      let (status, project) = doc.work.recorded_base(m.status.token)?;
+      ensure!(status.base == *revision, "Changed recorded base");
+      project.into()
+    }
+    ReferenceSource::Delivery {
+      id,
+      sequence,
+      base,
+      created_ms,
+    } => {
+      let snapshot = history()?.delivery(*id)?;
+      let d = snapshot.delivery;
+      ensure!(
+        d.project == m.status.project
+          && &d.base == base
+          && &d.sequence == sequence
+          && &d.created_ms == created_ms,
+        "Changed export"
+      );
+      snapshot.project.into()
+    }
+    ReferenceSource::Working { name, status } => {
+      let active = doc
+        .session
+        .working
+        .as_deref()
+        .context("Missing working file")?;
+      ensure!(
+        status.project == m.status.project,
+        "Changed project identity"
+      );
+      return crate::alternatives::open_snapshot(active, name.clone(), status.clone());
+    }
+    ReferenceSource::ClipFraming { clip } => {
+      ensure!(
+        m.source.as_ref() == Some(clip) && m.suggestion().is_some(),
+        "Missing clip framing"
+      );
+      m.project.clone()
+    }
+    ReferenceSource::BeforeGrade { owner, pass } => {
+      ensure!(
+        m.project.get(owner)?.object.grade(pass).is_some(),
+        "Missing grade"
+      );
+      m.project.clone()
+    }
+    ReferenceSource::Candidate { id, folder, path } => {
+      return Model::candidate_reference(&m.project, id.clone(), folder.clone(), path.clone());
+    }
+    ReferenceSource::Update { .. } => anyhow::bail!("Cannot nest pending updates"),
+  };
+  Ok(Reference { source, project })
+}

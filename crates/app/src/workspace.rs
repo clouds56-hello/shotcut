@@ -1,10 +1,14 @@
 //! Local presentation settings live in a separate file. No workspace
 //! operation changes the working document, its history or any original.
+mod resume;
+#[cfg(test)]
+mod update_tests;
 use crate::{
   model::{Mode, Model, Scope},
   timeline::Viewport,
 };
 use anyhow::{Context, Result, ensure};
+use resume::Resume;
 use review_agent::Session;
 use review_core::{Id, Time};
 use review_media::MediaRoot;
@@ -20,6 +24,7 @@ use uuid::Uuid;
 
 pub struct Document {
   pub session: Session,
+  pub resumed: Option<(resume::Presentation, Option<crate::versions::Proposal>)>,
   pub work: WorkingCopy,
   pub model: Model,
   pub media: MediaRoot,
@@ -48,6 +53,7 @@ impl Document {
     };
     Ok(Self {
       session,
+      resumed: None,
       work,
       model,
       media,
@@ -121,6 +127,8 @@ struct Workspace {
   #[serde(skip_serializing_if = "Option::is_none")]
   initial_at: Option<Time>,
   selection: Option<Selection>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  resume: Option<Resume>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -133,6 +141,10 @@ pub struct Preferences {
 }
 
 pub fn read(path: &Path) -> Result<(Document, Preferences)> {
+  open(path, true)
+}
+
+fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
   ensure!(
     path.extension().is_some_and(|e| e == "workspace"),
     "expected a .workspace file"
@@ -196,11 +208,38 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
       muted: s.muted,
       looping: s.looping,
     };
+    if resume
+      && let Some(transfer) = state.resume
+      && let Err(e) = transfer.restore(&mut doc)
+    {
+      eprintln!("Could not restore the previous comparison: {e:#}");
+      return open(path, false);
+    }
   }
   Ok((doc, prefs))
 }
 
 pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Result<()> {
+  persist(path, session, m, prefs, None)
+}
+
+pub fn save_update(path: &Path, view: &crate::Review, prefs: Preferences) -> Result<()> {
+  persist(
+    path,
+    &view.active_session()?,
+    &view.model,
+    prefs,
+    Some(Resume::capture(view)),
+  )
+}
+
+fn persist(
+  path: &Path,
+  session: &Session,
+  m: &Model,
+  prefs: Preferences,
+  resume: Option<Resume>,
+) -> Result<()> {
   ensure!(
     path.extension().is_some_and(|e| e == "workspace"),
     "expected a .workspace file"
@@ -239,11 +278,24 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
     media_root: session.media_root.as_ref().map(relative),
     initial_at: None,
     selection: Some(selection),
+    resume,
   };
-  let mut file = tempfile::NamedTempFile::new_in(parent)?;
+  let mut file = tempfile::Builder::new()
+    .suffix(".workspace")
+    .tempfile_in(parent)?;
   serde_json::to_writer_pretty(&mut file, &workspace)?;
   writeln!(file)?;
   file.as_file().sync_all()?;
+  if let Some(transfer) = &workspace.resume {
+    // Resolve every identity and both playheads before replacing the last usable workspace.
+    let (restored, presentation) = read(file.path())?;
+    ensure!(
+      transfer.matches(&restored, m)
+        && presentation.viewport.zoom == prefs.viewport.zoom
+        && presentation.viewport.start == prefs.viewport.start,
+      "Could not preserve the current inspection"
+    );
+  }
   file.persist(path)?;
   Ok(())
 }
@@ -258,7 +310,7 @@ mod tests {
   fn id(s: &str) -> Id {
     s.parse().unwrap()
   }
-  fn fixture() -> Result<Vec<Edit>> {
+  pub(super) fn fixture() -> Result<Vec<Edit>> {
     let size = json!({"width":1920,"height":1080});
     let edits = json!([
       {"op":"create","id":"art","name":"Still","object":{"kind":"media","path":"ridge.png","media":{"kind":"image","size":size}}},

@@ -12,7 +12,7 @@ Keep projects, test captures and installations under the ignored `local/` direct
 
 ## Open the editor
 
-The local build targets macOS with Metal, Rust and the Xcode toolchain. Run `bash tools/install-macos.sh`, then open `local/Clip Review V2.app`. On first launch the monitor shows a shot in the editable First Light project. Press Space to play, 1–3 to change views, B to compare and Command-O to open another working file. See [Native review](docs/review.md) for controls and the distinction between observing and editing.
+The local build targets macOS with Metal, Rust and the Xcode toolchain. After validating a clean commit, run `bash tools/review-macos.sh`. It installs the latest build, verifies it in a hidden session and opens `local/Clip Review V2.app` without requesting focus. An open viewer on the same build keeps its process. On first launch the monitor shows a shot in the editable First Light project. Press Space to play, 1–3 to change views, B to compare and Command-O to open another working file. See [Native review](docs/review.md) for controls and the distinction between observing and editing.
 
 The installer keeps the project in `local/v2/first-light/`. The `.review` file holds published history. The `.changes` file holds work against an exact revision. Closing the window stores navigation in `local/v2/current.workspace`. Updates preserve all three. The executable, agent and app icon are staged and signed together and the bundle is installed atomically. The build uses local ad hoc signing.
 

@@ -1,0 +1,131 @@
+#!/bin/bash
+# Activate a validated local build without taking focus. The hidden
+# installation check never addresses the user's document or socket.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+
+fail_review() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+[ "$(uname -s)" = Darwin ] || fail_review "The local reviewer requires macOS."
+[ -z "$(git status --porcelain --untracked-files=normal)" ] ||
+  fail_review "Commit and validate the current changes before updating the viewer."
+for tool in jq plutil codesign open; do
+  command -v "$tool" >/dev/null || fail_review "Missing $tool."
+done
+
+app="local/Clip Review V2.app"
+bin="$app/Contents/MacOS"
+control=local/v2/control
+socket="$control/review.sock"
+revision=$(git rev-parse --short=12 HEAD)
+for path in local local/v2 "$control" "$socket" "$app"; do
+  [ ! -L "$path" ] || fail_review "Unexpected symbolic link at $path."
+done
+mkdir -p "$control"
+[ "$(stat -f '%u:%OLp' "$control")" = "$(id -u):700" ] ||
+  fail_review "Expected a private control folder."
+mkdir "$control/updating" || fail_review "Another update may still be running."
+trap 'rmdir "$control/updating"' EXIT
+
+current_bundle() {
+  [ -d "$app" ] &&
+    [ "$(plutil -extract ClipReviewBuild raw -o - "$app/Contents/Info.plist")" = "$revision" ] &&
+    [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = dev.clipreview.editor.v2 ] &&
+    codesign --verify --deep --strict "$app" &&
+    [[ $("$bin/clip-review-v2" --version) == "clip-review-v2 "*" ($revision)" ]]
+}
+if ! current_bundle; then
+  bash tools/install-macos.sh
+fi
+current_bundle || fail_review "The installed app is not the selected build."
+
+read_viewer() {
+  "$bin/review-agent" --socket "$socket" '{"op":"view"}' |
+    jq -ce 'select(.ok) | .data | {build,process_id,update_supported,offscreen,ready,visible,
+      width,height,working_id,project_id,token,at,sequence,source,mode,zoom,timeline_start}'
+}
+
+# A stale socket is reclaimed only by the installed endpoint's owner,
+# with its directory lease. Never unlink it in the installer.
+prior=
+if [ -e "$socket" ]; then
+  [ -S "$socket" ] || fail_review "Unexpected file at the control socket."
+  prior=$(read_viewer) || prior=
+fi
+if [ -n "$prior" ]; then
+  jq -e '.offscreen == false and (.process_id | type == "number" and . > 1)' <<<"$prior" >/dev/null ||
+    fail_review "Cannot identify the working viewer."
+  if jq -e --arg build "$revision" '.build == $build' <<<"$prior" >/dev/null; then
+    printf 'Already running Clip Review V2 (%s). Kept the same process.\n' "$revision"
+    exit 0
+  fi
+fi
+
+bash tools/check-install.sh
+[ "$(git rev-parse --short=12 HEAD)" = "$revision" ] &&
+  [ -z "$(git status --porcelain --untracked-files=normal)" ] && current_bundle ||
+  fail_review "The selected build changed during verification."
+
+handoff=
+resume_args=(--no-activate)
+if [ -n "$prior" ]; then
+  previous=$(jq -r .process_id <<<"$prior")
+  previous_view=$prior
+  for ((attempt=0; attempt<180; attempt++)); do
+    if ! latest=$(read_viewer); then
+      if ! kill -0 "$previous" 2>/dev/null; then break; fi
+      fail_review "Lost contact with the running viewer."
+    fi
+    previous_view=$latest
+    jq -e --argjson earlier "$prior" '.process_id == $earlier.process_id and
+      .build == $earlier.build and .offscreen == false and .update_supported == true' \
+      <<<"$previous_view" >/dev/null ||
+      fail_review "The process changed or does not support a local update."
+    request=$(jq -c --arg replacement "$revision" \
+      '{op:"handoff_update",process_id,build,token,replacement:$replacement}' <<<"$previous_view")
+    if reply=$("$bin/review-agent" --socket "$socket" "$request"); then
+      handoff=$(jq -ce --argjson input_view "$previous_view" --arg replacement "$revision" \
+        'select(.ok) | .data | select(.process_id == $input_view.process_id and
+         .token == $input_view.token and .replacement == $replacement)' <<<"$reply")
+      break
+    fi
+    message=$(jq -r '.error.message' <<<"$reply")
+    case "$message" in
+      "A viewer operation is in progress"|"An agent operation is in progress"|"The working file changed"|"The running session changed")
+        sleep 0.5 ;;
+      *) fail_review "The current window did not hand off. $message" ;;
+    esac
+  done
+  for ((attempt=0; attempt<240; attempt++)); do
+    if ! kill -0 "$previous" 2>/dev/null; then break; fi
+    sleep 0.05
+  done
+  if kill -0 "$previous" 2>/dev/null; then
+    fail_review "The working process is still busy. No forced quit was requested."
+  fi
+  resume_args+=(--width "$(jq -r '[860,([4096,(.width | round)]|min)]|max' <<<"$previous_view")"
+    --height "$(jq -r '[560,([2400,(.height | round)]|min)]|max' <<<"$previous_view")")
+fi
+
+open -g "$app" --args "${resume_args[@]}"
+for ((attempt=0; attempt<300; attempt++)); do
+  if [ -S "$socket" ] && view=$(read_viewer) &&
+    jq -e --arg build "$revision" '.build == $build and .offscreen == false and .ready == true' \
+      <<<"$view" >/dev/null; then
+    if [ -n "$handoff" ]; then
+      jq -e --argjson old "$handoff" '.process_id != $old.process_id and
+        .working_id == $old.working_id and .project_id == $old.project_id and
+        .token == $old.token and .sequence == $old.sequence and .at == $old.at and
+        .source == $old.source and .mode == $old.mode and .zoom == $old.zoom and
+        .timeline_start == $old.timeline_start' <<<"$view" >/dev/null ||
+        fail_review "The new build is running but the session changed. Inspect the viewer."
+    fi
+    printf 'Running Clip Review V2 (%s). Verified the private connection.\n' "$revision"
+    exit 0
+  fi
+  sleep 0.1
+done
+fail_review "The expected application did not report a ready view."

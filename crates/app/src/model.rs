@@ -45,7 +45,8 @@ pub enum Scope {
   Clips,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Visibility {
   pub hidden: BTreeSet<(Id, Id)>,
   pub bypassed: BTreeSet<(Id, Id)>,
@@ -135,8 +136,8 @@ pub enum ClipView {
   Framed,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReferenceSource {
   ClipFraming {
     clip: Id,
@@ -833,7 +834,7 @@ impl Model {
     Ok(())
   }
 
-  fn candidate_reference(
+  pub(crate) fn candidate_reference(
     project: &Project,
     id: Id,
     folder: Option<Id>,

@@ -43,7 +43,8 @@ impl Scale {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Zoom {
   pub scale: Scale,
   pub center: [f32; 2],

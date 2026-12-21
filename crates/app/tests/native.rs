@@ -28,15 +28,22 @@ impl Drop for Hidden {
 }
 impl Hidden {
   fn open(dir: &Path, project: &Path, width: u32, height: u32, out: &Path) -> Result<Self> {
-    let socket = dir.join(format!("r{width}"));
-    let child = Command::new(env!("CARGO_BIN_EXE_clip-review-v2"))
-      .arg("--offscreen")
-      .arg("--agent-socket")
-      .arg(&socket)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clip-review-v2"));
+    command
       .arg("--project")
       .arg(project.join("first-light.review"))
       .arg("--working")
-      .arg(project.join("take.changes"))
+      .arg(project.join("take.changes"));
+    Self::launch(command, dir, width, height, out)
+  }
+
+  fn launch(mut command: Command, dir: &Path, width: u32, height: u32, out: &Path) -> Result<Self> {
+    let socket = dir.join(format!("r{width}"));
+    let child = command
+      .arg("--offscreen")
+      .arg("--no-activate")
+      .arg("--agent-socket")
+      .arg(&socket)
       .arg("--width")
       .arg(width.to_string())
       .arg("--height")
@@ -119,11 +126,14 @@ impl Hidden {
   fn quit(mut self) -> Result<()> {
     self.send(json!({"op":"quit_test"}))?;
     let deadline = Instant::now() + Duration::from_secs(5);
-    while self.child.try_wait()?.is_none() {
+    loop {
+      if let Some(status) = self.child.try_wait()? {
+        ensure!(status.success(), "viewer failed during shutdown ({status})");
+        return Ok(());
+      }
       ensure!(Instant::now() < deadline, "viewer did not close");
       thread::sleep(Duration::from_millis(15));
     }
-    Ok(())
   }
 }
 fn seek(ticks: u64, scale: u32) -> Value {
@@ -739,3 +749,5 @@ mod proxies;
 
 #[path = "native/framing.rs"]
 mod framing;
+#[path = "native/handoff.rs"]
+mod handoff;

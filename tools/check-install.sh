@@ -28,16 +28,12 @@ cleanup_fixture() {
 }
 trap cleanup_fixture EXIT
 target/release/review-demo "$run/first-light"
-cp local/v2/example.workspace "$run/check.workspace"
+jq -n '{working:"first-light/take.changes", project:"first-light/first-light.review",
+  media_root:"first-light", initial_at:{ticks:5,scale:1}}' > "$run/check.workspace"
 sample="$run/first-light/first-light.review"
 assembly=$("$bin/review-agent" --project "$sample" '{"op":"history"}' | jq -er '.data.checkpoints.assembly')
 alternative=$("$bin/review-agent" --project "$sample" --working "$run/first-light/alternative.changes" \
   "$(jq -nc --arg revision "$assembly" '{op:"checkout",revision:$revision}')" | jq -er '.data.token')
-# An installed example can have been edited. Never allow a test to follow
-# an arbitrary file reference from that installation.
-jq -e '.working == "first-light/take.changes" and
-  .project == "first-light/first-light.review" and .media_root == "first-light"
-  and .initial_at == {"ticks":5,"scale":1} and .selection == null' "$run/check.workspace" >/dev/null
 snapshot_files() {
   shasum -a 256 "$run/check.workspace" "$run/first-light/"*
 }
@@ -78,7 +74,14 @@ done
 jq -e '.ready and .pending == 0 and .sequence == "film" and .placement == "valley"
   and .shown_at == .at and .at.ticks == 5 * .at.scale and .tiles > 6 and .strip > 3
   and .waveform > 0 and .presented > 0 and .dirty == false
-  and .delivery_count == 1' <<<"$initial" >/dev/null
+  and .delivery_count == 1 and .update_supported == false' <<<"$initial" >/dev/null
+# A hidden process must never be usable as an installation handoff.
+handoff=$(jq -c '{op:"handoff_update",build,process_id,token,replacement:"fedcba654321"}' <<<"$initial")
+if denied=$("$bin/review-agent" --socket "$socket" "$handoff"); then
+  printf 'The hidden viewer accepted a live update.\n' >&2
+  exit 1
+fi
+jq -e '.ok == false and .error.code == "viewer_error"' <<<"$denied" >/dev/null
 "$bin/review-agent" --project "$sample" --movie "$run/first-light/first-light.mp4" '{"op":"match_movie"}' |
   jq -e --argjson view "$initial" '.data.matches | length == 1 and
     (.[0] | .complete and .match == "full" and .delivery.kind == "revision"

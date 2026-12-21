@@ -57,6 +57,31 @@ fn list(active: &Path, project: Uuid) -> Result<Vec<Alternative>> {
   Ok(files)
 }
 
+pub(crate) fn open_snapshot(active: &Path, name: String, status: Status) -> Result<Reference> {
+  let file = Path::new(&name);
+  ensure!(
+    file.file_name().is_some_and(|n| n == file.as_os_str())
+      && file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("changes")),
+    "Expected a sibling working file"
+  );
+  let path = active.with_file_name(&name);
+  ensure!(
+    path != active && path.symlink_metadata()?.is_file(),
+    "Choose a regular working file"
+  );
+  let snapshot = WorkingCopy::open(&path)?.state()?;
+  ensure!(
+    snapshot.status == status,
+    "This working file changed. Refresh the list to compare its latest edits."
+  );
+  Ok(Reference {
+    source: ReferenceSource::Working { name, status },
+    project: snapshot.project.into(),
+  })
+}
+
 impl Alternatives {
   pub fn new(active: PathBuf, project: Uuid) -> Self {
     Self {
@@ -111,25 +136,8 @@ impl Alternatives {
       .find(|f| f.status.token == token)
       .context("Refresh the working file list before comparing")?
       .clone();
-    let path = self.active.with_file_name(&file.name);
-    self.run(move || {
-      ensure!(
-        path.symlink_metadata()?.is_file(),
-        "Choose a regular working file"
-      );
-      let snapshot = WorkingCopy::open(&path)?.state()?;
-      ensure!(
-        snapshot.status == file.status,
-        "This working file changed. Refresh the list to compare its latest edits."
-      );
-      Ok(Loaded::Snapshot(Reference {
-        source: ReferenceSource::Working {
-          name: file.name,
-          status: file.status,
-        },
-        project: snapshot.project.into(),
-      }))
-    });
+    let active = self.active.clone();
+    self.run(move || open_snapshot(&active, file.name, file.status).map(Loaded::Snapshot));
     Ok(())
   }
 

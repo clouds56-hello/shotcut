@@ -21,6 +21,12 @@ pub use review_core::GradeTarget;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
+  HandoffUpdate {
+    process_id: u32,
+    build: String,
+    replacement: String,
+    token: Uuid,
+  },
   StartProxies {
     token: Uuid,
     ids: Vec<Id>,

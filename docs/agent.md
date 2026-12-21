@@ -695,6 +695,14 @@ Use `{"op":"refresh_alternatives"}` to list sibling working files of the same pr
 
 Never send test input to the working editor. Avoid foreground windows, browser substitutes and real project writes. Install and resume a validated local build separately from automated tests. Keep the V1 installation intact.
 
+## Run the latest reviewer
+
+After validating a clean local commit, run `bash tools/review-macos.sh`. It checks the signed app and build ID, installs the requested commit if necessary and verifies the running process through the private socket. A matching process remains in place. If the viewer is closed, the command opens the new build. Keep `tools/install-macos.sh` for installation alone.
+
+During an update the launcher first runs the isolated installation check. The regular installed viewer reports `view.update_supported`. A `handoff_update` request to that viewer must name its process ID, build, current token and the different signed replacement already installed in the same location. The launcher obtains these values itself. Custom sockets, hidden windows, the fallback example and one-off working files cannot participate. Never send a handoff request as a way to quit or test a working viewer.
+
+The outgoing process waits for active edits and jobs. It stages local navigation and comparison references, reopens the proposed workspace and checks the selection before replacing the last usable workspace. The agent finishes the reply before normal exit. Playback resumes paused. Clients reconnect at the same socket name after a brief interruption. The launcher checks the new process, build, document identity, edit token, time and view. A changed comparison, pending work or an uncertain identity can delay the switch. There is no forced exit.
+
 ## Verify the local installation
 
 Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot and the full movie match against its published base, requests focus in hidden mode, plays across a cut, compares a separate working snapshot, checks the native source list against the agent's media report and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.

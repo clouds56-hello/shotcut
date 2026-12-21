@@ -112,6 +112,8 @@ Use the folder button or Command-O to open another working file. The picker atta
 
 Relative paths start at the workspace directory. On normal close, the selected placement and local time replace the initial position. A missing placement falls back to the saved time on the sequence. The offscreen process never saves a workspace.
 
+During an application update, the new window opens paused at the current inspection. It also remembers which version is on the left, timeline or shot alignment, the listening side, solo and visibility choices, monitor zoom, scopes and whether to use local previews. Merge choices reopen as a preview. Updating never applies those choices. These extra settings last through the handoff and are cleared on normal close. If a comparison file has changed, its new contents cannot silently replace the version on the left.
+
 ## Prepare a slow clip or shot on this Mac
 
 1. Select a clip or a shot and open the stacked video icon beside monitor resolution. The menu keeps the named selection if playback crosses a cut.

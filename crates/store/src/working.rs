@@ -22,7 +22,8 @@ pub struct Snapshot {
   pub project: Project,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Status {
   pub id: Uuid,
   pub project: Uuid,

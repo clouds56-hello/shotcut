@@ -25,6 +25,7 @@ use std::{
 
 mod color;
 mod exports;
+mod handoff;
 mod mix;
 mod proxies;
 pub use exports::MovieSearch;
@@ -32,7 +33,8 @@ pub use proxies::Proxies;
 mod versions;
 pub use mix::{MixSelection, MixView};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Panel {
   Picture,
   History,
@@ -66,6 +68,7 @@ pub struct Review {
   pub server: Option<Server>,
   sessions: control::Sessions,
   workspace: Option<PathBuf>,
+  pub installation: Option<PathBuf>,
   pub opening: bool,
   pending_steps: i32,
   commands: Option<Receiver<control::Pending>>,
@@ -117,6 +120,7 @@ impl Review {
   ) -> Result<Self> {
     let Document {
       session,
+      resumed,
       model,
       work,
       media: root,
@@ -146,7 +150,6 @@ impl Review {
     )?;
     let mut preview = Preview::new(root.clone())?;
     preview.quality = prefs.quality;
-    preview.request(&model, true, false);
     let waveform = Waveform::request(
       root.clone(),
       &model.project,
@@ -190,6 +193,7 @@ impl Review {
       server,
       sessions,
       workspace,
+      installation: None,
       opening: false,
       pending_steps: 0,
       commands: Some(commands),
@@ -219,6 +223,22 @@ impl Review {
       image_zoom: Default::default(),
       pan: None,
     };
+    if let Some((settings, proposal)) = resumed {
+      view.versions.proposal = proposal;
+      view.panel = settings.panel;
+      view.audition = settings.audition;
+      view.image_zoom = settings.zoom;
+      view.proxies.enabled = settings.proxies;
+      view.scopes_open = settings.scopes;
+      view.show_warnings = settings.warnings;
+      view.sync_scopes();
+      view.update_reference_wave();
+      if view.mixing() {
+        view.change_solo(settings.solo)?;
+        view.open_mix(true, settings.sound)?;
+      }
+    }
+    view.preview.request(&view.model, true, false);
     view.thumbnails(None);
     Ok(view)
   }
@@ -261,6 +281,10 @@ impl Review {
             return false;
           }
           let Ok((changed, playing, busy)) = view.update(cx, |review, cx| {
+            if review.server.as_ref().is_some_and(Server::drained) {
+              cx.quit();
+              return (false, false, false);
+            }
             let started = Instant::now();
             let changed = review.tick(window);
             review.preview.trace_tick(deadline, started);
@@ -351,17 +375,21 @@ impl Review {
     let Some(path) = self.workspace.take() else {
       return;
     };
-    let prefs = Preferences {
+    if let Err(e) = self
+      .active_session()
+      .and_then(|session| workspace::save(&path, &session, &self.model, self.preferences()))
+    {
+      eprintln!("Could not save local workspace: {e:#}");
+    }
+  }
+
+  fn preferences(&self) -> Preferences {
+    Preferences {
       viewport: self.viewport,
       panels: Some([self.show_library, self.show_inspector, self.history_open()]),
       quality: self.preview.quality,
       muted: self.transport.muted,
       looping: self.transport.looping,
-    };
-    if let Ok(session) = self.sessions.read()
-      && let Err(e) = workspace::save(&path, &session, &self.model, prefs)
-    {
-      eprintln!("Could not save local workspace: {e:#}");
     }
   }
 
@@ -381,6 +409,7 @@ impl Review {
     next.server = self.server.take();
     next.focus = self.focus.take();
     next.workspace = self.workspace.take();
+    next.installation = self.installation.take();
     #[cfg(feature = "visual-tests")]
     {
       next.socket = self.socket.take();
@@ -890,6 +919,7 @@ impl Review {
       .or(p.error.as_ref());
     let mut status = json!({
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
+      "update_supported":self.installation.is_some() && self.workspace.is_some(),
       "working_id":m.status.id, "project_id":m.status.project,
       "occurrences":m.occurrences.as_ref().ok().map(|v|v.len()),
       "source_shots":m.source_shots,
@@ -991,6 +1021,12 @@ impl Review {
     let mut visiting_a = false;
     match action {
       View {} => return Ok(self.status(window)),
+      HandoffUpdate {
+        process_id,
+        build,
+        replacement,
+        token,
+      } => return self.handoff(process_id, &build, &replacement, token),
       StartProxies { token, ids } => {
         self.prepare_selected(token, ids)?;
       }
@@ -1658,10 +1694,18 @@ impl Review {
       }
       #[cfg(feature = "visual-tests")]
       QuitTest {} => {
-        if !self.offscreen {
-          bail!("only hidden tests can quit remotely")
-        }
-        cx.quit();
+        ensure!(
+          self.offscreen && !window.is_visible() && !window.is_window_active(),
+          "Only hidden tests can quit remotely"
+        );
+        // Use the same reply boundary as an installed application handoff.
+        // Quitting immediately can close the socket before the last write.
+        return self
+          .server
+          .as_ref()
+          .context("No test connection")?
+          .finish_request(|| -> Result<Value> { Ok(self.status(window)) })?
+          .context("An agent operation is in progress");
       }
     }
     if self.model.framing_pair() && prior_subject != self.model.subject() {

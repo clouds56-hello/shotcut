@@ -18,39 +18,95 @@ use std::{
   time::{Duration, Instant},
 };
 
+/// The owner can stop accepting requests inside its final handler. Keep
+/// that response in flight until the client can read it. Other handlers
+/// (including long edits) must have finished before the handoff begins.
+#[derive(Default)]
+struct Activity {
+  stopping: AtomicBool,
+  running: std::sync::Mutex<usize>,
+}
+
+impl Activity {
+  fn enter(&self) -> Option<RequestLease<'_>> {
+    let mut running = self.running.lock().ok()?;
+    if self.stopping.load(Ordering::Acquire) {
+      return None;
+    }
+    *running += 1;
+    Some(RequestLease(self))
+  }
+}
+
+struct RequestLease<'a>(&'a Activity);
+
+impl Drop for RequestLease<'_> {
+  fn drop(&mut self) {
+    *self.0.running.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+  }
+}
+
 pub struct Server {
-  stopping: Arc<AtomicBool>,
+  activity: Arc<Activity>,
   _bound: socket::BoundSocket,
 }
 
 impl Server {
+  /// Call only from a handler that will return the last response. If a
+  /// different request is still running, return None without preparing.
+  /// An unsuccessful preparation leaves the server available for retry.
+  pub fn finish_request<T, E>(
+    &self,
+    prepare: impl FnOnce() -> Result<T, E>,
+  ) -> Result<Option<T>, E> {
+    let Ok(running) = self.activity.running.try_lock() else {
+      return Ok(None);
+    };
+    if *running != 1 || self.activity.stopping.load(Ordering::Acquire) {
+      return Ok(None);
+    }
+    let reply = prepare()?;
+    self.activity.stopping.store(true, Ordering::Release);
+    Ok(Some(reply))
+  }
+
+  /// The final response has been written or its peer has disconnected.
+  pub fn drained(&self) -> bool {
+    self.activity.stopping.load(Ordering::Acquire)
+      && self
+        .activity
+        .running
+        .try_lock()
+        .is_ok_and(|count| *count == 0)
+  }
+
   pub fn bind(
     path: &Path,
     respond: impl Fn(&[u8]) -> Response + Send + Sync + 'static,
   ) -> io::Result<Self> {
     let (bound, listener) = socket::BoundSocket::bind(path)?;
     let server = Self {
-      stopping: Arc::new(AtomicBool::new(false)),
+      activity: Arc::default(),
       _bound: bound,
     };
     let respond = Arc::new(respond);
     let listener = Arc::new(listener);
     for _ in 0..3 {
-      let stopping = server.stopping.clone();
+      let activity = server.activity.clone();
       let respond = respond.clone();
       let listener = listener.clone();
       thread::Builder::new()
         .name("review agent".into())
         .spawn(move || {
-          while !stopping.load(Ordering::Acquire) {
+          while !activity.stopping.load(Ordering::Acquire) {
             match listener.accept() {
               Ok((mut stream, _)) => {
                 let Ok(command) = receive(&mut stream) else {
                   continue;
                 };
-                if stopping.load(Ordering::Acquire) {
+                let Some(_lease) = activity.enter() else {
                   break;
-                }
+                };
                 let response = respond(&command);
                 if let Ok(mut data) = serde_json::to_vec(&response) {
                   data.push(b'\n');
@@ -73,7 +129,7 @@ impl Server {
 
 impl Drop for Server {
   fn drop(&mut self) {
-    self.stopping.store(true, Ordering::Release);
+    self.activity.stopping.store(true, Ordering::Release);
   }
 }
 
