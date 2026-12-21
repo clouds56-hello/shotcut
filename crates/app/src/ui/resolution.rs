@@ -1,0 +1,212 @@
+//! Monitor detail is a viewing choice. It never changes a shot or export.
+use super::*;
+use crate::{magnify::Scale, preview::Quality};
+use review_core::Size;
+
+fn dimensions(s: Size) -> String {
+  format!("{} × {}", s.width, s.height)
+}
+
+impl Review {
+  pub(crate) fn can_choose_quality(&self) -> bool {
+    let m = &self.model;
+    match &m.source {
+      Some(id) => crate::model::is_picture(&m.project, id),
+      None => m.total() > Time::ZERO,
+    }
+  }
+
+  pub(crate) fn can_zoom_monitor(&self) -> bool {
+    self.can_choose_quality() && !self.model.observing()
+  }
+
+  fn monitor_dimensions(&self) -> Option<String> {
+    let a = self.preview.monitor_size(true);
+    let b = self.preview.monitor_size(false);
+    match (a, b) {
+      (Some(a), Some(b)) if a != b => Some(format!("A {}   B {}", dimensions(a), dimensions(b))),
+      (None, Some(b)) if self.model.reference.is_some() => Some(format!("B {}", dimensions(b))),
+      (Some(s), None) => Some(format!("A {}", dimensions(s))),
+      (_, Some(s)) => Some(dimensions(s)),
+      _ => None,
+    }
+  }
+
+  pub(super) fn quality_button(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    let actual = self.monitor_dimensions();
+    let label = self.preview.quality.label();
+    let caption = actual.as_deref().unwrap_or("Preparing picture");
+    let active = self.quality_menu;
+    let magnified = self.image_zoom.scale != Scale::Fit;
+    let color = if active || magnified || self.preview.quality != Quality::Standard {
+      MINT
+    } else {
+      SOFT
+    };
+    clickable(
+      "monitor-resolution",
+      format!(
+        "Preview resolution · {label} · {caption} · {}",
+        self.image_zoom.scale.label()
+      ),
+    )
+    .h(px(29.))
+    .flex_none()
+    .gap(px(5.))
+    .px(px(6.))
+    .rounded(px(5.))
+    .when(active, |b| b.bg(rgb(SELECTED)))
+    .hover(|s| s.bg(rgb(HOVER)))
+    .child(self.trace_control(
+      "quality",
+      div().size(px(16.)).child(Icon::Monitor.draw(color, 16.)),
+    ))
+    .when(
+      !magnified
+        && width > 640.
+        && self.model.source.is_none()
+        && self.model.overlap().is_none()
+        && !self.model.observing()
+        && actual.as_ref().is_some_and(|v| v.len() < 18),
+      |b| b.child(mono(caption.to_owned(), color, 11.)),
+    )
+    .when(magnified, |b| {
+      b.child(mono(self.image_zoom.scale.label(), color, 11.).flex_none())
+    })
+    .when(width > 510., |b| b.child(Icon::Down.draw(color, 11.)))
+    .on_click(cx.listener(|v, _, _, c| {
+      v.sequence_menu = false;
+      v.quality_menu = true;
+      c.notify();
+    }))
+  }
+
+  pub(super) fn resolution_choices(&self, right: f32, cx: &mut Context<Self>) -> Div {
+    let pair = self.model.reference.is_some();
+    let mut panel = column()
+      .absolute()
+      .top(px(91.))
+      .right(px(right + 12.))
+      .w(px(244.))
+      .p(px(5.))
+      .bg(rgb(RAISED))
+      .border_1()
+      .border_color(rgb(EDGE))
+      .rounded(px(8.))
+      .shadow_lg()
+      .occlude()
+      .child(
+        row()
+          .px_2()
+          .h(px(29.))
+          .child(strong("Preview resolution", TEXT, 12.))
+          .child(space())
+          .child(txt("Long edge", SOFT, 11.)),
+      );
+    for (i, quality) in Quality::ALL.into_iter().enumerate() {
+      let active = quality == self.preview.quality;
+      let edge = quality.limit(pair);
+      panel = panel.child(
+        clickable(
+          ("monitor-limit", i),
+          format!("{} · Up to {edge} pixels per monitor", quality.label()),
+        )
+        .h(px(31.))
+        .w_full()
+        .px_2()
+        .gap_2()
+        .rounded(px(5.))
+        .when(active, |row| row.bg(rgb(SELECTED)))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(
+          div()
+            .w(px(15.))
+            .when(active, |b| b.child(Icon::Check.draw(MINT, 15.))),
+        )
+        .child(self.trace_control(
+          format!("quality-{i}"),
+          txt(quality.label(), if active { MINT } else { TEXT }, 12.),
+        ))
+        .child(space())
+        .child(mono(
+          format!("{edge} px"),
+          if active { MINT } else { SOFT },
+          11.,
+        ))
+        .on_click(cx.listener(move |v, _, w, c| v.apply(Action::PreviewQuality { quality }, w, c))),
+      );
+    }
+    if self.can_zoom_monitor() {
+      let mut choices = row().w_full().gap_1().px_2().pb_1();
+      for (index, scale) in Scale::ALL.into_iter().enumerate() {
+        let selected = self.image_zoom.scale == scale;
+        choices = choices.child(
+          clickable(("display-scale", index), scale.description())
+            .h(px(26.))
+            .flex_1()
+            .justify_center()
+            .rounded(px(4.))
+            .bg(rgb(if selected { SELECTED } else { PANEL }))
+            .hover(|s| s.bg(rgb(HOVER)))
+            .child(self.trace_control(
+              format!("display-{index}"),
+              strong(scale.label(), if selected { MINT } else { TEXT }, 11.),
+            ))
+            .on_click(cx.listener(move |v, _, w, c| {
+              v.apply(
+                Action::MonitorZoom {
+                  scale,
+                  center: None,
+                },
+                w,
+                c,
+              )
+            })),
+        );
+      }
+      panel = panel
+        .child(
+          row()
+            .w_full()
+            .px_2()
+            .h(px(29.))
+            .child(strong("Display", TEXT, 12.))
+            .child(space())
+            .child(txt(
+              if self.image_zoom.scale == Scale::Fit {
+                "Actual pixels   Z"
+              } else {
+                "Drag to pan  ·  Fit   Z"
+              },
+              SOFT,
+              11.,
+            )),
+        )
+        .child(choices);
+    }
+    let current = self.monitor_dimensions();
+    panel = panel.child(
+      column()
+        .gap_1()
+        .pt_2()
+        .pb_1()
+        .px_2()
+        .when_some(current, |p, actual| p.child(mono(actual, TEXT, 11.)))
+        .child(txt("Export size stays the same", SOFT, 11.)),
+    );
+    // The outer layer catches an outside press before a timeline scrub
+    // or a click on the inspector underneath. The popup has its own hitbox.
+    div()
+      .absolute()
+      .inset_0()
+      .child(div().absolute().inset_0().occlude().on_mouse_down(
+        MouseButton::Left,
+        cx.listener(|v, _, _, c| {
+          v.quality_menu = false;
+          c.stop_propagation();
+          c.notify();
+        }),
+      ))
+      .child(panel)
+  }
+}

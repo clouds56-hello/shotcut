@@ -5,6 +5,7 @@ mod alternatives;
 mod control;
 mod folders;
 mod library;
+mod magnify;
 mod media_files;
 mod model;
 mod preview;

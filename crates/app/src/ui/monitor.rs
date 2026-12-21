@@ -1,4 +1,7 @@
 mod scopes;
+use crate::magnify::{Frame, Pan, Scale, Zoom};
+use std::{cell::Cell, rc::Rc};
+type PointerFrame = Rc<Cell<Option<Frame>>>;
 use super::*;
 use crate::model::{Alignment, Audition, Gap};
 use review_render::{Observer, Outline, Point};
@@ -233,7 +236,7 @@ pub(super) fn still(image: Still) -> impl IntoElement {
 }
 
 pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
-  selected_surface(image, cover, None, None)
+  selected_surface(image, cover, None, None, Zoom::default(), None)
 }
 
 fn selected_surface(
@@ -241,30 +244,19 @@ fn selected_surface(
   cover: bool,
   active: Option<(Id, Id)>,
   paint: Option<Box<crate::preview::Paint>>,
+  zoom: Zoom,
+  hit: Option<PointerFrame>,
 ) -> impl IntoElement {
   canvas(
     |_, _, _| (),
     move |bounds, _, window, _| {
-      let x = f32::from(bounds.size.width) / image.size.width as f32;
-      let y = f32::from(bounds.size.height) / image.size.height as f32;
-      let scale = if cover && x.max(y) < 1.45 * x.min(y) {
-        x.max(y)
-      } else {
-        x.min(y)
-      };
-      if scale <= 0. {
+      let Some(layout) = zoom.frame(bounds, image.size, window.scale_factor(), cover) else {
         return;
+      };
+      if let Some(hit) = hit {
+        hit.set(Some(layout));
       }
-      let extent = size(
-        px(scale * image.size.width as f32),
-        px(scale * image.size.height as f32),
-      );
-      let origin = bounds.origin
-        + point(
-          (bounds.size.width - extent.width) * 0.5,
-          (bounds.size.height - extent.height) * 0.5,
-        );
-      let frame = Bounds::new(origin, extent);
+      let frame = layout.picture;
       window.paint_surface(frame, image.surface.buffer());
       if let Some(event) = paint {
         event.submit();
@@ -329,10 +321,8 @@ impl Review {
             .rounded(px(5.))
             .when(active, |b| b.bg(rgb(HOVER)))
             .hover(|s| s.bg(rgb(HOVER)))
-            .when(width > 480., |b| {
-              b.child(glyph.draw(if active { MINT } else { DIM }, 15.))
-            })
-            .child(strong(text, color, 12.))
+            .child(glyph.draw(if active { MINT } else { DIM }, 15.))
+            .when(width > 515., |b| b.child(strong(text, color, 12.)))
             .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Mode { mode }, w, c))),
         );
       }
@@ -357,6 +347,9 @@ impl Review {
       }
     }
     bar = bar.child(space());
+    if self.can_choose_quality() {
+      bar = bar.child(self.quality_button(width, cx));
+    }
     if m.observing() && m.selected_part().is_some() {
       bar = bar.child(button(
         cx,
@@ -393,7 +386,7 @@ impl Review {
       || !m.visibility.unlit.is_empty()
       || m.visibility.solo.is_some();
     if overrides || m.observing() {
-      if overrides && width > 560. {
+      if overrides && width > 730. && m.overlap().is_none() {
         bar = bar.child(txt("Preview only", AMBER, 11.));
       }
       bar = bar.child(button(
@@ -588,11 +581,41 @@ impl Review {
           if !m.guides {
             image.overlay = Overlay::None;
           }
+          let hit: Option<PointerFrame> = self.can_zoom_monitor().then(Default::default);
+          if let Some(hit) = hit.clone() {
+            surface = surface
+              .when(self.image_zoom.scale != Scale::Fit, |s| s.cursor_grab())
+              .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
+                  let Some(layout) = hit.get() else {
+                    return;
+                  };
+                  let Some(center) = layout.subject(e.position) else {
+                    return;
+                  };
+                  if e.click_count == 2 {
+                    v.apply(
+                      Action::MonitorZoom {
+                        scale: v.image_zoom.scale.toggle(),
+                        center: Some(center),
+                      },
+                      w,
+                      c,
+                    );
+                  } else {
+                    v.pan = Pan::begin(layout, e.position, v.image_zoom);
+                  }
+                }),
+              );
+          }
           surface.child(selected_surface(
             image,
             false,
             m.expanded_layer.clone(),
             self.preview.monitor_paint(m, &self.transport, reference),
+            self.image_zoom,
+            hit,
           ))
         }
         Some(Err(err)) => surface

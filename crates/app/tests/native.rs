@@ -725,3 +725,6 @@ mod delivery;
 
 #[path = "native/trace.rs"]
 mod trace;
+
+#[path = "native/detail.rs"]
+mod detail;

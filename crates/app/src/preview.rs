@@ -18,6 +18,7 @@ use std::{
   time::{Duration, Instant},
 };
 mod budget;
+pub use budget::Quality;
 use budget::Screen;
 mod files;
 mod trace;
@@ -477,6 +478,7 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
 }
 
 pub struct Preview {
+  pub quality: Quality,
   trace: trace::Trace,
   pub scopes: bool,
   pub warnings: bool,
@@ -527,6 +529,7 @@ impl Preview {
       rx,
       target: Time::ZERO,
       trace: Default::default(),
+      quality: Quality::default(),
       scopes: false,
       warnings: false,
       scheduled: Default::default(),
@@ -551,15 +554,33 @@ impl Preview {
     self.file_tiles(None, std::iter::empty(), true);
   }
 
+  pub fn monitor_size(&self, reference: bool) -> Option<Size> {
+    self.image(reference)?.as_ref().ok().map(|still| still.size)
+  }
+
+  /// The same view and graph are still on screen. Retain that picture
+  /// until a replacement arrives. The old queue cannot repopulate it.
+  pub fn set_quality(&mut self, m: &Model, quality: Quality, playing: bool) {
+    if self.quality != quality {
+      self.quality = quality;
+      self.advance_epoch();
+      self.request(m, false, playing);
+    }
+  }
+
+  fn advance_epoch(&mut self) {
+    self.epoch += 1;
+    self.scheduled.clear();
+    self.future.clear();
+  }
+
   /// Queue a short rolling window in sequence time, including inputs on
   /// the far side of a cut. A seek or a new document invalidates the whole
   /// window. Presentation stays on the audio clock even when decoding races ahead.
   pub fn request(&mut self, m: &Model, reset: bool, playing: bool) {
     let now = m.current();
     if reset || now < self.target {
-      self.epoch += 1;
-      self.scheduled.clear();
-      self.future.clear();
+      self.advance_epoch();
       if reset {
         self.latest = None;
       }
@@ -568,7 +589,7 @@ impl Preview {
     let duration = m.duration();
     let playing = playing && duration > Time::ZERO;
     let step = m.step();
-    let screen = Screen::new(m.reference.is_some());
+    let screen = Screen::new(self.quality, m.reference.is_some());
     let count = if playing { screen.count(m, step) } else { 0 };
     let start = m.frame_start(now);
     let mut times = Vec::with_capacity(count as usize + 1);

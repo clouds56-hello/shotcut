@@ -101,6 +101,10 @@ Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `r
 
 The selected branch must descend from the working base in the same project. `diverged_history` and `already_current` leave the working file alone. `stale_working_copy` and `branch_moved` require a new comparison. Never retry an old set of choices against different inputs without review. See the [two-author example](../crates/agent/tests/collaboration.rs).
 
+### Locate the affected frames
+
+When `describe_changes` or `plan_rebase` includes a `focus`, the returned uses follow the same change as the native history inspector. Shot and sound order changes include the participants of the reorder. A layer order change follows the affected layers through the enclosing shot clocks. Stable placement IDs distinguish repeated copies of the same shot. The head, working file and any combined preview share the set of involved IDs and resolve their spans independently. A changed transition covers the actual overlap. On a side with a hard cut the span starts at the incoming placement and extends for up to one frame.
+
 ### Inspect an update in the native monitor
 
 The native `review_update` command takes the same `target` as `plan_rebase`. The monitor freezes the exact working snapshot on B, with the published or combined version on A. `resolve_update` takes a conflict `at` and a `take` value. Use null to clear a decision. `show_combined` takes `enabled`. `reload_update` reads the branch and working file again, discarding the previous choices. `compare` with a null `revision` leaves the update. For ordinary comparison with a detached working base use `compare_base`. `inspect_change` takes a change address `at` or null to return to the list.
@@ -297,7 +301,7 @@ A named `grade` goes into a shot or sequence post list. On the [color example](.
 }
 ```
 
-Use a current token or any [pinned render origin](#render-a-saved-state). Supply the media root. Omit `without` for the full output. The optional `preview_edge` is an even integer from 2 through 8192. Omit it to measure at delivery resolution. Use 800 for a paired monitor or 1280 for a single monitor. This measures the authored frame with the optional single bypass. It ignores viewer-only visibility changes.
+Use a current token or any [pinned render origin](#render-a-saved-state). Supply the media root. Omit `without` for the full output. The optional `preview_edge` is an even integer from 2 through 8192. Omit it to measure at delivery resolution. Read `view.preview_edge` for the active [monitor setting](#monitor-resolution). It defaults to 800 for a pair or 1280 for one monitor. This measures the authored frame with the optional single bypass. It ignores viewer-only visibility changes.
 
 The response includes `base`, `from`, `grades` and a `report` with the measured size, sample count, transparent count, `below` and `above`, plus four 256-bin arrays under `histogram`. Each limit has `pixels` and `rgb` counts. [Measurement details](rendering.md#color-scopes) explain the transfer and alpha handling.
 
@@ -523,6 +527,25 @@ Use `{"kind":"delivery","id":"…"}` for `from` in `render_frame`, `measure_colo
 
 After an interrupted publication, `{"op":"deliveries","pending":true}` lists unfinished records. Match the existing file with `--movie`. If a matching entry has `complete: false`, `{"op":"recover_movie","id":"…"}` with the same file and project rechecks its bytes and finishes that record. A missing or changed movie leaves the pending entry untouched. A `delivery_pending` reply means that the movie was published but the last project transaction failed. Keep the file and inspect the returned ID before retrying. [Review can do the same check](review.md#find-a-movie-in-history).
 
+## Monitor resolution
+
+On the private viewer socket, choose a long-edge limit for the next preview frames. This preference belongs to the local workspace. The command does not require an edit token.
+
+```json
+{"op":"preview_quality","quality":"full_hd"}
+```
+
+| `quality` | Single limit | Paired limit per side |
+| --- | ---: | ---: |
+| `compact` | 640 | 640 |
+| `standard` | 1280 | 800 |
+| `full_hd` | 1920 | 1920 |
+| `uhd` | 3840 | 3840 |
+
+Read `preview_quality` and `preview_edge` for the requested setting, `monitor_size` for B and `reference_size` for A on `view`. Each size is the current rendered width and height in pixels, or null if there is no image on that side. A previous picture can remain visible while work is pending. When paused, wait for `ready` before measuring the replacement. A moving monitor can be sampled with a [trace](#measure-native-playback). Changes retire older requests and preserve the playback clock. `quality_menu` reports the native popup.
+
+To inspect a region of a rendered picture, send `{"op":"monitor_zoom","scale":"double","center":[0.35,0.5]}`. The valid scales are `fit`, `actual`, `double` and `quad`. The optional center is normalized from the top left of the picture. Each pane clamps the view independently. `view.monitor_zoom` tracks the requested center and scale. `display_scale` is the backing pixel density of the window. At `actual` each preview pixel occupies one backing pixel. Zoom applies after rendering and measurement. The command leaves the current preview surface and transport in place.
+
 ## Measure native playback
 
 Use a private window and socket as described [below](#test-the-native-workflow). Start from a settled picture. Send each JSON object separately to the viewer. Let the clock advance between `play` and `pause`. For a complete run turn looping off, then inspect `view` periodically until playback stops and the final picture is ready.
@@ -558,7 +581,7 @@ In Scene or a spatial source, `orbit` accepts `yaw` from −180 to 180, `pitch` 
 
 In a join, `view.transition` includes `from`, `to`, both shot IDs, `outgoing_at`, `incoming_at`, `inspecting`, progress and the blend. Use `{"op":"inspect_transition","placement":"dawn"}` to inspect one of the two placements. With both inspector rows visible and paused, `samples_ready` reports whether both exact thumbnails have arrived. The active sequence placement and playhead stay unchanged. This selection has no editing effect.
 
-For a sequence comparison, use `{"op":"compare_by","mode":"placement"}` for the same placement at the working shot's local time, or `{"op":"compare_by","mode":"timeline"}` to play both edits at one sequence time. Timeline alignment uses the longer duration. A or B can reach its end independently. The view reports `alignment`, `a_at`, `a_local`, `a_shot`, `a_placement`, `a_duration`, `b_duration`, `a_gap`, `b_gap` and `reference_strip`. A gap of `no_sequence`, `no_placement`, `short_placement` or `end` has no media error. The working clock is `sequence_at`. The normal `placement` and `shot` are null after B ends.
+For a sequence comparison, use `{"op":"compare_by","mode":"placement"}` for the same placement at the working shot's local time, or `{"op":"compare_by","mode":"timeline"}` to play both edits at one sequence time. Timeline alignment uses the longer duration. A or B can reach its end independently. The view reports `alignment`, `a_at`, `a_local`, `a_shot`, `a_placement`, `a_duration`, `b_duration`, `a_gap`, `b_gap` and `reference_strip`. A gap of `no_sequence`, `no_placement`, `short_placement` or `end` has no media error. The working clock is `sequence_at`. The selected difference has an independent position. While its placements are available, `changes.at_playhead` contains booleans `a` and `b`. Each is true when the aligned playhead falls inside at least one affected range for that version. Hidden placements can be in range. The field is null if there are no ranges to compare or an input has the monitor. The normal `placement` and `shot` are null after B ends.
 
 Use `{"op":"visit_reference","sequence":"film","at":{"ticks":4,"scale":1}}` to see a removed placement on A. This selects timeline alignment and the reference mix when available. An entire deleted sequence can play independently on A. In that case `reference_only` is true and the previous working sequence is parked until the comparison closes. Use `changes.reference_destinations` to count uses specific to the reference.
 

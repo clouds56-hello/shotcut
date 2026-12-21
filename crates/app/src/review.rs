@@ -82,6 +82,9 @@ pub struct Review {
   pub viewport: crate::timeline::Viewport,
   pub layout: crate::timeline::Layout,
   pub sequence_menu: bool,
+  pub quality_menu: bool,
+  pub image_zoom: crate::magnify::Zoom,
+  pub pan: Option<crate::magnify::Pan>,
 }
 
 impl Review {
@@ -136,6 +139,7 @@ impl Review {
       generation,
     )?;
     let mut preview = Preview::new(root.clone())?;
+    preview.quality = prefs.quality;
     preview.request(&model, true, false);
     let waveform = Waveform::request(
       root.clone(),
@@ -202,6 +206,9 @@ impl Review {
       viewport: prefs.viewport,
       layout: Default::default(),
       sequence_menu: false,
+      quality_menu: false,
+      image_zoom: Default::default(),
+      pan: None,
     };
     view.thumbnails(None);
     Ok(view)
@@ -327,6 +334,7 @@ impl Review {
     let prefs = Preferences {
       viewport: self.viewport,
       panels: Some([self.show_library, self.show_inspector, self.history_open()]),
+      quality: self.preview.quality,
       muted: self.transport.muted,
       looping: self.transport.looping,
     };
@@ -876,7 +884,11 @@ impl Review {
       "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
-      "trace":p.trace_status(),
+      "trace":p.trace_status(),"preview_quality":p.quality,
+      "monitor_zoom":self.image_zoom,"display_scale":window.scale_factor(),
+      "preview_edge":p.quality.limit(m.reference.is_some()),
+      "monitor_size":p.monitor_size(false),"reference_size":p.monitor_size(true),
+      "quality_menu":self.quality_menu && self.can_choose_quality(),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
@@ -928,6 +940,7 @@ impl Review {
     let mut sources = false;
     let mut sequence = false;
     let mut thumbs = false;
+    let prior_mode = self.model.mode;
     let prior_subject = self.model.subject();
     let prior_pair = self.model.audio_pair();
     let mut visiting_a = false;
@@ -1112,6 +1125,22 @@ impl Review {
         self.folders.open = false;
         self.model.scope = scope;
         thumbs = true;
+      }
+      MonitorZoom { scale, center } => {
+        ensure!(
+          scale == crate::magnify::Scale::Fit || self.can_zoom_monitor(),
+          "choose a picture in Camera or Canvas to inspect pixels"
+        );
+        self.image_zoom.select(scale, center)?;
+        self.quality_menu = false;
+        self.pan = None;
+      }
+      PreviewQuality { quality } => {
+        self.pan = None;
+        self.quality_menu = false;
+        self
+          .preview
+          .set_quality(&self.model, quality, self.transport.playing());
       }
       Mode { mode } => {
         ensure!(
@@ -1523,6 +1552,11 @@ impl Review {
         }
         cx.quit();
       }
+    }
+    if prior_subject != self.model.subject() || prior_mode != self.model.mode {
+      self.image_zoom = Default::default();
+      self.pan = None;
+      self.quality_menu = false;
     }
     if self.model.grade_comparison().is_some()
       && (self.model.mode != model::Mode::Camera || self.model.subject() != prior_subject)

@@ -7,6 +7,7 @@ mod mix;
 mod monitor;
 mod panels;
 mod plots;
+mod resolution;
 mod retime;
 mod timeline;
 
@@ -326,6 +327,13 @@ impl Review {
   fn keyboard(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let key = event.keystroke.key.as_str();
     let cmd = event.keystroke.modifiers.platform;
+    if self.quality_menu {
+      self.quality_menu = false;
+      cx.notify();
+      if key == "escape" {
+        return;
+      }
+    }
     if cmd && key == "o" {
       self.choose_working(cx);
       return;
@@ -371,6 +379,16 @@ impl Review {
       (true, "3") => Action::InspectorPanel {
         open: !self.show_inspector,
       },
+      (false, "z") if self.can_zoom_monitor() => Action::MonitorZoom {
+        scale: self.image_zoom.scale.toggle(),
+        center: None,
+      },
+      (false, "escape") if self.image_zoom.scale != crate::magnify::Scale::Fit => {
+        Action::MonitorZoom {
+          scale: crate::magnify::Scale::Fit,
+          center: None,
+        }
+      }
       (false, "-" | "=" | "+" | "0") => {
         let factor = match key {
           "-" => 0.5,
@@ -455,6 +473,13 @@ impl Review {
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     self.inspector_thumbnails.begin_frame();
+    if self.image_zoom.scale != crate::magnify::Scale::Fit && !self.can_zoom_monitor() {
+      self.image_zoom = Default::default();
+      self.pan = None;
+    }
+    if self.quality_menu && !self.can_choose_quality() {
+      self.quality_menu = false;
+    }
     let w = f32::from(window.viewport_size().width);
     let h = f32::from(window.viewport_size().height);
     let left = if self.show_library && self.files.open {
@@ -493,14 +518,30 @@ impl Render for Review {
       .track_focus(self.focus.as_ref().unwrap())
       .on_key_down(cx.listener(Self::keyboard))
       .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, w, c| {
-        if e.dragging() {
-          v.move_scrub(e.position.x, w, c);
-        } else {
+        if !e.dragging() {
+          v.pan = None;
           v.end_scrub(c);
+        } else if let Some(pan) = v.pan {
+          v.image_zoom = pan.moved(e.position);
+          c.notify();
+        } else {
+          v.move_scrub(e.position.x, w, c);
         }
       }))
-      .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, c| v.end_scrub(c)))
-      .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _, _, c| v.end_scrub(c)))
+      .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(|v, _, _, c| {
+          v.pan = None;
+          v.end_scrub(c)
+        }),
+      )
+      .on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(|v, _, _, c| {
+          v.pan = None;
+          v.end_scrub(c)
+        }),
+      )
       .child(self.header(w, cx))
       .child(split)
       .when_some(error, |el, msg| {
@@ -515,6 +556,9 @@ impl Render for Review {
       })
       .child(self.timeline(compact, cx))
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
+      .when(self.quality_menu, |el| {
+        el.child(self.resolution_choices(right, cx))
+      })
   }
 }
 

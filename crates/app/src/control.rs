@@ -21,6 +21,13 @@ pub use review_core::GradeTarget;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
+  MonitorZoom {
+    scale: crate::magnify::Scale,
+    center: Option<[f32; 2]>,
+  },
+  PreviewQuality {
+    quality: crate::preview::Quality,
+  },
   StartTrace {
     capacity: Option<usize>,
   },
@@ -216,6 +223,8 @@ pub enum Action {
   },
   #[cfg(feature = "visual-tests")]
   PointerTest {
+    #[serde(default)]
+    double: bool,
     from: [f32; 2],
     to: Option<[f32; 2]>,
   },
@@ -337,7 +346,8 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
   w.refresh();
   w.draw(c).clear(c);
   match action {
-    Action::PointerTest { from, to } => {
+    Action::PointerTest { from, to, double } => {
+      let click_count = if *double { 2 } else { 1 };
       let end = to.as_ref().unwrap_or(from);
       let locate = |p: &[f32; 2]| point(px(p[0]), px(p[1]));
       let start = locate(from);
@@ -362,7 +372,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         PlatformInput::MouseDown(MouseDownEvent {
           button,
           position: start,
-          click_count: 1,
+          click_count,
           first_mouse: false,
           modifiers: Default::default(),
         }),
@@ -382,7 +392,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         PlatformInput::MouseUp(MouseUpEvent {
           button,
           position: finish,
-          click_count: 1,
+          click_count,
           modifiers: Default::default(),
         }),
         c,
@@ -432,6 +442,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "left"
             | "right"
             | "b"
+            | "z"
             | "g"
             | "f"
             | "1"

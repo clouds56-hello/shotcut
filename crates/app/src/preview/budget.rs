@@ -7,6 +7,39 @@ const LOOKAHEAD_MS: u64 = 400;
 const FRAME_LIMIT: u64 = 32;
 const SURFACE_BYTES: u64 = 48 * 1024 * 1024;
 
+/// A local monitor setting. Camera and canvas preserve the authored
+/// frame shape. An observer has a separate gate outside the taking camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+  Compact,
+  #[default]
+  Standard,
+  FullHd,
+  Uhd,
+}
+
+impl Quality {
+  pub const ALL: [Self; 4] = [Self::Compact, Self::Standard, Self::FullHd, Self::Uhd];
+  pub fn label(self) -> &'static str {
+    match self {
+      Self::Compact => "Compact",
+      Self::Standard => "Standard",
+      Self::FullHd => "Full HD",
+      Self::Uhd => "UHD",
+    }
+  }
+  pub fn limit(self, pair: bool) -> u32 {
+    match self {
+      Self::Compact => 640,
+      Self::Standard if pair => 800,
+      Self::Standard => 1280,
+      Self::FullHd => 1920,
+      Self::Uhd => 3840,
+    }
+  }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Screen {
   pub edge: u32,
@@ -14,24 +47,22 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-  pub fn new(pair: bool) -> Self {
-    if pair {
-      Self {
-        edge: 800,
-        observer: Size {
-          width: 768,
-          height: 540,
-        },
+  pub fn new(quality: Quality, pair: bool) -> Self {
+    let edge = quality.limit(pair);
+    let observer = if pair {
+      // Keep the A/B observer at precisely 64:45 at every setting.
+      let k = edge / 128;
+      Size {
+        width: 128 * k,
+        height: 90 * k,
       }
     } else {
-      Self {
-        edge: 1280,
-        observer: Size {
-          width: 1280,
-          height: 720,
-        },
+      Size {
+        width: edge,
+        height: edge / 16 * 9,
       }
-    }
+    };
+    Self { edge, observer }
   }
 
   pub fn count(self, m: &Model, step: Time) -> u64 {
@@ -80,9 +111,23 @@ fn count(step: Time, frame_bytes: u64) -> u64 {
 mod tests {
   use super::*;
   #[test]
+  fn changing_resolution_keeps_each_observer_gate() {
+    for quality in Quality::ALL {
+      let pair = Screen::new(quality, true);
+      let single = Screen::new(quality, false);
+      assert_eq!(pair.observer.width * 45, pair.observer.height * 64);
+      assert_eq!(single.observer.width * 9, single.observer.height * 16);
+      assert!(pair.observer.width <= pair.edge && single.observer.width <= single.edge);
+      for (screen, n) in [(single, 1), (pair, 2)] {
+        let cost = bytes(screen.observer) * n;
+        assert!(count(Time::new(1, 60).unwrap(), cost) * cost <= SURFACE_BYTES);
+      }
+    }
+  }
+  #[test]
   fn cover_cuts_at_different_rates_and_bound_retained_surfaces() {
-    let hd = bytes(Screen::new(false).observer);
-    let both = bytes(Screen::new(true).observer) * 2;
+    let hd = bytes(Screen::new(Quality::Standard, false).observer);
+    let both = bytes(Screen::new(Quality::Standard, true).observer) * 2;
     for (ticks, scale, count_at_rate) in [
       (1, 24, 10),
       (1001, 30000, 12),

@@ -106,6 +106,8 @@ struct Selection {
   hide_guides: bool,
   viewport: [f32; 2],
   panels: [bool; 3],
+  #[serde(default)]
+  quality: crate::preview::Quality,
   muted: bool,
   looping: bool,
 }
@@ -125,6 +127,7 @@ struct Workspace {
 pub struct Preferences {
   pub viewport: Viewport,
   pub panels: Option<[bool; 3]>,
+  pub quality: crate::preview::Quality,
   pub muted: bool,
   pub looping: bool,
 }
@@ -189,6 +192,7 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
     prefs = Preferences {
       viewport: Viewport::new(s.viewport[0], s.viewport[1]).unwrap_or_default(),
       panels: Some(s.panels),
+      quality: s.quality,
       muted: s.muted,
       looping: s.looping,
     };
@@ -225,6 +229,7 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
     frame_layer: m.frame_layer,
     viewport: [prefs.viewport.zoom, prefs.viewport.start],
     panels: prefs.panels.unwrap_or([true, true, false]),
+    quality: prefs.quality,
     muted: prefs.muted,
     looping: prefs.looping,
   };
@@ -438,6 +443,7 @@ mod tests {
     m.select_source(Some(id("art")))?;
     let prefs = Preferences {
       viewport: Viewport::new(4., 0.36)?,
+      quality: crate::preview::Quality::FullHd,
       muted: true,
       looping: true,
       panels: Some([false, true, true]),
@@ -469,6 +475,7 @@ mod tests {
     assert_eq!(settings.panels, prefs.panels);
     assert_eq!(settings.viewport, prefs.viewport);
     assert!(settings.muted && settings.looping);
+    assert_eq!(settings.quality, prefs.quality);
     assert!(unchanged == fs::read(&working)?);
     assert!(save(&working, &doc.session, m, prefs).is_err());
     fs::copy(&path, root.join("duplicate.review"))?;
