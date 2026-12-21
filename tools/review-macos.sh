@@ -12,7 +12,7 @@ fail_review() {
 [ "$(uname -s)" = Darwin ] || fail_review "The local reviewer requires macOS."
 [ -z "$(git status --porcelain --untracked-files=normal)" ] ||
   fail_review "Commit and validate the current changes before updating the viewer."
-for tool in jq plutil codesign open; do
+for tool in jq plutil codesign nohup; do
   command -v "$tool" >/dev/null || fail_review "Missing $tool."
 done
 
@@ -110,10 +110,20 @@ if [ -n "$prior" ]; then
     --height "$(jq -r '[560,([2400,(.height | round)]|min)]|max' <<<"$previous_view")")
 fi
 
-open -g "$app" --args "${resume_args[@]}"
+# Start the signed executable directly from this development command.
+# Launch Services treats every new ad hoc signature as a different
+# request for the Documents folder. Keep the system permissions intact.
+log=$(mktemp "$control/startup.XXXXXXXX")
+nohup "$bin/clip-review-v2" "${resume_args[@]}" </dev/null >"$log" 2>&1 &
+launched=$!
+disown "$launched" 2>/dev/null || true
 for ((attempt=0; attempt<300; attempt++)); do
+  if ! kill -0 "$launched" 2>/dev/null; then
+    tail -n 5 "$log" >&2
+    fail_review "The reviewer exited during startup. Check $log."
+  fi
   if [ -S "$socket" ] && view=$(read_viewer) &&
-    jq -e --arg build "$revision" '.build == $build and .offscreen == false and .ready == true' \
+    jq -e --arg build "$revision" --argjson pid "$launched" '.build == $build and .process_id == $pid and .offscreen == false and .ready == true' \
       <<<"$view" >/dev/null; then
     if [ -n "$handoff" ]; then
       jq -e --argjson old "$handoff" '.process_id != $old.process_id and
@@ -123,9 +133,10 @@ for ((attempt=0; attempt<300; attempt++)); do
         .timeline_start == $old.timeline_start' <<<"$view" >/dev/null ||
         fail_review "The new build is running but the session changed. Inspect the viewer."
     fi
+    unlink "$log"
     printf 'Running Clip Review V2 (%s). Verified the private connection.\n' "$revision"
     exit 0
   fi
   sleep 0.1
 done
-fail_review "The expected application did not report a ready view."
+fail_review "The application did not report a ready view. Check $log before retrying."

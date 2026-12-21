@@ -39,7 +39,8 @@ snapshot_files() {
 }
 before=$(snapshot_files)
 socket="$run/review.sock"
-"$bin/clip-review-v2" --workspace "$run/check.workspace" --offscreen --no-activate --agent-socket "$socket" &
+nohup "$bin/clip-review-v2" --workspace "$run/check.workspace" --offscreen --no-activate \
+  --agent-socket "$socket" </dev/null >"$run/launch.log" 2>&1 &
 pid=$!
 request_view() {
   "$bin/review-agent" --socket "$socket" "$1" |
@@ -62,7 +63,10 @@ wait_for_view() {
   return 1
 }
 for ((i=0; i<200; i++)); do
-  kill -0 "$pid"
+  if ! kill -0 "$pid" 2>/dev/null; then
+    tail -n 5 "$run/launch.log" >&2
+    exit 1
+  fi
   if [ -S "$socket" ]; then
     initial=$(request_view '{"op":"view"}')
     if jq -e '.ready and .pending == 0 and (.waveform_pending | not)' <<<"$initial" >/dev/null; then

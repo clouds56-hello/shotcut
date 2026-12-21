@@ -427,6 +427,10 @@ Verify the signed executables on disposable files behind an inactive, hidden win
 
 During a build handoff keep inspection choices that normally end when the window closes. Restore the two clocks of a comparison, including a sequence visible only on the left, the working file behind the comparison, an unresolved merge with its pending choices, listening side, proxy bypass, solo or hidden layers, exposure scopes and monitor magnification. Recover the comparison from verified version identifiers. Do not duplicate the project, accept a different revision behind a familiar name, apply a pending choice or change ordinary close semantics. Read the proposed workspace before replacing the previous one. A stale comparison should never prevent opening a changed working file.
 
+### Launch the installed executable from the local review command
+
+The first upgrade installed and verified the new bundle. Launch Services then waited for a new system decision on the Documents folder because the ad hoc signature had changed. The same signed executable launched from the local development command opened the requested workspace without taking focus. Keep the user's macOS permissions intact. Start the verified executable in the background from that command, keep it alive after the command ends and check its process ID through the reserved socket. Report early exit and startup failure without trying a second launch. An already current process keeps its window and position. Check the actual window as well as the executable, the socket and the saved selection after each update.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

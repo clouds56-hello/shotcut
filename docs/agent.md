@@ -697,7 +697,7 @@ Never send test input to the working editor. Avoid foreground windows, browser s
 
 ## Run the latest reviewer
 
-After validating a clean local commit, run `bash tools/review-macos.sh`. It checks the signed app and build ID, installs the requested commit if necessary and verifies the running process through the private socket. A matching process remains in place. If the viewer is closed, the command opens the new build. Keep `tools/install-macos.sh` for installation alone.
+After validating a clean local commit, run `bash tools/review-macos.sh`. It checks the signed app and build ID, installs the requested commit if necessary and verifies the running process through the private socket. A matching process remains in place. If the viewer is closed, the command starts the signed executable directly with `--no-activate`. On macOS a newly ad hoc signed app launched from Finder can prompt again for access to Documents. The local command keeps the same launch context as the terminal. It does not modify macOS privacy settings. Keep `tools/install-macos.sh` for installation alone.
 
 During an update the launcher first runs the isolated installation check. The regular installed viewer reports `view.update_supported`. A `handoff_update` request to that viewer must name its process ID, build, current token and the different signed replacement already installed in the same location. The launcher obtains these values itself. Custom sockets, hidden windows, the fallback example and one-off working files cannot participate. Never send a handoff request as a way to quit or test a working viewer.
 
