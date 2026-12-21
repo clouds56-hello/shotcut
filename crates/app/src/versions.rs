@@ -1,8 +1,11 @@
 //! History works on the snapshots shown in the monitor. Only an explicit
 //! update review freezes the working side. Ordinary A/B follows the editor.
+mod changes;
 use crate::job::Job;
 use crate::model::{Model, Reference, ReferenceSource};
 use anyhow::{Context, Result, ensure};
+pub use changes::ChangeScope;
+use changes::Comparison;
 use review_core::{
   Address, ChangeSource, ComponentChange, Id, Occurrence, Project, Resolution, Side,
 };
@@ -187,6 +190,7 @@ pub struct Versions {
   pub exports_open: bool,
   pub movie: crate::review::MovieSearch,
   pub export_scroll: gpui::UniformListScrollHandle,
+  pub change_scroll: gpui::UniformListScrollHandle,
   pub proposal: Option<Proposal>,
   pub deferred: Option<Snapshot>,
   pub error: Option<String>,
@@ -194,8 +198,9 @@ pub struct Versions {
   pub writing: Option<Write>,
   load: Option<Job<Loaded>>,
   pair: Option<Pair>,
-  compare: Option<Job<Vec<ComponentChange>>>,
-  rows: Vec<ComponentChange>,
+  compare: Option<Job<Comparison>>,
+  comparison: Comparison,
+  scope: Option<ChangeScope>,
   pub focus: Option<Address>,
   links: Option<Job<Vec<Destination>>>,
   pub destinations: Vec<Destination>,
@@ -257,7 +262,10 @@ impl Versions {
     self.links.is_some()
   }
   pub fn changes(&self) -> &[ComponentChange] {
-    self.proposal.as_ref().map_or(&self.rows, |u| &u.changes)
+    self
+      .proposal
+      .as_ref()
+      .map_or(&self.comparison.rows, |u| &u.changes)
   }
   pub fn stale(&self, m: &Model) -> Option<&'static str> {
     let u = self.proposal.as_ref()?;
@@ -304,7 +312,16 @@ impl Versions {
         .is_none_or(|at| self.changes().iter().any(|c| c.at == *at)),
       "Choose a change in this comparison"
     );
+    if at.is_none()
+      && let Some(previous) = &self.focus
+      && let Some(i) = self.change_list(m).iter().position(|c| &c.at == previous)
+    {
+      self
+        .change_scroll
+        .scroll_to_item(i, gpui::ScrollStrategy::Nearest);
+    }
     self.focus = at;
+    self.reveal_focus(m);
     self.load_destinations(m);
     Ok(())
   }
@@ -327,7 +344,9 @@ impl Versions {
   pub fn reset_pair(&mut self) {
     self.pair = None;
     self.compare = None;
-    self.rows.clear();
+    self.comparison = Comparison::default();
+    self.scope = None;
+    self.change_scroll = Default::default();
     self.focus = None;
     self.destinations.clear();
     self.links = None;
@@ -340,8 +359,12 @@ impl Versions {
       let valid = self.pair.as_ref().is_some_and(|p| p.matches(m));
       if !valid && self.pair.is_some() {
         let focus = self.focus.take();
+        let scope = self.scope;
+        let scroll = std::mem::take(&mut self.change_scroll);
         self.reset_pair();
+        self.change_scroll = scroll;
         self.focus = focus;
+        self.scope = scope;
         changed = true;
       }
       if !valid
@@ -351,18 +374,19 @@ impl Versions {
         let a = reference.project.clone();
         let b = m.project.clone();
         self.pair = Some(Pair(a.clone(), b.clone()));
-        self.compare = Some(Job::start(move || Ok(a.component_changes(&b))));
+        self.compare = Some(Job::start(move || Ok(Comparison::between(&a, &b))));
         changed = true;
       }
       if let Some(result) = Job::take(&mut self.compare) {
         match result {
           Ok(changes) => {
-            self.rows = changes;
+            self.comparison = changes;
             if let Some(at) = &self.focus
-              && !self.rows.iter().any(|c| &c.at == at)
+              && !self.changes().iter().any(|c| &c.at == at)
             {
               self.focus = None;
             }
+            self.reveal_focus(m);
             self.load_destinations(m);
           }
           Err(e) => self.error = Some(e.to_string()),
@@ -396,11 +420,14 @@ impl Versions {
 
   pub fn status(&self, m: &Model) -> Value {
     let plan = self.proposal.as_ref();
+    let sequence = self.scoped_sequence(m);
+    let list = self.change_list(m);
     json!({
       "pending":self.busy() || self.comparing() || self.finding(),
       "writing":self.writing.map(Write::label),
       "at_playhead":self.at_playhead(m).map(|[a,b]|json!({"a":a,"b":b})),
       "reference_destinations":self.destinations.iter().filter(|d|d.reference).count(),
+      "scope_sequence":sequence,"list_count":list.len(),
       "count":self.changes().len(),"focus":self.focus,"destinations":self.destinations.len(),
       "error":self.error.as_ref().or(self.usage_error.as_ref()),"notice":self.notice,
       "target":plan.map(|p|&p.target),"unresolved":plan.map(|p|p.unresolved),

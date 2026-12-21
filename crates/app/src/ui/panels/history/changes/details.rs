@@ -59,22 +59,27 @@ impl Review {
 
   pub(super) fn change_details(&self, index: usize, cx: &mut Context<Self>) -> Div {
     let state = &self.versions;
-    let rows = state.changes();
+    let rows = state.change_list(&self.model);
     let c = &rows[index];
     let updating = state.proposal.is_some();
     let (status, color, bg) = badge(c, updating);
     let mut navigation = row()
       .gap_1()
       .child(
-        button(
-          cx,
-          "all-changes",
-          Icon::Back,
-          "All changes",
-          false,
-          Action::InspectChange { at: None },
-        )
-        .size(px(24.)),
+        self.trace_control(
+          "change-list",
+          div().flex_none().child(
+            button(
+              cx,
+              "all-changes",
+              Icon::Back,
+              "Return to change list",
+              false,
+              Action::InspectChange { at: None },
+            )
+            .size(px(24.)),
+          ),
+        ),
       )
       .child(strong(
         format!("{} of {}", index + 1, rows.len()),
@@ -82,27 +87,38 @@ impl Review {
         12.,
       ))
       .child(space());
-    for (i, icon, name) in [
-      (index.checked_sub(1), Icon::Prev, "Previous change"),
+    for (i, icon, key, name) in [
+      (
+        index.checked_sub(1),
+        Icon::Prev,
+        "previous-change",
+        "Previous change",
+      ),
       (
         (index + 1 < rows.len()).then_some(index + 1),
         Icon::Next,
+        "next-change",
         "Next change",
       ),
     ] {
       if let Some(i) = i {
         navigation = navigation.child(
-          button(
-            cx,
-            name,
-            icon,
-            name,
-            false,
-            Action::InspectChange {
-              at: Some(rows[i].at.clone()),
-            },
-          )
-          .size(px(24.)),
+          self.trace_control(
+            key,
+            div().flex_none().child(
+              button(
+                cx,
+                key,
+                icon,
+                name,
+                false,
+                Action::InspectChange {
+                  at: Some(rows[i].at.clone()),
+                },
+              )
+              .size(px(24.)),
+            ),
+          ),
         );
       }
     }

@@ -101,9 +101,6 @@ impl Review {
 
   pub(super) fn versions(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    if m.reference.is_some() {
-      return self.changes_panel(cx);
-    }
     let mut panel = column()
       .flex_none()
       .child(self.working_files(cx))

@@ -257,6 +257,9 @@ pub enum Action {
   ShowCombined {
     enabled: bool,
   },
+  ChangeScope {
+    scope: crate::versions::ChangeScope,
+  },
   InspectChange {
     at: Option<review_core::Address>,
   },

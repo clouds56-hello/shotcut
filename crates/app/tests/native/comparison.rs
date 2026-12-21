@@ -359,3 +359,98 @@ fn independent_edits_open_at_one_time_and_keep_explicit_alignment() -> Result<()
   assert_eq!(documents(&project)?, before);
   app.quit()
 }
+
+#[test]
+fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("history-films")?;
+  let app = Hidden::open(&dir, &project, 860, 560, &out)?;
+  let start = app.ready()?;
+  let film = |id: &str, shot: &str| {
+    json!({
+      "op":"create","id":id,"name":id,
+      "object":{"kind":"sequence","size":{"width":1280,"height":720},
+        "frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"only","shot":shot}]}
+    })
+  };
+  let added = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    film("ridge-cut","opening"),film("lift-cut","detail")
+  ]}))?;
+  let published = app.send(json!({"op":"publish","token":added["token"],
+    "branch":"main","message":"Separate the summit and the lift"}))?;
+  app.wait(|v| v["token"] == published["token"])?;
+  let spare = app.send(json!({"op":"object","id":"opening"}))?["object"].clone();
+  let edited = app.send(json!({"op":"apply","token":published["token"],"edits":[
+    {"op":"rename","id":"ridge","name":"The summit"},
+    {"op":"rename","id":"bells","name":"Morning music"},
+    {"op":"create","id":"unused","name":"Alternate opening","object":spare}
+  ]}))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  let before = documents(&project)?;
+  let select = |id: &str| app.send(json!({"op":"select_sequence","id":id}));
+  select("film")?;
+  app.send(json!({"op":"history_panel","open":true}))?;
+  app.send(json!({"op":"compare_base"}))?;
+  let initial = app.wait(|v| v["changes"]["count"] == 3 && v["ready"] == true)?;
+  assert_eq!(initial["changes"]["scope_sequence"], "film");
+  assert_eq!(initial["changes"]["list_count"], 2);
+  app.capture("opening")?;
+  let visit = |key: &str| -> Result<Value> {
+    app.click_control(key)?;
+    app.wait(|v| v["changes"]["pending"] == false)
+  };
+  let first = visit("first-change")?;
+  let second = visit("next-change")?;
+  assert_ne!(first["changes"]["focus"], second["changes"]["focus"]);
+  assert!(second["inspector_rows"]["links"]["next-change"].is_null());
+  let previous = visit("previous-change")?;
+  assert_eq!(previous["changes"]["focus"], first["changes"]["focus"]);
+  visit("change-list")?;
+  select("ridge-cut")?;
+  let summit = visit("first-change")?;
+  assert_eq!(summit["changes"]["focus"]["object"], "ridge");
+  assert_eq!(summit["changes"]["list_count"], 1);
+  assert_eq!(summit["changes"]["destinations"], 2);
+  select("lift-cut")?;
+  let empty = app.ready()?;
+  assert!(empty["changes"]["focus"].is_null());
+  assert_eq!(empty["changes"]["list_count"], 0);
+  assert_eq!(empty["changes"]["count"], 3);
+  app.capture("untouched")?;
+  let all = visit("changes-project")?;
+  assert_eq!(all["changes"]["list_count"], 3);
+  assert!(all["changes"]["scope_sequence"].is_null());
+  select("film")?;
+  assert_eq!(app.ready()?["changes"]["list_count"], 3);
+  assert_eq!(visit("changes-sequence")?["changes"]["list_count"], 2);
+  let address = json!({"object":"unused","part":"object"});
+  app.send(json!({"op":"inspect_change","at":address}))?;
+  let outside = app.wait(|v| v["changes"]["pending"] == false)?;
+  assert_eq!(outside["changes"]["focus"], address);
+  assert!(outside["changes"]["scope_sequence"].is_null());
+  assert_eq!(outside["changes"]["list_count"], 3);
+  assert_eq!(outside["changes"]["destinations"], 0);
+  assert_eq!(documents(&project)?, before);
+  visit("change-list")?;
+  visit("changes-sequence")?;
+  select("lift-cut")?;
+  let refresh = app.send(json!({"op":"apply","token":edited["token"],"edits":[
+    {"op":"rename","id":"cabin","name":"Lift car"}
+  ]}))?;
+  let live = app.wait(|v| v["token"] == refresh["token"] && v["changes"]["count"] == 4)?;
+  assert_eq!(live["sequence"], "lift-cut");
+  assert_eq!(live["changes"]["scope_sequence"], "lift-cut");
+  assert_eq!(live["changes"]["list_count"], 1);
+  let after = documents(&project)?;
+  assert_eq!(
+    visit("first-change")?["changes"]["focus"]["object"],
+    "cabin"
+  );
+  app.capture("refreshed")?;
+  assert_eq!(documents(&project)?, after);
+  app.quit()
+}

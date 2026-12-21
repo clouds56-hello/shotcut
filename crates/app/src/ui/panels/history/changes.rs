@@ -75,6 +75,8 @@ impl Review {
     }
     if self.versions.proposal.is_some() {
       "update-scroll".into()
+    } else if let Some(id) = self.versions.scoped_sequence(&self.model) {
+      format!("compare-sequence-{id}").into()
     } else if self.model.reference.is_some() {
       "compare-scroll".into()
     } else {
@@ -236,7 +238,9 @@ impl Review {
           13.,
         ))
         .child(space())
-        .child(card(format!("{}", v.changes().len()), SOFT, RAISED)),
+        .when(v.available_sequence(&self.model).is_none(), |head| {
+          head.child(card(v.changes().len().to_string(), SOFT, RAISED))
+        }),
     );
     let Some(u) = update else {
       if let Some(ReferenceSource::Delivery {
@@ -398,6 +402,89 @@ impl Review {
       .map_or_else(|| id.to_string(), |e| e.name.clone())
   }
 
+  fn scope_picker(&self, cx: &mut Context<Self>) -> Option<Div> {
+    use versions::ChangeScope;
+    let state = &self.versions;
+    let m = &self.model;
+    let id = state.available_sequence(m)?;
+    let name = m.sequence_project().get(id).ok()?.name.clone();
+    let selected = state.scoped_sequence(m).is_some();
+    let mut picker = row()
+      .w_full()
+      .px_2()
+      .py_1()
+      .gap_1()
+      .flex_none()
+      .border_b_1()
+      .border_color(rgb(EDGE));
+    for (scope, key, symbol, title, count, hint, on) in [
+      (
+        ChangeScope::Sequence,
+        "changes-sequence",
+        Icon::Video,
+        name.clone(),
+        state.sequence_count(m),
+        format!("Changes to {name} and its inputs in either version"),
+        selected,
+      ),
+      (
+        ChangeScope::Project,
+        "changes-project",
+        Icon::Hierarchy,
+        "All".to_owned(),
+        state.changes().len(),
+        "All project changes, including unused material".to_owned(),
+        !selected,
+      ),
+    ] {
+      let color = if on { MINT } else { SOFT };
+      let cell = clickable(key, hint)
+        .min_w_0()
+        .w_full()
+        .h(px(25.))
+        .px(px(6.))
+        .gap_1()
+        .rounded(px(5.))
+        .when(on, |b| b.bg(rgb(SELECTED)))
+        .hover(|b| b.bg(rgb(HOVER)))
+        .child(symbol.draw(color, 13.))
+        .child(strong(title, color, 11.))
+        .child(space())
+        .child(mono(count.to_string(), color, 10.5).flex_none())
+        .on_click(cx.listener(move |v, _, w, c| v.apply(Action::ChangeScope { scope }, w, c)));
+      let slot = div()
+        .min_w_0()
+        .when(scope == ChangeScope::Sequence, |s| s.flex_1())
+        .when(scope == ChangeScope::Project, |s| s.flex_none().w(px(79.)));
+      picker = picker.child(self.trace_control(key, slot.child(cell)));
+    }
+    Some(picker)
+  }
+
+  /// Keep the selected placement's identity next to its cue. The change
+  /// address itself still belongs to the sequence in both snapshots.
+  fn placement_label(&self, at: &Address) -> Option<(String, String)> {
+    if !matches!(
+      at.part,
+      Part::Placement | Part::PlacementSource | Part::Transition
+    ) || self.versions.scoped_sequence(&self.model) != Some(&at.object)
+    {
+      return None;
+    }
+    let placement = at.item.as_ref()?;
+    let earlier = self.model.reference.as_ref()?;
+    for project in [&self.model.project, &earlier.project] {
+      if let Ok(cut) = project.placement(&at.object, placement) {
+        let name = project.get(&cut.shot).ok()?.name.clone();
+        return Some((
+          name,
+          format!("{} · {}", elapsed(cut.span.start), at.part.label()),
+        ));
+      }
+    }
+    None
+  }
+
   fn change_row(
     &self,
     index: usize,
@@ -405,8 +492,9 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Stateful<Div> {
     let at = change.at.clone();
-    let name = self.change_name(&at);
-    let component = item_label(&at);
+    let (name, component) = self
+      .placement_label(&at)
+      .unwrap_or_else(|| (self.change_name(&at), item_label(&at)));
     let (text, color, bg) = badge(change, self.versions.proposal.is_some());
     let label = strong(name.clone(), TEXT, 12.);
     let label = if index == 0 {
@@ -442,12 +530,20 @@ impl Review {
       }))
   }
 
-  pub(super) fn changes_panel(&self, cx: &mut Context<Self>) -> Div {
+  pub(in crate::ui::panels) fn changes_panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
     let state = &self.versions;
+    let scroll = |body| {
+      column()
+        .flex_1()
+        .id(self.history_key())
+        .overflow_y_scroll()
+        .child(body)
+    };
+    let rows = state.change_list(&self.model);
     if let Some(at) = &state.focus
-      && let Some(index) = state.changes().iter().position(|c| c.at == *at)
+      && let Some(index) = rows.iter().position(|c| c.at == *at)
     {
-      return self.change_details(index, cx);
+      return scroll(self.change_details(index, cx));
     }
     let mut body = column()
       .flex_none()
@@ -457,18 +553,54 @@ impl Review {
       body = body.children(self.update_invites(true, cx));
     }
     if state.comparing() {
-      return body.child(section().child(detail("Comparing snapshots…")));
+      return scroll(body.child(section().child(detail("Comparing snapshots…"))));
     }
     if state.changes().is_empty() {
-      return body.child(section().child(detail(if state.proposal.is_some() {
-        "Identical content · Only the base will change."
-      } else {
-        "Both snapshots have identical content."
-      })));
+      if state.error.is_none() {
+        body = body.child(section().child(detail(if state.proposal.is_some() {
+          "Identical content · Only the base will change."
+        } else {
+          "Both snapshots have identical content."
+        })));
+      }
+      return scroll(body);
     }
-    for (i, c) in state.changes().iter().enumerate() {
-      body = body.child(self.change_row(i, c, cx));
+    if state.proposal.is_some() {
+      for (i, c) in rows.iter().enumerate() {
+        body = body.child(self.change_row(i, c, cx));
+      }
+      return scroll(body);
     }
-    body
+    // A live comparison may cover many films and hundreds of rows.
+    // Keep the scope reachable and build only the visible part of the list.
+    let panel = column()
+      .id("comparison-panel")
+      .flex_1()
+      .child(
+        column()
+          .flex_none()
+          .max_h(gpui::relative(0.54))
+          .id("comparison-header")
+          .overflow_y_scroll()
+          .child(body),
+      )
+      .children(self.scope_picker(cx));
+    if rows.len() == 0 {
+      return panel.child(section().child(detail("No changes to this sequence or its inputs.")));
+    }
+    let list = gpui::uniform_list(
+      self.history_key(),
+      rows.len(),
+      cx.processor(move |v, range: std::ops::Range<usize>, _, c| {
+        let current = v.versions.change_list(&v.model);
+        range
+          .take_while(|&i| i < current.len())
+          .map(|i| v.change_row(i, &current[i], c))
+          .collect::<Vec<_>>()
+      }),
+    )
+    .track_scroll(&state.change_scroll)
+    .size_full();
+    panel.child(div().flex_1().min_h_0().child(list))
   }
 }

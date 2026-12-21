@@ -1473,6 +1473,7 @@ impl Review {
       }
       SelectSequence { id } => {
         self.model.select_sequence(id)?;
+        self.versions.follow_tab(&self.model);
         sources = true;
         sequence = true;
         reposition = true;
@@ -1867,6 +1868,7 @@ impl Review {
         self.review_update(target, choices)?;
       }
       ShowCombined { enabled } => self.toggle_combined(enabled)?,
+      ChangeScope { scope } => self.versions.set_scope(&self.model, scope)?,
       InspectChange { at } => self.versions.focus(at, &self.model)?,
       RefreshAlternatives {} => self.alternatives.scan(),
       CompareWorking { token } => {
