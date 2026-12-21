@@ -351,3 +351,6 @@ fn an_output_claimed_during_encoding_is_never_overwritten() -> Result<()> {
   assert_eq!(count(), initial + 1);
   Ok(())
 }
+
+#[path = "delivery/duration.rs"]
+mod duration;

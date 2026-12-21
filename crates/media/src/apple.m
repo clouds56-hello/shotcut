@@ -315,13 +315,14 @@ int rv_next(void *handle, RVTime *pts, CVPixelBufferRef *buffer, char *message) 
 @end
 
 void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime step,
-                     int sound, int hardware, char *message) {
+                     int32_t movieScale, int32_t videoScale, int sound, int hardware, char *message) {
   @autoreleasepool {
     @try {
       RVWriter *w = [RVWriter new];
       NSError *error = nil;
       w.writer = [[AVAssetWriter alloc] initWithURL:file_url(path) fileType:AVFileTypeMPEG4 error:&error];
       if (!w.writer) { fail(message,error.localizedDescription); return NULL; }
+      w.writer.movieTimeScale = movieScale;
       double rate = (double)step.scale / step.ticks;
       NSDictionary *settings = @{
         AVVideoCodecKey: AVVideoCodecTypeH264,
@@ -344,7 +345,7 @@ void *rv_writer_open(const char *path, uint32_t width, uint32_t height, RVTime s
         }
       };
       w.video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
-      w.video.mediaTimeScale = step.scale;
+      w.video.mediaTimeScale = videoScale;
       if (![w.writer canAddInput:w.video]) { fail(message,@"Invalid H.264 output settings"); return NULL; }
       [w.writer addInput:w.video];
       w.adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:w.video

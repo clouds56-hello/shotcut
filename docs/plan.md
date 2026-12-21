@@ -329,6 +329,12 @@ An agent should be able to render the original and proposed view of an input dir
 
 On a local action camera selection, 120 samples of a four-second pass held the measured rider inside the proposed gate. Eight full PNG comparisons across ordinary speed, double speed and a hold exactly matched the original proposal after it had been copied to two shots and cleared on the clip. A nested composition placed both the original and the filmed selection side by side for a moving check. The media and original editing documents stayed unchanged. Two hidden window sizes showed the mask, measured subject and result. The inspector now puts nearby keys ahead of long notes. Both panes report time from the open source, independent of the parked film.
 
+### Preserve the exact movie end when a clip returns as an input
+
+A 120-frame test at 30000/1001 fps had 120120 media ticks at 30000 Hz. The 600 Hz movie clock rounded the duration to 2402 ticks. Reimporting its last frame could lose part of the original interval. Keep the same end as the sequence even with a fractional frame rate, a short final frame or an audio sample just past the endpoint. Check movie, video and audio durations with an independent reader and the normal import path. Use an explicit time base for writing without changing the authored frame rate or overstating the precision of an audio sample. Verify an exact final-frame selection through a second export. Rounding a representable cut, extending it to the next frame or losing the final sample is a failure.
+
+A regression on a 120-frame clip reproduced the shorter duration both through the independent reader and on reimport. Seven cases now check complete frames at 24000/1001, 30000/1001 and 60000/1001 fps, partial frames at 24 and 25 fps, and a 30 fps cut just one audio sample into its final frame. Each test cuts the last frame from the encoded movie and writes it again at the exact remaining duration. Audio track lengths are checked within one sample.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

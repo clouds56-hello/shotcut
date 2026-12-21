@@ -72,6 +72,8 @@ Animation uses the same channel model as a reusable asset or an embedded one-off
 
 Audio has its own sample clock, mapping, level envelopes and mix. A music placement can continue across shots and transitions. Picture effects never implicitly retime that music. Keep measuring peaks, waveform analysis, preview and export consistent about sample positions and gain.
 
+Use a common time base for the MP4 movie and video track that represents the frame grid and the actual end, including a final partial frame. When sound is present, include the sample rate in the movie clock where representable. An audio track has an integral sample count. A media timestamp can require a different scale from a movie edit. If the least common multiple is larger than Core Media permits, keep the exact frame starts on the track and the exact end in the movie edit. Set these clocks before writing and end the session at the same authored duration.
+
 ### Preserve the native video sample
 
 A media reader selects frames in presentation order before importing their IOSurfaces. For supported progressive opaque SDR recordings, the device samples the retained luma and chroma textures directly using the declared matrix and range. The same conversion feeds filmed layers and textured geometry. Keep the original presentation timestamp, transform and hold duration on both paths. A failed import retries that time with system RGB conversion and keeps that reader on RGB. Unknown matrices, unsupported profiles, variable color descriptions, interlacing, alpha, HDR and higher bit depths stay on the system path. See [input sampling](rendering.md) for precision checks.

@@ -24,6 +24,8 @@ unsafe extern "C" {
     width: u32,
     height: u32,
     step: Stamp,
+    movie_scale: i32,
+    video_scale: i32,
     sound: i32,
     hardware: i32,
     message: *mut u8,
@@ -49,10 +51,59 @@ pub(crate) enum Stream {
   Audio,
 }
 
-pub(crate) struct Writer(Handle);
+// Movie edits use the presentation clock. Video sample durations use
+// the track clock. A clock based only on the frame rate cannot represent
+// the duration of an arbitrary last partial frame.
+fn common_scale(a: u32, b: u32) -> Option<u32> {
+  let (mut x, mut y) = (a, b);
+  while y != 0 {
+    (x, y) = (y, x % y);
+  }
+  (a / x)
+    .checked_mul(b)
+    .filter(|&scale| scale <= i32::MAX as u32)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Clocks {
+  movie: i32,
+  video: i32,
+}
+
+impl Clocks {
+  fn new(step: Time, end: Time, sound: bool) -> Result<Self> {
+    let shared = common_scale(step.scale(), end.scale());
+    // Some independently valid rates have no common Core Media scale.
+    // Prioritize exact sample starts on the track and the exact end in
+    // the movie. The edit list can trim the track on the movie clock.
+    let video = shared.unwrap_or(step.scale());
+    let movie = shared.unwrap_or(end.scale());
+    let movie = if sound {
+      common_scale(movie, crate::SAMPLE_RATE).unwrap_or(movie)
+    } else {
+      movie
+    };
+    Ok(Self {
+      movie: movie.try_into()?,
+      video: video.try_into()?,
+    })
+  }
+}
+
+pub(crate) struct Writer {
+  handle: Handle,
+  end: Stamp,
+}
 
 impl Writer {
-  pub fn new(path: &Path, size: Size, step: Time, sound: bool, hardware: bool) -> Result<Self> {
+  pub fn new(
+    path: &Path,
+    size: Size,
+    step: Time,
+    duration: Time,
+    sound: bool,
+    hardware: bool,
+  ) -> Result<Self> {
     ensure!(
       size.width.is_multiple_of(2) && size.height.is_multiple_of(2),
       "H.264 needs even frame dimensions"
@@ -66,6 +117,8 @@ impl Writer {
       "unsupported frame rate"
     );
     let path = path_bytes(path)?;
+    let end = duration.try_into()?;
+    let clocks = Clocks::new(step, duration, sound)?;
     let mut message = [0; 512];
     // SAFETY: The URL source is NUL terminated and all outputs match the
     // native function. An owned writer is retained until finish or drop.
@@ -75,14 +128,17 @@ impl Writer {
         size.width,
         size.height,
         step.try_into()?,
+        clocks.movie,
+        clocks.video,
         sound.into(),
         hardware.into(),
         message.as_mut_ptr(),
       )
     };
-    Ok(Self(Handle(
-      NonNull::new(raw).ok_or_else(|| failure(&message))?,
-    )))
+    Ok(Self {
+      handle: Handle(NonNull::new(raw).ok_or_else(|| failure(&message))?),
+      end,
+    })
   }
 
   pub fn next(&self, video: bool, audio: bool, prefer_audio: bool) -> Result<Stream> {
@@ -91,7 +147,7 @@ impl Writer {
     // indicate which inputs are still open and the error slot is writable.
     match unsafe {
       rv_writer_next(
-        self.0.0.as_ptr(),
+        self.handle.0.as_ptr(),
         video.into(),
         audio.into(),
         prefer_audio.into(),
@@ -109,7 +165,7 @@ impl Writer {
     // SAFETY: Core Video retains the completed frame for the encoder.
     if unsafe {
       rv_write_frame(
-        self.0.0.as_ptr(),
+        self.handle.0.as_ptr(),
         &*buffer.0,
         at.try_into()?,
         message.as_mut_ptr(),
@@ -130,7 +186,7 @@ impl Writer {
     // copies the entire slice synchronously into an owned sample buffer.
     if unsafe {
       rv_write_audio(
-        self.0.0.as_ptr(),
+        self.handle.0.as_ptr(),
         samples.as_ptr().cast(),
         samples.len().try_into()?,
         offset.try_into()?,
@@ -143,12 +199,38 @@ impl Writer {
     Ok(())
   }
 
-  pub fn finish(self, end: Time) -> Result<()> {
+  pub fn finish(self) -> Result<()> {
     let mut message = [0; 512];
     // SAFETY: This consumes the writer. Its handle lives through finalization.
-    if unsafe { rv_writer_finish(self.0.0.as_ptr(), end.try_into()?, message.as_mut_ptr()) } == 0 {
+    if unsafe { rv_writer_finish(self.handle.0.as_ptr(), self.end, message.as_mut_ptr()) } == 0 {
       return Err(failure(&message));
     }
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  #[test]
+  fn film_clock_preserves_the_frame_grid_and_end() -> Result<()> {
+    let step = Time::new(1001, 30000)?;
+    for sound in [false, true] {
+      let clocks = Clocks::new(step, step.times(120)?, sound)?;
+      assert_eq!(clocks.video, 30000);
+      assert_eq!(clocks.movie % 30000, 0);
+      if sound {
+        assert_eq!(clocks.movie % 48000, 0);
+      }
+    }
+    let partial = Clocks::new(Time::new(1, 24)?, Time::millis(1001), false)?;
+    assert_eq!(partial.video, 3000);
+    assert_eq!(partial.movie, 3000);
+    let large = Time::new(123_456_789, 2_000_000_009)?;
+    let custom = Clocks::new(step, large, true)?;
+    assert_eq!(custom.video, 30000);
+    assert_eq!(custom.movie, large.scale() as i32);
+    assert!(Clocks::new(step, Time::new(1, u32::MAX)?, false).is_err());
     Ok(())
   }
 }

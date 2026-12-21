@@ -213,6 +213,7 @@ pub fn encode(
     &target,
     seq.size,
     seq.frame_duration,
+    duration,
     sound.active(),
     hardware,
   )?;
@@ -247,7 +248,7 @@ pub fn encode(
       }
     }
   }
-  writer.finish(duration)?;
+  writer.finish()?;
   fs::File::open(&target)?.sync_all()?;
   Ok(PreparedMovie {
     directory: temp,
