@@ -31,6 +31,11 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
     selected["suggested_frame"]["source_at"],
     json!({"ticks":1,"scale":4})
   );
+  let sample = app.send(json!({"op":"camera_suggestion_at","id":"summit","at":selected["at"]}))?;
+  for margins in ["source_margins_px", "guide_margins_px"] {
+    assert!(sample[margins].is_object());
+    assert_eq!(sample[margins], selected["suggested_frame"][margins]);
+  }
   let original = app.capture("original")?;
   let gate = app.click_control("clip-gate")?;
   assert_eq!(gate["clip_view"], "gate");
@@ -97,6 +102,13 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   assert_eq!(active["clock_generation"], live["clock_generation"]);
   assert_eq!(live["playing"], true);
   assert_eq!(live["suggested_frame"]["outside"], true);
+  assert!(
+    live["suggested_frame"]["source_margins_px"]["right"]
+      .as_f64()
+      .unwrap()
+      < 0.
+  );
+  assert!(live["suggested_frame"]["guide_margins_px"].is_null());
   assert_eq!(live["a_at"], live["at"]);
   assert_eq!(live["reference"], pair["reference"]);
   app.send(json!({"op":"pause"}))?;

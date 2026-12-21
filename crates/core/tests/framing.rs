@@ -414,3 +414,51 @@ fn camera_cues_group_channels_and_resolve_the_hold_once() {
   let now = direct.camera_keys(&id("tracked")).unwrap();
   assert_eq!(now.iter().map(|k| k.at).collect::<Vec<_>>(), [t(1), t(2)]);
 }
+
+#[test]
+fn distinguish_source_clearance_from_guide_clearance_in_output_pixels() {
+  let sample = |zoom: f64, roll: f64| {
+    let p = attach(
+      &fixture(),
+      "selection",
+      json!({
+        "gate":{"width":1280,"height":720},
+        "keys":[{"at":t(0),"center":[0.5,0.5],"zoom":zoom,"roll":roll}],
+        "guides":[{"at":t(0),"bounds":[0.1,0.25,0.6,0.75]},{"at":t(1),"bounds":null}]
+      }),
+    )
+    .unwrap();
+    assert!(
+      p.camera_suggestion_at(&id("selection"), t(1), None)
+        .unwrap()
+        .guide_margins_px
+        .is_none()
+    );
+    p.camera_suggestion_at(&id("selection"), t(0), None)
+      .unwrap()
+  };
+  let full = sample(1., 0.);
+  assert!(!full.source_margins_px.outside());
+  let guide = full.guide_margins_px.unwrap();
+  near(guide.left, 128.);
+  near(guide.right, 512.);
+  near(guide.top, 180.);
+  near(guide.bottom, 180.);
+  let tight = sample(2., 0.);
+  near(tight.source_margins_px.left, 160.);
+  near(tight.source_margins_px.bottom, 90.);
+  assert!(!tight.outside);
+  let cropped = tight.guide_margins_px.unwrap();
+  near(cropped.left, -384.);
+  near(cropped.bottom, 0.);
+  assert!(cropped.outside());
+  let rotated = sample(1., 90.);
+  assert!(rotated.outside);
+  near(rotated.source_margins_px.top, -140.);
+  near(rotated.source_margins_px.bottom, -140.);
+  near(rotated.source_margins_px.left, 140.);
+  let vertical = rotated.guide_margins_px.unwrap();
+  near(vertical.top.min(vertical.bottom), -152.);
+  near(vertical.left, 460.);
+  near(vertical.right, 460.);
+}

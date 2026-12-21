@@ -40,6 +40,45 @@ pub struct SubjectGuide {
   pub bounds: Option<[f64; 4]>,
 }
 
+/// Perpendicular clearance to each image edge in that image's pixels.
+/// Negative values give the maximum extension past the corresponding edge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct FrameMargins {
+  pub left: f64,
+  pub top: f64,
+  pub right: f64,
+  pub bottom: f64,
+}
+
+impl FrameMargins {
+  fn measure(corners: [[f64; 2]; 4], size: Size) -> Self {
+    let edge = |axis: usize, far: bool, extent: u32| {
+      let min = corners
+        .iter()
+        .map(|p| if far { 1. - p[axis] } else { p[axis] })
+        .fold(f64::INFINITY, f64::min);
+      // A corner on a rotated boundary can project just past zero.
+      if min.abs() <= 1e-9 {
+        0.
+      } else {
+        min * f64::from(extent)
+      }
+    };
+    Self {
+      left: edge(0, false, size.width),
+      top: edge(1, false, size.height),
+      right: edge(0, true, size.width),
+      bottom: edge(1, true, size.height),
+    }
+  }
+
+  pub fn outside(self) -> bool {
+    [self.left, self.top, self.right, self.bottom]
+      .into_iter()
+      .any(|d| d < 0.)
+  }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SuggestedFrame {
   pub clip: Id,
@@ -52,6 +91,10 @@ pub struct SuggestedFrame {
   /// Normalized source positions in output order, starting at top left.
   pub corners: [[f64; 2]; 4],
   pub outside: bool,
+  /// Signed clearances of the gate in source pixels.
+  pub source_margins_px: FrameMargins,
+  /// Signed clearances of the measured guide in output pixels.
+  pub guide_margins_px: Option<FrameMargins>,
   pub subject: Option<[f64; 4]>,
   pub projected_subject: Option<[[f64; 2]; 4]>,
 }
@@ -259,10 +302,7 @@ impl Project {
       let [x, y] = in_pixels(uv, gate);
       normalized(camera.world([x / scale, y / scale, 0.]), size)
     });
-    let outside = corners
-      .iter()
-      .flatten()
-      .any(|p| !(-1e-9..=1.000000001).contains(p));
+    let source_margins_px = FrameMargins::measure(corners, size);
     let subject = path.subject(at);
     let projected_subject = subject.map(|rect| {
       rectangle(rect).map(|uv| {
@@ -281,7 +321,9 @@ impl Project {
       gate,
       camera,
       corners,
-      outside,
+      outside: source_margins_px.outside(),
+      source_margins_px,
+      guide_margins_px: projected_subject.map(|corners| FrameMargins::measure(corners, gate)),
       subject,
       projected_subject,
     })

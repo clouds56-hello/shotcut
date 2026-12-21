@@ -1,6 +1,78 @@
 mod selections;
 use super::*;
 use review_core::Alignment;
+fn framing_margin(
+  key: &'static str,
+  label: &'static str,
+  margins: Option<review_core::FrameMargins>,
+  warning: u32,
+) -> Stateful<Div> {
+  let (text, color, hint) = if let Some(margins) = margins {
+    let distances = [
+      ("left", margins.left),
+      ("top", margins.top),
+      ("right", margins.right),
+      ("bottom", margins.bottom),
+    ];
+    let (side, margin) = distances
+      .into_iter()
+      .min_by(|a, b| a.1.total_cmp(&b.1))
+      .unwrap();
+    let value = |v: f64| {
+      if v > 0. && v < 0.1 {
+        "<0.1".to_owned()
+      } else if v < 10. {
+        format!("{v:.1}")
+      } else {
+        format!("{v:.0}")
+      }
+    };
+    let (text, color) = if margin < 0. {
+      (format!("{} px past {side}", value(-margin)), warning)
+    } else {
+      (
+        if key == "source-margin" {
+          "Inside image"
+        } else {
+          "Inside gate"
+        }
+        .to_owned(),
+        MINT,
+      )
+    };
+    let hint = format!(
+      "{} · {}",
+      if key == "source-margin" {
+        "Gate in source pixels"
+      } else {
+        "Guide in output pixels"
+      },
+      distances
+        .into_iter()
+        .map(|(name, v)| format!("{name} {v:+.1}"))
+        .collect::<Vec<_>>()
+        .join("  ")
+    );
+    (text, color, hint)
+  } else {
+    (
+      "No measurement".into(),
+      DIM,
+      "No guide was recorded at this time".to_owned(),
+    )
+  };
+  row()
+    .id(key)
+    .aria_label(format!("{label} · {text}"))
+    .aria_description(hint.clone())
+    .tooltip(move |_, cx| cx.new(|_| icons::Tip(hint.clone().into())).into())
+    .gap_1()
+    .py(px(3.))
+    .child(txt(label, SOFT, 12.))
+    .child(space())
+    .child(strong(text, color, 11.5))
+}
+
 impl Review {
   fn suggested_camera(
     &self,
@@ -25,8 +97,21 @@ impl Review {
       .when(m.viewpoints() == crate::model::Viewpoints::Film, |b| {
         b.child(self.clip_tabs(0., cx))
       })
-      .when(!path.note.is_empty(), |b| {
-        b.child(detail(path.note.clone()))
+      .when(!path.guides.is_empty(), |b| {
+        b.child(framing_margin(
+          "guide-margin",
+          "Guide",
+          frame.guide_margins_px,
+          AMBER,
+        ))
+      })
+      .when(frame.outside, |b| {
+        b.child(framing_margin(
+          "source-margin",
+          "Image edge",
+          Some(frame.source_margins_px),
+          RED,
+        ))
       })
       .child(field("Gate", gate))
       .child(field(
@@ -37,32 +122,6 @@ impl Review {
         "Zoom · Roll",
         format!("{:.2}×   {:+.1}°", c.zoom, c.roll),
       ));
-    if !path.guides.is_empty() {
-      let (label, color) = match frame.projected_subject {
-        None => ("No measurement", DIM),
-        Some(points)
-          if points
-            .iter()
-            .flatten()
-            .any(|x| !(-1e-9..=1.000000001).contains(x)) =>
-        {
-          ("Beyond gate", AMBER)
-        }
-        Some(_) => ("Inside gate", MINT),
-      };
-      info = info.child(
-        row()
-          .gap_1()
-          .py(px(3.))
-          .child(txt("Subject", SOFT, 12.))
-          .child(space())
-          .child(txt(label, color, 12.)),
-      );
-    }
-    if frame.outside {
-      info = info.child(strong("Gate extends outside the image", RED, 11.));
-    }
-
     // Keep nearby keys reachable without building thousands of UI elements.
     let keys = &path.keys;
     let index = keys.partition_point(|k| k.at <= frame.at);
@@ -136,7 +195,9 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c))),
       );
     }
-    info
+    info.when(!path.note.is_empty(), |b| {
+      b.child(detail(path.note.clone()))
+    })
   }
 
   fn related_inputs(&self, id: &Id, scope: Scope, cx: &mut Context<Self>) -> Div {

@@ -62,12 +62,55 @@ fn segment((mut a, mut b): (Point, Point)) -> Option<(Point, Point)> {
   Some((a, b))
 }
 
+/// Below one display stroke a rectangle would read as a solid line
+/// through the subject. Preserve its extent with two caps and a light
+/// dashed span. Do not infer width or height for the missing dimension.
+fn guide_segments([l, t, r, b]: [f32; 4], [w, h]: [f32; 2]) -> Vec<(Point, Point)> {
+  let width = (r - l) * w;
+  let height = (b - t) * h;
+  if width >= 2. && height >= 2. {
+    return ring([[l, t], [r, t], [r, b], [l, b]]).collect();
+  }
+  let x = (l + r) * 0.5;
+  let y = (t + b) * 0.5;
+  let dx = 5. / w.max(1.);
+  let dy = 5. / h.max(1.);
+  let horizontal = |at| ([x - dx, at], [x + dx, at]);
+  let vertical = |at| ([at, y - dy], [at, y + dy]);
+  let mut lines = Vec::new();
+  let mut line = |pair| lines.extend(segment(pair));
+  if width < 2. && height < 2. {
+    line(horizontal(y));
+    line(vertical(x));
+    return lines;
+  }
+  let tall = height > width;
+  let (start, end) = if tall { (t, b) } else { (l, r) };
+  for at in [start, end] {
+    line(if tall { horizontal(at) } else { vertical(at) });
+  }
+  let pos = |f: f32| {
+    let at = start + f * (end - start);
+    if tall { [x, at] } else { [at, y] }
+  };
+  let count = (width.max(height) / 9.).ceil().clamp(1., 512.) as usize;
+  for i in 0..count {
+    let a = i as f32 / count as f32;
+    let b = (i as f32 + 0.55) / count as f32;
+    line((pos(a), pos(b)));
+  }
+  lines
+}
+
 pub(super) fn draw(window: &mut Window, rect: Rect, frame: &review_core::SuggestedFrame) {
   let point = |p: [f64; 2]| p.map(|v| v as f32);
   let gate = frame.corners.map(point);
-  let target = frame
-    .subject
-    .map(|[l, t, r, b]| [[l, t], [r, t], [r, b], [l, b]].map(point));
+  let target = frame.subject.map(|rect_uv| {
+    guide_segments(
+      rect_uv.map(|v| v as f32),
+      [f32::from(rect.size.width), f32::from(rect.size.height)],
+    )
+  });
   // GPUI fills nested contours using even-odd parity.
   let mut mask = PathBuilder::fill();
   let clipped = visible_gate(gate);
@@ -97,14 +140,35 @@ pub(super) fn draw(window: &mut Window, rect: Rect, frame: &review_core::Suggest
     1.65,
   );
   if let Some(target) = target {
-    path(window, rect, ring(target), 0x1a1009bf, 3.2);
-    path(window, rect, ring(target), 0xffc268ff, 1.4);
+    path(window, rect, target.iter().copied(), 0x1a1009bf, 3.2);
+    path(window, rect, target, 0xffc268ff, 1.4);
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn narrow_measures_keep_their_endpoints_inside_the_source() {
+    let lines = guide_segments([0., 0.1, 0.001, 1.], [320., 180.]);
+    assert_eq!(lines[0].0[1], 0.1);
+    assert_eq!(lines[1].0[1], 1.);
+    assert!(lines[0].0[0] == 0. && lines[0].1[0] > 0.001);
+    assert!(
+      lines[2..]
+        .iter()
+        .all(|(a, b)| a[0] == 0.0005 && a[0] == b[0] && a[1] < b[1])
+    );
+    let wide = guide_segments([0.1, 0.499, 0.75, 0.501], [320., 180.]);
+    assert_eq!(wide[0].0[0], 0.1);
+    assert_eq!(wide[1].0[0], 0.75);
+    assert_eq!(
+      guide_segments([0.5, 0.5, 0.501, 0.501], [320., 180.]).len(),
+      2
+    );
+    assert_eq!(guide_segments([0.1, 0.2, 0.7, 0.9], [320., 180.]).len(), 4);
+  }
+
   #[test]
   fn crop_guide_leaves_an_outside_edge_open() {
     let diamond = [[0.5, -0.25], [1.25, 0.5], [0.5, 1.25], [-0.25, 0.5]];

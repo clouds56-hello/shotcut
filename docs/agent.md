@@ -214,7 +214,11 @@ Set `camera.keep_covered` to `true` on an orthographic shot of a flat input to k
 {"op":"apply","token":"NEW_TOKEN","edits":[{"op":"apply_suggested_camera","id":"opening","clip":"summit"}]}
 ```
 
-The first request returns the source and local times, original size, gate, camera, four input corners in clockwise gate order, `outside`, `subject` and `projected_subject`. Optionally specify `revision`. The second writes one PNG through `--output`. Omit `suggested` for the original or to inspect a visual asset, scene or filmed shot. Use an even `preview_edge` between 2 and 8192 to limit the longer side. Both queries accept a `gate` override for a proposal to preview a different shot size. An unscaled still uses the full frame dimensions. No evaluation enters History.
+The first request returns the source and local times, original size, gate, camera, four input corners in clockwise gate order, `outside`, `subject` and `projected_subject`. Optionally specify `revision`.
+
+`source_margins_px` measures the gate against the original in source pixels. `guide_margins_px` measures the guide against the gate in output pixels and is null without a measurement. Each reports `left`, `top`, `right` and `bottom` clearances. Negative values extend past that edge. The inspector identifies the largest overrun. Hover over the reading for all four margins. Gates display narrow measurements as dashed spans with end marks. A guide describes the measurement it contains and may only mark a center line.
+
+The second writes one PNG through `--output`. Omit `suggested` for the original or to inspect a visual asset, scene or filmed shot. Use an even `preview_edge` between 2 and 8192 to limit the longer side. Both queries accept a `gate` override for a proposal to preview a different shot size. An unscaled still uses the full frame dimensions. No evaluation enters History.
 
 The last request copies the path to a shot filming the named clip directly. The shot keeps its own gate, base camera, projection, optics and post. Existing framing or camera animation requires `"replace":true`. This replaces the entire motion, including any animated lens channels. Check `object` first. Inspect or edit the copy with `set_motion` using `{"kind":"input","animation":…}`. These keys run on the clip's clock through the shot offset, speed changes and holds. Clearing this motion reveals the base camera. Ordinary `inline` and `asset` camera motions continue to use shot-local time.
 

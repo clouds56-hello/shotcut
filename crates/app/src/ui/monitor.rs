@@ -315,7 +315,7 @@ impl Review {
         Icon::Guides,
         "Gate",
         "clip-gate",
-        "Show the camera gate and subject on the full frame    2",
+        "Show the camera gate and measured guide on the full frame    2",
       ),
       (
         ClipView::Framed,
