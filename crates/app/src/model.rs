@@ -5,7 +5,7 @@ mod navigation;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
-pub use navigation::Navigation;
+pub use navigation::{Navigation, Viewpoints};
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
 };
@@ -337,7 +337,10 @@ impl Model {
   /// The clip's original is the relevant comparison while inspecting its
   /// suggested camera. The revision picker remains available in History.
   pub fn offer_original(&self) -> bool {
-    self.reference.is_none() && self.clip_view != ClipView::Original && self.suggestion().is_some()
+    self.view_mode() == Mode::Camera
+      && self.reference.is_none()
+      && self.clip_view != ClipView::Original
+      && self.suggestion().is_some()
   }
 
   pub fn archived_sequence(&self) -> Option<&Id> {
@@ -912,7 +915,8 @@ impl Model {
   /// can already own the timeline while the outgoing shot is selected.
   pub fn inspected_timing(&self) -> Option<review_core::InputTiming> {
     let (shot, at) = if let Some(id) = &self.source {
-      (id, self.source_at)
+      let film = self.project.filmed_input(id)?;
+      (film.id, film.shot_at(self.source_at).ok()?)
     } else {
       let cut = self.inspected_cut()?;
       (&cut.shot, self.at.sample_since(cut.span.start).ok()?)
@@ -921,11 +925,16 @@ impl Model {
   }
 
   pub fn inspected_scene(&self) -> Option<&Id> {
-    let subject = if let Some(input) = &self.source {
-      input
+    let subject = if let Some(id) = &self.source {
+      id
     } else {
       &self.inspected_cut()?.shot
     };
+    self.input_scene(subject)
+  }
+
+  pub fn input_scene<'a>(&'a self, id: &'a Id) -> Option<&'a Id> {
+    let subject = self.project.filmed_input(id).map_or(id, |film| film.id);
     match &self.project.get(subject).ok()?.object {
       Object::Scene2D(_) | Object::Scene3D(_) => Some(subject),
       Object::Shot(s) if self.project.get(&s.source).ok()?.object.stage().is_some() => {
@@ -942,13 +951,18 @@ impl Model {
     };
     let mut collect_picture = |mut picture: Picture| {
       self.visibility.picture(&mut picture);
-      if self.mode != Mode::Camera {
+      if self.view_mode() != Mode::Camera {
         picture.post.clear();
       }
       inputs.picture(&picture);
     };
     if let Some(id) = &self.source {
-      if let Ok(picture) = self.project.source_picture(id, self.source_at) {
+      let picture = if self.view_mode() == Mode::Camera {
+        self.project.source_picture(id, self.source_at)
+      } else {
+        self.project.inspection_picture(id, self.source_at)
+      };
+      if let Ok(picture) = picture {
         collect_picture(picture);
       }
     } else if self.mode == Mode::Camera {

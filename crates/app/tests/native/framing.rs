@@ -51,6 +51,8 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   assert_eq!(pair["a_duration"], pair["duration"]);
   assert_eq!(pair["b_duration"], pair["duration"]);
   assert_ne!(pair["a_duration"], start["duration"]);
+  assert!(app.send(json!({"op":"mode","mode":"scene"})).is_err());
+  assert_eq!(app.ready()?["reference"], pair["reference"]);
   app.capture("pair")?;
   let middle = app.click_control("framing-key-1")?;
   assert_eq!(middle["at"], json!({"ticks":19,"scale":20}));

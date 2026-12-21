@@ -59,6 +59,14 @@ Use space to play or pause, left and right to step, and 1, 2 and 3 for the camer
 
 Each shot's filmstrip samples different points of its own time range. At high magnification the ruler shows frame numbers and the pictures align with the output grid. When comparing different frame rates, each strip uses its own grid and the ruler follows the working sequence. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+### Open a shot from inside a selection
+
+In [Four views](../README.md#inspect-a-layered-cut), open **Clips** and choose **Close to the car**. Scrub the selection to 0.5 seconds. **Camera** (1) shows the finished shot. **Canvas** (2) shows the wider picture and its gate before shot finishing. **Scene** (3) puts you outside the lens. Expand the gondola in Layers and use F to follow it or P to see its route and the camera path. All three views play on the selection's clock.
+
+Choose the blue shot time by the playback controls to open **On the lift** at 0.75 seconds. Follow **Alpine crossing** and the room is at 4.25 seconds. It has a canvas and a movable observer. There is no shot lens in this asset. Press Escape to return to each previous time, angle, selection and guide setting. Reopening the local workspace preserves separate viewpoints.
+
+While comparing two cuts of a filmed clip, the scrubber shows time inside the selection. The **Shot** times above the pictures include each version's own in point. If one version uses a recording directly, its full frame remains beside the other camera's setup. A selection may also carry a suggested crop over the shot output. Use the controls under **Suggested camera** in the inspector to try it. The highlighted Gate or Framed control over the monitor restores the full frame. The three number keys continue to inspect the underlying shot. Normal clips of recordings use the framing keys below.
+
 ## Compare a proposed composition
 
 In a new First Light project open Clips and select Dawn over the ridge. A camera glyph marks a selection with a suggestion. The clip opens on Full frame. Press 2 for Gate, 3 for Framed or 1 for Full frame. The framing selection and the choice of original or proxy video are independent. The green gate indicates the region that will fill the proposed output. Amber marks a subject measurement. Measurements may disappear during a gap. The gate turns red where framing reveals transparent pixels outside the original. The inspector reports the center, zoom, roll and subject position relative to the gate. Blue marks above the scrubber are camera keys. Amber marks are timed notes. Select a key or note to jump. An End key takes you to the last playable frame.

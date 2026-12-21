@@ -112,6 +112,8 @@ struct Selection {
   frame_layer: bool,
   #[serde(default)]
   hide_guides: bool,
+  #[serde(default)]
+  motion_trails: bool,
   viewport: [f32; 2],
   panels: [bool; 3],
   #[serde(default)]
@@ -188,13 +190,14 @@ fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
     m.expanded_layer = s.expanded_layer;
     m.frame_layer = s.frame_layer;
     m.scope = s.scope;
+    m.guides = !s.hide_guides;
+    m.motion_trails = s.motion_trails;
     m.reconcile_navigation()?;
     if s.pinned_scene.is_some() && s.sequence == m.sequence {
       // A removed route should drop only the unavailable inspection.
       let _ = m.pin_scene(s.pinned_scene);
     }
     m.mode = s.mode;
-    m.guides = !s.hide_guides;
     let restore = |pose: &mut Observer, [yaw, pitch, zoom]: [f64; 3]| {
       let current = Observer {
         yaw,
@@ -269,6 +272,7 @@ fn persist(
     scope: m.scope,
     mode: m.mode,
     hide_guides: !m.guides,
+    motion_trails: m.motion_trails,
     observer: [m.observer.yaw, m.observer.pitch, m.observer.zoom],
     navigation: m.navigation.clone(),
     expanded_layer: m.expanded_layer.clone(),

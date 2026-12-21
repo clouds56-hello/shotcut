@@ -120,6 +120,34 @@ fn a_filmed_clip_keeps_its_camera_and_clock_and_cannot_reference_itself() {
     *inner,
     base.picture(&id("detail"), Time::millis(750)).unwrap()
   );
+  let clip_at = Time::millis(250);
+  let inspected = filmed.inspection_picture(&id("insert"), clip_at).unwrap();
+  assert_eq!(inspected, *inner);
+  assert_eq!(
+    inspected,
+    filmed
+      .inspection_picture(&id("detail"), Time::millis(750))
+      .unwrap()
+  );
+  assert!(matches!(
+    filmed
+      .inspection_picture(&id("intro"), clip_at)
+      .unwrap()
+      .content,
+    Content::Filmed { .. }
+  ));
+  assert!(matches!(
+    filmed
+      .source_picture(&id("insert"), clip_at)
+      .unwrap()
+      .content,
+    Content::Filmed { .. }
+  ));
+  assert!(
+    filmed
+      .inspection_picture(&id("insert"), Time::millis(1000))
+      .is_err()
+  );
   let uses = filmed.occurrences(&id("art")).unwrap();
   assert_eq!(uses.len(), 1);
   assert_eq!(uses[0].layers, [id("shelf")]);

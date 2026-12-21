@@ -809,7 +809,20 @@ While paused, background callbacks still need a layout pass. The hidden viewer o
 
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. A direct selection starts a fresh path at zero or the optional `at`. `inspect_input` follows an input `id` at local `at`. Read `source_path` in the view and call `source_back` to return one level. The `visit` request can include a direct scene `layer` to reveal at the chosen placement. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
-In Scene or a spatial source, `orbit` accepts `yaw` from −180 to 180, `pitch` from −90 to 90 and `zoom` from 0.1 to 8. Inspect `view.observer` after changing sources. Each spatial asset has its own angle. Use `{"op":"preview_light","scene":"station","light":"moon","enabled":false}` to inspect the fill without the moon. `view.disabled_lights` lists the overrides. `reset_preview` restores the preview and current observer without writing an edit.
+For a filmed clip, a shot or a bare scene, `view.mode` follows the current input. `view.sequence_mode` is the parked timeline view. `view.view_modes` lists the available viewpoints. Plots such as sound and motion have an empty list and a null `view.mode`. Bare scenes allow `canvas` and `scene`. A shot or clip of a shot also has `camera`. Each input has its own observer. Use `select_source` with an optional `layer` belonging to the exposed scene. Follow an inner scene explicitly to inspect a nested filming.
+
+In the four-way example, send these operations individually.
+
+```json
+{"op":"select_source","id":"near-view","at":{"ticks":1,"scale":2},"layer":"cabin"}
+{"op":"mode","mode":"scene"}
+{"op":"motion_trails","enabled":true}
+{"op":"view"}
+```
+
+Wait for the frame. `shown_filming.b` identifies `detail` at 0.75 seconds. `input_timing.input` is 4.25 seconds inside the scene. `shown_filming.a` uses the other clip's own in point, or is null when A has no underlying filming to inspect. Use `motion_path` with the source scope and clip-local time for the same reading independently of playback. A `clip_view` or `compare_framing` request returns to shot output to preview a suggestion. All of these actions leave the working token intact.
+
+In Scene or a spatial source, `orbit` accepts `yaw` from −180 to 180, `pitch` from −90 to 90 and `zoom` from 0.1 to 8. Inspect `view.observer` after changing sources. An unfilmed asset reports `observer.include_camera` as false. Use `{"op":"preview_light","scene":"station","light":"moon","enabled":false}` to inspect the fill without the moon. `view.disabled_lights` lists the overrides. `reset_preview` restores the preview and current observer without writing an edit.
 
 In a join, `view.transition` includes `from`, `to`, both shot IDs, `outgoing_at`, `incoming_at`, `inspecting`, progress and the blend. Use `{"op":"inspect_transition","placement":"dawn"}` to inspect one of the two placements. With both inspector rows visible and paused, `samples_ready` reports whether both exact thumbnails have arrived. The active sequence placement and playhead stay unchanged. This selection has no editing effect.
 

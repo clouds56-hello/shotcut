@@ -21,6 +21,9 @@ impl Review {
           .child(space())
           .child(card("Preview", SOFT, HOVER)),
       )
+      .when(m.viewpoints() == crate::model::Viewpoints::Film, |b| {
+        b.child(self.clip_tabs(0., cx))
+      })
       .when(!path.note.is_empty(), |b| {
         b.child(detail(path.note.clone()))
       })
@@ -352,6 +355,12 @@ impl Review {
     }
     if entry.object.stage().is_some() {
       body = body.child(self.scene_details(id, m.current(), None, cx));
+    } else if (m.view_mode() != Mode::Camera || m.selected_part().is_some())
+      && matches!(&entry.object, Object::Clip(_))
+      && let Some(film) = m.project.filmed_input(id)
+      && let Ok(at) = film.shot_at(m.current())
+    {
+      body = body.child(self.take_details(film.id, at, format!("Shot · {}", seconds(at)), cx));
     }
     let mut references = section().child(heading(Icon::Shot, "Used in project"));
     let uses = match &m.occurrences {

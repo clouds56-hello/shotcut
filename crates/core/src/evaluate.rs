@@ -17,6 +17,24 @@ pub struct Frame {
   pub audio: Vec<AudioSample>,
 }
 
+/// A shot inspected independently, or the window into one selected
+/// by a clip. Times on the window start at zero in both cases.
+#[derive(Clone, Copy)]
+pub struct FilmedInput<'a> {
+  pub id: &'a Id,
+  pub shot: &'a Shot,
+  pub span: Span,
+}
+
+impl FilmedInput<'_> {
+  pub fn shot_at(&self, at: Time) -> Result<Time, Error> {
+    if at >= self.span.duration {
+      return Err(invalid(self.id, "time outside the filmed input"));
+    }
+    Ok(self.span.start.sample_plus(at)?)
+  }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Picture {
   pub shot: Id,
@@ -293,6 +311,37 @@ impl Project {
       ));
     }
     Evaluator::new(self).content(id, at)
+  }
+
+  /// Only the outermost filming belongs to this input. Do not walk
+  /// through a second shot or through a filmed insert in a scene.
+  pub fn filmed_input<'a>(&'a self, id: &'a Id) -> Option<FilmedInput<'a>> {
+    let (id, span) = match &self.get(id).ok()?.object {
+      Object::Shot(shot) => (
+        id,
+        Span {
+          start: Time::ZERO,
+          duration: shot.duration,
+        },
+      ),
+      Object::Clip(clip) => (&clip.source, clip.span),
+      _ => return None,
+    };
+    Some(FilmedInput {
+      id,
+      shot: self.shot(id).ok()?,
+      span,
+    })
+  }
+
+  /// Enter the selected filming for canvas and observer inspection.
+  /// Ordinary playback and export keep the rendered clip as a flat input.
+  pub fn inspection_picture(&self, id: &Id, at: Time) -> Result<Picture, Error> {
+    if let Some(film) = self.filmed_input(id) {
+      self.picture(film.id, film.shot_at(at)?)
+    } else {
+      self.source_picture(id, at)
+    }
   }
 
   /// Inspect any visual source at its own local time. Both thumbnail and

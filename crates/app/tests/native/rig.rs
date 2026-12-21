@@ -101,6 +101,9 @@ fn inspect_a_solved_pose_and_retarget_a_playing_camera_without_touching_the_othe
   app.send(json!({"op":"compare","revision":assembly}))?;
   let plot = app.ready()?;
   assert_eq!(plot["sides"], 2);
+  assert_eq!(plot["view_modes"], json!([]));
+  assert!(plot["mode"].is_null());
+  assert!(app.send(json!({"op":"mode","mode":"camera"})).is_err());
   app.capture("curves-ab")?;
   app.send(
     json!({"op":"visit","sequence":"film","placement":"pursuit","at":{"ticks":7,"scale":1}}),

@@ -69,16 +69,18 @@ impl Screen {
     // Canvas can change aspect with every shot. For a source or canvas
     // reserve the square upper bound instead of evaluating future pictures.
     let estimate = |project: &review_core::Project| {
-      if m.source.is_none() {
-        if m.mode == Mode::Scene {
-          return bytes(self.observer);
-        }
-        if m.mode == Mode::Camera
-          && let Some(id) = &m.sequence
-          && let Ok(seq) = project.sequence(id)
-        {
-          return bytes(fit(seq.size, self.edge));
-        }
+      let mode = m.source.as_ref().map_or(m.mode, |id| {
+        crate::model::Viewpoints::of(project, id).effective(m.view_mode())
+      });
+      if mode == Mode::Scene {
+        return bytes(self.observer);
+      }
+      if m.source.is_none()
+        && mode == Mode::Camera
+        && let Some(id) = &m.sequence
+        && let Ok(seq) = project.sequence(id)
+      {
+        return bytes(fit(seq.size, self.edge));
       }
       bytes(Size {
         width: self.edge,

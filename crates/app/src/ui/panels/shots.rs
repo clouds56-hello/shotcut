@@ -173,7 +173,7 @@ impl Review {
       },
       heading_text,
     ));
-    if self.model.mode != Mode::Camera {
+    if self.model.view_mode() != Mode::Camera {
       effects = effects.child(txt("Visible in Camera", BLUE, 11.));
     }
     for effect in current {

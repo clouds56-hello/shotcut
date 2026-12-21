@@ -730,6 +730,9 @@ mod trails;
 #[path = "native/optics.rs"]
 mod optics;
 
+#[path = "native/source_views.rs"]
+mod source_views;
+
 #[path = "native/spatial.rs"]
 mod spatial;
 

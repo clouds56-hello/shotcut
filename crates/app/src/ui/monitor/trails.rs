@@ -181,7 +181,7 @@ impl Review {
     let m = &self.model;
     m.observing()
       && if m.source.is_some() {
-        m.selected_part().is_some()
+        m.viewpoints() == crate::model::Viewpoints::Film || m.selected_part().is_some()
       } else {
         [false, true]
           .into_iter()
@@ -207,6 +207,14 @@ impl Review {
       return display.child(
         if !self.preview.image(reference).is_some_and(Result::is_ok) {
           div()
+        } else if reference
+          && let Some(id) = &m.source
+          && let Some(other) = &m.reference
+          && !crate::model::Viewpoints::of(&other.project, id)
+            .modes()
+            .contains(&Mode::Scene)
+        {
+          txt("No camera path in A", SOFT, 11.)
         } else if let Some(e) = self.trails.error(m, &self.preview, reference) {
           txt(e.to_owned(), AMBER, 11.)
         } else {
@@ -263,7 +271,7 @@ impl Review {
       .justify_center()
       .flex_none()
       .overflow_hidden()
-      .when(!m.spatial_source(), |v| {
+      .when(m.pose().include_camera, |v| {
         v.child(Icon::Camera.draw(LENS, 14.))
           .when(pair || width > 528., |b| b.child(txt("Camera", LENS, 11.)))
       })

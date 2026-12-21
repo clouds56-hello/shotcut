@@ -1,9 +1,7 @@
 //! Resolve a single filming of a subject. A scene may occur several
 //! times inside one placement. Keep the clocks down to the chosen lens.
 use super::{FilmRoute, PathScope};
-use crate::{
-  Error, Id, Object, Occurrence, Project, Span, Time, Timing, invalid, occurrence::Trace,
-};
+use crate::{Error, Id, Occurrence, Project, Span, Time, Timing, invalid, occurrence::Trace};
 
 pub(super) struct Filming {
   pub owner: Id,
@@ -39,18 +37,15 @@ impl Filming {
         })
       }
       PathScope::Source { id } => {
-        let (owner, offset, duration) = match &p.get(id)?.object {
-          Object::Clip(c) => {
-            p.shot(&c.source)?;
-            (c.source.clone(), c.span.start, c.span.duration)
-          }
-          Object::Shot(s) => (id.clone(), Time::ZERO, s.duration),
-          o => {
-            let stage = o
-              .stage()
-              .ok_or_else(|| invalid(id, "select a scene, a shot or a clip of a shot"))?;
-            (id.clone(), Time::ZERO, stage.duration)
-          }
+        let (owner, offset, duration) = if let Some(film) = p.filmed_input(id) {
+          (film.id.clone(), film.span.start, film.span.duration)
+        } else {
+          let stage = p
+            .get(id)?
+            .object
+            .stage()
+            .ok_or_else(|| invalid(id, "select a scene, a shot or a clip of a shot"))?;
+          (id.clone(), Time::ZERO, stage.duration)
         };
         Ok(Self {
           owner,

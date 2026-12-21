@@ -298,7 +298,7 @@ fn selected_surface(
 }
 
 impl Review {
-  fn clip_tabs(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  pub(super) fn clip_tabs(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let mut tabs = row()
       .bg(rgb(BG))
       .rounded(px(7.))
@@ -328,7 +328,13 @@ impl Review {
         "Preview the suggested camera    3",
       ),
     ] {
-      let active = self.model.clip_view == mode;
+      let filmed = self.model.viewpoints() == crate::model::Viewpoints::Film;
+      let help = if filmed {
+        help.split("    ").next().unwrap_or(help)
+      } else {
+        help
+      };
+      let active = self.model.view_mode() == Mode::Camera && self.model.clip_view == mode;
       let target = clickable(id, help)
         .h(px(25.))
         .gap(px(6.))
@@ -355,7 +361,16 @@ impl Review {
 
   fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    let narrow = width < if m.observing() { 585. } else { 500. };
+    let views = m.viewpoints();
+    let multiple = views.modes().len() > 1;
+    let narrow = width
+      < if m.source.is_some() && multiple {
+        890.
+      } else if m.observing() {
+        585.
+      } else {
+        500.
+      };
     let mut bar = row()
       .flex_none()
       .h(px(45.))
@@ -377,7 +392,12 @@ impl Review {
           Action::SourceBack {},
         ))
         .when(
-          width > if m.suggestion().is_some() { 900. } else { 460. },
+          width
+            > if m.suggestion().is_some() || multiple {
+              900.
+            } else {
+              460.
+            },
           |b| {
             b.child(
               txt(parent.unwrap_or_else(|| "Source".into()), SOFT, 12.).max_w(px(width * 0.26)),
@@ -385,11 +405,14 @@ impl Review {
             .child(Icon::Arrow.draw(DIM, 12.))
           },
         )
-        .child(strong(m.label(id), TEXT, 13.));
-      if m.suggestion().is_some() {
+        .child(
+          strong(m.label(id), TEXT, 13.).when(multiple, |s| s.max_w(px((width * 0.25).min(210.)))),
+        );
+      if m.suggestion().is_some() && !multiple {
         bar = bar.child(self.clip_tabs(width, cx));
       }
-    } else {
+    }
+    if multiple {
       let mut tabs = row()
         .bg(rgb(BG))
         .rounded(px(7.))
@@ -401,7 +424,10 @@ impl Review {
         (Mode::Canvas, Icon::Canvas, "Canvas", "2"),
         (Mode::Scene, Icon::Scene, "Scene", "3"),
       ] {
-        let active = m.mode == mode;
+        if !views.modes().contains(&mode) {
+          continue;
+        }
+        let active = m.view_mode() == mode;
         let color = if active { TEXT } else { SOFT };
         tabs = tabs.child(
           clickable(text, format!("{text} view    {key}"))
@@ -411,7 +437,14 @@ impl Review {
             .rounded(px(5.))
             .when(active, |b| b.bg(rgb(HOVER)))
             .hover(|s| s.bg(rgb(HOVER)))
-            .child(glyph.draw(if active { MINT } else { DIM }, 15.))
+            .child(
+              self.trace_control(
+                format!("view-{key}"),
+                div()
+                  .size(px(15.))
+                  .child(glyph.draw(if active { MINT } else { DIM }, 15.)),
+              ),
+            )
             .when(!narrow && width > 515., |b| {
               b.child(strong(text, color, 12.))
             })
@@ -419,7 +452,8 @@ impl Review {
         );
       }
       bar = bar.child(tabs);
-      if let Some(pair) = m.overlap()
+      if m.source.is_none()
+        && let Some(pair) = m.overlap()
         && width > if m.observing() { 736. } else { 654. }
       {
         let text = if m.mode == Mode::Camera {
@@ -437,6 +471,37 @@ impl Review {
           .child(Icon::Blend.draw(BLUE, 15.))
           .child(txt(text, BLUE, 12.));
       }
+    }
+    if multiple
+      && m.view_mode() == Mode::Camera
+      && m.suggestion().is_some()
+      && m.clip_view != ClipView::Original
+    {
+      let label = if m.clip_view == ClipView::Framed {
+        "Framed"
+      } else {
+        "Gate"
+      };
+      bar = bar.child(
+        clickable("clear-clip-view", format!("{label} · Return to full frame"))
+          .h(px(25.))
+          .gap_1()
+          .px_1()
+          .rounded(px(5.))
+          .bg(rgb(SELECTED))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(self.trace_control("clear-clip-view", strong(label, MINT, 11.)))
+          .child(Icon::Reset.draw(MINT, 13.))
+          .on_click(cx.listener(|v, _, w, c| {
+            v.apply(
+              Action::ClipView {
+                mode: ClipView::Original,
+              },
+              w,
+              c,
+            )
+          })),
+      );
     }
     bar = bar.child(space());
     if self.proxies.busy()
@@ -482,7 +547,7 @@ impl Review {
         },
       ));
     }
-    if m.observing() || m.mode == Mode::Canvas && m.source.is_none() {
+    if m.guide_view() {
       bar = bar.child(button(
         cx,
         "guides",
@@ -502,7 +567,7 @@ impl Review {
       || !m.visibility.unlit.is_empty()
       || m.visibility.solo.is_some();
     if overrides || m.observing() {
-      if overrides && width > 730. && m.overlap().is_none() {
+      if overrides && width > 730. && m.overlap().is_none() && m.source.is_none() {
         bar = bar.child(txt("Preview only", AMBER, 11.));
       }
       bar = bar.child(button(
@@ -638,6 +703,20 @@ impl Review {
         (_, false) => m.revision_name(m.status.base),
       };
       let choice = if reference
+        && let Some(id) = &m.source
+        && m.plot_source().is_none()
+        && m.gap(true).is_none()
+        && let Some(actual) =
+          crate::model::Viewpoints::of(&other.project, id).fallback(m.view_mode())
+      {
+        let fallback = match actual {
+          Mode::Camera => "Full frame",
+          Mode::Canvas => "Canvas",
+          Mode::Scene => "Scene",
+        };
+        format!("{choice} · {fallback}")
+      } else if reference
+        && m.view_mode() == Mode::Camera
         && !m.framing_pair()
         && m.clip_view != ClipView::Original
         && let Some(id) = &m.source
@@ -665,7 +744,12 @@ impl Review {
           .child(strong(choice, TEXT, 12.))
           .when_some(self.proxy_label(reference), |row, label| row.child(label))
           .when_some(self.preview.shown_time(m, reference), |row, at| {
-            row.child(mono(elapsed(at), SOFT, 10.5).flex_none())
+            let label = if let Some((_, local)) = self.preview.shown_filming(m, reference) {
+              format!("Shot {}", elapsed(local))
+            } else {
+              elapsed(at)
+            };
+            row.child(mono(label, SOFT, 10.5).flex_none())
           })
           .when(m.audio_pair(), |row| {
             let side = if reference { Audition::A } else { Audition::B };
@@ -1021,7 +1105,51 @@ impl Review {
       bar = bar.child(nav(true, cx));
     }
     bar = bar.child(space());
-    if width > 535. {
+    if width >= 405.
+      && m.reference.is_none()
+      && let Some((shot, local)) = self.preview.shown_filming(m, false)
+    {
+      let title = m.label(shot);
+      let id = shot.clone();
+      let time = elapsed(local);
+      bar = bar.child(
+        clickable("open-filming", format!("Open {title} at {time}"))
+          .h(px(28.))
+          .px_1()
+          .gap_1()
+          .rounded(px(4.))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(self.trace_control(
+            "open-filming",
+            div().size(px(15.)).child(Icon::Shot.draw(BLUE, 15.)),
+          ))
+          .when(width >= 485., |s| {
+            s.child(
+              txt(
+                if width > 750. {
+                  title
+                } else {
+                  "Shot".to_owned()
+                },
+                SOFT,
+                11.,
+              )
+              .max_w(px(108.)),
+            )
+          })
+          .child(mono(time, BLUE, 11.))
+          .on_click(cx.listener(move |v, _, w, c| {
+            v.apply(
+              Action::InspectInput {
+                id: id.clone(),
+                at: local,
+              },
+              w,
+              c,
+            )
+          })),
+      );
+    } else if width > 535. {
       bar = bar.child(div().w(px(44.)));
     }
     bar
@@ -1211,10 +1339,10 @@ impl Review {
           .h(px(24.))
           .gap_2()
           .justify_center()
-          .when(m.spatial_source(), |b| {
+          .when(!m.pose().include_camera, |b| {
             b.child(txt("Asset view", MINT, 11.))
           })
-          .when(m.guides && !m.spatial_source(), |b| {
+          .when(m.guides && m.pose().include_camera, |b| {
             b.child(txt("Taking camera", AMBER, 11.))
               .child(txt("Frame", MINT, 11.))
               .when(has_focus, |b| b.child(txt("Focus", 0xdba4ff, 11.)))

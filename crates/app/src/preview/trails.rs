@@ -101,7 +101,14 @@ fn at_time(m: &Model, reference: bool, time: Time) -> Option<Choice<'_>> {
     &m.project
   };
   let (scope, at, owner, shot) = if let Some(id) = &m.source {
-    (PathScope::Source { id: id.clone() }, time, id, None)
+    let film = graph.filmed_input(id);
+    let owner = film.map_or(id, |film| &film.shot.source);
+    (
+      PathScope::Source { id: id.clone() },
+      time,
+      owner,
+      film.map(|film| film.shot),
+    )
   } else {
     let pos = m.position_at(reference, time)?.ok()?;
     let shot = graph.shot(&pos.cut.shot).ok()?;
@@ -274,7 +281,7 @@ impl Trails {
       };
       let retain = m.motion_trails
         && m.observing()
-        && (m.source.is_none() || m.selected_part().is_some())
+        && (m.viewpoints() == crate::model::Viewpoints::Film || m.selected_part().is_some())
         && (!reference || m.reference.is_some());
       changed |= pane.poll(desired, playing, retain);
     }

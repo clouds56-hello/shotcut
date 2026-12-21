@@ -453,15 +453,13 @@ impl Review {
           enabled: !self.model.frame_layer,
         }
       }
-      (false, "g")
-        if self.model.observing()
-          || self.model.source.is_none() && self.model.mode == Mode::Canvas =>
+      (false, "g") if self.model.guide_view() => Action::Guides {
+        visible: !self.model.guides,
+      },
+      (false, "1" | "2" | "3")
+        if self.model.suggestion().is_some()
+          && self.model.viewpoints() == crate::model::Viewpoints::Original =>
       {
-        Action::Guides {
-          visible: !self.model.guides,
-        }
-      }
-      (false, "1" | "2" | "3") if self.model.suggestion().is_some() => {
         use crate::model::ClipView;
         Action::ClipView {
           mode: match key {
@@ -471,13 +469,18 @@ impl Review {
           },
         }
       }
-      (false, "1" | "2" | "3") if self.model.source.is_none() => Action::Mode {
-        mode: match key {
-          "1" => Mode::Camera,
-          "2" => Mode::Canvas,
-          _ => Mode::Scene,
-        },
-      },
+      (false, "1" | "2" | "3")
+        if self.model.viewpoints().modes().len() > 1
+          && (key != "1" || self.model.viewpoints() == crate::model::Viewpoints::Film) =>
+      {
+        Action::Mode {
+          mode: match key {
+            "1" => Mode::Camera,
+            "2" => Mode::Canvas,
+            _ => Mode::Scene,
+          },
+        }
+      }
       (false, "m") => Action::Mute {
         muted: !self.transport.muted,
       },

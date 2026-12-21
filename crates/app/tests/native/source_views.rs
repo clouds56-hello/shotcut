@@ -1,0 +1,317 @@
+use super::*;
+use review_core::Time;
+
+fn path_ready(v: &Value) -> bool {
+  let path = &v["motion_trails"]["b"];
+  v["ready"] == true && path["pending"] == false && path["exact"]["at"] == v["at"]
+}
+
+#[test]
+fn inspect_the_lens_inside_a_saved_range_and_return_to_the_parked_orbit() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_composition(&project)?;
+  let out = capture_directory("filmed-views")?;
+  let documents = || -> Result<_> {
+    Ok((
+      fs::read(project.join("first-light.review"))?,
+      fs::read(project.join("take.changes"))?,
+    ))
+  };
+  let before = documents()?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let key = |key: &str| app.send(json!({"op":"key_test","key":key}));
+  let t = Time::millis;
+  app.send(seek(3, 1))?;
+  key("3")?;
+  app.send(json!({"op":"orbit","yaw":19.,"pitch":-13.,"zoom":0.91}))?;
+  let parked = app.ready()?;
+  let whole = app.capture("outer")?;
+  app.send(json!({"op":"inspect_input","id":"near-view","at":t(500)}))?;
+  let clip = app.ready()?;
+  assert_eq!(clip["mode"], "camera");
+  assert_eq!(clip["sequence_mode"], "scene");
+  assert_eq!(clip["view_modes"], json!(["camera", "canvas", "scene"]));
+  assert_eq!(clip["input_timing"]["input"], json!(t(4250)));
+  let output = app.capture("clip-output")?;
+  let canvas = app.click_control("view-2")?;
+  assert_eq!(canvas["mode"], "canvas");
+  let gate = app.capture("clip-gate")?;
+  ensure!(monitor_distance(&output, &gate) > 9.);
+  app.click_control("view-3")?;
+  app.send(json!({"op":"layer_details","scene":"crossing","layer":"cabin"}))?;
+  key("p")?;
+  let view = app.wait(path_ready)?;
+  let path = &view["motion_trails"]["b"];
+  assert_eq!(path["scope"]["id"], "near-view");
+  assert_eq!(path["target"]["layer"], "cabin");
+  let exact = &path["exact"];
+  assert_eq!(exact["shot_at"], json!(t(750)));
+  assert_eq!(exact["timing"]["input"], json!(t(4250)));
+  assert!(exact["camera"].is_object() && exact["point"]["gate"].is_array());
+  let from_agent=app.send(json!({"op":"motion_path","scope":path["scope"],"at":t(500),"samples":2,"target":path["target"]}))?;
+  assert_eq!(from_agent["path"]["samples"][1], *exact);
+  let scene = app.capture("clip-scene")?;
+  ensure!(monitor_distance(&gate, &scene) > 9.);
+  app.send(json!({"op":"orbit","yaw":-46.,"pitch":17.,"zoom":1.23}))?;
+  key("f")?;
+  let focused = app.wait(|v| path_ready(v) && v["frame_layer"] == true)?;
+  app.capture("clip-focused")?;
+  assert_eq!(
+    focused["shown_filming"]["b"],
+    json!({"shot":"detail","at":t(750)})
+  );
+  app.click_control("open-filming")?;
+  let shot = app.ready()?;
+  assert_eq!(shot["mode"], "camera");
+  assert_eq!(shot["input_timing"], clip["input_timing"]);
+  let similar = app.capture("shot-output")?;
+  ensure!(
+    monitor_distance(&output, &similar) < 1.5,
+    "clip differs from the shot at its own time"
+  );
+  key("3")?;
+  let inner = app.wait(path_ready)?;
+  assert_eq!(
+    inner["motion_trails"]["b"]["exact"]["camera"],
+    exact["camera"]
+  );
+  assert_ne!(inner["observer"], focused["observer"]);
+  app.send(json!({"op":"inspect_input","id":"crossing","at":t(4250)}))?;
+  let room = app.ready()?;
+  assert_eq!(room["mode"], "canvas");
+  assert_eq!(room["view_modes"], json!(["canvas", "scene"]));
+  assert!(app.send(json!({"op":"mode","mode":"camera"})).is_err());
+  app.capture("room")?;
+  key("3")?;
+  app.send(json!({"op":"layer_details","scene":"crossing","layer":"cabin"}))?;
+  let stage = app.wait(path_ready)?;
+  assert_eq!(stage["observer"]["include_camera"], false);
+  assert!(stage["motion_trails"]["b"]["exact"]["camera"].is_null());
+  assert_eq!(
+    stage["motion_trails"]["b"]["exact"]["point"]["world"],
+    exact["point"]["world"]
+  );
+  app.capture("stage")?;
+  key("g")?;
+  key("escape")?;
+  let original = app.wait(path_ready)?;
+  assert_eq!(original["source"], "detail");
+  assert_eq!(original["guides"], true);
+  assert_eq!(original["at"], json!(t(750)));
+  key("escape")?;
+  let restored = app.wait(path_ready)?;
+  for field in [
+    "source",
+    "at",
+    "mode",
+    "observer",
+    "expanded_layer",
+    "frame_layer",
+  ] {
+    assert_eq!(restored[field], focused[field], "{field}");
+  }
+  key("escape")?;
+  let back = app.ready()?;
+  for field in [
+    "source",
+    "at",
+    "mode",
+    "observer",
+    "placement",
+    "token",
+    "expanded_layer",
+    "frame_layer",
+    "guides",
+  ] {
+    assert_eq!(back[field], parked[field], "{field}");
+  }
+  assert_eq!(back["motion_trails"]["enabled"], false);
+  ensure!(monitor_distance(&whole, &app.capture("parked")?) < 0.1);
+  ensure!(documents()? == before);
+  app.quit()
+}
+
+#[test]
+fn compare_trimmed_films_while_changing_view_and_previewing_a_suggested_crop() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_composition(&project)?;
+  let out = capture_directory("view-compare")?;
+  let app = Hidden::open(&dir, &project, 960, 680, &out)?;
+  let t = Time::millis;
+  let key = |key: &str| app.send(json!({"op":"key_test","key":key}));
+  let read =
+    |id: &str| -> Result<Value> { Ok(app.send(json!({"op":"object","id":id}))?["object"].clone()) };
+  let reference = app.ready()?;
+  app.send(json!({"op":"select_source","id":"near-view","at":t(500),"layer":"cabin"}))?;
+  app.send(json!({"op":"compare","revision":reference["base"]}))?;
+  key("3")?;
+  key("p")?;
+  let paired = |v: &Value| {
+    path_ready(v) && v["sides"] == 2 && v["motion_trails"]["a"]["exact"]["at"] == v["at"]
+  };
+  let initial = app.wait(paired)?;
+  assert_eq!(
+    initial["motion_trails"]["a"]["exact"],
+    initial["motion_trails"]["b"]["exact"]
+  );
+  let mut clip = read("near-view")?;
+  clip["span"]["start"] = json!(t(500));
+  clip["suggested_camera"] = read("summit")?["suggested_camera"].clone();
+  let changed=app.send(json!({"op":"apply","token":reference["token"],"edits":[{"op":"replace","id":"near-view","object":clip}]}))?;
+  let both = app.wait(|v| v["token"] == changed["token"] && paired(v))?;
+  assert_eq!(
+    both["shown_filming"],
+    json!({"a":{"shot":"detail","at":t(750)},"b":{"shot":"detail","at":t(1000)}})
+  );
+  let traces = &both["motion_trails"];
+  assert_eq!(traces["a"]["exact"]["shot_at"], json!(t(750)));
+  assert_eq!(traces["b"]["exact"]["shot_at"], json!(t(1000)));
+  assert_ne!(
+    traces["a"]["exact"]["camera"],
+    traces["b"]["exact"]["camera"]
+  );
+  assert_eq!(both["mode"], "scene");
+  app.capture("unequal-trims")?;
+  app.send(json!({"op":"compare","revision":null}))?;
+  app.send(json!({"op":"clip_view","mode":"framed"}))?;
+  let output = app.ready()?;
+  assert_eq!(output["mode"], "camera");
+  assert_eq!(output["clip_view"], "framed");
+  assert_eq!(output["suggested_frame"]["source_at"], json!(t(1000)));
+  app.capture("crop")?;
+  let clear = app.click_control("clear-clip-view")?;
+  assert_eq!(clear["clip_view"], "original");
+  app.send(json!({"op":"clip_view","mode":"framed"}))?;
+  key("b")?;
+  assert_eq!(app.ready()?["sides"], 2);
+  key("2")?;
+  let inside = app.ready()?;
+  assert_eq!(inside["sides"], 1);
+  assert_eq!(inside["mode"], "canvas");
+  app.capture("gate")?;
+  let files = || -> Result<_> {
+    Ok((
+      fs::read(project.join("take.changes"))?,
+      fs::read(project.join("first-light.review"))?,
+    ))
+  };
+  let saved = files()?;
+  app.send(json!({"op":"loop","enabled":true}))?;
+  app.send(seek(0, 1))?;
+  let started = app.send(json!({"op":"play"}))?;
+  let mut count = started["presented"].as_u64().unwrap();
+  for (k, mode) in [
+    ("3", "scene"),
+    ("1", "camera"),
+    ("2", "canvas"),
+    ("3", "scene"),
+  ] {
+    key(k)?;
+    let active = app.wait(|v| {
+      v["playing"] == true && v["presented"].as_u64().unwrap() > count + 2 && v["mode"] == mode
+    })?;
+    assert_eq!(active["clock_generation"], started["clock_generation"]);
+    count = active["presented"].as_u64().unwrap();
+  }
+  app.send(json!({"op":"pause"}))?;
+  let paused = app.wait(path_ready)?;
+  assert_eq!(paused["sequence_at"], reference["sequence_at"]);
+  app.capture("playing")?;
+  ensure!(files()? == saved);
+  app.quit()
+}
+
+#[test]
+fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_composition(&project)?;
+  let out = capture_directory("view-replaced")?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let t = Time::millis;
+  let start = app.ready()?;
+  let id = "summit";
+  app.send(json!({"op":"select_source","id":id,"at":t(875)}))?;
+  app.send(json!({"op":"compare","revision":start["base"]}))?;
+  let original = app.capture("before")?;
+  let edit=app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"replace","id":id,"object":{"kind":"clip","source":"wide","span":{"start":t(500),"duration":t(2500)}}},
+    {"op":"set_time_map","id":"wide","time_map":[
+      {"at":t(0),"input":t(0),"speed":0.5},{"at":t(1250),"input":t(2000),"speed":0.},
+      {"at":t(1750),"input":t(2000),"speed":0.},{"at":t(3500),"input":t(3500)}
+    ]}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"] && v["ready"] == true)?;
+  let files = || -> Result<_> {
+    Ok((
+      fs::read(project.join("take.changes"))?,
+      fs::read(project.join("first-light.review"))?,
+    ))
+  };
+  let saved = files()?;
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  app.send(json!({"op":"motion_trails","enabled":true}))?;
+  let held = app.wait(path_ready)?;
+  assert_eq!(held["source"], id);
+  assert_eq!(held["at"], json!(t(875)));
+  assert!(held["shown_filming"]["a"].is_null() && held["motion_trails"]["a"].is_null());
+  assert_eq!(held["shown_filming"]["b"]["at"], json!(t(1375)));
+  assert_eq!(held["input_timing"]["holding"], true);
+  assert_eq!(held["input_timing"]["input"], json!(t(2000)));
+  let live = app.capture("comparison")?;
+  // The speed lane and the path legend move both centered pictures.
+  // Locate the top edge of the bright sky and compare at the same
+  // image coordinates. No horizontal adjustment or scaling is allowed.
+  let top = |image: &image::RgbImage| {
+    (140..230)
+      .find(|y| image.get_pixel(321, *y)[0] > 110)
+      .context("missing sky in A")
+  };
+  let (base, line) = (top(&original)?, top(&live)?);
+  let distance = |x0| {
+    let mut sum = 0.;
+    let mut n = 0.;
+    for y in (4..228).step_by(3) {
+      for x in (x0..x0 + 370).step_by(3) {
+        for c in 0..3 {
+          sum +=
+            f64::from(original.get_pixel(x, base + y)[c].abs_diff(live.get_pixel(x, line + y)[c]));
+          n += 1.;
+        }
+      }
+    }
+    sum / n
+  };
+  let (a, b) = (distance(275), distance(708));
+  ensure!(
+    a < 4. && b > 10.,
+    "unexpected differences in A {a} or B {b}"
+  );
+  let prev = app.click_control("prev-key")?;
+  assert_eq!(prev["at"], json!(t(750)));
+  let next = app.click_control("next-key")?;
+  assert_eq!(next["at"], json!(t(1250)));
+  let read = app.wait(path_ready)?;
+  assert_eq!(read["shown_filming"]["b"]["at"], json!(t(1750)));
+  app.send(json!({"op":"guides","visible":false}))?;
+  app.capture("no-guides")?;
+  app.send(json!({"op":"guides","visible":true}))?;
+  app.wait(path_ready)?;
+  ensure!(files()? == saved);
+  let undo = app.send(json!({"op":"undo","token":edit["token"]}))?;
+  let back = app.wait(|v| v["token"] == undo["token"] && v["ready"] == true)?;
+  assert_eq!(back["source"], id);
+  assert_eq!(back["mode"], "camera");
+  assert_eq!(back["observing"], false);
+  assert!(back["shown_filming"]["b"].is_null());
+  app.capture("restored")?;
+  app.quit()
+}

@@ -365,3 +365,62 @@ fn an_update_restores_comment_comparison_and_text_without_copying_the_edit_graph
   assert_eq!(files(), later);
   Ok(())
 }
+
+#[test]
+fn handoff_keeps_the_lens_and_observer_separate_on_every_clock() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?;
+  let (_, work, _) = fixture(&dir)?;
+  let clip = serde_json::from_value(serde_json::json!({
+    "op":"create","id":"excerpt","name":"In the room","object":{"kind":"clip","source":"shot",
+      "span":{"start":Time::millis(750),"duration":Time::millis(1500)}}
+  }))?;
+  work.apply(work.status()?.token, Actor::Agent, &[clip])?;
+  let mut view = viewer(&dir)?;
+  let path = dir.join("observe.workspace");
+  let docs = || -> Result<_> {
+    Ok((
+      fs::read(dir.join("take.changes"))?,
+      fs::read(dir.join("film.review"))?,
+    ))
+  };
+  let before = docs()?;
+  let m = &mut view.model;
+  m.seek(Time::millis(4250));
+  m.set_view_mode(Mode::Canvas)?;
+  m.observer.yaw = 18.;
+  m.inspect_input(id("excerpt"), Time::millis(250))?;
+  m.set_view_mode(Mode::Scene)?;
+  m.set_pose(Observer {
+    yaw: -75.,
+    ..m.pose()
+  });
+  m.guides = false;
+  m.motion_trails = true;
+  m.inspect_input(id("shot"), Time::millis(1000))?;
+  m.set_view_mode(Mode::Scene)?;
+  m.set_pose(Observer {
+    yaw: 61.,
+    ..m.pose()
+  });
+  m.guides = true;
+  save_update(&path, &view, Preferences::default())?;
+  let mut loaded = read(&path)?.0.model;
+  assert_eq!(loaded.view_mode(), Mode::Scene);
+  assert_eq!(loaded.pose().yaw, 61.);
+  assert!(loaded.guides && loaded.motion_trails);
+  assert_eq!(loaded.current(), Time::millis(1000));
+  loaded.back()?;
+  assert_eq!(loaded.view_mode(), Mode::Scene);
+  assert_eq!(loaded.pose().yaw, -75.);
+  assert!(!loaded.guides && loaded.motion_trails);
+  assert_eq!(loaded.current(), Time::millis(250));
+  assert_eq!(loaded.inspected_timing().unwrap().local, Time::millis(1000));
+  loaded.back()?;
+  assert_eq!(loaded.view_mode(), Mode::Canvas);
+  assert_eq!(loaded.pose().yaw, 18.);
+  assert!(loaded.guides && !loaded.motion_trails);
+  assert_eq!(loaded.current(), Time::millis(4250));
+  ensure!(docs()? == before);
+  Ok(())
+}

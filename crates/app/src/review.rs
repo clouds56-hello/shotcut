@@ -1017,7 +1017,12 @@ impl Review {
       .and_then(|i| i.as_ref().err())
       .map(|e| &e.message)
       .or(p.error.as_ref());
+    let filming = |a| {
+      p.shown_filming(m, a)
+        .map(|(shot, at)| json!({"shot":shot,"at":at}))
+    };
     let mut status = json!({
+      "shown_filming":{"a":filming(true),"b":filming(false)},
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
       "update_supported":self.installation.is_some() && self.workspace.is_some(),
       "working_id":m.status.id, "project_id":m.status.project,
@@ -1041,7 +1046,7 @@ impl Review {
         "layers":lanes.tracks.layers.len(),"rows":lanes.rows.len(),
         "visible":!self.mixing() && m.source.is_none()
       })),
-      "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
+      "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":(!plot).then(|| m.view_mode()),"view_modes":m.viewpoints().modes(),"sequence_mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
       "local":cut.and_then(|c|m.at.sample_since(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
       "reference_only":m.reference_only(),
@@ -1055,7 +1060,7 @@ impl Review {
       "motion_trails":self.trails.status(m,p),
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
       "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
-      "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
+      "guides":m.guides,"observing":m.observing(),"observer":{"include_camera":m.pose().include_camera,"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
       "proxy":self.proxies.status(m), "a_inputs":p.inputs(true), "b_inputs":p.inputs(false),
@@ -1149,7 +1154,7 @@ impl Review {
     let mut sources = false;
     let mut sequence = false;
     let mut thumbs = false;
-    let prior_mode = self.model.mode;
+    let prior_mode = self.model.view_mode();
     let prior_subject = self.model.subject();
     let prior_pair = self.model.audio_pair();
     let mut visiting_a = false;
@@ -1348,6 +1353,10 @@ impl Review {
           let scene = id
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("a layer requires a scene"))?;
+          let scene = self
+            .model
+            .input_scene(scene)
+            .context("The input has no scene layers")?;
           let object = &self.model.project.get(scene)?.object;
           ensure!(
             object.stage().is_some() && object.layer(&layer).is_some(),
@@ -1416,6 +1425,10 @@ impl Review {
           self.model.suggestion().is_some(),
           "Select a clip with a suggested camera"
         );
+        if self.model.view_mode() != model::Mode::Camera {
+          self.model.set_view_mode(model::Mode::Camera)?;
+          reframe = true;
+        }
         if mode == model::ClipView::Original && self.model.framing_pair() {
           self.model.clip_view = mode;
           self.compare_version(None)?;
@@ -1437,6 +1450,7 @@ impl Review {
         let clip = self.model.source.clone().context("Select a clip")?;
         self.alternatives.cancel();
         self.versions.reset_pair();
+        self.model.set_view_mode(model::Mode::Camera)?;
         self.model.clip_view = model::ClipView::Framed;
         self.model.reference = Some(model::Reference {
           source: model::ReferenceSource::ClipFraming { clip },
@@ -1445,17 +1459,16 @@ impl Review {
         self.comparison_changed();
       }
       Mode { mode } => {
-        ensure!(
-          self.model.source.is_none(),
-          "return to the sequence to change the viewpoint"
-        );
-        self.model.mode = mode;
-        reframe = true;
+        self.model.set_view_mode(mode)?;
+        if self.model.framing_pair() && mode != model::Mode::Camera {
+          self.compare_version(None)?;
+        }
+        reframe = prior_mode != mode;
       }
       Orbit { yaw, pitch, zoom } => {
         ensure!(
           self.model.observing(),
-          "select Scene or open a 3D asset first"
+          "Open Scene view or a 3D model first"
         );
         let pose = Observer {
           yaw,
@@ -1620,11 +1633,7 @@ impl Review {
         self.model.frame_layer = false;
         self.model.inspect_outgoing = None;
         self.model.visibility = Default::default();
-        if self.model.spatial_source() {
-          self.model.set_pose(Model::asset_pose());
-        } else {
-          self.model.observer = Default::default();
-        }
+        self.model.reset_pose();
         reframe = true;
       }
       Compare { revision } => self.compare_version(revision)?,
@@ -1983,7 +1992,7 @@ impl Review {
     if self.model.framing_pair() && prior_subject != self.model.subject() {
       self.compare_version(None)?;
     }
-    if prior_subject != self.model.subject() || prior_mode != self.model.mode {
+    if prior_subject != self.model.subject() || prior_mode != self.model.view_mode() {
       self.image_zoom = Default::default();
       self.pan = None;
       self.quality_menu = false;

@@ -11,8 +11,12 @@ impl Model {
   /// the shot's input clock, whereas its camera and overlays use local time.
   /// Stop at the last playable sample when the final key is exclusive.
   pub fn speed_key(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
+    let film = self
+      .source
+      .as_ref()
+      .and_then(|id| self.project.filmed_input(id));
     let (root, origin, placement) = if let Some(id) = &self.source {
-      (id, Time::ZERO, None)
+      (film.map_or(id, |f| f.id), Time::ZERO, None)
     } else if self.sequence.as_ref() == Some(owner) {
       (owner, Time::ZERO, None)
     } else {
@@ -31,7 +35,11 @@ impl Model {
         .first_at(at.boundary_since(shot.offset).ok()?)
         .ok()??
     };
-    let end = self.project.duration(root).ok()??;
+    let (local, end) = if let Some(f) = film {
+      (local.boundary_since(f.span.start).ok()?, f.span.duration)
+    } else {
+      (local, self.project.duration(root).ok()??)
+    };
     if local > end || (local == end && !exclusive) {
       return None;
     }
@@ -51,6 +59,8 @@ struct Detail {
   layer: Option<(Id, Id)>,
   framed: bool,
   clip_view: ClipView,
+  guides: Option<bool>,
+  trails: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -66,14 +76,81 @@ struct Parent {
 #[serde(default, deny_unknown_fields)]
 pub struct Navigation {
   poses: BTreeMap<Id, [f64; 3]>,
+  modes: BTreeMap<Id, Mode>,
   parents: Vec<Parent>,
   parked: Detail,
 }
 
-fn spatial(project: &Project, id: &Id) -> bool {
-  project
-    .get(id)
-    .is_ok_and(|e| matches!(e.object, Object::Scene3D(_) | Object::Geometry(_)))
+/// A viewpoint belongs to the object being inspected. The sequence
+/// and every input keep different local angles in the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewpoints {
+  Film,
+  FlatSet,
+  SpatialSet,
+  Studio,
+  Original,
+  Plot,
+}
+
+impl Viewpoints {
+  pub fn of(project: &Project, id: &Id) -> Self {
+    let Ok(entry) = project.get(id) else {
+      return Self::Original;
+    };
+    match &entry.object {
+      Object::Shot(_) => Self::Film,
+      Object::Clip(clip) if project.shot(&clip.source).is_ok() => Self::Film,
+      Object::Scene2D(_) => Self::FlatSet,
+      Object::Scene3D(_) => Self::SpatialSet,
+      Object::Geometry(_) => Self::Studio,
+      _ if is_picture(project, id) => Self::Original,
+      _ => Self::Plot,
+    }
+  }
+
+  pub fn modes(self) -> &'static [Mode] {
+    match self {
+      Self::Film => &[Mode::Camera, Mode::Canvas, Mode::Scene],
+      Self::FlatSet | Self::SpatialSet => &[Mode::Canvas, Mode::Scene],
+      Self::Studio => &[Mode::Scene],
+      Self::Original => &[Mode::Camera],
+      Self::Plot => &[],
+    }
+  }
+
+  pub fn default_mode(self) -> Mode {
+    match self {
+      Self::FlatSet => Mode::Canvas,
+      Self::SpatialSet | Self::Studio => Mode::Scene,
+      _ => Mode::Camera,
+    }
+  }
+
+  /// Only a picture can fall back to another viewpoint. Sound, curves
+  /// and tables do not have a frame to identify in the A/B caption.
+  pub fn fallback(self, requested: Mode) -> Option<Mode> {
+    (!self.modes().is_empty() && !self.modes().contains(&requested)).then(|| self.default_mode())
+  }
+
+  pub fn effective(self, requested: Mode) -> Mode {
+    if self.modes().contains(&requested) {
+      requested
+    } else {
+      self.default_mode()
+    }
+  }
+
+  fn observer(self) -> Observer {
+    match self {
+      Self::Studio | Self::SpatialSet => Model::asset_pose(),
+      Self::FlatSet | Self::Original | Self::Plot => Observer {
+        include_camera: false,
+        ..Observer::default()
+      },
+      Self::Film => Observer::default(),
+    }
+  }
 }
 
 fn valid_source(project: &Project, id: &Id) -> bool {
@@ -97,40 +174,81 @@ impl Model {
   pub fn asset_pose() -> Observer {
     asset_camera([-28., 18., 1.25])
   }
-  pub fn spatial_source(&self) -> bool {
+  pub fn viewpoints(&self) -> Viewpoints {
     self
       .source
       .as_ref()
-      .is_some_and(|id| spatial(&self.project, id))
+      .map_or(Viewpoints::Film, |id| Viewpoints::of(&self.project, id))
   }
-  pub fn observing(&self) -> bool {
-    if self.source.is_none() {
-      self.mode == Mode::Scene
+
+  pub fn view_mode(&self) -> Mode {
+    let Some(id) = &self.source else {
+      return self.mode;
+    };
+    let views = self.viewpoints();
+    self
+      .navigation
+      .modes
+      .get(id)
+      .copied()
+      .map_or_else(|| views.default_mode(), |mode| views.effective(mode))
+  }
+
+  pub fn set_view_mode(&mut self, mode: Mode) -> Result<()> {
+    let views = self.viewpoints();
+    ensure!(
+      views.modes().contains(&mode),
+      "This input has no {:?} view",
+      mode
+    );
+    if let Some(id) = &self.source {
+      if mode == views.default_mode() {
+        self.navigation.modes.remove(id);
+      } else {
+        self.navigation.modes.insert(id.clone(), mode);
+      }
     } else {
-      self.spatial_source()
+      self.mode = mode;
     }
+    Ok(())
   }
+
+  pub fn observing(&self) -> bool {
+    self.view_mode() == Mode::Scene
+  }
+
+  pub fn guide_view(&self) -> bool {
+    self.observing() || self.view_mode() == Mode::Canvas && self.viewpoints() == Viewpoints::Film
+  }
+
   pub fn pose(&self) -> Observer {
-    if let Some(id) = self.source.as_ref().filter(|id| spatial(&self.project, id)) {
-      self
-        .navigation
-        .poses
-        .get(id)
-        .copied()
-        .map(asset_camera)
-        .unwrap_or_else(Self::asset_pose)
+    if let Some(id) = &self.source {
+      let mut pose = self.viewpoints().observer();
+      if let Some([yaw, pitch, zoom]) = self.navigation.poses.get(id).copied() {
+        pose.yaw = yaw;
+        pose.pitch = pitch;
+        pose.zoom = zoom;
+      }
+      pose
     } else {
       self.observer
     }
   }
   pub fn set_pose(&mut self, pose: Observer) {
-    if let Some(id) = self.source.as_ref().filter(|id| spatial(&self.project, id)) {
+    if let Some(id) = &self.source {
       self
         .navigation
         .poses
         .insert(id.clone(), [pose.yaw, pose.pitch, pose.zoom]);
     } else {
       self.observer = pose
+    }
+  }
+  pub fn reset_pose(&mut self) {
+    if let Some(id) = &self.source {
+      self.navigation.poses.remove(id);
+    } else {
+      self.observer = Observer::default();
     }
   }
   pub fn parent_id(&self) -> Option<&Id> {
@@ -151,9 +269,13 @@ impl Model {
       layer: self.expanded_layer.clone(),
       framed: self.frame_layer,
       clip_view: self.clip_view,
+      guides: Some(self.guides),
+      trails: Some(self.motion_trails),
     }
   }
   fn restore_detail(&mut self, detail: Detail) {
+    self.guides = detail.guides.unwrap_or(self.guides);
+    self.motion_trails = detail.trails.unwrap_or(self.motion_trails);
     self.clip_view = if self.suggestion().is_some() {
       detail.clip_view
     } else {
@@ -247,10 +369,16 @@ impl Model {
   /// Ignore missing assets and stale point-of-view settings in a local
   /// workspace. On deletion keep the closest surviving source visible.
   pub fn reconcile_navigation(&mut self) -> Result<()> {
-    self
-      .navigation
-      .poses
-      .retain(|id, pose| spatial(&self.project, id) && asset_camera(*pose).valid());
+    self.navigation.poses.retain(|id, pose| {
+      Viewpoints::of(&self.project, id)
+        .modes()
+        .contains(&Mode::Scene)
+        && asset_camera(*pose).valid()
+    });
+    self.navigation.modes.retain(|id, mode| {
+      let views = Viewpoints::of(&self.project, id);
+      views.modes().contains(mode) && views.default_mode() != *mode
+    });
     self.navigation.parents.truncate(MAX_PARENTS);
     self
       .navigation

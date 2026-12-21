@@ -169,6 +169,12 @@ impl Resume {
       && r.current() == m.current()
       && r.source == m.source
       && r.mode == m.mode
+      && r.view_mode() == m.view_mode()
+      && r.pose().yaw == m.pose().yaw
+      && r.pose().pitch == m.pose().pitch
+      && r.pose().zoom == m.pose().zoom
+      && r.guides == m.guides
+      && r.motion_trails == m.motion_trails
       && r.alignment == m.alignment
       && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()
       && r.clip_view == self.clip_view

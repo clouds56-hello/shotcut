@@ -107,9 +107,17 @@ enum ViewSample {
 }
 
 impl Request {
+  fn viewpoints(&self, p: &Project) -> model::Viewpoints {
+    match &self.subject {
+      Subject::Sequence(_) => model::Viewpoints::Film,
+      Subject::Source(id) => model::Viewpoints::of(p, id),
+    }
+  }
+
   fn source_view(&self, project: &Project, id: &Id, reference: bool) -> model::ClipView {
     use model::ClipView;
-    if self.clip_view == ClipView::Original
+    if self.mode != Mode::Camera
+      || self.clip_view == ClipView::Original
       || !project.clip(id).is_ok_and(|c| c.suggested_camera.is_some())
     {
       ClipView::Original
@@ -126,7 +134,9 @@ impl Request {
   fn resolve(&self, p: &Project, reference: bool) -> Result<Option<ViewSample>> {
     match &self.subject {
       Subject::Source(id) => {
-        let mut picture = if self.source_view(p, id, reference) == model::ClipView::Framed {
+        let mut picture = if self.viewpoints(p).effective(self.mode) != Mode::Camera {
+          p.inspection_picture(id, self.at)?
+        } else if self.source_view(p, id, reference) == model::ClipView::Framed {
           p.suggested_picture(id, self.at, None)?
         } else {
           p.source_picture(id, self.at)?
@@ -243,8 +253,13 @@ impl Request {
       }
       ViewSample::Picture(picture) => picture,
     };
+    // A can predate the conversion of the selected clip from a
+    // recording into a filmed input. Never invent a camera for that pane.
+    let views = self.viewpoints(project);
+    let mode = views.effective(self.mode);
     let mut pose = self.pose;
-    if self.mode == Mode::Scene
+    pose.include_camera = views == model::Viewpoints::Film;
+    if mode == Mode::Scene
       && let Some((owner, selected)) = &self.frame_layer
       && let review_core::Content::Scene {
         scene,
@@ -291,7 +306,11 @@ impl Request {
     } else {
       Overlay::None
     };
-    let (frame, overlay) = match self.mode {
+    let (frame, overlay) = match mode {
+      Mode::Canvas if !pose.include_camera => (
+        engine.picture_while(project, &picture, fit(picture.size, max), current)?,
+        Overlay::None,
+      ),
       Mode::Camera => (
         engine.picture_while(project, &picture, fit(picture.size, max), current)?,
         framing,
@@ -333,7 +352,7 @@ impl Request {
     anyhow::ensure!(current(), "render superseded");
     let timing = match (&self.subject, &picture.content) {
       (Subject::Source(id), review_core::Content::Media { input, .. })
-        if !reference && !matches!(project.get(id)?.object, review_core::Object::Shot(_)) =>
+        if !reference && views == model::Viewpoints::Original =>
       {
         let start = match &project.get(id)?.object {
           review_core::Object::Clip(clip) => clip.span.start,
@@ -911,13 +930,7 @@ impl Preview {
           alignment: m.alignment,
           clip_view: m.clip_view,
           original_on_a: m.framing_pair(),
-          mode: if m.spatial_source() {
-            Mode::Scene
-          } else if m.source.is_some() {
-            Mode::Camera
-          } else {
-            m.mode
-          },
+          mode: m.view_mode(),
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
@@ -1162,6 +1175,23 @@ impl Preview {
     }
     self.image(reference)?.as_ref().ok()?;
     m.pane_at(reference, self.at()?)
+  }
+
+  /// A saved selection and its filmed shot have different clocks.
+  /// Read the displayed sample on this side, including its own trim.
+  pub fn shown_filming<'a>(&self, m: &'a Model, reference: bool) -> Option<(&'a Id, Time)> {
+    let id = m.source.as_ref()?;
+    let project = if reference {
+      &m.reference.as_ref()?.project
+    } else {
+      &m.project
+    };
+    let film = project.filmed_input(id)?;
+    if film.id == id {
+      return None;
+    }
+    let at = self.shown_time(m, reference)?;
+    Some((film.id, film.shot_at(at).ok()?))
   }
 
   pub fn latency_ms(&self) -> Option<u128> {
