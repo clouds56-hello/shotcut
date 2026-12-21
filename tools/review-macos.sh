@@ -9,6 +9,12 @@ fail_review() {
   printf '%s\n' "$*" >&2
   exit 1
 }
+wait_for_viewer=false
+if [ "$#" -eq 1 ] && [ "$1" = --wait ]; then
+  wait_for_viewer=true
+elif [ "$#" -ne 0 ]; then
+  fail_review "Usage: bash tools/review-macos.sh [--wait]"
+fi
 [ "$(uname -s)" = Darwin ] || fail_review "The local reviewer requires macOS."
 [ -z "$(git status --porcelain --untracked-files=normal)" ] ||
   fail_review "Commit and validate the current changes before updating the viewer."
@@ -116,7 +122,9 @@ fi
 log=$(mktemp "$control/startup.XXXXXXXX")
 nohup "$bin/clip-review-v2" "${resume_args[@]}" </dev/null >"$log" 2>&1 &
 launched=$!
-disown "$launched" 2>/dev/null || true
+if ! "$wait_for_viewer"; then
+  disown "$launched" 2>/dev/null || true
+fi
 for ((attempt=0; attempt<300; attempt++)); do
   if ! kill -0 "$launched" 2>/dev/null; then
     tail -n 5 "$log" >&2
@@ -134,7 +142,14 @@ for ((attempt=0; attempt<300; attempt++)); do
         fail_review "The new build is running but the session changed. Inspect the viewer."
     fi
     unlink "$log"
+    # A supervisor may reap all descendants as soon as this command
+    # exits. Drop the installation lock before keeping the session open.
+    trap - EXIT
+    rmdir "$control/updating"
     printf 'Running Clip Review V2 (%s). Verified the private connection.\n' "$revision"
+    if "$wait_for_viewer"; then
+      wait "$launched"
+    fi
     exit 0
   fi
   sleep 0.1

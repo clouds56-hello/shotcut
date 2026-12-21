@@ -431,6 +431,10 @@ During a build handoff keep inspection choices that normally end when the window
 
 The first upgrade installed and verified the new bundle. Launch Services then waited for a new system decision on the Documents folder because the ad hoc signature had changed. The same signed executable launched from the local development command opened the requested workspace without taking focus. Keep the user's macOS permissions intact. Start the verified executable in the background from that command, keep it alive after the command ends and check its process ID through the reserved socket. Report early exit and startup failure without trying a second launch. An already current process keeps its window and position. Check the actual window as well as the executable, the socket and the saved selection after each update.
 
+### Keep the viewer open under a supervised command
+
+The signed app reported ready and the expected process initially answered the socket. A command runner that reaps the entire child process group on return then closed the viewer. In such a runner keep the launch command attached until the viewer closes normally. Release the installation lock as soon as the new process is ready so another invocation can verify or update that process. Check the working viewer again from a different command and repeat the same-build check. A stale socket, a second working window, an update lock retained for the window lifetime or a request for new system privileges would fail this workflow.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
