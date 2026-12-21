@@ -913,7 +913,7 @@ impl Review {
                 .bg(rgb(RAISED))
                 .hover(|s| s.bg(rgb(HOVER)))
                 .child(Icon::Link.draw(MINT, 16.))
-                .child(strong("Show source folder", MINT, 12.))
+                .child(self.trace_control(id, strong("Show source folder", MINT, 12.)))
                 .on_click(
                   cx.listener(|v, _, w, c| v.apply(Action::FolderPanel { open: true }, w, c)),
                 ),

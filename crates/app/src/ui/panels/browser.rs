@@ -178,9 +178,9 @@ impl Review {
     empty
   }
 
-  pub(in crate::ui) fn browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  pub(in crate::ui) fn browser(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
     if self.files.open {
-      return self.media_browser(width, cx);
+      return self.media_browser(width, compact, cx);
     }
     let m = &self.model;
     let header = self.collections(width, cx);

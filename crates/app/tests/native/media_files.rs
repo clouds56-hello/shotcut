@@ -1,10 +1,5 @@
 use super::*;
 
-fn click(app: &Hidden, x: u32, y: u32) -> Result<()> {
-  app.send(json!({"op":"pointer_test","from":[x,y]}))?;
-  Ok(())
-}
-
 fn settled(app: &Hidden) -> Result<Value> {
   app.wait(|v| {
     v["media_files"]["progress"].is_null()
@@ -46,7 +41,7 @@ fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
   assert_eq!(checked["waveform"], 0);
   assert!(checked["error"].is_string());
   app.readback("disconnected")?;
-  click(&app, 94, 220)?;
+  app.press_control("media-row-1")?;
   app.send(json!({"op":"preview_match","id":"bells","path":"moved/bells.wav"}))?;
   let sound = settled(&app)?;
   assert_eq!(sound["source_waveform"], 0);
@@ -56,15 +51,16 @@ fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
   app.wait(|v| v["audio_clock"] == true && v["audio_peak"].as_f64().unwrap_or_default() > 0.01)?;
   app.send(json!({"op":"pause"}))?;
   app.readback("candidate-sound")?;
-  click(&app, 89, 276)?;
+  app.press_control("media-row-2")?;
   let missing = settled(&app)?;
   assert_eq!(missing["source"], "cabin");
   assert_eq!(missing["occurrences"], 2);
   assert!(missing["error"].is_string());
   app.readback("missing-cabin")?;
   assert_eq!(missing["source_shots"], json!(["detail", "wide"]));
-  click(&app, 1250, 369)?;
-  click(&app, 1270, 130)?;
+  app.press_control("choose-match-0")?;
+  // Click outside the selected match. It must remain open while inspecting the file.
+  app.send(json!({"op":"pointer_test","from":[1270,130]}))?;
   let candidate = settled(&app)?;
   ensure!(
     candidate["reference"]["kind"] == "candidate" && candidate["sides"] == 2,
@@ -83,29 +79,29 @@ fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
     let preview = app.readback(&format!("shot-{t}"))?;
     assert!(red_pixels(&preview) > 250);
   }
-  click(&app, 89, 276)?;
+  app.press_control("media-row-2")?;
   assert_eq!(settled(&app)?["reference"]["kind"], "candidate");
   ensure!(before == bytes()?, "scanning files edited the project");
   // Changing the candidate after preview must fail the final check.
   fs::rename(relocated.join("cabin.png"), dir.join("original"))?;
   fs::write(relocated.join("cabin.png"), b"not the same input")?;
-  click(&app, 1240, 412)?;
+  app.press_control("apply-link")?;
   let failed = settled(&app)?;
   ensure!(failed["media_files"]["error"].is_string(), "{failed}");
   assert!(before == bytes()?);
   fs::rename(dir.join("original"), relocated.join("cabin.png"))?;
   fs::rename(relocated.join("ridge.mp4"), project.join("ridge.mp4"))?;
   fs::rename(relocated.join("bells.wav"), project.join("bells.wav"))?;
-  click(&app, 284, 73)?;
+  app.press_control("files-refresh")?;
   let retry = settled(&app)?;
   ensure!(
     retry["media_files"]["issues"] == 1 && retry["waveform"] == 1100,
     "{retry}"
   );
   assert!(before == bytes()?);
-  click(&app, 1250, 369)?;
+  app.press_control("choose-match-0")?;
   assert_eq!(settled(&app)?["reference"]["kind"], "candidate");
-  click(&app, 1240, 412)?;
+  app.press_control("apply-link")?;
   let linked = settled(&app)?;
   ensure!(
     linked["media_files"]["issues"] == 0 && linked["media_files"]["error"].is_null(),
@@ -213,14 +209,14 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
   assert_eq!(data["media_files"]["group"], "new");
   let tiles = app.wait(|v| v["file_tiles"] == 6 && v["file_tiles_pending"] == 0)?;
   assert_eq!(tiles["file_tile_errors"], 1);
-  for y in [167, 221, 275, 329] {
-    click(&app, 100, y)?;
+  for i in 0..4 {
+    app.press_control(&format!("media-row-{i}"))?;
   }
   let selected = settled(&app)?;
   assert_eq!(selected["token"], start["token"]);
   assert_eq!(selected["media_files"]["selected"], 4);
   app.capture("new-files")?;
-  click(&app, 139, 608)?;
+  app.press_control("confirm-import")?;
   let failed = settled(&app)?;
   ensure!(
     failed["media_files"]["error"]
@@ -231,16 +227,16 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
   assert_eq!(failed["token"], start["token"]);
   assert_eq!(failed["library_size"], start["library_size"]);
   app.capture("failed-import")?;
-  click(&app, 284, 73)?;
+  app.press_control("files-refresh")?;
   settled(&app)?;
-  click(&app, 100, 167)?;
-  click(&app, 40, 574)?;
+  app.press_control("media-row-0")?;
+  app.press_control("full-import")?;
   let ready = settled(&app)?;
   ensure!(
     ready["media_files"]["selected"] == 3 && ready["media_files"]["full"] == true,
     "{ready}"
   );
-  click(&app, 139, 608)?;
+  app.press_control("confirm-import")?;
   let imported = settled(&app)?;
   ensure!(
     imported["media_files"]["linked"] == 11 && imported["library_size"] == 12,
@@ -281,7 +277,7 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
       project.join(format!("turn-{i:03}.png")),
     )?;
   }
-  click(&app, 284, 73)?;
+  app.press_control("files-refresh")?;
   settled(&app)?;
   app.send(json!({"op":"scroll_test","at":[125,323],"delta":-8000.0}))?;
   let last =
@@ -304,7 +300,7 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
       project.join(format!("turn-{i:03}.png")),
     )?;
   }
-  click(&app, 284, 73)?;
+  app.press_control("files-refresh")?;
   settled(&app)?;
   app.wait(|v| v["file_end"] == 106 && v["file_tiles_pending"] == 0 && v["file_tiles"] != 0)?;
   let replaced = app.capture("refreshed-files")?;

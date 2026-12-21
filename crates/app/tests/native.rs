@@ -248,11 +248,10 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   // Follow the current instant through the shot and the clip's in point.
   app.send(seek(1, 1))?;
   app.ready()?;
-  app.send(json!({"op":"pointer_test","from":[1250,180]}))?;
-  let selection = app.ready()?;
+  let selection = app.click_control("input")?;
   assert_eq!(selection["source"], "summit");
   assert_eq!(selection["at"], json!({"ticks":1,"scale":1}));
-  app.send(json!({"op":"pointer_test","from":[1250,211]}))?;
+  app.press_control("clip-original")?;
   let original = app.ready()?;
   assert_eq!(original["source"], "ridge");
   assert_eq!(original["at"], json!({"ticks":5,"scale":4}));
@@ -272,14 +271,13 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.capture("mapped-source")?;
   let mapped = app.send(json!({"op":"occurrences","id":"ridge"}))?;
   assert_eq!(mapped[0]["offset"], json!({"ticks":1,"scale":4}));
-  app.send(json!({"op":"pointer_test","from":[1260,365]}))?;
-  let linked = app.ready()?;
+  let linked = app.click_control("occurrence-0")?;
   assert_eq!(linked["source"], Value::Null);
   assert_eq!(linked["at"], selection["sequence_at"]);
   // Exercise real hit-testing and key bindings in the hidden GPUI scene.
   let w = status["width"].as_f64().unwrap();
-  let h = status["height"].as_f64().unwrap();
-  app.send(json!({"op":"pointer_test","from":[w*0.51,h-83.]}))?;
+  let shots = &linked["inspector_rows"]["links"]["timeline-shots"];
+  app.send(json!({"op":"pointer_test","from":[w*0.51,shots[1]]}))?;
   assert_eq!(app.ready()?["placement"], "valley");
   app.send(json!({"op":"key_test","key":"3"}))?;
   let from = app.ready()?;
@@ -298,7 +296,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   assert_eq!(parked["mode"], "camera");
   app.press_control("scope-clips")?;
   assert_eq!(app.ready()?["scope"], "clips");
-  app.send(json!({"op":"pointer_test","from":[70,126]}))?;
+  app.press_control("source-row-summit")?;
   assert_eq!(app.ready()?["source"], "summit");
   app.send(json!({"op":"step","forward":false}))?;
   assert_eq!(app.ready()?["at"], json!({"ticks":0,"scale":1}));
@@ -306,7 +304,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.ready()?;
   app.send(json!({"op":"step","forward":true}))?;
   assert_eq!(app.ready()?["at"], json!({"ticks":59,"scale":24}));
-  let track = h - 252.;
+  let track = &app.view()?["inspector_rows"]["links"]["source-scrubber"][1];
   app.send(json!({"op":"pointer_test","from":[w*0.27,track],"to":[w*0.61,track]}))?;
   let scrubbed = app.ready()?;
   assert_eq!(scrubbed["sequence_at"], parked["at"]);
@@ -530,7 +528,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let list = app.capture("many-clips")?;
   let rows = image::imageops::crop_imm(&list, 8, 115, 86, 420).to_image();
   ensure!(red_pixels(&rows) > 400, "last clip pictures missing");
-  app.send(json!({"op":"pointer_test","from":[70,h-235.]}))?;
+  app.press_control("source-row-turn-204")?;
   assert_eq!(app.ready()?["source"], "turn-204");
   app.press_control("scope-assets")?;
   assert_eq!(app.ready()?["library_start"], 0);
@@ -547,7 +545,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.wait(|v| v["token"] == nested["token"])?;
   app.send(json!({"op":"inspect_input","id":"virtual","at":{"ticks":1,"scale":4}}))?;
   app.ready()?;
-  app.send(json!({"op":"pointer_test","from":[1250,211]}))?;
+  app.press_control("clip-original")?;
   let filmed = app.ready()?;
   assert_eq!(filmed["source"], "wide");
   assert_eq!(filmed["at"], json!({"ticks":3,"scale":4}));
@@ -604,6 +602,7 @@ fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
       && v["inspector_rows"]["ready"] == v["inspector_rows"]["visible"]
       && v["pending"] == 0
   };
+  app.press_control("jump-uses")?;
   let top = app.wait(visible)?;
   let bounded = |v: &Value| {
     v["tiles"].as_u64().unwrap() + v["strip"].as_u64().unwrap() < 40
@@ -618,8 +617,8 @@ fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
   let picture = app.capture("other-sequence")?;
   let rows = image::imageops::crop_imm(&picture, 1128, 130, 64, 480).to_image();
   ensure!(red_pixels(&rows) > 700, "referenced shot pictures missing");
-  app.send(json!({"op":"pointer_test","from":[1240,595]}))?;
-  let visit = app.ready()?;
+  let last = bottom["occurrences"].as_u64().unwrap() - 1;
+  let visit = app.click_control(&format!("occurrence-{last}"))?;
   ensure!(
     visit["placement"] == "view-59",
     "wrong referenced shot: {visit}"

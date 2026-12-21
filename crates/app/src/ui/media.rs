@@ -36,7 +36,7 @@ fn check(selected: bool) -> Div {
 }
 
 impl Review {
-  pub(super) fn media_browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  pub(super) fn media_browser(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
     if self.folders.open {
       return self.folder_browser(width, cx);
     }
@@ -67,10 +67,13 @@ impl Review {
           .child(
             column()
               .flex_1()
-              .child(strong(
-                if width < 270. { "Files" } else { "Media files" },
-                TEXT,
-                13.,
+              .child(self.trace_control(
+                "folder-panel",
+                strong(
+                  if width < 270. { "Files" } else { "Media files" },
+                  TEXT,
+                  13.,
+                ),
               ))
               .child(txt(self.folder_title(files.folder_id.as_ref()), SOFT, 11.)),
           )
@@ -79,13 +82,16 @@ impl Review {
       )
       .child(self.pick_button(cx, 0, None))
       .child(self.find_button(cx))
-      .child(button(
-        cx,
+      .child(self.trace_control(
         "files-refresh",
-        Icon::Refresh,
-        "Check folder and retry missing media",
-        busy,
-        Action::MediaPanel { open: true },
+        div().flex_none().child(button(
+          cx,
+          "files-refresh",
+          Icon::Refresh,
+          "Check folder and retry missing media",
+          busy,
+          Action::MediaPanel { open: true },
+        )),
       ));
 
     let mut tabs = row()
@@ -136,7 +142,10 @@ impl Review {
         .border_b_2()
         .border_color(rgb(if selected { color } else { PANEL }))
         .hover(|s| s.bg(rgb(HOVER)))
-        .child(value.tab(label, (width - 24.) / 3., selected, false, color))
+        .child(self.trace_control(
+          format!("file-scope-{i}"),
+          value.tab(label, (width - 24.) / 3., selected, false, color),
+        ))
         .on_click(cx.listener(move |v, _, _, cx| {
           v.files.show(group);
           cx.notify();
@@ -202,9 +211,11 @@ impl Review {
         gpui::uniform_list(
           "folder-list",
           count,
-          cx.processor(|v, range: std::ops::Range<usize>, _, cx| {
+          cx.processor(move |v, range: std::ops::Range<usize>, _, cx| {
             v.files.visible = range.clone();
-            range.map(|index| v.file_row(index, cx)).collect::<Vec<_>>()
+            range
+              .map(|index| v.file_row(index, compact, cx))
+              .collect::<Vec<_>>()
           }),
         )
         .track_scroll(&files.scroll)
@@ -230,7 +241,7 @@ impl Review {
     panel
   }
 
-  fn file_row(&self, index: usize, cx: &mut Context<Self>) -> Div {
+  fn file_row(&self, index: usize, compact: bool, cx: &mut Context<Self>) -> Div {
     let files = &self.files;
     let list = &files.listing;
     let new = files.group == Group::New;
@@ -346,7 +357,10 @@ impl Review {
     } else {
       description
     };
-    let row = column().w_full().h(px(54.)).pb(px(3.)).child(
+    // Leave three file targets above the frame-rate and import controls
+    // in short windows. Keep the name, second line and thumbnail intact.
+    let height = if compact { 41. } else { 54. };
+    let row = column().w_full().h(px(height)).pb(px(3.)).child(
       clickable(("media-file", index), tooltip)
         .w_full()
         .h_full()
@@ -360,7 +374,7 @@ impl Review {
         .child(
           column()
             .flex_1()
-            .gap_1()
+            .gap(px(if compact { 1. } else { 4. }))
             .child(
               row()
                 .gap_1()
@@ -493,7 +507,7 @@ impl Review {
                 .gap_2()
                 .h(px(26.))
                 .child(check(files.full))
-                .child(txt("Full SHA-256", SOFT, 12.))
+                .child(self.trace_control("full-import", txt("Full SHA-256", SOFT, 12.)))
                 .when(enabled, |el| {
                   el.on_click(cx.listener(|v, _, _, cx| {
                     v.files.full = !v.files.full;
@@ -508,12 +522,17 @@ impl Review {
           })
           .when(enabled && n > 0, |s| {
             s.child(
-              icon("select-matches", Icon::SelectAll, select, all)
-                .size(px(25.))
-                .on_click(cx.listener(|v, _, _, c| {
-                  v.files.toggle_matches();
-                  c.notify();
-                })),
+              self.trace_control(
+                "select-matches",
+                div().flex_none().child(
+                  icon("select-matches", Icon::SelectAll, select, all)
+                    .size(px(25.))
+                    .on_click(cx.listener(|v, _, _, c| {
+                      v.files.toggle_matches();
+                      c.notify();
+                    })),
+                ),
+              ),
             )
           })
           .when(!enabled || count == 0, |s| {
@@ -695,11 +714,10 @@ impl Review {
         .bg(rgb(if active { SELECTED } else { RAISED }))
         .hover(|s| s.bg(rgb(HOVER)))
         .child(check(active))
-        .child(
-          column()
-            .flex_1()
-            .child(detail(path.clone()).text_color(rgb(TEXT))),
-        )
+        .child(column().flex_1().child(self.trace_control(
+          format!("choose-match-{i}"),
+          detail(path.clone()).text_color(rgb(TEXT)),
+        )))
         .when(files.progress().is_none(), |r| {
           r.on_click(cx.listener(move |v, _, w, cx| v.apply(action.clone(), w, cx)))
         }),
@@ -733,7 +751,7 @@ impl Review {
         .bg(rgb(SELECTED))
         .rounded(px(5.))
         .child(Icon::Link.draw(MINT, 16.))
-        .child(strong(label, MINT, 12.))
+        .child(self.trace_control("apply-link", strong(label, MINT, 12.)))
         .when(files.progress().is_none(), |el| {
           el.hover(|s| s.bg(rgb(0x2b534f)))
             .on_click(cx.listener(move |v, _, _, cx| {

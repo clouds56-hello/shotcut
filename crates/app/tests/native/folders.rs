@@ -39,12 +39,11 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   };
   let start = docs()?;
   let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
-  let click = |x: u32, y: u32| app.send(json!({"op":"pointer_test","from":[x,y]}));
   let key = |key: &str| app.send(json!({"op":"key_test","key":key}));
   app.send(seek(3, 1))?;
   let token = app.send(json!({"op":"media_panel","open":true}))?["token"].clone();
   app.wait(|v| v["media_files"]["checked"] == true)?;
-  click(80, 73)?;
+  app.press_control("folder-panel")?;
   ensure!(app.view()?["folder_panel"]["open"] == true);
   app.capture("start")?;
   let first = choose(&app, &Value::Null, &["Card A/001.png", "Card A/002.png"])?;
@@ -52,7 +51,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   assert_eq!(first["folder_panel"]["selected"], 2);
   ensure!(!first.to_string().contains(dir.to_str().unwrap()));
   app.capture("confirm")?;
-  click(154, 608)?;
+  app.press_control("confirm-folder")?;
   let one = connected(&app, a)?;
   assert_eq!(one["media_files"]["selected"], 2);
   app.wait(|v| v["file_tiles"] == 2)?;
@@ -60,16 +59,16 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   let second = choose(&app, &Value::Null, &["Card B"])?;
   let b = &second["folder_panel"]["check"]["folder"];
   assert_ne!(a, b);
-  click(154, 608)?;
+  app.press_control("confirm-folder")?;
   connected(&app, b)?;
   app.wait(|v| v["file_tiles"] == 1)?;
-  click(112, 164)?;
+  app.press_control("media-row-0")?;
   let batch = app.view()?;
   assert_eq!(batch["media_files"]["selected"], 3);
   assert_eq!(batch["media_files"]["outside_filter"], 2);
   ensure!(docs()? == start);
   app.capture("batch")?;
-  click(142, 609)?;
+  app.press_control("confirm-import")?;
   let imported = app.wait(|v| {
     v["token"] != token && v["media_files"]["checked"] == true && v["media_files"]["selected"] == 0
   })?;
@@ -83,7 +82,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
     .unwrap()
     .0;
   app.send(json!({"op":"select_source","id":input}))?;
-  click(71, 75)?;
+  app.press_control("folder-panel")?;
   let after = docs()?;
   let before = app.capture("connected")?;
   ensure!(red_pixels(&before) > 90_000, "wrong source selected");
@@ -91,7 +90,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   fs::rename(&red, &moved)?;
   app.send(json!({"op":"browse_folder","folder":a}))?;
   app.wait(|v| v["media_files"]["issues"] == 2 && v["error"].is_string())?;
-  click(45, 110)?;
+  app.press_control("file-scope-0")?;
   app.readback("offline")?;
   let wrong = choose(&app, a, &["Card B"])?;
   assert_eq!(
@@ -104,7 +103,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   let check = choose(&app, a, &["New disk"])?;
   assert_eq!(check["folder_panel"]["check"]["verified"], 2);
   app.readback("reconnect")?;
-  click(138, 609)?;
+  app.press_control("confirm-folder")?;
   let restored = connected(&app, a)?;
   assert_eq!(restored["media_files"]["issues"], 0);
   assert_eq!(restored["media_files"]["group"], "linked");
@@ -200,7 +199,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   assert_eq!(card_row["reference_only"], 2);
   assert_eq!(card_row["connected"], false);
   app.readback("show-a")?;
-  click(468, 404)?;
+  app.press_control("locate-reference-folder")?;
   app.wait(|v| v["folder_panel"]["open"] == true && v["media_files"]["checked"] == true)?;
   assert_eq!(offline["offline_folder"]["a"], *a);
   app.readback("only-a")?;
@@ -243,7 +242,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
     2
   );
   app.readback("recover-a")?;
-  click(138, 609)?;
+  app.press_control("confirm-folder")?;
   let ok = app.wait(|v| {
     v["folder_panel"]["generation"] != unmap["generation"]
       && v["folder_panel"]["progress"].is_null()
@@ -270,7 +269,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   let retry = choose(&app, a, &["New disk"])?;
   assert_eq!(retry["folder_panel"]["check"]["current_location"], true);
   app.readback("same-folder")?;
-  click(138, 609)?;
+  app.press_control("confirm-folder")?;
   let final_state = app.wait(|v| {
     v["comparison_error"].is_null() && v["ready"] == true && v["folder_panel"]["progress"].is_null()
   })?;
@@ -356,7 +355,7 @@ fn tell_three_identically_named_camera_directories_apart() -> Result<()> {
   app.send(json!({"op":"browse_folder","folder":"card-right"}))?;
   connected(&app, &json!("card-right"))?;
   app.capture("new")?;
-  app.send(json!({"op":"pointer_test","from":[206,111]}))?;
+  app.press_control("file-scope-2")?;
   assert_eq!(app.view()?["media_files"]["group"], "linked");
   key("cmd-f")?;
   query("right/dcim/001")?;
@@ -424,7 +423,7 @@ fn find_the_missing_original_from_a_picture_or_waveform() -> Result<()> {
       && v["source_waveform"] == 0
   })?;
   app.readback("audio")?;
-  app.send(json!({"op":"pointer_test","from":[678,375]}))?;
+  app.press_control("locate-working-folder")?;
   app.wait(|v| v["folder_panel"]["open"] == true && v["media_files"]["checked"] == true)?;
   app.readback("audio-location")?;
   host.source_folder = Some(moved);
@@ -480,7 +479,7 @@ fn reconnect_names_the_broken_frame_on_each_side_without_changing_the_cut() -> R
   app.send(json!({"op":"folder_panel","open":true}))?;
   let proposal = choose(&app, &Value::Null, &["Passes"])?;
   let folder = &proposal["folder_panel"]["check"]["folder"];
-  let confirm = || app.send(json!({"op":"pointer_test","from":[154,608]}));
+  let confirm = || app.press_control("confirm-folder");
   confirm()?;
   let linked = connected(&app, folder)?;
   let generation = &linked["folder_panel"]["generation"];

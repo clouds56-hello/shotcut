@@ -274,8 +274,15 @@ fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
   // Locate the top edge of the bright sky and compare at the same
   // image coordinates. No horizontal adjustment or scaling is allowed.
   let top = |image: &image::RgbImage| {
-    (140..230)
-      .find(|y| image.get_pixel(321, *y)[0] > 110)
+    // The camera lane can move the sky above the first old sample.
+    // Look for a continuous bright band across the fixture, excluding
+    // short highlights from the controls and the version labels.
+    (0..image.height() / 2)
+      .find(|&y| {
+        (275..645)
+          .step_by(10)
+          .all(|x| image.get_pixel(x, y)[0] > 110)
+      })
       .context("missing sky in A")
   };
   let (base, line) = (top(&original)?, top(&live)?);

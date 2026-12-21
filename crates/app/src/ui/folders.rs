@@ -513,6 +513,6 @@ impl Review {
     column()
       .flex_1()
       .child(list)
-      .child(section().child(confirm))
+      .child(section().child(self.trace_control("confirm-folder", div().w_full().child(confirm))))
   }
 }

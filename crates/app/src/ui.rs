@@ -527,7 +527,7 @@ impl Render for Review {
     let compact = h < 730.;
     let mut split = row().flex_1().min_h_0().items_stretch().overflow_hidden();
     if self.show_library {
-      split = split.child(self.browser(left, cx));
+      split = split.child(self.browser(left, compact, cx));
     }
     split = split.child(self.monitor(left, w - left - right, compact, cx));
     if self.show_inspector {

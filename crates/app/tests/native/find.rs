@@ -22,7 +22,6 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
   let key = |key: &str| app.send(json!({"op":"key_test","key":key}));
   let text = |text: &str| app.send(json!({"op":"text_test","text":text}));
-  let click = |x: u32, y: u32| app.send(json!({"op":"pointer_test","from":[x,y]}));
   let start = app.ready()?;
   let imported = app.send(json!({"op":"import","token":start["token"],"items":[
     {"id":"left","name":"Same shot","path":"Card A/Take1.png"},
@@ -65,7 +64,7 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   key("cmd-a")?;
   text("b/Take1 same")?;
   app.wait(|v| v["library_size"] == 1)?;
-  click(90, 164)?;
+  app.press_control("source-row-right")?;
   let item = app.ready()?;
   assert_eq!(item["source"], "right");
   assert_eq!(item["sequence_at"], parked["sequence_at"]);
@@ -91,7 +90,7 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   key("enter")?;
   let hit = app.wait(|v| v["library_size"] == 1 && v["find_open"] == false)?;
   assert_eq!(hit["source"], "right");
-  click(90, 163)?;
+  app.press_control("source-row-summit")?;
   let note = app.ready()?;
   assert_eq!(note["source"], "summit");
   assert_eq!(note["at"], json!({"ticks":19,"scale":10}));
@@ -109,7 +108,7 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   );
   assert_eq!(b_files["media_files"]["linked"], 1);
   app.capture("new-path")?;
-  click(251, 572)?;
+  app.press_control("select-matches")?;
   let picked = app.view()?;
   assert_eq!(picked["media_files"]["selected"], 2, "{picked}");
   key("cmd-f")?;
