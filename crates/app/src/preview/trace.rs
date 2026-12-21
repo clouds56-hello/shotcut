@@ -130,8 +130,88 @@ struct Refresh {
   paint_us: u64,
 }
 
+/// Keep the worst interval since the preceding submission of *this* pane.
+/// The tick that finally shows a picture is often perfectly healthy.
+#[derive(Default, Debug, Clone, Copy, Serialize)]
+struct Dispatch {
+  ticks: u64,
+  interval_us: u64,
+  late_us: u64,
+  tick_us: u64,
+  pulses: u64,
+  pulse_gap_us: u64,
+  delivery_us: u64,
+  pulse_age_us: u64,
+  projected_samples: u64,
+}
+
+impl Dispatch {
+  fn observe(&mut self, refresh: Refresh, t: crate::transport::Timing) {
+    self.ticks += 1;
+    self.interval_us = self.interval_us.max(refresh.interval_us);
+    self.late_us = self.late_us.max(refresh.late_us);
+    self.tick_us = self.tick_us.max(refresh.tick_us);
+    self.pulses += u64::from(t.updates);
+    self.pulse_gap_us = self.pulse_gap_us.max(micros(t.gap));
+    self.delivery_us = self.delivery_us.max(micros(t.delivery));
+    self.pulse_age_us = self.pulse_age_us.max(micros(t.age));
+    self.projected_samples = self.projected_samples.max(t.projected);
+  }
+}
+
+#[test]
+fn submitting_one_pane_does_not_erase_the_other_panes_longest_wait() {
+  use crate::transport::Timing;
+  let mut both = [Dispatch::default(); 2];
+  let late = Refresh {
+    interval_us: 190000,
+    late_us: 181000,
+    tick_us: 940,
+    ..Default::default()
+  };
+  let audio = Timing {
+    updates: 12,
+    gap: Duration::from_millis(13),
+    delivery: Duration::from_millis(125),
+    age: Duration::from_millis(70),
+    projected: 3360,
+  };
+  for side in &mut both {
+    side.observe(late, audio)
+  }
+  let a = std::mem::take(&mut both[0]);
+  assert_eq!(a.ticks, 1);
+  for side in &mut both {
+    side.observe(
+      Refresh {
+        interval_us: 6000,
+        late_us: 600,
+        tick_us: 90,
+        ..Default::default()
+      },
+      Timing {
+        updates: 1,
+        ..Default::default()
+      },
+    );
+  }
+  assert_eq!(both[0].pulses, 1);
+  assert_eq!(both[0].interval_us, 6000);
+  let b = both[1];
+  assert_eq!(b.ticks, 2);
+  assert_eq!(b.interval_us, 190000);
+  assert_eq!(b.late_us, 181000);
+  assert_eq!(b.tick_us, 940);
+  assert_eq!(b.pulse_gap_us, 13000);
+  assert_eq!(b.pulse_age_us, 70000);
+  assert_eq!(b.delivery_us, 125000);
+  assert_eq!(b.projected_samples, 3360);
+  assert_eq!(b.pulses, 13);
+}
+
 #[derive(Serialize)]
 struct Frame {
+  dispatch: Dispatch,
   size: Size,
   refresh: Refresh,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +244,7 @@ struct Frame {
 struct Capture {
   start: Instant,
   last_tick: Option<(Instant, Instant)>,
+  pending: [Dispatch; 2],
   refresh: Refresh,
   last_memory: Option<Instant>,
   capacity: usize,
@@ -173,6 +254,22 @@ struct Capture {
   renders: VecDeque<Completed>,
   discarded_renders: u64,
 }
+/// Only owned numbers and timings leave the window. Freeze elapsed time
+/// before transferring the rings to the agent's response thread.
+pub(crate) struct Report {
+  duration_us: u64,
+  log: Capture,
+}
+
+impl Report {
+  pub fn value(self) -> Value {
+    let log = self.log;
+    json!({"duration_us":self.duration_us,"capacity":log.capacity,
+      "discarded":log.discarded,"paints":log.frames,
+      "issued":log.issued,"renders":log.renders,"discarded_renders":log.discarded_renders})
+  }
+}
+
 type Recorder = Rc<RefCell<Option<Capture>>>;
 
 #[derive(Default)]
@@ -255,6 +352,7 @@ impl TracePaint {
     let Some(log) = entry.as_mut() else { return };
     self.frame.at_us = micros(now.duration_since(log.start));
     self.frame.refresh = log.refresh;
+    self.frame.dispatch = std::mem::take(&mut log.pending[usize::from(self.frame.reference)]);
     if let Some((_, end)) = log.last_tick {
       self.frame.refresh.paint_us = micros(now.duration_since(end));
     }
@@ -288,7 +386,12 @@ fn micros(span: Duration) -> u64 {
 }
 
 impl Preview {
-  pub fn trace_tick(&mut self, deadline: Instant, started: Instant) {
+  pub fn trace_tick(
+    &mut self,
+    deadline: Instant,
+    started: Instant,
+    timing: crate::transport::Timing,
+  ) {
     let mut recorder = self.trace.0.borrow_mut();
     let Some(log) = recorder.as_mut() else { return };
     let end = Instant::now();
@@ -302,6 +405,9 @@ impl Preview {
       tick_us: micros(end.duration_since(started)),
       paint_us: 0,
     };
+    for pane in &mut log.pending {
+      pane.observe(log.refresh, timing);
+    }
   }
   pub fn start_trace(&mut self, capacity: Option<usize>) -> Result<Value> {
     ensure!(!self.tracing(), "finish the active trace first");
@@ -313,6 +419,7 @@ impl Preview {
     self.trace = Trace(Rc::new(RefCell::new(Some(Capture {
       start: Instant::now(),
       last_tick: None,
+      pending: Default::default(),
       refresh: Refresh::default(),
       last_memory: None,
       capacity,
@@ -325,18 +432,17 @@ impl Preview {
     Ok(json!({"capacity":capacity}))
   }
 
-  pub fn finish_trace(&mut self) -> Result<Value> {
+  pub fn finish_trace(&mut self) -> Result<Box<Report>> {
     let log = self
       .trace
       .0
       .borrow_mut()
       .take()
       .context("no active trace")?;
-    Ok(
-      json!({"duration_us":log.start.elapsed().as_micros() as u64,"capacity":log.capacity,
-      "discarded":log.discarded,"paints":log.frames,
-      "issued":log.issued,"renders":log.renders,"discarded_renders":log.discarded_renders}),
-    )
+    Ok(Box::new(Report {
+      duration_us: micros(log.start.elapsed()),
+      log,
+    }))
   }
 
   pub(super) fn tracing(&self) -> bool {
@@ -371,6 +477,7 @@ impl Preview {
     let target = m.current();
     let visible = image.at;
     let frame = Frame {
+      dispatch: Default::default(),
       size: self.image(reference)?.as_ref().ok()?.size,
       refresh: Refresh::default(),
       memory: None,

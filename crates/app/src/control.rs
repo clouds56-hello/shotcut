@@ -293,6 +293,10 @@ pub enum Action {
     blocked: bool,
   },
   #[cfg(feature = "visual-tests")]
+  DelayPositionTest {
+    blocked: bool,
+  },
+  #[cfg(feature = "visual-tests")]
   DelayAudioTest {
     blocked: bool,
   },
@@ -300,10 +304,26 @@ pub enum Action {
   QuitTest {},
 }
 
+/// The socket worker builds large diagnostics after the window hands
+/// over its capture. The UI never expands thousands of timings into JSON.
+pub enum Reply {
+  Data(Value),
+  Trace(Box<crate::preview::Report>),
+}
+
+impl Reply {
+  fn value(self) -> Value {
+    match self {
+      Self::Data(data) => data,
+      Self::Trace(report) => report.value(),
+    }
+  }
+}
+
 pub struct Pending {
   pub action: Action,
   pub deadline: Instant,
-  pub reply: SyncSender<Response>,
+  pub reply: SyncSender<Result<Reply>>,
 }
 
 pub fn error(message: impl ToString) -> Response {
@@ -314,7 +334,7 @@ pub fn error(message: impl ToString) -> Response {
   }
 }
 
-pub fn result(result: Result<Value>) -> Response {
+fn result(result: Result<Value>) -> Response {
   match result {
     Err(e) => error(format!("{e:#}")),
     Ok(data) => Response {
@@ -360,9 +380,10 @@ pub fn listen(
     {
       return error("window closed");
     }
-    answer
-      .recv_timeout(Duration::from_secs(7))
-      .unwrap_or_else(|_| error("window timeout"))
+    match answer.recv_timeout(Duration::from_secs(7)) {
+      Ok(reply) => result(reply.map(Reply::value)),
+      Err(_) => error("window timeout"),
+    }
   })?;
   Ok((Some(server), rx))
 }

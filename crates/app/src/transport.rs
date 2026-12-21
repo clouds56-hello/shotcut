@@ -2,6 +2,8 @@
 //! The window only consumes clock updates. A sink, reader or device call
 //! never runs on the window thread.
 mod buffer;
+mod device;
+pub(crate) use device::Timing;
 mod meter;
 #[cfg(test)]
 mod tests;
@@ -80,6 +82,7 @@ struct Stream {
   peak: f32,
   rebuffers: u64,
   meter: meter::Meter,
+  next_notice: Option<Instant>,
 }
 
 // Start promptly. Once playing, keep enough sound scheduled for a slow
@@ -119,6 +122,7 @@ impl Stream {
       peak: 0.,
       rebuffers: 0,
       meter: meter::Meter::new(origin),
+      next_notice: None,
     })
   }
 
@@ -158,6 +162,7 @@ impl Stream {
     self.start = None;
     self.rebuffers += 1;
     Ok(Some(Reading {
+      measured: Instant::now(),
       at: self.origin,
       queued: 0,
       peak: self.peak,
@@ -167,9 +172,35 @@ impl Stream {
     }))
   }
 
+  /// Missing source data is distinct from a failed device clock. While
+  /// the mixer refills its reserve the sink is stopped at the next real
+  /// sample. Keep the UI informed without moving it or starting a clock.
+  fn waiting(&mut self, now: Instant) -> Option<Reading> {
+    if self
+      .permit
+      .as_ref()
+      .is_some_and(|p| !p.load(Ordering::Acquire))
+    {
+      return None;
+    }
+    if now < *self.next_notice.get_or_insert(now + START_HINT) {
+      return None;
+    }
+    self.next_notice = Some(now + Duration::from_millis(200));
+    Some(Reading {
+      measured: now,
+      at: self.origin,
+      queued: self.next - self.origin,
+      peak: self.peak,
+      levels: [0.; 2],
+      buffering: true,
+      rebuffers: self.rebuffers,
+    })
+  }
   fn pulse(&mut self) -> Result<Option<Reading>> {
     if self.origin >= self.end {
       return Ok(Some(Reading {
+        measured: Instant::now(),
         at: self.end,
         buffering: false,
         rebuffers: self.rebuffers,
@@ -193,16 +224,20 @@ impl Stream {
         return Ok(None);
       }
       self.permit = None;
+      self.next_notice = None;
       self.sink.start()?;
       *self.start.insert(Instant::now())
     };
     let mut at = (self.origin + self.sink.position()?).min(self.end);
+    let mut measured = Instant::now();
     if !self.manual && at >= self.next && self.next < self.end {
       return self.rebuffer();
     }
     self.fill(at)?;
     if self.manual {
-      let target = (self.origin + (start.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as u64)
+      measured = Instant::now();
+      let target = (self.origin
+        + (measured.duration_since(start).as_secs_f64() * f64::from(SAMPLE_RATE)) as u64)
         .min(self.end);
       let mut samples = [[0.; 2]; buffer::BLOCK as usize];
       while at < target {
@@ -225,6 +260,7 @@ impl Stream {
       self.peak = self.peak.max(levels[0].max(levels[1]).min(1.));
     }
     Ok(Some(Reading {
+      measured,
       at,
       peak: self.peak,
       levels,
@@ -236,6 +272,7 @@ impl Stream {
 }
 
 struct Reading {
+  measured: Instant,
   buffering: bool,
   rebuffers: u64,
   queued: u64,
@@ -276,8 +313,15 @@ fn audio(manual: bool, decoder: buffer::Decoder, rx: Receiver<Command>, tx: Send
       }
     }
     if let Some(stream) = &mut active {
-      let Some(value) = stream.pulse().transpose() else {
-        continue;
+      let value = match stream.pulse() {
+        Ok(None) => {
+          let Some(wait) = stream.waiting(Instant::now()) else {
+            continue;
+          };
+          Ok(wait)
+        }
+        Ok(Some(reading)) => Ok(reading),
+        Err(e) => Err(e),
       };
       let done = !value.as_ref().is_ok_and(|reading| reading.at < stream.end);
       if tx
@@ -308,6 +352,10 @@ pub struct Transport {
   pub end: Time,
   sample: Option<Time>,
   last_pulse: Instant,
+  device: device::Device,
+  pub timing: Timing,
+  #[cfg(feature = "visual-tests")]
+  pub delay_positions: bool,
   pub solo: Option<Id>,
   pub muted: bool,
   pub looping: bool,
@@ -343,6 +391,10 @@ impl Transport {
       end: Time::ZERO,
       sample: None,
       last_pulse: Instant::now(),
+      device: Default::default(),
+      timing: Default::default(),
+      #[cfg(feature = "visual-tests")]
+      delay_positions: false,
       solo: None,
       muted: false,
       looping: false,
@@ -385,6 +437,12 @@ impl Transport {
     self.anchor = None;
     self.preroll = None;
     self.sample = None;
+    self.device = Default::default();
+    self.timing = Default::default();
+    #[cfg(feature = "visual-tests")]
+    {
+      self.delay_positions = false;
+    }
     self.queued = 0;
     self.buffering = false;
     self.video_buffering = false;
@@ -445,6 +503,14 @@ impl Transport {
   /// Target the next slot using the same clock as position(). Waking
   /// between distant frames keeps the viewer responsive to user input.
   pub fn wake_for(&self, next: Time, now: Instant) -> Instant {
+    if self.uses_audio() {
+      let poll = now + Duration::from_millis(6);
+      let boundary = next
+        .units_ceil(SAMPLE_RATE)
+        .ok()
+        .and_then(|sample| self.device.deadline(sample));
+      return boundary.map_or(poll, |t| t.max(now).min(poll));
+    }
     let Some((start, tick)) = self.anchor else {
       return now;
     };
@@ -476,6 +542,7 @@ impl Transport {
     shown: Option<Time>,
     next_ready: bool,
   ) -> Option<Time> {
+    self.timing = Timing::default();
     let (start, tick) = self.anchor?;
     if let Some(permit) = &self.preroll {
       let elapsed = tick.elapsed();
@@ -515,21 +582,23 @@ impl Transport {
         continue;
       }
       match pulse.value {
-        Ok(Reading {
-          at,
-          peak,
-          levels,
-          queued,
-          buffering,
-          rebuffers,
-        }) => {
-          self.buffering = buffering;
-          self.rebuffers = rebuffers;
-          self.queued = queued;
-          self.sample = Time::new(at, SAMPLE_RATE).ok();
-          self.peak = peak;
-          self.levels = levels;
-          self.last_pulse = Instant::now();
+        Ok(reading) => {
+          // A test may lose position updates while the audio sink continues.
+          // Always deliver real buffering, end and failure notifications.
+          #[cfg(feature = "visual-tests")]
+          if self.delay_positions && !reading.buffering && reading.queued > 0 {
+            continue;
+          }
+          let now = Instant::now();
+          if self.device.observe(&reading, &mut self.timing, now) {
+            self.last_pulse = now
+          }
+          self.buffering = reading.buffering;
+          self.rebuffers = reading.rebuffers;
+          self.queued = reading.queued;
+          self.sample = Time::new(reading.at, SAMPLE_RATE).ok();
+          self.peak = reading.peak;
+          self.levels = reading.levels;
         }
         Err(e) => {
           self.fallback(format!("Audio unavailable · {e:#}"));
@@ -537,7 +606,12 @@ impl Transport {
         }
       }
     }
-    if self.last_pulse.elapsed() > Duration::from_secs(3) {
+    if self.sample.is_some()
+      && let Some(at) = self.device.position(&mut self.timing, Instant::now())
+    {
+      self.sample = Time::new(at, SAMPLE_RATE).ok();
+    }
+    if self.sample.is_some() && self.last_pulse.elapsed() > Duration::from_secs(3) {
       self.fallback("Audio clock timed out".into());
     }
     self.sample

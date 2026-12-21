@@ -130,7 +130,7 @@ The viewer prepares about 400 ms of pictures across a cut, subject to the [share
 
 Before a cut the player can also read the first samples of up to two incoming videos on a separate thread. A jump or change of working file discards the prediction. A late sample follows the ordinary playback path.
 
-If a slow audio read exhausts the queue, **Buffering audio…** appears and both panes wait at the last audible time. Playback resumes on the next sample when sound is ready. You can pause or seek while waiting. A persistent failure appears as an audio error.
+The sound device sets the playback clock. When the next position update is late, Review can follow up to 100 ms of audio already queued for playback after confirming that the device position is advancing. It cannot run past the scheduled samples or declare the end from that estimate. A seek or pause discards the estimate. If a slow read drains the queue, **Buffering audio…** appears and both panes wait at the next unheard sample. A connected mixer can keep waiting beyond the device timeout. Playback resumes from that sample when sound is ready. You can pause or seek while waiting. Actual decoder failures and a stopped or unresponsive device still produce a warning.
 
 Test input dispatch uses the hidden GPUI window directly. Input simulation and scene capture require both the visual test feature and an inactive, invisible test window. No operating system input is synthesized.
 

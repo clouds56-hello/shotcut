@@ -24,7 +24,7 @@ use budget::Screen;
 mod files;
 mod incoming;
 mod trace;
-pub(crate) use trace::Paint;
+pub(crate) use trace::{Paint, Report};
 mod waveform;
 pub use files::FileSample;
 use files::FileTiles;

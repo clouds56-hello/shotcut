@@ -302,7 +302,9 @@ impl Review {
             }
             let started = Instant::now();
             let changed = review.tick(window);
-            review.preview.trace_tick(deadline, started);
+            review
+              .preview
+              .trace_tick(deadline, started, review.transport.timing);
             if changed {
               cx.notify();
             }
@@ -316,7 +318,7 @@ impl Review {
           draw_hidden = hidden && changed;
           for command in commands.try_iter().take(16) {
             if Instant::now() > command.deadline {
-              let _ = command.reply.send(control::error("request expired"));
+              let _ = command.reply.send(Err(anyhow::anyhow!("request expired")));
               continue;
             }
             draw_hidden |= hidden && !matches!(command.action, Action::View {} | Action::Focus {});
@@ -337,15 +339,17 @@ impl Review {
                 Action::PointerTest { .. } | Action::ScrollTest { .. } | Action::KeyTest { .. }
               )
             {
-              let answer = control::result(control::test_input(&command.action, window, cx));
+              let answer =
+                control::test_input(&command.action, window, cx).map(control::Reply::Data);
               let _ = command.reply.send(answer);
               continue;
             }
-            let result = view.update(cx, |review, cx| review.handle(command.action, window, cx));
-            let response = match result {
-              Ok(data) => control::result(data),
-              Err(_) => control::error("window closed"),
-            };
+            let response = view
+              .update(cx, |review, cx| {
+                let result = review.handle(command.action, window, cx)?;
+                Ok(result.unwrap_or_else(|| control::Reply::Data(review.status(window))))
+              })
+              .unwrap_or_else(|_| Err(anyhow::anyhow!("window closed")));
             let _ = command.reply.send(response);
           }
           // A queued play can turn an idle viewer into a running one in
@@ -387,10 +391,9 @@ impl Review {
     if self.transport.preparing() {
       return now + Duration::from_millis(3);
     }
-    // A silent clock has an exact next boundary. Audio device pulses
-    // arrive independently and should keep their short polling interval.
+    // Wake at the next picture boundary. An audio clock keeps polling
+    // for actual device readings even between distant pictures.
     if ready
-      && !self.transport.uses_audio()
       && !self.transport.video_buffering
       && let Ok(next) = m.frame_start(m.current()).sample_plus(m.step())
     {
@@ -1074,13 +1077,16 @@ impl Review {
       cx.notify();
     }
   }
+  /// Ordinary navigation returns no payload. Only a socket caller needs
+  /// the full current status, which can include a large inspector tree.
   fn handle(
     &mut self,
     action: Action,
     window: &mut Window,
     cx: &mut Context<Self>,
-  ) -> Result<Value> {
+  ) -> Result<Option<control::Reply>> {
     use Action::*;
+    let payload = |data| Some(control::Reply::Data(data));
     let mut reframe = false;
     let mut reposition = false;
     let mut sources = false;
@@ -1091,13 +1097,17 @@ impl Review {
     let prior_pair = self.model.audio_pair();
     let mut visiting_a = false;
     match action {
-      View {} => return Ok(self.status(window)),
+      View {} => return Ok(None),
       HandoffUpdate {
         process_id,
         build,
         replacement,
         token,
-      } => return self.handoff(process_id, &build, &replacement, token),
+      } => {
+        return self
+          .handoff(process_id, &build, &replacement, token)
+          .map(payload);
+      }
       StartProxies { token, ids } => {
         self.prepare_selected(token, ids)?;
       }
@@ -1109,8 +1119,13 @@ impl Review {
       RemoveProxies { generation, ids } => {
         self.clear_selected(generation, ids)?;
       }
-      StartTrace { capacity } => return self.preview.start_trace(capacity),
-      FinishTrace {} => return self.preview.finish_trace(),
+      StartTrace { capacity } => return self.preview.start_trace(capacity).map(payload),
+      FinishTrace {} => {
+        return self
+          .preview
+          .finish_trace()
+          .map(|log| Some(control::Reply::Trace(log)));
+      }
       Play {} => {
         self.pending_steps = 0;
         ensure!(
@@ -1841,7 +1856,8 @@ impl Review {
         return control::capture(
           window,
           self.socket.as_deref().context("test socket missing")?,
-        );
+        )
+        .map(payload);
       }
       #[cfg(feature = "visual-tests")]
       DelayVideoTest { blocked } => {
@@ -1852,6 +1868,15 @@ impl Review {
         self
           .preview
           .withhold_frames(blocked, self.transport.playing());
+      }
+      #[cfg(feature = "visual-tests")]
+      DelayPositionTest { blocked } => {
+        ensure!(
+          self.offscreen && !window.is_visible() && !window.is_window_active(),
+          "a hidden test window is required"
+        );
+        ensure!(self.transport.uses_audio(), "play audio first");
+        self.transport.delay_positions = blocked;
       }
       #[cfg(feature = "visual-tests")]
       DelayAudioTest { blocked } => {
@@ -1875,7 +1900,8 @@ impl Review {
           .as_ref()
           .context("No test connection")?
           .finish_request(|| -> Result<Value> { Ok(self.status(window)) })?
-          .context("An agent operation is in progress");
+          .context("An agent operation is in progress")
+          .map(payload);
       }
     }
     if self.reading_comments() && self.comments.composing() && self.comments.input.is_none() {
@@ -1939,6 +1965,6 @@ impl Review {
       self.thumbnails(None);
     }
     cx.notify();
-    Ok(self.status(window))
+    Ok(None)
   }
 }

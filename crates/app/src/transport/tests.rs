@@ -251,3 +251,92 @@ fn silent_wakes_aim_at_the_real_fractional_boundary_after_layout() -> Result<()>
   assert!(t.wake_for(Time::seconds(5), tick) <= tick + Duration::from_millis(11));
   Ok(())
 }
+
+#[test]
+fn a_connected_mixer_can_wait_beyond_the_device_timeout_without_faking_a_clock() -> Result<()> {
+  let (_tx, rx) = buffer::manual();
+  let mut stream = Stream::connect(18, rx, 1453, 60000, true)?;
+  let gate = StartPermit::default();
+  stream.permit = Some(gate.clone());
+  let start = Instant::now();
+  assert!(stream.waiting(start).is_none());
+  assert!(stream.waiting(start + Duration::from_secs(1)).is_none());
+  gate.store(true, Ordering::Release);
+  let mut device = device::Device::default();
+  let mut timing = Timing::default();
+  let first = start + Duration::from_secs(2);
+  assert!(stream.waiting(first).is_none());
+  for i in 0..=30 {
+    let now = first + START_HINT + Duration::from_millis(200 * i);
+    let beat = stream.waiting(now).unwrap();
+    assert!(device.observe(&beat, &mut timing, now));
+    assert!(beat.buffering && beat.rebuffers == 0);
+    assert_eq!(beat.at, 1453);
+    assert!(device.position(&mut timing, now).is_none());
+    assert!(stream.waiting(now + Duration::from_millis(100)).is_none());
+  }
+  Ok(())
+}
+
+#[test]
+fn a_frozen_device_cannot_keep_the_watchdog_alive_by_repeating_a_sample() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let mut t = Transport::new(MediaRoot::new(tmp.path())?, true)?;
+  let (tx, rx) = mpsc::channel();
+  t.rx = rx;
+  let now = Instant::now();
+  t.anchor = Some((Time::ZERO, now));
+  t.end = Time::seconds(10);
+  t.sample = Some(Time::ZERO);
+  let report = || {
+    tx.send(Pulse {
+      key: 0,
+      value: Ok(Reading {
+        measured: Instant::now(),
+        at: 4800,
+        queued: 8192,
+        peak: 0.,
+        levels: [0.; 2],
+        buffering: false,
+        rebuffers: 0,
+      }),
+    })
+    .unwrap()
+  };
+  report();
+  let at = t.position(Time::ZERO, true, None, true).unwrap();
+  assert_eq!(at, Time::millis(100));
+  assert!(t.uses_audio());
+  t.last_pulse = now - Duration::from_secs(4);
+  report();
+  assert!(t.position(at, true, Some(at), true).is_none());
+  assert!(!t.uses_audio());
+  assert!(t.warning.is_some());
+  assert!(t.position(at, true, Some(at), true).unwrap() >= at);
+  Ok(())
+}
+
+#[test]
+fn a_reported_device_failure_outweighs_a_late_timer() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let mut t = Transport::new(MediaRoot::new(tmp.path())?, true)?;
+  let (tx, rx) = mpsc::channel();
+  t.rx = rx;
+  let start = Instant::now() - Duration::from_secs(4);
+  t.anchor = Some((Time::ZERO, start));
+  t.last_pulse = start;
+  t.sample = Some(Time::millis(240));
+  tx.send(Pulse {
+    key: t.key,
+    value: Err(anyhow::anyhow!("device removed")),
+  })
+  .unwrap();
+  assert_eq!(t.position(Time::ZERO, true, None, true), None);
+  assert!(!t.uses_audio());
+  assert_eq!(
+    t.warning.as_deref(),
+    Some("Audio unavailable · device removed")
+  );
+  assert_eq!(t.anchor.unwrap().0, Time::millis(240));
+  Ok(())
+}

@@ -221,6 +221,8 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   app.quit()
 }
 
+#[path = "trace/clock.rs"]
+mod clock;
 #[path = "trace/performance.rs"]
 mod performance;
 
@@ -258,7 +260,15 @@ fn audio_starvation_parks_both_panes_and_a_seek_cancels_the_wait() -> Result<()>
   };
   let stalled = park(1)?;
   app.capture("waiting")?;
-  assert_eq!(app.ready()?["at"], stalled["at"]);
+  // A connected source may take longer than the device clock watchdog
+  // to return samples. Silence must not take over the two pictures.
+  thread::sleep(Duration::from_millis(3300));
+  let held = app.ready()?;
+  assert_eq!(held["at"], stalled["at"]);
+  assert_eq!(held["audio_clock"], true);
+  assert_eq!(held["audio_buffering"], true);
+  assert!(held["audio_warning"].is_null());
+  assert_eq!(held["clock_generation"], stalled["clock_generation"]);
   block(false)?;
   let resumed = app.wait(|v| v["audio_buffering"] == false && v["at"] != stalled["at"])?;
   assert_eq!(resumed["audio_clock"], true);
@@ -396,8 +406,11 @@ fn starting_playback_waits_for_the_first_pair_and_can_be_cancelled() -> Result<(
     assert_eq!(frozen["video_rebuffers"], 0);
     assert_eq!(frozen["video_buffering"], true);
     assert_eq!(frozen["audio_peak"], 0.);
-    app.readback(key)?;
-    hold(false)?;
+    // Keep PNG conversion outside the 500 ms startup deadline. A
+    // slow readback can otherwise turn this into the timeout case.
+    let release = hold(false)?;
+    assert_eq!(release["preparing_playback"], true, "{key}");
+    assert_eq!(release["at"], frozen["at"]);
     let moved = app
       .wait(|v| v["playing"] == true && v["at"] != frozen["at"] && v["at"] != seek(25, 24)["at"])?;
     assert_eq!(moved["clock_generation"], frozen["clock_generation"]);
@@ -414,6 +427,36 @@ fn starting_playback_waits_for_the_first_pair_and_can_be_cancelled() -> Result<(
         .find(|&n| n > 24);
       assert_eq!(first, Some(25), "{key}, side A {reference}");
     }
+
+    // In a separate run, keep frames back even after the grace period.
+    // The audio clock keeps running while a silent player waits for video.
+    app.send(seek(1, 1))?;
+    app.ready()?;
+    hold(true)?;
+    app.send(json!({"op":"play"}))?;
+    let waiting = app.wait(|v| v["preparing_playback"] == true && v["video_buffering"] == true)?;
+    app.readback(key)?;
+    let late = app.wait(|v| {
+      v["preparing_playback"] == false
+        && if muted {
+          v["video_rebuffers"] == 1 && v["video_buffering"] == true
+        } else {
+          v["audio_peak"].as_f64() > Some(0.) && v["at"] != waiting["at"]
+        }
+    })?;
+    assert_eq!(late["shown_at"], waiting["shown_at"]);
+    assert_eq!(late["shown_a_at"], late["shown_b_at"]);
+    assert_eq!(late["audio_clock"], !muted);
+    assert_eq!(late["video_buffering"], muted);
+    assert_eq!(late["ready"], false);
+    hold(false)?;
+    let resumed =
+      app.wait(|v| v["ready"] == true && v["playing"] == true && v["at"] != late["at"])?;
+    assert_eq!(resumed["clock_generation"], waiting["clock_generation"]);
+    assert_eq!(resumed["shown_a_at"], resumed["at"]);
+    assert_eq!(resumed["shown_b_at"], resumed["at"]);
+    app.send(json!({"op":"pause"}))?;
+    app.ready()?;
   }
   app.send(seek(4, 1))?;
   app.ready()?;
