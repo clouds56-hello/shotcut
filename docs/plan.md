@@ -419,6 +419,12 @@ If a recording is sitting on its first picture, pressing play should not leave t
 
 Check repeated play and pause, an isolated source, both sides of version comparison, a selected camera and different output frame rates. Change the placement and the local preview pool while waiting. Discard stale results promptly. Running an idle decode loop, delaying an explicit seek, growing the picture queue without a limit, trusting an old working token or showing a frame before its proper time is a failure.
 
+### Run the verified reviewer
+
+For each validated editor change, leave the current local V2 build open for review. Cover a closed viewer, an already current viewer, a live older build, and a dead or mismatched endpoint. A second run with the same build must preserve the running process. After installing a replacement, use a normal application handoff and check the build and process that actually answer on the same private socket. Keep the selected working document, source or shot, time, observer and timeline position. Keep V1, the edit and history untouched. Never quit an unrelated process or use test-only commands in the working window.
+
+Verify the signed executables on disposable files behind an inactive, hidden window before switching the working viewer. Check that unrelated or uncertain ownership, a failed verification, pending work or a workspace save failure cannot trigger a forced exit. Treat a newly opened example in place of an existing project, a stale process behind a current bundle, lost viewing context or a silent launch failure as a failed update. Document any unavoidable interruption to playback or the private connection.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

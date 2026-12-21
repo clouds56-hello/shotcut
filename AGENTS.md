@@ -36,6 +36,6 @@
 
 # Local application updates
 
-- After editor changes pass validation, update the local Clip Review app bundle. If the working editor is open, relaunch it on the new build with `--no-activate`. Keep its project, agent connection and viewing position. Verify the running build as well as the installed executable.
+- Always run the latest verified native Clip Review V2 for the user to review. After validating editor changes, install the new local bundle. Start it even when the previous viewer was closed. If it is already running, update that session without opening a second working viewer. Use `--no-activate` and preserve the project, private agent connection and viewing position. Verify both the installed executable and the running build.
 - An open working copy does not block an update. Leave edits and checkpoints alone. Keep update and restore operations separate from automated testing.
 - During V2 development install the V2 app separately. Preserve the frozen V1 installation, its connections and its projects. Apply the update and resume checks above to the matching application generation.
