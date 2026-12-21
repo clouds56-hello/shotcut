@@ -45,11 +45,38 @@ pub fn process_memory() -> Option<Memory> {
 unsafe extern "C" {
   fn rv_memory(resident: *mut u64, footprint: *mut u64, compressed: *mut u64) -> i32;
   fn rv_buffer_create(width: u32, height: u32, format: u32) -> *mut CVPixelBuffer;
+  fn rv_preview_pool(width: u32, height: u32) -> *mut CVPixelBufferPool;
+  fn rv_preview_buffer(pool: &CVPixelBufferPool) -> *mut CVPixelBuffer;
 }
 
 pub(crate) const BGRA: u32 = kCVPixelFormatType_32BGRA;
 const VIDEO_RANGE: u32 = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 pub(crate) const NV12: u32 = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+
+/// Storage for one monitor pane on its render worker. A submitted picture
+/// can outlive its pool, including across a resize or leaving comparison.
+#[derive(Default)]
+pub struct MonitorTarget {
+  size: Option<Size>,
+  pool: Option<CFRetained<CVPixelBufferPool>>,
+}
+
+impl MonitorTarget {
+  fn acquire(&mut self, size: Size) -> Option<Buffer> {
+    if self.size != Some(size) {
+      self.size = Some(size);
+      // SAFETY: The helper accepts validated dimensions and returns
+      // a new pool at +1 or null. The worker owns that retain.
+      self.pool = unsafe {
+        NonNull::new(rv_preview_pool(size.width, size.height)).map(|ptr| CFRetained::from_raw(ptr))
+      };
+    }
+    let pool = self.pool.as_deref()?;
+    // SAFETY: The pool is live for this call. The result is a new
+    // retain on an available buffer or null if both are still busy.
+    unsafe { NonNull::new(rv_preview_buffer(pool)).map(|ptr| Buffer(CFRetained::from_raw(ptr))) }
+  }
+}
 
 #[derive(Clone)]
 pub(crate) struct Buffer(pub(crate) CFRetained<CVPixelBuffer>);
@@ -62,7 +89,7 @@ unsafe impl Send for Buffer {}
 unsafe impl Sync for Buffer {}
 
 impl Buffer {
-  pub(crate) fn create(size: Size, format: u32) -> Result<Self> {
+  fn validate(size: Size, format: u32) -> Result<()> {
     ensure!(size.width > 0 && size.height > 0, "empty pixel buffer");
     if format == NV12 {
       ensure!(
@@ -70,6 +97,25 @@ impl Buffer {
         "a 4:2:0 surface requires even dimensions"
       );
     }
+    Ok(())
+  }
+
+  pub(crate) fn monitor(size: Size, target: &mut MonitorTarget) -> Result<(Self, bool)> {
+    Self::validate(size, NV12)?;
+    if let Some(buffer) = target.acquire(size) {
+      return Ok((buffer, true));
+    }
+    // A retained texture or a queued picture may still need either
+    // surface. Keep drawing without waiting or enlarging the pool.
+    Ok((Self::allocate(size, NV12)?, false))
+  }
+
+  pub(crate) fn create(size: Size, format: u32) -> Result<Self> {
+    Self::validate(size, format)?;
+    Self::allocate(size, format)
+  }
+
+  fn allocate(size: Size, format: u32) -> Result<Self> {
     // SAFETY: The helper accepts scalar dimensions and returns an owned
     // pixel buffer or null. Core Video also validates format and size.
     let ptr = unsafe { rv_buffer_create(size.width, size.height, format) };

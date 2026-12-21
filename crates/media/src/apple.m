@@ -33,6 +33,31 @@ CVPixelBufferRef rv_buffer_create(uint32_t width, uint32_t height, uint32_t form
   }
 }
 
+// Core Video recycles a surface only after every consumer lets it go.
+// Each monitor pane has its own size and at most two pooled pictures.
+CVPixelBufferPoolRef rv_preview_pool(uint32_t width, uint32_t height) {
+  @autoreleasepool {
+    NSMutableDictionary *attributes =
+      [pixel_attributes(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) mutableCopy];
+    attributes[(id)kCVPixelBufferWidthKey] = @(width);
+    attributes[(id)kCVPixelBufferHeightKey] = @(height);
+    CVPixelBufferPoolRef pool = NULL;
+    CVReturn status = CVPixelBufferPoolCreate(NULL, NULL,
+      (__bridge CFDictionaryRef)attributes, &pool);
+    return status == kCVReturnSuccess ? pool : NULL;
+  }
+}
+
+CVPixelBufferRef rv_preview_buffer(CVPixelBufferPoolRef pool) {
+  @autoreleasepool {
+    NSDictionary *limit = @{(id)kCVPixelBufferPoolAllocationThresholdKey: @2};
+    CVPixelBufferRef buffer = NULL;
+    CVReturn status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(NULL,
+      pool, (__bridge CFDictionaryRef)limit, &buffer);
+    return status == kCVReturnSuccess ? buffer : NULL;
+  }
+}
+
 typedef struct {
   int64_t ticks;
   int32_t scale;

@@ -3,10 +3,10 @@
 mod cube;
 pub use cube::supported as is_cube_path;
 mod surface;
-pub use surface::PreviewSurface;
 pub use surface::{Memory, process_memory};
+pub use surface::{MonitorTarget, PreviewSurface};
 mod display;
-pub use display::{Display, PresentationCost};
+pub use display::{Display, MonitorStyle, PresentationCost};
 mod native;
 mod reader;
 mod typography;

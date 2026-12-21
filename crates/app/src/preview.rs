@@ -6,7 +6,10 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use review_core::{Id, Picture, Project, Size, Time};
-use review_media::{Engine, FrameTimes, MediaRoot, PreviewInputs, PreviewSurface, ProxyFiles};
+use review_media::{
+  Engine, FrameTimes, MediaRoot, MonitorStyle, MonitorTarget, PreviewInputs, PreviewSurface,
+  ProxyFiles,
+};
 use review_render::{Guides, Observer};
 use std::{
   collections::{BTreeMap, VecDeque},
@@ -179,6 +182,7 @@ impl Request {
   fn render(
     &self,
     engine: &mut Engine,
+    target: &mut MonitorTarget,
     reference: bool,
     current: &dyn Fn() -> bool,
   ) -> Option<MonitorImage> {
@@ -193,11 +197,16 @@ impl Request {
     self.resolve(project, reference).transpose().map(|sample| {
       sample
         .and_then(|sample| {
-          let render=|engine:&mut Engine|self.render_sample(engine,project,sample,reference,current);
-          if reference && self.archived
-            || matches!(&self.subject,Subject::Source(id) if project.clip(id).is_err() && project.shot(id).is_err()){
+          let render = |engine: &mut Engine| {
+            self.render_sample(engine, target, project, sample, reference, current)
+          };
+          let raw_source = matches!(&self.subject, Subject::Source(id)
+            if project.clip(id).is_err() && project.shot(id).is_err());
+          if reference && self.archived || raw_source {
             engine.with_originals(render)
-          }else{render(engine)}
+          } else {
+            render(engine)
+          }
         })
         .map_err(MonitorError::from)
     })
@@ -206,6 +215,7 @@ impl Request {
   fn render_sample(
     &self,
     engine: &mut Engine,
+    target: &mut MonitorTarget,
     project: &Project,
     sample: ViewSample,
     reference: bool,
@@ -230,15 +240,15 @@ impl Request {
         let solo = visibility.frame(project, &mut frame);
         let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
         anyhow::ensure!(current(), "render superseded");
-        let present = |gpu: &review_render::Gpu| {
-          if self.warnings {
-            engine.display.warnings(gpu, &rendered)
-          } else if solo.is_some_and(model::SoloFrame::inspect_alpha) {
-            engine.display.inspect(gpu, &rendered)
-          } else {
-            engine.display.preview(gpu, &rendered)
-          }
+        let style = if self.warnings {
+          MonitorStyle::Warnings
+        } else if solo.is_some_and(model::SoloFrame::inspect_alpha) {
+          MonitorStyle::Transparency
+        } else {
+          MonitorStyle::Picture
         };
+        let mut present =
+          |gpu: &review_render::Gpu| engine.display.present(gpu, &rendered, style, Some(target));
         let (surface, color) = if self.scopes {
           let (image, report) = engine.renderer.measure_during(&rendered, present);
           (
@@ -383,13 +393,18 @@ impl Request {
       grades: Default::default(),
       color: None,
       timing,
-      surface: if matches!(self.subject, Subject::Source(_))
-        || solo.is_some_and(model::SoloFrame::inspect_alpha)
-      {
-        engine.display.inspect(engine.renderer.gpu(), &frame)?
-      } else {
-        engine.display.preview(engine.renderer.gpu(), &frame)?
-      },
+      surface: engine.display.present(
+        engine.renderer.gpu(),
+        &frame,
+        if matches!(self.subject, Subject::Source(_))
+          || solo.is_some_and(model::SoloFrame::inspect_alpha)
+        {
+          MonitorStyle::Transparency
+        } else {
+          MonitorStyle::Picture
+        },
+        Some(target),
+      )?,
       size: frame.size,
       overlay,
     })
@@ -607,6 +622,8 @@ fn run(
   epoch: &AtomicU64,
 ) -> Result<()> {
   let mut engine = Engine::new(root.clone())?;
+  let mut primary = MonitorTarget::default();
+  let mut comparison = MonitorTarget::default();
   let mut incoming = incoming::Incoming::default();
   let mut proxies = ProxyFiles::default();
   let mut last = trace::LastTask::default();
@@ -693,8 +710,8 @@ fn run(
       };
       let render = |engine: &mut Engine| {
         (
-          job.render(engine, false, &current),
-          job.render(engine, true, &current),
+          job.render(engine, &mut primary, false, &current),
+          job.render(engine, &mut comparison, true, &current),
         )
       };
       let (image, reference) = if job.advancing {
@@ -702,6 +719,9 @@ fn run(
       } else {
         engine.monitor_frame(render)
       };
+      if job.reference.is_none() {
+        comparison = MonitorTarget::default();
+      }
       let stopped = cancelled.get();
       let (image, reference) = if stopped {
         (None, None)

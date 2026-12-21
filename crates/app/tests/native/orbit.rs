@@ -73,6 +73,13 @@ fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Resul
       .as_array()
       .unwrap()
       .iter()
+      .any(|r| r["presentation"]["pooled_surfaces"] == 1)
+  );
+  assert!(
+    report["renders"]
+      .as_array()
+      .unwrap()
+      .iter()
       .all(|r| r["cancelled"] == false && r["failed"] == false)
   );
   let paints = report["paints"].as_array().unwrap();
@@ -165,6 +172,7 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
     let parked = app.ready()?;
     check_pose(&parked);
     assert!(parked["reference_size"].is_object());
+    app.send(json!({"op":"start_trace","capacity":512}))?;
     app.send(json!({"op":"play"}))?;
     let first = app.wait(|v| v["playing"] == true && v["at"] != parked["at"])?;
     let mut seen = vec![];
@@ -193,6 +201,21 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
     assert_eq!(end["observer"]["yaw"], 18.);
     assert_eq!(end["token"], parked["token"]);
     assert_eq!(end["shown_a_at"], end["shown_b_at"]);
+    let report = app.send(json!({"op":"finish_trace"}))?;
+    let pairs = report["renders"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|r| &r["presentation"])
+      .filter(|p| p["surfaces"] == 2)
+      .collect::<Vec<_>>();
+    assert!(pairs.iter().any(|p| p["pooled_surfaces"] == 2));
+    // More than two complete pairs can be retained for playback.
+    assert!(
+      pairs
+        .iter()
+        .any(|p| p["pooled_surfaces"].as_u64().unwrap() < 2)
+    );
   }
   app.capture("turned")?;
   app.quit()

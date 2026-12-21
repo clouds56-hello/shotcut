@@ -62,6 +62,8 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
     }
     assert_eq!(render["failed"], false);
     let display = &render["presentation"];
+    assert!(display["pooled_surfaces"].as_u64().unwrap() <= display["surfaces"].as_u64().unwrap());
+    assert!(display["acquire_us"].as_u64().unwrap() <= display["submit_us"].as_u64().unwrap());
     if render["cancelled"] == true {
       assert_eq!(render["obsolete"], true);
       assert!(display["surfaces"].as_u64().unwrap() < 2);

@@ -1,4 +1,4 @@
-use crate::surface::{BGRA, Buffer, NV12, PreviewSurface};
+use crate::surface::{BGRA, Buffer, MonitorTarget, NV12, PreviewSurface};
 use anyhow::{Result, bail};
 use review_render::{Gpu, Rendered};
 use std::{
@@ -12,8 +12,20 @@ use wgpu::TextureFormat as Format;
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct PresentationCost {
   pub surfaces: u32,
+  /// Acquisitions through Core Video, including the initial allocation.
+  pub pooled_surfaces: u32,
+  /// Time getting storage, included in submit_us.
+  pub acquire_us: u64,
   pub submit_us: u64,
   pub wait_us: u64,
+}
+
+/// Monitor-only treatments leave the rendered picture and exports untouched.
+#[derive(Clone, Copy)]
+pub enum MonitorStyle {
+  Picture,
+  Transparency,
+  Warnings,
 }
 
 /// Convert a finished linear picture to an IOSurface-backed video frame.
@@ -86,48 +98,55 @@ impl Display {
   }
 
   pub fn preview(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
-    Ok(PreviewSurface(self.convert(
-      gpu,
-      frame,
-      NV12,
-      &[&self.luma, &self.chroma],
-    )?))
+    self.present(gpu, frame, MonitorStyle::Picture, None)
   }
 
-  /// Paint over-range and under-range areas on the monitor surface only.
-  pub fn warnings(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
-    Ok(PreviewSurface(self.convert(
-      gpu,
-      frame,
-      NV12,
-      &[&self.warning_luma, &self.warning_chroma],
-    )?))
-  }
-
-  /// Make transparency apparent in an asset preview. This backing is
-  /// outside the render graph and cannot affect a shot or an export.
   pub fn inspect(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
-    Ok(PreviewSurface(self.convert(
-      gpu,
-      frame,
-      NV12,
-      &[&self.inspected_luma, &self.inspected_chroma],
-    )?))
+    self.present(gpu, frame, MonitorStyle::Transparency, None)
+  }
+
+  pub fn warnings(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
+    self.present(gpu, frame, MonitorStyle::Warnings, None)
+  }
+
+  /// Pass the same target for consecutive pictures of one pane. Still
+  /// thumbnails use independent storage for their longer lifetimes.
+  pub fn present(
+    &self,
+    gpu: &Gpu,
+    frame: &Rendered,
+    style: MonitorStyle,
+    target: Option<&mut MonitorTarget>,
+  ) -> Result<PreviewSurface> {
+    let passes = match style {
+      MonitorStyle::Picture => [&self.luma, &self.chroma],
+      MonitorStyle::Transparency => [&self.inspected_luma, &self.inspected_chroma],
+      MonitorStyle::Warnings => [&self.warning_luma, &self.warning_chroma],
+    };
+    self
+      .convert(gpu, frame, &passes, || match target {
+        Some(target) => Buffer::monitor(frame.size, target),
+        None => Ok((Buffer::create(frame.size, NV12)?, false)),
+      })
+      .map(PreviewSurface)
   }
 
   pub(crate) fn movie(&self, gpu: &Gpu, frame: &Rendered) -> Result<Buffer> {
-    self.convert(gpu, frame, BGRA, &[&self.movie])
+    self.convert(gpu, frame, &[&self.movie], || {
+      Ok((Buffer::create(frame.size, BGRA)?, false))
+    })
   }
 
   fn convert(
     &self,
     gpu: &Gpu,
     frame: &Rendered,
-    format: u32,
     passes: &[&wgpu::RenderPipeline],
+    acquire: impl FnOnce() -> Result<(Buffer, bool)>,
   ) -> Result<Buffer> {
     let start = self.measuring.as_ref().map(|_| Instant::now());
-    let buffer = Buffer::create(frame.size, format)?;
+    let (buffer, pooled) = acquire()?;
+    let acquired = start.map(|start| start.elapsed());
     let source = frame.linear_view();
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     for (plane, pipeline) in passes.iter().enumerate() {
@@ -166,10 +185,14 @@ impl Display {
       submission_index: Some(submission),
       timeout: Some(Duration::from_secs(10)),
     })?;
-    if let (Some(start), Some(submitted), Some(record)) = (start, submitted, &self.measuring) {
+    if let (Some(start), Some(acquired), Some(submitted), Some(record)) =
+      (start, acquired, submitted, &self.measuring)
+    {
       let end = Instant::now();
       if let Ok(mut cost) = record.lock() {
         cost.surfaces += 1;
+        cost.pooled_surfaces += u32::from(pooled);
+        cost.acquire_us += acquired.as_micros() as u64;
         cost.submit_us += submitted.duration_since(start).as_micros() as u64;
         cost.wait_us += end.duration_since(submitted).as_micros() as u64;
       }
@@ -203,15 +226,8 @@ mod tests {
     }
   }
 
-  #[test]
-  fn rendered_surface_is_visible_to_core_video_and_reusable_as_input() -> Result<()> {
-    let mut renderer = Renderer::new()?;
-    let display = Display::new(renderer.gpu())?;
-    let size = Size {
-      width: 64,
-      height: 32,
-    };
-    let picture = Picture {
+  fn picture(size: Size) -> Picture {
+    Picture {
       shot: "first".parse().unwrap(),
       target: None,
       at: Time::ZERO,
@@ -226,7 +242,96 @@ mod tests {
           at: Time::ZERO,
         },
       },
+    }
+  }
+
+  fn surface_id(image: &PreviewSurface) -> u32 {
+    CVPixelBufferGetIOSurface(Some(&image.buffer()))
+      .unwrap()
+      .id()
+  }
+
+  #[test]
+  fn monitor_reuses_only_released_pictures_and_never_waits_for_a_pane() -> Result<()> {
+    let mut renderer = Renderer::new()?;
+    let mut display = Display::new(renderer.gpu())?;
+    let mut primary = MonitorTarget::default();
+    let mut comparison = MonitorTarget::default();
+    let small = Size {
+      width: 64,
+      height: 32,
     };
+    let large = Size {
+      width: 128,
+      height: 64,
+    };
+    let mut render = |size: Size, rgba: [u8; 4]| {
+      renderer.render(&picture(size), size, &mut |gpu, _| {
+        gpu.upload(size, &rgba.repeat((size.width * size.height) as usize))
+      })
+    };
+    let black = render(small, [0, 0, 0, 255])?;
+    let white = render(small, [255; 4])?;
+    let clear = render(large, [0; 4])?;
+    let gpu = renderer.gpu();
+    let draw = |display: &Display, target: &mut MonitorTarget, frame: &Rendered| {
+      display.present(gpu, frame, MonitorStyle::Picture, Some(target))
+    };
+
+    display.measure();
+    let front = draw(&display, &mut primary, &black)?;
+    let pending = draw(&display, &mut primary, &white)?;
+    let held = front.buffer();
+    let id = surface_id(&front);
+    drop(front);
+    // The wrapper is gone but the window still owns a Core Video retain.
+    let extra = draw(&display, &mut primary, &white)?;
+    let other = draw(&display, &mut comparison, &black)?;
+    let cost = display.finish_measurement().unwrap();
+    assert_eq!((cost.surfaces, cost.pooled_surfaces), (4, 3));
+    assert!(cost.acquire_us <= cost.submit_us);
+    let ids = [
+      id,
+      surface_id(&pending),
+      surface_id(&extra),
+      surface_id(&other),
+    ];
+    for (i, id) in ids.iter().enumerate() {
+      assert!(!ids[..i].contains(id));
+    }
+    assert_eq!(bytes(&Buffer(held), 0, 16), [0; 16]);
+
+    display.measure();
+    let recycled = draw(&display, &mut primary, &white)?;
+    assert_eq!(surface_id(&recycled), id);
+    let resized = display.present(gpu, &clear, MonitorStyle::Transparency, Some(&mut primary))?;
+    assert_eq!(
+      CVPixelBufferGetWidth(&resized.buffer()),
+      large.width as usize
+    );
+    assert!(bytes(&resized.0, 0, 1)[0] > 50);
+    let warnings = display.present(gpu, &white, MonitorStyle::Warnings, Some(&mut comparison))?;
+    assert_ne!(surface_id(&warnings), surface_id(&other));
+    let cost = display.finish_measurement().unwrap();
+    assert_eq!((cost.surfaces, cost.pooled_surfaces), (3, 3));
+    drop((primary, comparison));
+    assert_eq!(bytes(&other.0, 0, 16), [0; 16]);
+    for image in [pending, extra, recycled] {
+      assert_eq!(bytes(&image.0, 0, 16), [255; 16]);
+    }
+    assert_eq!(bytes(&display.movie(gpu, &clear)?, 0, 3), [0; 3]);
+    Ok(())
+  }
+
+  #[test]
+  fn rendered_surface_is_visible_to_core_video_and_reusable_as_input() -> Result<()> {
+    let mut renderer = Renderer::new()?;
+    let display = Display::new(renderer.gpu())?;
+    let size = Size {
+      width: 64,
+      height: 32,
+    };
+    let picture = picture(size);
     let rgb = [16u8, 112, 212, 255];
     let output = renderer.render(&picture, size, &mut |gpu, _| {
       gpu.upload(size, &rgb.repeat(64 * 32))
