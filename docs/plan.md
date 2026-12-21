@@ -910,6 +910,12 @@ cargo test --release --locked -p clip-review-v2 --features visual-tests --test n
   measure_observer_turns -- --ignored --test-threads=1 --nocapture
 ```
 
+### Check the decoded picture after a late cut
+
+In a 64-second hidden 4K60 run, two prepared cursors were adopted one and six samples after their scheduled entries. Both decoded the corresponding number of samples without a seek. An earlier test rejected every delayed adoption. The [grid check](../crates/app/tests/native/trace/performance.rs) now checks the requested time and the selected original timestamp against all four source offsets. It verifies whether adoption was exact or advanced, enforces the 125 ms source limit and checks the number of decodes. A second pass forces both offsets through the actual reader and compares all output pixels with a fresh read.
+
+Keep skipped presentations and wrong source choices separate. The first recording reached the last slot but missed 27 presentations and encountered three waits when the queue ran dry. Two further runs drew 3,840 and 3,839 distinct slots. Each included all 15 cut entries. The forced continuations matched source slots 174 and 78 pixel for pixel. The diagnostic change leaves playback scheduling unchanged. A clean run does not rule out a stall under load.
+
 ### Account for skipped work
 
 The [native trace test](../crates/app/tests/native/trace.rs) joins both panes to a single request and checks separate bounded histories for rendering and painting. Cursor selection, positioning, reading samples and importing texture planes are measured sequentially. Monitor submission and the final queue wait are separate. The recorder does no work on thumbnails. A new trace cannot accidentally claim an image queued before its start.

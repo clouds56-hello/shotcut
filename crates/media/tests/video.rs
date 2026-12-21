@@ -311,6 +311,12 @@ fn adopt_only_the_exact_prepared_input_after_a_seek_or_folder_change() -> Result
     let cost = engine.finish_measurement().unwrap().inputs;
     let prep = cost.preparation.unwrap();
     assert_eq!((prep.adopted, prep.advanced), (adopted, advanced));
+    let chosen = cost.video_sample.unwrap();
+    assert_eq!(chosen.requested, at);
+    assert_eq!(
+      chosen.selected,
+      if at < after { Time::millis(400) } else { after }
+    );
     assert_eq!(cost.opened, 1 - adopted);
     assert_eq!(cost.reader.seeks, 1 - adopted);
     let pixels = engine.renderer.capture(&frame)?;
@@ -488,6 +494,9 @@ fn local_copies_are_optional_and_cannot_mask_a_changed_original() -> Result<()> 
       (cost.proxy_inputs, cost.proxy_fallbacks),
       (proxies, failures)
     );
+    let chosen = cost.video_sample.unwrap();
+    assert_eq!(chosen.requested, at);
+    assert_eq!(chosen.selected, ms(at.index_of(ms(100))? * 100));
     let px = engine.renderer.capture(&f)?;
     let color = px.pixel(160, 90);
     assert_eq!(color[0] > 200, at < ms(500));
@@ -655,6 +664,7 @@ fn filmstrips_leave_both_parked_cameras_ready_for_the_next_frame() -> Result<()>
     pair(&mut e, 0)?;
     let hits = e.finish_measurement().unwrap().inputs;
     assert_eq!(hits.reader.decoded, 0);
+    assert!(hits.video_sample.is_none());
     assert_eq!(hits.cursors, 2);
     for n in 0..2 {
       e.start_measurement();

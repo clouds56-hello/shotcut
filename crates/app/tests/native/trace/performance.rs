@@ -83,24 +83,107 @@ fn source(dir: &Path) -> Result<()> {
   Ok(())
 }
 
+/// The pattern uses four different entry offsets at exactly 60 fps.
+/// Request time and decoded PTS must agree even after a missed cut.
+fn check_pattern(render: &Value) -> Result<Option<(u64, u64)>> {
+  let at: Time = serde_json::from_value(render["at"].clone())?;
+  let slot = at.units_floor(60)?;
+  ensure!(
+    slot < 3840 && at == Time::new(slot, 60)?,
+    "invalid grid position {at:?}"
+  );
+  let cut = slot / 240;
+  let step = slot % 240;
+  let offset = [211, 0, 168, 77][cut as usize % 4];
+  let expected = Time::new(offset + step, 60)?;
+  let inputs = &render["inputs"];
+  ensure!(render["failed"] == false, "render failed at slot {slot}");
+  if render["cancelled"] == true {
+    ensure!(render["obsolete"] == true, "lost a current frame");
+    return Ok(None);
+  }
+  ensure!(
+    inputs["video_inputs"] == 1,
+    "expected one movie at slot {slot}"
+  );
+  for key in ["requested", "selected"] {
+    let actual: Time = serde_json::from_value(inputs["video_sample"][key].clone())?;
+    ensure!(
+      actual == expected,
+      "slot {slot} {key} {actual:?}, expected {expected:?}"
+    );
+  }
+  let sample = &inputs["preparation"];
+  if sample.is_null() || sample["adopted"] == 0 {
+    return Ok(None);
+  }
+  ensure!(
+    sample["offered"] == 1 && sample["adopted"] == 1,
+    "wrong handoff count at slot {slot}"
+  );
+  // The prepared reader can only continue forward within 125 ms of
+  // source time. One extra decoded picture per skipped CFR slot.
+  ensure!(
+    cut > 0 && Time::new(step, 60)? <= Time::millis(125),
+    "unexpected handoff at slot {slot}"
+  );
+  ensure!(
+    sample["advanced"] == u64::from(step != 0),
+    "incorrect continuation at slot {slot}"
+  );
+  ensure!(
+    inputs["reader"]["decoded"] == step,
+    "wrong decode count at slot {slot}"
+  );
+  ensure!(
+    inputs["cold_cursors"] == 0 && inputs["opened"] == 0 && inputs["reader"]["seeks"] == 0,
+    "reopened or sought at slot {slot}"
+  );
+  ensure!(inputs["cursors"] == 1, "wrong cursor count at slot {slot}");
+  Ok(Some((cut, step)))
+}
+
+#[test]
+fn check_on_time_and_late_prepared_pictures_against_their_original_times() -> Result<()> {
+  let record = |late: u64| {
+    json!({
+      "at":Time::new(1440+late,60).unwrap(),"failed":false,"cancelled":false,
+      "inputs":{"video_inputs":1,"cold_cursors":0,"opened":0,"cursors":1,
+        "video_sample":{"requested":Time::new(168+late,60).unwrap(),"selected":Time::new(168+late,60).unwrap()},
+        "preparation":{"offered":1,"adopted":1,"advanced":u64::from(late!=0)},
+        "reader":{"decoded":late,"seeks":0}}
+    })
+  };
+  for step in [0, 1, 6, 7] {
+    assert_eq!(check_pattern(&record(step))?, Some((6, step)));
+  }
+  assert!(check_pattern(&record(8)).is_err());
+  for (group, key, wrong) in [
+    ("video_sample", "selected", json!(Time::new(168, 60)?)),
+    ("video_sample", "requested", json!(Time::new(168, 60)?)),
+    ("preparation", "advanced", json!(0)),
+    ("reader", "decoded", json!(5)),
+    ("reader", "seeks", json!(1)),
+  ] {
+    let mut bad = record(6);
+    bad["inputs"][group][key] = wrong;
+    assert!(check_pattern(&bad).is_err(), "accepted an incorrect {key}");
+  }
+  Ok(())
+}
+
 fn prepared_cuts(renders: &[Value]) -> Result<()> {
   let mut durations = Vec::new();
   let mut memory = 0;
-  for r in renders
-    .iter()
-    .filter(|r| r["inputs"]["preparation"]["adopted"] == 1)
-  {
+  let mut cuts = std::collections::BTreeSet::new();
+  let mut continued = 0;
+  for r in renders {
+    let Some((cut, step)) = check_pattern(r)? else {
+      continue;
+    };
+    ensure!(cuts.insert(cut), "duplicate handoff at cut {cut}");
+    continued += usize::from(step > 0);
     let sample = &r["inputs"]["preparation"];
-    let at: Time = serde_json::from_value(r["at"].clone())?;
-    let slot = at.index_of(Time::new(1, 60)?)?;
-    ensure!(
-      slot.is_multiple_of(240) && slot != 0,
-      "unexpected input at slot {slot}"
-    );
-    assert_eq!(r["inputs"]["cold_cursors"], 0);
-    assert_eq!(r["inputs"]["reader"]["seeks"], 0);
-    assert_eq!(r["inputs"]["reader"]["decoded"], 0);
-    assert_eq!(r["inputs"]["cursors"], 1);
     durations.push(
       sample["elapsed_us"]
         .as_u64()
@@ -114,7 +197,7 @@ fn prepared_cuts(renders: &[Value]) -> Result<()> {
   }
   ensure!(durations.len() <= 15, "too many primed readers");
   eprintln!(
-    "Prepared {} of 15 incoming samples. Longest preparation {:.2} ms. Largest handoff {:.2} MiB.",
+    "Prepared {} of 15 incoming samples, {continued} continued after a late cut. Longest preparation {:.2} ms. Largest handoff {:.2} MiB.",
     durations.len(),
     durations.into_iter().max().unwrap_or(0) as f64 / 1000.,
     memory as f64 / 1048576.
@@ -250,8 +333,54 @@ fn measure_sustained_playback_across_fifteen_cuts() -> Result<()> {
   let returned = app.capture("returned")?;
   assert_eq!(monitor_distance(&known, &returned), 0.);
   assert_eq!(app.ready()?["shown_at"], target["at"]);
+  app.quit()?;
+  delayed_pictures(&project)?;
   assert!(read() == before);
-  app.quit()
+  Ok(())
+}
+
+// Natural playback can hit every entry on a fast machine. Exercise
+// both delayed handoffs independently of the wall clock and compare a
+// full picture with a fresh read at the same original timestamp.
+fn delayed_pictures(dir: &Path) -> Result<()> {
+  let project = review_store::WorkingCopy::open(dir.join("take.changes"))?
+    .state()?
+    .project;
+  let sequence = "uhd".parse().unwrap();
+  let review_core::Object::Media(media) = &project.get(&"film".parse().unwrap())?.object else {
+    bail!("missing grid recording")
+  };
+  let root = review_media::MediaRoot::new(dir)?;
+  let mut engine = review_media::Engine::new(root.clone())?;
+  for (cut, offset, step) in [(1440, 168, 6), (2640, 77, 1)] {
+    let at = Time::new(cut + step, 60)?;
+    let entry = engine.pixels(&project, &sequence, Time::new(cut, 60)?)?;
+    engine.playback_frame(None, |_| ());
+    let expected = engine.pixels(&project, &sequence, at)?;
+    ensure!(entry.rgba != expected.rgba, "unchanged grid at cut {cut}");
+    engine.playback_frame(None, |_| ());
+    let reader = root
+      .prepare_video(media, Time::new(offset, 60)?, true)?
+      .after_skipped_entry();
+    engine.start_measurement();
+    let picture = engine.playback_frame([reader], |e| e.pixels(&project, &sequence, at))?;
+    let inputs = engine
+      .finish_measurement()
+      .context("missing reader times")?
+      .inputs;
+    let checked =
+      check_pattern(&json!({"at":at, "failed":false, "cancelled":false, "inputs":inputs}))?;
+    assert_eq!(checked, Some((cut / 240, step)));
+    ensure!(
+      picture.rgba == expected.rgba,
+      "wrong pixels after cut {cut}"
+    );
+    eprintln!(
+      "Cut {cut} + {step} matched a fresh read at source slot {}.",
+      offset + step
+    );
+  }
+  Ok(())
 }
 
 #[test]

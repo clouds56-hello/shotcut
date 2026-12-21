@@ -16,12 +16,22 @@ mod proxies;
 mod reads;
 pub use prepare::{Preparation, PreparedVideo};
 
+/// The requested time and selected PTS on the original recording clock.
+/// A multi-input render has no single source timestamp.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct VideoSample {
+  pub requested: review_core::Time,
+  pub selected: review_core::Time,
+}
+
 /// Timing fields cover synchronous work only. A speculative read is
 /// reported separately. Device totals are wider in scope.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct SourceCost {
   pub inputs: u32,
   pub video_inputs: u32,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub video_sample: Option<VideoSample>,
   pub proxy_inputs: u32,
   pub proxy_fallbacks: u32,
   pub planar_inputs: u32,
@@ -469,6 +479,21 @@ impl Sources {
         if let (Some(start), Some(cost), Some(reader)) = (start, &mut self.cost, stats) {
           cost.reader = reader;
           cost.video_inputs += 1;
+          cost.video_sample = if cost.video_inputs == 1 && result.is_ok() {
+            // resolve_input clears proxy timing for each input. A local
+            // preview returns the original PTS, never a proxy ordinal.
+            self
+              .proxies
+              .timing
+              .map(|t| t.current)
+              .or_else(|| self.videos.back()?.source.selected_time())
+              .map(|selected| VideoSample {
+                requested: sample.at,
+                selected,
+              })
+          } else {
+            None
+          };
           cost.proxy_inputs += self.proxies.counts.proxies - before.proxies;
           cost.proxy_fallbacks += self.proxies.counts.fallbacks - before.fallbacks;
           cost.planar_inputs += u32::from(result.as_ref().is_ok_and(Input::is_planar));
