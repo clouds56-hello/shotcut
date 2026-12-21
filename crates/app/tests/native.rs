@@ -27,8 +27,24 @@ impl Drop for Hidden {
   }
 }
 impl Hidden {
+  /// Cargo can replace the executable between private launches, for
+  /// example when installing a build without visual test support. Pin
+  /// this run's binary next to its captures, once per test process.
+  fn command(out: &Path) -> Command {
+    static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let executable = PROGRAM.get_or_init(|| {
+      let source = env!("CARGO_BIN_EXE_clip-review-v2");
+      let program = out.join(".test-viewer");
+      if fs::hard_link(source, &program).is_err() {
+        fs::copy(source, &program).expect("keep the selected native test executable");
+      }
+      program
+    });
+    Command::new(executable)
+  }
+
   fn open(dir: &Path, project: &Path, width: u32, height: u32, out: &Path) -> Result<Self> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_clip-review-v2"));
+    let mut command = Self::command(out);
     command
       .arg("--project")
       .arg(project.join("first-light.review"))

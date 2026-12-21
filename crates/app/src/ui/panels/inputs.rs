@@ -1,3 +1,4 @@
+mod selections;
 use super::*;
 use review_core::Alignment;
 impl Review {
@@ -209,7 +210,7 @@ impl Review {
       _ => id,
     };
     if !self.files.open {
-      let clips = self.library.clip_inputs.contains(parent);
+      let clips = parent != id && self.library.clip_inputs.contains_key(parent);
       let shots = self.library.shot_inputs.contains(id);
       if (clips || shots) && !m.occurrences.as_ref().is_ok_and(|rows| !rows.is_empty()) {
         header = header.child(space());
@@ -226,6 +227,11 @@ impl Review {
       .child(strong(entry.name.clone(), TEXT, 17.));
     if let Ok(Some(duration)) = m.project.duration(id) {
       info = info.child(field("Duration", seconds(duration)));
+    }
+    if !self.files.open
+      && let Some(ranges) = self.library.clip_inputs.get(id)
+    {
+      info = info.child(self.selection_rows(id, ranges, shown, cx));
     }
     match &entry.object {
       Object::Geometry(g) => {
@@ -675,7 +681,7 @@ impl Review {
       references = references.child(line);
     }
     if uses.is_empty() {
-      references = references.child(detail("No placements in this project."));
+      references = references.child(detail("No sequence uses this source."));
     }
     body.child(self.detail_scroll().section("uses".into(), references))
   }

@@ -210,3 +210,73 @@ fn small_library_choices_distinguish_an_unrated_input_from_zero() -> Result<()> 
   app.capture("assets")?;
   app.quit()
 }
+
+#[test]
+fn recording_selections_work_without_placements_and_follow_trim_changes() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("recording-clips")?;
+  let app = Hidden::open(&dir, &project, 1350, 840, &out)?;
+  let start = app.ready()?;
+  let take = app.send(json!({"op":"object","id":"ridge"}))?["object"].clone();
+  let clip = |op: &str, id: &str, source: &str, offset| {
+    json!({
+      "op":op,"id":id,"name":id,
+      "object":{"kind":"clip","source":source,
+        "span":{"start":Time::millis(offset),"duration":Time::millis(500)},
+        "image_quality":80}
+    })
+  };
+  let edit = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"create","id":"unused","name":"Second take","object":take},
+    clip("create","lodge","unused",2250),clip("create","skiers","unused",1250),
+    clip("create","still","cabin",700),clip("create","music","bells",3000)
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let snap = documents(&project)?;
+  app.send(json!({"op":"select_source","id":"cabin"}))?;
+  let still = app.ready()?;
+  assert!(still["inspector_rows"]["links"]["next-clip-start"].is_null());
+  assert!(still["inspector_rows"]["links"]["seek-source-clip-0"].is_null());
+  let picture = app.click_control("open-source-clip-0")?;
+  assert_eq!(picture["source"], "still");
+  assert_eq!(picture["at"], json!(Time::ZERO));
+  app.send(json!({"op":"select_source","id":"bells"}))?;
+  let sound = app.click_control("seek-source-clip-0")?;
+  assert_eq!(sound["at"], json!(Time::seconds(3)));
+  assert_eq!(app.click_control("open-source-clip-0")?["source"], "music");
+  app.send(json!({"op":"select_source","id":"unused"}))?;
+  let parked = app.ready()?;
+  app.capture("trims")?;
+  let first = app.click_control("seek-source-clip-0")?;
+  assert_eq!(first["at"], json!(Time::millis(1250)));
+  let next = app.click_control("next-clip-start")?;
+  assert_eq!(next["at"], json!(Time::millis(2250)));
+  let back = app.click_control("previous-clip-start")?;
+  assert_eq!(back["at"], first["at"]);
+  app.send(seek(3, 2))?;
+  app.ready()?;
+  let inside = app.click_control("open-source-clip-0")?;
+  assert_eq!(inside["source"], "skiers");
+  assert_eq!(inside["at"], json!(Time::millis(250)));
+  app.send(json!({"op":"source_back"}))?;
+  let restored = app.ready()?;
+  assert_eq!(restored["source"], "unused");
+  assert_eq!(restored["at"], json!(Time::millis(1500)));
+  assert_eq!(restored["sequence_at"], parked["sequence_at"]);
+  app.click_control("same-source")?;
+  clips(&app, 2)?;
+  assert_eq!(documents(&project)?, snap);
+  let mut change = clip("replace", "skiers", "unused", 600);
+  change.as_object_mut().unwrap().remove("name");
+  let moved = app.send(json!({"op":"apply","token":edit["token"],"edits":[change]}))?;
+  let fresh = app.wait(|v| v["token"] == moved["token"] && v["ready"] == true)?;
+  assert_eq!(fresh["at"], restored["at"]);
+  let trimmed = app.click_control("seek-source-clip-0")?;
+  assert_eq!(trimmed["at"], json!(Time::millis(600)));
+  assert_eq!(trimmed["token"], moved["token"]);
+  app.quit()
+}

@@ -36,6 +36,10 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   let view = app.ready()?;
   assert_eq!(view["shot"], "wide");
   let still = app.capture("print")?;
+  let expanded = app.click_control("camera-details")?;
+  assert_eq!(expanded["token"], view["token"]);
+  app.capture("camera-settings")?;
+  app.click_control("camera-details")?;
   let bypassed = app.click_control("bypass-shot")?;
   assert_eq!(bypassed["bypassed_grades"], json!([["wide", "valley-air"]]));
   ensure!(monitor_distance(&still, &app.capture("off")?) > 1.);

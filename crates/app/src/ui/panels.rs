@@ -20,6 +20,7 @@ pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
   selected_in_view: Rc<std::cell::Cell<bool>>,
   requested: Rc<RefCell<Option<SharedString>>>,
+  pub(super) camera_details: Rc<std::cell::Cell<Option<bool>>>,
 }
 
 impl InspectorScroll {

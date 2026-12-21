@@ -182,6 +182,38 @@ impl Model {
   pub fn reference_total(&self) -> Option<Time> {
     self.reference_cuts().map(length)
   }
+  /// Two independently edited cuts can share a sequence ID without
+  /// sharing any placements. Choose once on entry, never during playback
+  /// or an agent refresh. An explicit choice wins for the open comparison.
+  pub fn choose_alignment(&mut self) {
+    if self.alignment_pinned || self.reference_only() {
+      return;
+    }
+    let Some(reference) = &self.reference else {
+      return;
+    };
+    if !matches!(
+      reference.source,
+      ReferenceSource::Base { .. }
+        | ReferenceSource::Revision { .. }
+        | ReferenceSource::Working { .. }
+    ) {
+      return;
+    }
+    let Some(earlier) = self.reference_cuts() else {
+      return;
+    };
+    if earlier.is_empty() || self.cuts.is_empty() {
+      return;
+    }
+    let ids: BTreeSet<_> = earlier.iter().map(|c| &c.placement).collect();
+    self.alignment = if self.cuts.iter().any(|c| ids.contains(&c.placement)) {
+      Alignment::Placement
+    } else {
+      Alignment::Timeline
+    };
+  }
+
   pub fn shared_timeline(&self) -> bool {
     self.alignment == Alignment::Timeline && self.reference_cuts().is_some()
   }
@@ -277,6 +309,7 @@ impl Model {
     self.rebuild_tracks()?;
     if self.reference.is_none() || self.candidate().is_some() {
       self.alignment = Alignment::Placement;
+      self.alignment_pinned = false;
     }
     if self.at >= self.total() {
       self.restore_anchor(None, self.at);

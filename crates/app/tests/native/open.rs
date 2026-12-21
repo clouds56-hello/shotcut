@@ -23,7 +23,7 @@ fn change_project_in_place_and_reject_stale_or_external_opens() -> Result<()> {
       "working":"first/take.changes", "project":"first/first-light.review", "media_root":"first"
     }))?,
   )?;
-  let mut command = Command::new(env!("CARGO_BIN_EXE_clip-review-v2"));
+  let mut command = Hidden::command(&out);
   command.arg("--workspace").arg(&workspace);
   let app = Hidden::launch(command, &dir, 1200, 820, &out)?;
   let before = [documents(&a)?, documents(&b)?];

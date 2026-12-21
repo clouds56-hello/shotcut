@@ -1,5 +1,6 @@
 mod framing;
 mod scopes;
+mod selections;
 mod trails;
 use crate::magnify::{Frame, Pan, Scale, Zoom};
 use std::{cell::Cell, rc::Rc};
@@ -1160,7 +1161,12 @@ impl Review {
         )
         .ml(px(6.))
       } else {
-        mono(format!(" / {}", stamp(m.duration())), DIM, 12.)
+        let length = if m.source.is_some() {
+          elapsed(m.duration())
+        } else {
+          frame_stamp(sequence_frames(m.duration(), m.step()), m.step())
+        };
+        mono(format!(" / {length}"), DIM, 12.)
       });
     }
     bar = bar.child(space());
@@ -1348,6 +1354,17 @@ impl Review {
             .bg(rgb(AMBER)),
         );
       }
+    }
+    if let Some(ranges) = m
+      .source
+      .as_ref()
+      .and_then(|id| self.library.clip_inputs.get(id))
+    {
+      track = track.child(selections::selection_marks(
+        ranges.coverage.clone(),
+        duration,
+        m.current(),
+      ));
     }
     let knob = div()
       .absolute()

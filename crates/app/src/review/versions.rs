@@ -434,6 +434,7 @@ impl Review {
           self.model.reference = prior;
           return Err(err);
         }
+        self.model.choose_alignment();
         self.comparison_changed();
       }
       Loaded::Proposal(plan) => {

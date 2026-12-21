@@ -210,6 +210,7 @@ impl Model {
     self.parked = None;
     self.sequence = Some(id);
     self.cuts = cuts;
+    self.choose_alignment();
     self.rebuild_tracks()?;
     self.resume_tab();
     Ok(())

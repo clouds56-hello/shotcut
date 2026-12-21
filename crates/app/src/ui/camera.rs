@@ -49,11 +49,40 @@ impl Review {
     {
       self.apply(Action::InspectTransition { placement }, w, cx);
     }
-    self.detail_scroll().reveal_section(section);
+    let inspector = self.detail_scroll();
+    if section.as_ref() == KEYS {
+      inspector.camera_details.set(Some(true));
+    }
+    inspector.reveal_section(section);
   }
 
   pub(super) fn camera_panel(&self, body: Div) -> Div {
     self.detail_scroll().section(KEYS.into(), body)
+  }
+
+  pub(super) fn camera_disclosure(&self, expanded: bool, cx: &mut Context<Self>) -> Div {
+    let title = if expanded {
+      "Collapse camera settings"
+    } else {
+      "Show camera settings"
+    };
+    let control = clickable("camera-details", title)
+      .h(px(27.))
+      .rounded(px(4.))
+      .gap(px(4.))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(Icon::Camera.draw(SOFT, 15.))
+      .child(strong("Camera", TEXT, 12.))
+      .child(if expanded { Icon::Down } else { Icon::Arrow }.draw(SOFT, 12.))
+      .on_click(cx.listener(move |v, _, _, cx| {
+        let inspector = v.detail_scroll();
+        inspector.camera_details.set(Some(!expanded));
+        if !expanded {
+          inspector.reveal_section(KEYS.into());
+        }
+        cx.notify();
+      }));
+    self.trace_control("camera-details", div().flex_none().child(control))
   }
 
   pub(super) fn camera_buttons(&self, owner: &Id, local: Time, cx: &mut Context<Self>) -> Div {
@@ -81,7 +110,7 @@ impl Review {
     let terminal =
       keys.last() == Some(&shot.duration) && next(true).is_none() && current + 1 == keys.len();
     let n = current + usize::from(terminal);
-    buttons = buttons.child(mono(format!("{n}/{}", keys.len()), MINT, 10.5));
+    buttons = buttons.child(mono(format!("{n}/{}", keys.len()), MINT, 10.5).ml(px(5.)));
     for (forward, step, direction, tag) in [
       (false, Icon::StepBack, "Previous", "prev-camera-key"),
       (true, Icon::StepForward, "Next", "next-camera-key"),

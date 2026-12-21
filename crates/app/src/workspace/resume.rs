@@ -61,6 +61,8 @@ pub(super) struct Resume {
   clip_view: ClipView,
   table_space: TableSpace,
   alignment: Alignment,
+  #[serde(default)]
+  alignment_pinned: bool,
   reference: Option<ReferenceSource>,
   prior: Option<ReferenceSource>,
   choices: Vec<Resolution>,
@@ -98,6 +100,7 @@ impl Resume {
       clip_view: m.clip_view,
       table_space: m.table_space,
       alignment: m.alignment,
+      alignment_pinned: m.alignment_pinned,
       reference: m.reference.as_ref().map(|r| r.source.clone()),
       prior: proposal
         .and_then(|p| p.prior.as_ref())
@@ -186,6 +189,7 @@ impl Resume {
       m.visit_reference(sequence, self.sequence_at)?;
     }
     m.alignment = self.alignment;
+    m.alignment_pinned = self.alignment_pinned;
     m.at = self.sequence_at;
     m.constrain_comparison()?;
     m.visibility = self.visibility;
@@ -219,6 +223,7 @@ impl Resume {
       && r.guides == m.guides
       && r.motion_trails == m.motion_trails
       && r.alignment == m.alignment
+      && r.alignment_pinned == m.alignment_pinned
       && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()
       && r.clip_view == self.clip_view
       && r.visibility == self.visibility

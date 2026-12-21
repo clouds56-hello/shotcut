@@ -148,8 +148,18 @@ fn elapsed(time: Time) -> String {
   }
 }
 fn timecode(time: Time, step: Time) -> String {
+  frame_stamp(time.index_of(step).unwrap_or_default(), step)
+}
+
+// Count all starts inside the edit, including a shortened final frame.
+// The current playhead between two frames still uses the floor.
+fn sequence_frames(end: Time, step: Time) -> u64 {
+  let n = end.index_of(step).unwrap_or_default();
+  n.saturating_add(u64::from(step.times(n).is_ok_and(|t| t < end)))
+}
+
+fn frame_stamp(n: u64, step: Time) -> String {
   let rate = (1. / step.as_seconds()).round().max(1.) as u64;
-  let n = time.index_of(step).unwrap_or_default();
   let s = n / rate;
   if s >= 3600 {
     format!(
@@ -566,6 +576,25 @@ impl Render for Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn sequence_length_and_pointer_share_one_ruler() {
+    let step = Time::new(1, 30).unwrap();
+    for (end, expected) in [
+      (Time::ZERO, 0),
+      (Time::millis(1), 1),
+      (Time::millis(100), 3),
+      (Time::millis(101), 4),
+      (Time::new(184, 3).unwrap(), 1840),
+    ] {
+      assert_eq!(sequence_frames(end, step), expected);
+    }
+    assert_eq!(frame_stamp(1840, step), "01:01:10");
+    assert_eq!(timecode(Time::millis(101), step), "00:00:03");
+    let ntsc = Time::new(1001, 30000).unwrap();
+    assert_eq!(sequence_frames(Time::millis(1001), ntsc), 30);
+    assert_eq!(sequence_frames(Time::millis(1002), ntsc), 31);
+  }
+
   #[test]
   fn source_elapsed_time_is_independent_of_the_sequence_frame_grid() {
     assert_eq!(elapsed(Time::millis(1250)), "00:01.250");

@@ -877,6 +877,7 @@ impl Review {
       if let crate::alternatives::Update::Compare(reference) = result {
         self.versions.reset_pair();
         self.model.reference = Some(reference);
+        self.model.choose_alignment();
         self.comparison_changed();
       }
       changed = true;
@@ -1881,6 +1882,7 @@ impl Review {
             && self.model.grade_comparison().is_none(),
           "Open a sequence present on both sides to choose alignment"
         );
+        self.model.alignment_pinned = true;
         if self.model.alignment != mode {
           self.model.alignment = mode;
           self.comparison_changed();

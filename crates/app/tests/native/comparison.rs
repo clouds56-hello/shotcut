@@ -41,8 +41,8 @@ fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()>
   app.capture("new-placement")?;
   let gap = app.send(json!({"op":"finish_trace"}))?;
   assert_eq!(gap["loading_paints"], json!({"primary":0,"reference":0}));
-  app.send(json!({"op":"pointer_test","from":[475,385]}))?;
-  let timed = app.ready()?;
+  let timed = app.click_control("align-time")?;
+  assert_eq!(timed["alignment"], "timeline");
   assert_eq!(timed["a_at"], timed["sequence_at"]);
   assert_eq!(timed["duration"], seek(9, 1)["at"]);
   assert_eq!(timed["a_placement"], "follow");
@@ -55,9 +55,16 @@ fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()>
   let view = app.capture("order")?;
   // The two strips show the same material in a different order. A close
   // view of the red lift should be brighter in the opposite half of each.
-  let count = |x, y| red_pixels(&image::imageops::crop_imm(&view, x, y, 395, 28).to_image());
-  assert!(count(545, 679) > count(125, 679));
-  assert!(count(125, 740) > count(545, 740));
+  let count = |x, track: &str| {
+    let center = timed["inspector_rows"]["links"][track][1]
+      .as_f64()
+      .unwrap()
+      .round() as u32;
+    // Center the sample in the picture area below each strip's caption.
+    red_pixels(&image::imageops::crop_imm(&view, x, center - 2, 395, 28).to_image())
+  };
+  assert!(count(545, "reference-shots") > count(125, "reference-shots"));
+  assert!(count(125, "timeline-shots") > count(545, "timeline-shots"));
   app.send(json!({"op":"play"}))?;
   app.wait(|v| v["audio_clock"] == true && v["audio_peak"].as_f64().is_some_and(|p| p > 0.001))?;
   let silent = app.send(json!({"op":"audition","side":"b"}))?;
@@ -307,5 +314,48 @@ fn a_hard_cut_moved_into_a_dissolve_has_two_distinct_links() -> Result<()> {
   assert_eq!(beyond["changes"]["focus"], join);
   app.send(json!({"op":"pause"}))?;
   assert!(files() == before);
+  app.quit()
+}
+
+#[test]
+fn independent_edits_open_at_one_time_and_keep_explicit_alignment() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("independent-cuts")?;
+  let project = dir.join("sample");
+  review_demo::create_spatial(&project)?;
+  let app = Hidden::open(&dir, &project, 1270, 820, &out)?;
+  let initial = app.ready()?;
+  let mut film = app.send(json!({"op":"object","id":"film"}))?["object"].clone();
+  film["shots"] = json!([{"id":"intro","shot":"passing"},{"id":"end","shot":"arrival"}]);
+  film["audio"] = json!([]);
+  let edit = app.send(json!({"op":"apply","token":initial["token"],"edits":[
+    {"op":"replace","id":"film","object":film}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let before = documents(&project)?;
+  app.send(seek(1, 1))?;
+  app.send(json!({"op":"compare_base"}))?;
+  let v = app.wait(|v| v["sides"] == 2 && v["ready"] == true)?;
+  assert_eq!(v["alignment"], "timeline");
+  assert_eq!(v["a_at"], v["sequence_at"]);
+  assert!(v["a_gap"].is_null() && v["b_gap"].is_null());
+  assert_eq!(v["placement"], "intro");
+  assert_ne!(v["a_placement"], v["placement"]);
+  app.capture("both")?;
+  app.send(json!({"op":"compare_by","mode":"placement"}))?;
+  let v = app.ready()?;
+  assert_eq!(v["a_gap"], "no_placement");
+  app.send(seek(2, 1))?;
+  assert_eq!(app.ready()?["alignment"], "placement");
+  app.send(json!({"op":"compare","revision":null}))?;
+  app.ready()?;
+  app.send(json!({"op":"compare","revision":initial["base"]}))?;
+  let v = app.wait(|v| v["sides"] == 2 && v["ready"] == true)?;
+  assert_eq!(v["alignment"], "timeline");
+  assert!(v["a_gap"].is_null() && v["b_gap"].is_null());
+  assert_eq!(v["token"], edit["token"]);
+  assert_eq!(documents(&project)?, before);
   app.quit()
 }

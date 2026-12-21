@@ -49,7 +49,7 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
       .map(|f| fs::read(project.join(f)).unwrap())
   };
   let before = files();
-  let mut command = Command::new(env!("CARGO_BIN_EXE_clip-review-v2"));
+  let mut command = Hidden::command(&out);
   command.arg("--workspace").arg(&workspace);
   let app = Hidden::launch(command, &dir, 1400, 850, &out)?;
   let v = app.ready()?;

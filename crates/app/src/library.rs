@@ -6,6 +6,8 @@ use review_core::{Id, Project, SearchTerms, SourceIndex, SourceMatch, Time};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 mod counts;
+mod ranges;
+pub use ranges::ClipRanges;
 mod places;
 mod resume;
 pub use places::ROW_HEIGHT;
@@ -96,7 +98,7 @@ pub struct Library {
   pub cues: BTreeMap<Id, Cue>,
   pub parts: BTreeMap<Id, SourceMatch>,
   pub ambiguous: BTreeSet<Id>,
-  pub clip_inputs: BTreeSet<Id>,
+  pub clip_inputs: BTreeMap<Id, ClipRanges>,
   pub shot_inputs: BTreeSet<Id>,
   scheduled: Option<(Scope, Range<usize>)>,
 }
@@ -139,7 +141,15 @@ impl Library {
       if let Some(id) = hit.source {
         match hit.scope {
           Scope::Clips => {
-            self.clip_inputs.insert(id.clone());
+            if let (Some(start), Some(duration)) = (hit.facts.source_start, hit.facts.duration)
+              && let Ok(end) = start.boundary_plus(duration)
+            {
+              self
+                .clip_inputs
+                .entry(id.clone())
+                .or_default()
+                .push(hit.id.clone(), start, end);
+            }
           }
           Scope::Shots => {
             self.shot_inputs.insert(id.clone());
@@ -150,6 +160,9 @@ impl Library {
       if let Some(other) = names.insert((hit.kind, hit.name.to_lowercase()), hit.id) {
         self.ambiguous.extend([other.clone(), hit.id.clone()]);
       }
+    }
+    for ranges in self.clip_inputs.values_mut() {
+      ranges.prepare();
     }
     self.filter();
   }

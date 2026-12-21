@@ -6,6 +6,26 @@ use super::*;
 use crate::model::{Alignment, Audition};
 use crate::timeline::{Layout, Viewport, fraction};
 
+/// Omit a slate only when it repeats this tab's exact shot number.
+/// The full title remains in the tooltip, inspector and library.
+fn shot_caption<'a>(title: &'a str, sequence: Option<&Id>, number: usize) -> &'a str {
+  let Some((code, name)) = title.split_once(" · ") else {
+    return title;
+  };
+  let code = sequence
+    .and_then(|id| code.strip_prefix(id.as_str()))
+    .unwrap_or(code);
+  if !name.trim().is_empty()
+    && code.len() >= 2
+    && code.bytes().all(|c| c.is_ascii_digit())
+    && code.parse::<usize>() == Ok(number)
+  {
+    name
+  } else {
+    title
+  }
+}
+
 fn timeline(view: Viewport) -> Action {
   Action::Timeline {
     zoom: view.zoom,
@@ -196,47 +216,52 @@ impl Review {
         .border_color(rgb(color))
         .rounded(px(5.));
       let indent = (-cell.left).max(0.);
+      let room = (cell.width - indent).min(self.layout.width);
+      let title = project
+        .get(&cut.shot)
+        .map_or_else(|_| cut.shot.as_str(), |e| e.name.as_str());
       let mut caption = row()
         .flex_none()
         .h(px(22.))
-        .px(px(6.))
-        .gap(px(8.))
+        .px(px(if room < 57. { 1. } else { 5. }))
+        .gap(px(5.))
         .ml(px(indent))
         .w(px(
           ((cell.width - indent).min(self.layout.width) - 2.).max(1.),
         ))
         .overflow_hidden();
-      let room = (cell.width - indent).min(self.layout.width);
       if cell.overlap {
         let t = cut.transition.as_ref().unwrap();
         caption = caption
           .px(px(3.))
           .gap_1()
           .child(Icon::Blend.draw(color, 14.));
-        if room > 63. {
+        if room > 115. {
           caption = caption.child(strong(blend_name(t.blend), TEXT, 11.));
         }
-        if room > 134. {
+        if room > 184. {
           caption = caption
             .child(space())
             .child(mono(seconds(t.duration), color, 10.5));
         }
       } else {
-        caption = caption.child(
-          mono(
-            format!("{:02}", i + 1),
-            if active { accent } else { SOFT },
-            11.,
-          )
-          .flex_none(),
-        );
+        let ordinal = if room < 20. {
+          (i + 1).to_string()
+        } else {
+          format!("{:02}", i + 1)
+        };
+        if room < 57. {
+          caption = caption.justify_center();
+        }
+        if room >= 4. + ordinal.len() as f32 * 7. {
+          caption =
+            caption.child(mono(ordinal, if active { accent } else { SOFT }, 11.).flex_none());
+        }
       }
-      if !cell.overlap && room > 48. {
+      if !cell.overlap && room >= 57. {
         caption = caption
           .child(strong(
-            project
-              .get(&cut.shot)
-              .map_or_else(|_| cut.shot.to_string(), |e| e.name.clone()),
+            shot_caption(title, m.sequence.as_ref(), i + 1).to_owned(),
             TEXT,
             11.5,
           ))
@@ -257,7 +282,7 @@ impl Review {
         {
           caption = caption.child(Icon::Animation.draw(MINT, 13.));
         }
-        if room > 125. {
+        if room > 148. {
           caption = caption.child(
             mono(
               seconds(cut.span.duration),
@@ -284,7 +309,34 @@ impl Review {
           }
         }
       }
-      strip = strip.child(item.child(pictures));
+      let (tag, hint) = if cell.overlap {
+        let join = cut.transition.as_ref().unwrap();
+        (
+          if reference { "a-join" } else { "b-join" },
+          format!(
+            "{} · {} · {}",
+            blend_name(join.blend),
+            title,
+            elapsed(join.duration)
+          ),
+        )
+      } else {
+        (
+          if reference { "a-shot" } else { "b-shot" },
+          format!(
+            "{title}    {} – {}",
+            elapsed(cut.span.start),
+            elapsed(cut.span.end().unwrap_or_default())
+          ),
+        )
+      };
+      strip = strip.child(
+        item
+          .child(pictures)
+          .id((tag, i))
+          .aria_label(hint.clone())
+          .tooltip(move |_, cx| cx.new(|_| icons::Tip(hint.clone().into())).into()),
+      );
     }
     let end = cuts
       .last()
@@ -318,7 +370,14 @@ impl Review {
         );
       }
     }
-    strip
+    self.trace_control(
+      if reference {
+        "reference-shots"
+      } else {
+        "timeline-shots"
+      },
+      strip,
+    )
   }
 
   fn speed_tracks(&self, height: f32) -> Div {
@@ -509,9 +568,20 @@ impl Review {
     {
       header = header.child(self.alignment_picker(cx)).child(space());
     }
-    header = header
-      .child(mono(seconds(duration), SOFT, 11.))
-      .child(rule());
+    let grid = crate::timeline::sequence_grid(m, m.reference_only());
+    let length = if let Some(step) = grid {
+      let frames = sequence_frames(duration, step);
+      let hint = format!("{frames} frames · {} elapsed", elapsed(duration));
+      div()
+        .flex_none()
+        .id("sequence-duration")
+        .tooltip(move |_, cx| cx.new(|_| icons::Tip(hint.clone().into())).into())
+        .child(mono(frame_stamp(frames, step), SOFT, 11.))
+        .into_any_element()
+    } else {
+      mono(seconds(duration), SOFT, 11.).into_any_element()
+    };
+    header = header.child(length).child(rule());
     if duration > Time::ZERO {
       let at = fraction(m);
       header = header
@@ -755,14 +825,15 @@ impl Review {
       .flex_none()
       .overflow_hidden()
       .gap(px(5.))
-      .child(self.trace_control(
-        "timeline-ruler",
-        div().w_full().flex_none().child(ruler(
-          layout,
-          duration,
-          crate::timeline::sequence_grid(m, m.reference_only()),
-        )),
-      ))
+      .child(
+        self.trace_control(
+          "timeline-ruler",
+          div()
+            .w_full()
+            .flex_none()
+            .child(ruler(layout, duration, grid)),
+        ),
+      )
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
       .when(show_camera, |col| {
@@ -869,5 +940,22 @@ impl Review {
             )
           }),
       )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_elide_the_matching_position_on_this_sequence() {
+    let sequence: Id = "trip".parse().unwrap();
+    let label = |name: &'static str| shot_caption(name, Some(&sequence), 3);
+    assert_eq!(label("trip03 · River"), "River");
+    assert_eq!(label("03 · River"), "River");
+    assert_eq!(label("trip02 · River"), "trip02 · River");
+    assert_eq!(label("branch03 · River"), "branch03 · River");
+    assert_eq!(label("trip03 · "), "trip03 · ");
+    assert_eq!(label("03 Lakes"), "03 Lakes");
   }
 }

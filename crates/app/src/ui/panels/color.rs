@@ -147,44 +147,7 @@ impl Review {
     if !expanded {
       return body;
     }
-    if grade.space == GradeSpace::Display {
-      body = body.child(field("Working space", "Display · SDR".to_owned()));
-    }
-    for (name, value) in [
-      ("Temperature", grade.temperature),
-      ("Tint", grade.tint),
-      ("Shadows", grade.shadows),
-      ("Highlights", grade.highlights),
-      ("Glow", grade.glow),
-    ] {
-      if value != 0. {
-        body = body.child(field(name, format!("{value:+.3}")));
-      }
-    }
-    if grade.exposure != 0. {
-      body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));
-    }
-    if grade.contrast != 1. {
-      body = body.child(field("Contrast", format!("{:.0}%", grade.contrast * 100.)));
-    }
-    if grade.saturation != 1. {
-      body = body.child(field(
-        "Saturation",
-        format!("{:.0}%", grade.saturation * 100.),
-      ));
-    }
-    if grade.pivot != 0.18 && grade.contrast != 1. {
-      body = body.child(field("Pivot", grade.pivot.to_string()));
-    }
-    for (label, channels, base) in [
-      ("Slope", grade.slope, 1.),
-      ("Offset", grade.offset, 0.),
-      ("Power", grade.power, 1.),
-    ] {
-      if channels != [base; 3] {
-        body = body.child(field(label, rgb_label(channels)));
-      }
-    }
+    // Source links stay next to the bypass and comparison controls.
     if let Some(lut) = &grade.lut {
       let name = m.label(&lut.source);
       let source = lut.source.clone();
@@ -228,6 +191,44 @@ impl Review {
       ));
     } else if grade.neutral() {
       body = body.child(txt("Neutral", DIM, 11.));
+    }
+    if grade.space == GradeSpace::Display {
+      body = body.child(field("Working space", "Display · SDR".to_owned()));
+    }
+    for (name, value) in [
+      ("Temperature", grade.temperature),
+      ("Tint", grade.tint),
+      ("Shadows", grade.shadows),
+      ("Highlights", grade.highlights),
+      ("Glow", grade.glow),
+    ] {
+      if value != 0. {
+        body = body.child(field(name, format!("{value:+.3}")));
+      }
+    }
+    if grade.exposure != 0. {
+      body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));
+    }
+    if grade.contrast != 1. {
+      body = body.child(field("Contrast", format!("{:.0}%", grade.contrast * 100.)));
+    }
+    if grade.saturation != 1. {
+      body = body.child(field(
+        "Saturation",
+        format!("{:.0}%", grade.saturation * 100.),
+      ));
+    }
+    if grade.pivot != 0.18 && grade.contrast != 1. {
+      body = body.child(field("Pivot", grade.pivot.to_string()));
+    }
+    for (label, channels, base) in [
+      ("Slope", grade.slope, 1.),
+      ("Offset", grade.offset, 0.),
+      ("Power", grade.power, 1.),
+    ] {
+      if channels != [base; 3] {
+        body = body.child(field(label, rgb_label(channels)));
+      }
     }
     body
   }

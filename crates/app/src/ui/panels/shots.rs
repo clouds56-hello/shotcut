@@ -685,21 +685,28 @@ impl Review {
       Projection::Orthographic => "Orthographic",
       Projection::Perspective { .. } => "Perspective",
     };
-    let mut camera = section()
-      .child(
-        row()
-          .child(heading(Icon::Camera, "Camera"))
-          .child(space())
-          .when(shot.motion.is_some(), |el| {
-            let label = if matches!(shot.motion, Some(Motion::Input { .. })) {
-              "Clip time"
-            } else {
-              "Animated"
-            };
-            el.child(card(label, MINT, SELECTED))
-              .child(self.camera_buttons(id, local, cx))
-          }),
-      )
+    // Speed and output controls compete for space in the final view.
+    // Always show the camera keys. Spatial views start with the full pose.
+    let expanded = self
+      .detail_scroll()
+      .camera_details
+      .get()
+      .unwrap_or(!show_post || shot.time_map.is_empty() || m.view_mode() != Mode::Camera);
+    let header = row()
+      .child(self.camera_disclosure(expanded, cx))
+      .child(space())
+      .when(shot.motion.is_some(), |el| {
+        let clock = if matches!(shot.motion, Some(Motion::Input { .. })) {
+          "Input"
+        } else {
+          "Shot"
+        };
+        el.child(card(clock, MINT, SELECTED))
+          .child(self.camera_buttons(id, local, cx))
+      });
+    let mut camera = column()
+      .flex_none()
+      .gap(px(2.))
       .child(field("Projection", lens))
       .map(|panel| {
         if matches!(
@@ -774,6 +781,10 @@ impl Review {
     if let Some(Motion::Asset { id }) = &shot.motion {
       camera = camera.child(self.link(id, local, "motion-input", cx));
     }
+    let camera = section()
+      .py(px(if expanded { 9. } else { 4. }))
+      .child(header)
+      .when(expanded, |el| el.child(camera));
     body = body.child(self.camera_panel(camera));
     if shot.motion.is_some() {
       body = post(body, cx);
