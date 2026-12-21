@@ -376,7 +376,11 @@ impl Review {
     heading = heading
       .child(strong(page.label(), TEXT, 11.5))
       .child(space())
-      .child(mono(group.count_label(), MINT, 11.));
+      .child(mono(
+        self.collection_count(self.model.scope).label(76.),
+        MINT,
+        11.,
+      ));
     if s.active() {
       heading = heading.child(self.reset_filters(cx))
     }

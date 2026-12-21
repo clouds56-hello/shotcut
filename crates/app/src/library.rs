@@ -17,6 +17,7 @@ pub use selection::{Drawer, Score, Selection};
 #[derive(Default)]
 pub struct Group {
   pub ids: Vec<Id>,
+  pub total: usize,
   pub selection: Selection,
   pub drawer: Drawer,
   pub loading: bool,
@@ -28,18 +29,6 @@ pub struct Group {
 }
 
 impl Group {
-  pub fn count_label(&self) -> String {
-    if self.loading {
-      "…".into()
-    } else if self.error.is_some() {
-      "!".into()
-    } else if self.ids.len() >= 10_000 {
-      format!("{}k", self.ids.len() / 1000)
-    } else {
-      self.ids.len().to_string()
-    }
-  }
-
   /// Never expose stale IDs or an apparent empty result while counting.
   fn unavailable(&mut self, problem: Option<String>) {
     self.pending_anchor = self.anchor();
@@ -141,8 +130,12 @@ impl Library {
     self.ambiguous.clear();
     self.clip_inputs.clear();
     self.shot_inputs.clear();
+    for group in &mut self.groups {
+      group.total = 0;
+    }
     let mut names = BTreeMap::new();
     for hit in self.index.find(&SearchTerms::default()) {
+      self.groups[hit.scope as usize].total += 1;
       if let Some(id) = hit.source {
         match hit.scope {
           Scope::Clips => {

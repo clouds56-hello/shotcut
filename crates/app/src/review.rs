@@ -1140,6 +1140,9 @@ impl Review {
       "library_start":self.library.group(m.scope).visible.start,
       "library_offset":self.library.group(m.scope).scroll_top(),
       "sequences":self.library.sequences,
+      "library_totals":model::Scope::ALL.into_iter().map(|scope|
+        (scope,self.library.group(scope).total)
+      ).collect::<std::collections::BTreeMap<_,_>>(),
       "library_counts":model::Scope::ALL.into_iter().map(|scope|{
         let g=self.library.group(scope);
         (scope,(!g.loading && g.error.is_none()).then_some(g.ids.len()))

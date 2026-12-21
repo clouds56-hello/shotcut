@@ -42,6 +42,7 @@ pub enum Update {
 pub struct Listing {
   pub report: MediaReport,
   pub issues: Vec<Id>,
+  total_issues: usize,
   pub linked: Vec<Id>,
   paths: Vec<SearchText>,
   folders: std::collections::BTreeMap<Id, String>,
@@ -78,6 +79,7 @@ impl Listing {
       ..Default::default()
     };
     list.filter(project, "");
+    list.total_issues = list.issues.len();
     list
   }
 
@@ -164,6 +166,14 @@ impl Listing {
       }
     }
     count == self.report.sources.len()
+  }
+
+  fn total(&self, group: Group) -> usize {
+    match group {
+      Group::Issues => self.total_issues,
+      Group::New => self.report.available.len(),
+      Group::Linked => self.report.sources.len() - self.total_issues,
+    }
   }
 
   pub fn len(&self, group: Group) -> usize {
@@ -254,12 +264,20 @@ impl MediaFiles {
     self.listing.report.sources.get(id)
   }
 
+  pub fn total(&self, group: Group) -> Option<usize> {
+    self.checked.then(|| self.listing.total(group))
+  }
+
   pub fn status(&self) -> Value {
     json!({
       "open":self.open, "folder":self.folder_id,"group": self.group, "progress":self.progress(),
       "checked":self.checked, "error":self.error, "notice":self.notice,
       "folder_problem":self.listing.report.folder_problem, "issues":self.listing.issues.len(), "linked":self.listing.linked.len(),
       "available":self.listing.len(Group::New), "selected":self.selected.len(),
+      "totals":self.checked.then(||json!({
+        "issues":self.listing.total(Group::Issues),"available":self.listing.total(Group::New),
+        "linked":self.listing.total(Group::Linked)
+      })),
       "query":self.query, "matches":self.listing.len(self.group), "outside_filter":self.outside_filter(),
       "import_progress":self.import_progress(),
       "full":self.full,"png_runs":self.listing.report.frame_runs.len(),"render":self.render

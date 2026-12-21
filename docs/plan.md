@@ -76,6 +76,8 @@ This is a working map of the product. The starting review was based on `c3621da`
 
 ### Recent product review
 
+The [search check](../crates/app/tests/native/find.rs) compares the number of matches with the unfiltered size of each collection and folder group. The [shortlist](../crates/app/tests/native/shortlist.rs) verifies that an empty result leaves all 205 clips in the collection and that adding a shot changes the correct total. The [live import](../crates/app/tests/native/imports.rs) follows a new linked source and its undo while another file remains selected under an active search.
+
 The [source search](../crates/core/src/search.rs) and [native search workflow](../crates/app/tests/native/find.rs) now cover path and note retrieval, two identically named inputs, text composition, returning to a deep scroll position, batch selection across filters and an unrelated agent edit. The review exposed two interaction failures. A delayed field event left an inactive file list without thumbnails. The clear-selection control also moved the select-all target when it appeared. The window now lays out after child events and the two controls have fixed positions.
 
 The [external folder workflow](../crates/app/tests/native/folders.rs) now selects files across two cards, imports them together, checks the conflict on a different card, reconnects a moved folder and watches the historical side of A/B disappear and return while the active edit remains visible. The first run lost the entire issues list when the selected disk disappeared. The browser now reports discovery failures separately from the states of the project's originals. [Agent checks](../crates/agent/tests/folders.rs) also render a saved revision and reopen both working files after a move.

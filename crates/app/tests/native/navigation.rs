@@ -67,6 +67,7 @@ fn each_input_has_one_home_and_routes_through_the_filmed_clip() -> Result<()> {
     );
     let rows = app.send(json!({"op":"find_sources","filter":{"scope":scope}}))?;
     assert_eq!(tab["library_counts"][scope], rows["total"]);
+    assert_eq!(tab["library_totals"][scope], rows["total"]);
     assert_eq!(tab["library_size"], rows["total"]);
     for hit in rows["items"].as_array().unwrap() {
       assert_eq!(hit["scope"], scope);

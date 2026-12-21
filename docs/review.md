@@ -137,7 +137,7 @@ In a transition, the shot numbers beside repeated names distinguish the two came
 
 ## Find an input
 
-Use the magnifying glass or Command-F. The four library collections share the search words and keep independent results. Search for a shot by name, input, projection or tracked layer. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return keeps the words and releases the keyboard. Escape in the field clears the words.
+Use the magnifying glass or Command-F. The four library collections share the search words and keep independent results. With a search or filter active, each tab shows matches over the total. For example, `0/205` means none of the 205 clips matched. An empty collection shows `0`. Hover for exact numbers on large collections. Search for a shot by name, input, projection or tracked layer. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return keeps the words and releases the keyboard. Escape in the field clears the words.
 
 Use the funnel beside search to narrow the current collection. On Clips, try **Image quality → 80+**, **Usage → Unused** and **Sort by → Quality**. The plus and minus buttons adjust a minimum one point at a time. `Q0` is a recorded score. A missing Q is unrated. The camera icon marks a suggestion you can preview before applying it.
 
@@ -145,7 +145,7 @@ Count uses across **Project** or only the current **Sequence**. A sound, a hidde
 
 Close the funnel to make room for pictures. Click the summary to adjust choices or the reset arrow to clear the tab's filters and sorting. The original scroll position returns when both the text and tab filters are clear. From an input in the inspector, use its funnel to restrict Clips to the same source. Existing search words still apply. **Source time** sorts the selections by their in-points in each original. An explicit source filter starts near the current clip or recording time. Removing that filter restores the previous ordering unless you changed it.
 
-The media browser has an independent filter for Issues, New and Linked. The selection button toggles all matching new files. Selecting files on another card preserves the earlier choices. The footer reports how many chosen files are outside the current filter. Clear all selections with the adjacent cross. Import applies to the entire selection.
+The media browser has an independent filter for Issues, New and Linked. Here `0/9` under Linked means nine sources are linked and none match the search. The selection button toggles all matching new files. Selecting files on another card preserves the earlier choices. The footer reports how many chosen files are outside the current filter. Clear all selections with the adjacent cross. Import applies to the entire selection.
 
 ## Inspector thumbnails
 

@@ -49,6 +49,8 @@ fn live_agent_imports_can_be_resumed_cancelled_and_undone_without_taking_the_vie
   app.wait(|v| v["media_files"]["matches"] == 1)?;
   let before = app.click_control("media-row-0")?;
   assert_eq!(before["media_files"]["selected"], 1);
+  assert_eq!(before["media_files"]["linked"], 0);
+  assert_eq!(before["media_files"]["totals"]["linked"], 8);
   let token = &before["token"];
   let start = |n: usize, job: Uuid| {
     app.send(json!({
@@ -140,7 +142,10 @@ fn live_agent_imports_can_be_resumed_cancelled_and_undone_without_taking_the_vie
     );
   }
   ensure!(after["media_files"]["error"].is_null());
-  // The visible counts follow the human's search. Check all linked inputs separately.
+  // The remote change updates the denominator while the filter stays active.
+  assert_eq!(after["media_files"]["totals"]["linked"], 9);
+  assert_eq!(after["media_files"]["linked"], 0);
+  assert_eq!(after["library_totals"]["assets"], 10);
   let originals = || -> Result<usize> {
     Ok(
       app.send(json!({"op":"media_report"}))?["report"]["sources"]
@@ -167,6 +172,8 @@ fn live_agent_imports_can_be_resumed_cancelled_and_undone_without_taking_the_vie
   assert_eq!(restored["media_files"]["query"], "chosen");
   assert_eq!(restored["media_files"]["selected"], 1);
   assert_eq!(originals()?, 8);
+  assert_eq!(restored["media_files"]["totals"]["linked"], 8);
+  assert_eq!(restored["library_totals"]["assets"], 9);
   let hits = app.send(json!({"op":"find_sources","query":"Waves"}))?;
   assert_eq!(hits["total"], 0);
   app.quit()

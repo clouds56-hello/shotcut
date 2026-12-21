@@ -1,5 +1,6 @@
 use super::*;
 use crate::library::Drawer;
+use crate::ui::counts::Count;
 mod filters;
 
 /// Compact library rows preserve the clock. The inspector always has
@@ -67,6 +68,19 @@ impl Review {
       .child(self.trace_control("import-files", div().flex_none().child(import)))
   }
 
+  fn collection_count(&self, scope: Scope) -> Count {
+    let group = self.library.group(scope);
+    if group.loading {
+      Count::Loading
+    } else if group.error.is_some() {
+      Count::Failed
+    } else if group.selection.filtered() || !self.library.query.trim().is_empty() {
+      Count::Matches(group.ids.len(), group.total)
+    } else {
+      Count::All(group.total)
+    }
+  }
+
   fn collections(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
     let mut header = row()
       .id("library-tabs")
@@ -80,10 +94,13 @@ impl Review {
       let label = scope_label(scope);
       let selected = scope == self.model.scope;
       let group = self.library.group(scope);
-      let filtered = group.selection.active();
-      let mut tip = format!("{label}    {}", group.count_label());
+      let filtered = group.selection.filtered();
+      let count = self.collection_count(scope);
+      let mut tip = format!("{label}    {}", count.description());
       if filtered {
         tip.push_str(" · Filtered");
+      } else if group.selection.active() {
+        tip.push_str(" · Sorted");
       }
       let tab = clickable(("scope", i), tip)
         .role(gpui::Role::Tab)
@@ -94,28 +111,17 @@ impl Review {
         .border_b_2()
         .border_color(rgb(if selected { MINT } else { PANEL }))
         .hover(|h| h.bg(rgb(RAISED)))
-        .child(
-          strong(
-            label,
-            if selected { TEXT } else { SOFT },
-            if width < 215. { 11. } else { 12. },
-          )
-          .line_height(px(17.))
-          .flex_none(),
-        )
-        .child(
-          row()
-            .gap(px(3.))
-            .when(filtered, |r| r.child(Icon::Filter.draw(MINT, 10.)))
-            .child(
-              mono(
-                group.count_label(),
-                if selected || filtered { MINT } else { DIM },
-                10.5,
-              )
-              .line_height(px(14.)),
-            ),
-        )
+        .child(count.tab(
+          label,
+          width / Scope::ALL.len() as f32,
+          selected,
+          filtered,
+          if selected || group.selection.active() {
+            MINT
+          } else {
+            DIM
+          },
+        ))
         .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Scope { scope }, w, c)));
       header = header.child(self.trace_control(
         format!("scope-{}", label.to_ascii_lowercase()),
@@ -150,7 +156,7 @@ impl Review {
         }
         any = true;
         let label = scope_label(s);
-        let name = format!("{label}  ·  {}", group.count_label());
+        let name = format!("{label}  ·  {}", self.collection_count(s).label(100.));
         empty = empty.child(
           clickable(
             ("other-matches", s as usize),

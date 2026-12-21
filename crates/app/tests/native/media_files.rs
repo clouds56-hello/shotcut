@@ -113,6 +113,8 @@ fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
   );
   assert!(linked["reference"].is_null());
   assert_eq!(linked["media_files"]["group"], "issues");
+  assert_eq!(retry["media_files"]["totals"]["issues"], 1);
+  assert_eq!(linked["media_files"]["totals"]["issues"], 0);
   assert!(
     linked["media_files"]["notice"]
       .as_str()

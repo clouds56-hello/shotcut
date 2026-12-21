@@ -1,3 +1,4 @@
+use super::counts::Count;
 use super::*;
 mod renders;
 use crate::media_files::{Group, state_name};
@@ -88,6 +89,9 @@ impl Review {
       ));
 
     let mut tabs = row()
+      .id("media-tabs")
+      .role(gpui::Role::TabList)
+      .aria_label("Media files")
       .h(px(38.))
       .flex_none()
       .px_2()
@@ -104,7 +108,14 @@ impl Review {
     {
       let selected = files.group == group;
       let count = files.listing.len(group);
-      let color = if count > 0 && group == Group::Issues {
+      let total = files.total(group);
+      let value = match total {
+        None if files.error.is_some() => Count::Failed,
+        None => Count::Loading,
+        Some(n) if files.query.trim().is_empty() => Count::All(n),
+        Some(n) => Count::Matches(count, n),
+      };
+      let color = if total.is_some_and(|n| n > 0) && group == Group::Issues {
         AMBER
       } else if selected {
         MINT
@@ -112,21 +123,24 @@ impl Review {
         DIM
       };
       tabs = tabs.child(
-        clickable(("file-scope", i), label)
-          .h_full()
-          .px_1()
-          .gap_1()
-          .flex_1()
-          .justify_center()
-          .border_b_2()
-          .border_color(rgb(if selected { color } else { PANEL }))
-          .hover(|s| s.bg(rgb(HOVER)))
-          .child(strong(label, if selected { TEXT } else { SOFT }, 12.))
-          .child(mono(count.to_string(), color, 11.))
-          .on_click(cx.listener(move |v, _, _, cx| {
-            v.files.show(group);
-            cx.notify();
-          })),
+        clickable(
+          ("file-scope", i),
+          format!("{label}    {}", value.description()),
+        )
+        .role(gpui::Role::Tab)
+        .aria_selected(selected)
+        .h_full()
+        .min_w_0()
+        .flex_1()
+        .justify_center()
+        .border_b_2()
+        .border_color(rgb(if selected { color } else { PANEL }))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(value.tab(label, (width - 24.) / 3., selected, false, color))
+        .on_click(cx.listener(move |v, _, _, cx| {
+          v.files.show(group);
+          cx.notify();
+        })),
       );
     }
     let count = files.listing.len(files.group);

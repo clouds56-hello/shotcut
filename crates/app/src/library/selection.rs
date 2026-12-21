@@ -41,6 +41,14 @@ impl Selection {
   pub fn active(&self) -> bool {
     self != &Self::default()
   }
+  /// Changing sort order alone does not exclude any items.
+  pub fn filtered(&self) -> bool {
+    self.content.is_some()
+      || self.score != Score::Any
+      || self.camera.is_some()
+      || self.usage.is_some()
+      || self.source.is_some()
+  }
   pub fn counts(&self) -> bool {
     self.usage.is_some() || self.order == SourceOrder::Uses
   }

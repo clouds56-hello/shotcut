@@ -57,7 +57,10 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
     assert_eq!(still[k], parked[k], "unexpected change on {k}");
   }
   text("Take1.png")?;
-  app.wait(|v| v["library_size"] == 2)?;
+  let pair = app.wait(|v| v["library_size"] == 2)?;
+  assert_eq!(pair["library_counts"]["assets"], 2);
+  assert_eq!(pair["library_totals"], parked["library_counts"]);
+  assert_eq!(pair["library_totals"]["assets"], 11);
   app.capture("two-cards")?;
   key("cmd-a")?;
   text("b/Take1 same")?;
@@ -69,6 +72,7 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   key("escape")?;
   let clear = app.view()?;
   assert_eq!(clear["library_size"], 11);
+  assert_eq!(clear["library_counts"], clear["library_totals"]);
   assert_eq!(clear["source"], "right");
   app.press_control("scope-clips")?;
   app.send(json!({"op":"scroll_test","at":[80,275],"delta":-8500.0}))?;
@@ -96,9 +100,14 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   app.wait(|v| v["media_files"]["available"] == 6)?;
   key("cmd-f")?;
   text("Card B/")?;
-  app.wait(|v| {
+  let b_files = app.wait(|v| {
     v["media_files"]["available"] == 2 && v["file_tiles"] == 2 && v["file_tiles_pending"] == 0
   })?;
+  assert_eq!(
+    b_files["media_files"]["totals"],
+    json!({"available":6,"issues":0,"linked":10})
+  );
+  assert_eq!(b_files["media_files"]["linked"], 1);
   app.capture("new-path")?;
   click(251, 572)?;
   let picked = app.view()?;
@@ -107,6 +116,10 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   text("card A/")?;
   let hidden = app.wait(|v| v["media_files"]["outside_filter"] == 2)?;
   assert_eq!(hidden["source"], "summit");
+  assert_eq!(
+    hidden["media_files"]["totals"],
+    b_files["media_files"]["totals"]
+  );
   app.capture("other-folder")?;
   key("escape")?;
   assert_eq!(app.view()?["media_files"]["selected"], 2);

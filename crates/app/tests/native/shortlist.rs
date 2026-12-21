@@ -59,6 +59,8 @@ fn shortlist_follows_a_cut_and_keeps_the_top_take_and_monitor() -> Result<()> {
   click("filter-sort")?;
   click("filter-sort-3")?;
   let result = clips(&app, 202)?;
+  assert_eq!(result["library_counts"]["clips"], 202);
+  assert_eq!(result["library_totals"]["clips"], 205);
   assert_eq!(result["library_first"], "turn-019");
   assert_eq!(result["library_filter"]["order"], "quality");
   app.capture("narrowed")?;
@@ -93,6 +95,8 @@ fn shortlist_follows_a_cut_and_keeps_the_top_take_and_monitor() -> Result<()> {
   ]}))?;
   let updated = clips(&app, 201)?;
   assert_eq!(updated["token"], used["token"]);
+  assert_eq!(updated["library_totals"]["shots"], 4);
+  assert_eq!(updated["library_totals"]["clips"], 205);
   assert_eq!(updated["library_first"], top);
   assert_eq!(updated["sequence"], "film");
   let protected = snapshot()?;
@@ -180,13 +184,18 @@ fn small_library_choices_distinguish_an_unrated_input_from_zero() -> Result<()> 
   assert_eq!(clips(&app, 1)?["library_first"], "turn-002");
   click("filter-quality")?;
   click("filter-quality-2")?;
-  clips(&app, 204)?;
+  let scored = clips(&app, 204)?;
+  assert_eq!(scored["library_totals"]["clips"], 205);
+  app.capture("rated")?;
   click("filter-camera")?;
   click("filter-camera-1")?;
   assert_eq!(clips(&app, 1)?["library_first"], "summit");
   click("filter-usage")?;
   click("filter-usage-1")?;
-  clips(&app, 0)?;
+  let none = clips(&app, 0)?;
+  assert_eq!(none["library_counts"]["clips"], 0);
+  assert_eq!(none["library_totals"]["clips"], 205);
+  assert_eq!(none["library_totals"]["assets"], 9);
   app.capture("empty")?;
   click("filter-reset")?;
   click("filters")?;
