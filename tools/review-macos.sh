@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
+source tools/review-handoff.sh
 
 fail_review() {
   printf '%s\n' "$*" >&2
@@ -93,9 +94,8 @@ if [ -n "$prior" ]; then
     request=$(jq -c --arg replacement "$revision" \
       '{op:"handoff_update",process_id,build,token,replacement:$replacement}' <<<"$previous_view")
     if reply=$("$bin/review-agent" --socket "$socket" "$request"); then
-      handoff=$(jq -ce --argjson input_view "$previous_view" --arg replacement "$revision" \
-        'select(.ok) | .data | select(.process_id == $input_view.process_id and
-         .token == $input_view.token and .replacement == $replacement)' <<<"$reply")
+      handoff=$(read_review_handoff "$previous_view" "$revision" <<<"$reply") ||
+        fail_review "The working viewer did not acknowledge this build and working copy."
       break
     fi
     message=$(jq -r '.error.message' <<<"$reply")
@@ -105,13 +105,11 @@ if [ -n "$prior" ]; then
       *) fail_review "The current window did not hand off. $message" ;;
     esac
   done
-  for ((attempt=0; attempt<240; attempt++)); do
-    if ! kill -0 "$previous" 2>/dev/null; then break; fi
-    sleep 0.05
-  done
-  if kill -0 "$previous" 2>/dev/null; then
+  if [ -z "$handoff" ] && kill -0 "$previous" 2>/dev/null; then
     fail_review "The working process is still busy. No forced quit was requested."
   fi
+  wait_for_review_exit "$previous" ||
+    fail_review "The previous viewer has not exited. The saved workspace remains available. Retry after exit."
   resume_args+=(--width "$(jq -r '[860,([4096,(.width | round)]|min)]|max' <<<"$previous_view")"
     --height "$(jq -r '[560,([2400,(.height | round)]|min)]|max' <<<"$previous_view")")
 fi
