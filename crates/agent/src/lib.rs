@@ -25,7 +25,7 @@ pub use proxies::{
   ProxyReport, ProxyStamp, ProxyStore, ProxySummary, ProxyTask, ProxyUsage,
 };
 mod response;
-pub use media::{ImportItem, MediaWrite};
+pub use media::{ImportItem, ImportStep, MediaWrite};
 pub use review_store::Origin;
 #[cfg(target_os = "macos")]
 pub mod transport;
@@ -277,6 +277,11 @@ pub enum Request {
     scene: Id,
     branch: Option<Id>,
     sequence: Id,
+    revision: Option<Uuid>,
+  },
+  FrameMember {
+    id: Id,
+    at: Time,
     revision: Option<Uuid>,
   },
   Occurrences {
@@ -762,6 +767,7 @@ impl Session {
           .snapshot(revision)?
           .tracks_for(&sequence, &scene, branch.as_ref())?,
       ),
+      FrameMember { id, at, revision } => value(self.snapshot(revision)?.render_member(&id, at)?),
       Occurrences { id, revision } => value(self.snapshot(revision)?.occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
       ColorAt {

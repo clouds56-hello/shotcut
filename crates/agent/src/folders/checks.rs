@@ -20,6 +20,8 @@ pub struct FolderFiles {
   pub verified: usize,
   pub full: usize,
   pub problems: BTreeMap<Id, LinkState>,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub failed_members: BTreeMap<Id, String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -184,6 +186,9 @@ impl FolderFiles {
           Some(_) => LinkState::Unreadable,
           None => LinkState::Different,
         };
+        if let Some(failure) = e.downcast_ref::<review_media::FrameFailure>() {
+          self.failed_members.insert(id.clone(), failure.path.clone());
+        }
         self.problems.insert(id.clone(), kind);
       }
     }

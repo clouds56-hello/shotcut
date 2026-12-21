@@ -233,6 +233,7 @@ pub(super) fn kind(obj: &Object) -> (Icon, &'static str) {
   match obj {
     Object::Media(m) => match m.media {
       MediaKind::Lut3d { .. } => (Icon::Color, "3D color table"),
+      MediaKind::Frames(_) => (Icon::Frames, "PNG frames"),
       MediaKind::Image { .. } => (Icon::Image, "Image"),
       MediaKind::Video { .. } => (Icon::Video, "Video"),
       MediaKind::Audio { .. } => (Icon::Music, "Audio"),
@@ -324,6 +325,11 @@ impl Review {
     }
   }
   pub(super) fn thumbnail(&self, id: &Id, width: f32, height: f32) -> Div {
+    self.source_tile(&Tile::live(id.clone(), None), width, height)
+  }
+
+  fn source_tile(&self, tile: &Tile, width: f32, height: f32) -> Div {
+    let id = &tile.id;
     let base = row()
       .flex_none()
       .justify_center()
@@ -332,7 +338,7 @@ impl Review {
       .h(px(height))
       .rounded(px(4.))
       .overflow_hidden();
-    if let Some(frame) = self.preview.thumbs.get(id) {
+    if let Some(frame) = self.preview.tile(tile) {
       return match frame {
         Ok(still) => base.child(monitor::still(still.clone())),
         Err(_) => base.child(Icon::Hidden.draw(AMBER, 16.)),
@@ -372,7 +378,12 @@ impl Review {
   }
 
   fn link(&self, id: &Id, at: Time, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-    let name = self.model.label(id);
+    let mut name = self.model.label(id);
+    if self.model.project.frame_sequence(id).is_some()
+      && let Ok(member) = self.model.project.render_member(id, at)
+    {
+      name = format!("#{} · {name}", member.number);
+    }
     let target = id.clone();
     let image = self
       .model

@@ -123,9 +123,8 @@ impl Engine {
     current: &dyn Fn() -> bool,
   ) -> Result<Rendered> {
     self.sources.proxies.counts = Default::default();
-    self.renderer.render_frame(frame, size, &mut |gpu, sample| {
-      self.sources.input_while(project, gpu, sample, current)
-    })
+    let mut inputs = self.sources.inputs(project, &frame.sources(), current);
+    self.renderer.render_frame(frame, size, &mut inputs)
   }
 
   pub fn observe(
@@ -148,11 +147,8 @@ impl Engine {
     current: &dyn Fn() -> bool,
   ) -> Result<(Rendered, review_render::Guides)> {
     self.sources.proxies.counts = Default::default();
-    self
-      .renderer
-      .observe(picture, size, observer, &mut |gpu, sample| {
-        self.sources.input_while(project, gpu, sample, current)
-      })
+    let mut inputs = self.sources.inputs(project, &picture.sources(), current);
+    self.renderer.observe(picture, size, observer, &mut inputs)
   }
 
   pub fn picture(&mut self, project: &Project, picture: &Picture, size: Size) -> Result<Rendered> {
@@ -168,9 +164,8 @@ impl Engine {
     current: &dyn Fn() -> bool,
   ) -> Result<Rendered> {
     self.sources.proxies.counts = Default::default();
-    self.renderer.render(picture, size, &mut |gpu, sample| {
-      self.sources.input_while(project, gpu, sample, current)
-    })
+    let mut inputs = self.sources.inputs(project, &picture.sources(), current);
+    self.renderer.render(picture, size, &mut inputs)
   }
 
   /// Inspect the last sample used for a direct recording on this worker.

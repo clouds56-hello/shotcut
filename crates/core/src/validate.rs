@@ -119,6 +119,7 @@ impl Project {
     Ok(match &self.get(id)?.object {
       Object::Geometry(_) | Object::Title(_) => None,
       Object::Media(m) => match m.media {
+        MediaKind::Frames(ref frames) => Some(frames.duration()?),
         MediaKind::Image { .. } | MediaKind::Lut3d { .. } => None,
         MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
       },
@@ -208,7 +209,7 @@ impl Project {
       Object::Media(m) => match m.media {
         MediaKind::Audio { .. } => audio,
         MediaKind::Video { has_audio, .. } => !audio || has_audio,
-        MediaKind::Image { .. } => !audio,
+        MediaKind::Image { .. } | MediaKind::Frames(_) => !audio,
         MediaKind::Lut3d { .. } => false,
       },
       Object::Title(_) => !audio,
@@ -266,6 +267,10 @@ impl Project {
             && m.path.split('/').all(|s| !matches!(s, "" | "." | "..")),
           "use a relative media path",
         )?;
+        if let MediaKind::Frames(frames) = &m.media {
+          check_size(id, frames.size)?;
+          frames.validate(id, m)?;
+        }
         if let MediaKind::Lut3d { cube } = m.media {
           ensure(
             id,

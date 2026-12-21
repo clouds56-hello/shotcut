@@ -37,6 +37,7 @@ impl SourceScope {
 #[serde(rename_all = "snake_case")]
 pub enum SourceType {
   Video,
+  Frames,
   Image,
   Audio,
   #[serde(rename = "lut_3d")]
@@ -55,6 +56,7 @@ impl SourceType {
   pub(super) fn of(object: &Object) -> Self {
     match object {
       Object::Media(m) => match m.media {
+        MediaKind::Frames(_) => Self::Frames,
         MediaKind::Video { .. } => Self::Video,
         MediaKind::Image { .. } => Self::Image,
         MediaKind::Audio { .. } => Self::Audio,

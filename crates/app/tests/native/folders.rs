@@ -444,3 +444,97 @@ fn find_the_missing_original_from_a_picture_or_waveform() -> Result<()> {
   ensure!(documents()? == before);
   app.quit()
 }
+
+#[test]
+fn reconnect_names_the_broken_frame_on_each_side_without_changing_the_cut() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("render-folders")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let card = dir.join("Passes");
+  let candidate = dir.join("Other");
+  for path in [&card, &candidate] {
+    fs::create_dir(path)?;
+    for prefix in ["sun", "wind"] {
+      for n in 1..=5u8 {
+        let color = if n == 3 && prefix == "wind" {
+          180
+        } else {
+          60 + n
+        };
+        image::RgbImage::from_pixel(64, 36, image::Rgb([color, 64, 9]))
+          .save(path.join(format!("{prefix}_100{n}.png")))?;
+      }
+    }
+  }
+  let docs = || -> Result<_> {
+    Ok((
+      fs::read(project.join("first-light.review"))?,
+      fs::read(project.join("take.changes"))?,
+    ))
+  };
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let initial = app.ready()?;
+  app.send(json!({"op":"folder_panel","open":true}))?;
+  let proposal = choose(&app, &Value::Null, &["Passes"])?;
+  let folder = &proposal["folder_panel"]["check"]["folder"];
+  let confirm = || app.send(json!({"op":"pointer_test","from":[154,608]}));
+  confirm()?;
+  let linked = connected(&app, folder)?;
+  let generation = &linked["folder_panel"]["generation"];
+  let import = |prefix: &str, token: &Value| {
+    app.send(json!({
+      "op":"import","token":token,"folder_generation":generation,
+      "items":[{"id":"pass","name":"Light","path":format!("{prefix}_1001.png"),"folder":folder,
+        "frames":{"count":5,"frame_duration":{"ticks":1,"scale":24}}}]
+    }))
+  };
+  let original = import("sun", &initial["token"])?;
+  let saved = app
+    .send(json!({"op":"publish","token":original["token"],"branch":"main","message":"Sun pass"}))?;
+  let removed =
+    app.send(json!({"op":"apply","token":saved["token"],"edits":[{"op":"remove","id":"pass"}]}))?;
+  let working = import("wind", &removed["token"])?;
+  app.wait(|v| v["token"] == working["token"])?;
+  app.send(json!({"op":"compare","revision":saved["base"]}))?;
+  app.wait(|v| v["compare"] == saved["base"])?;
+  let before = docs()?;
+  app.send(json!({"op":"folder_panel","open":true}))?;
+  fs::copy(
+    candidate.join("wind_1003.png"),
+    candidate.join("sun_1003.png"),
+  )?;
+  fs::remove_file(candidate.join("wind_1004.png"))?;
+  let broken = choose(&app, folder, &["Other"])?;
+  let check = &broken["folder_panel"]["check"];
+  assert_eq!(check["problems"]["pass"], "missing");
+  assert_eq!(check["failed_members"]["pass"], "wind_1004.png");
+  assert_eq!(check["reference_only"]["problems"]["pass"], "different");
+  assert_eq!(
+    check["reference_only"]["failed_members"]["pass"],
+    "sun_1003.png"
+  );
+  assert_eq!(broken["folder_panel"]["generation"], *generation);
+  ensure!(!check.to_string().contains(dir.to_str().unwrap()));
+  app.capture("broken")?;
+  for name in ["wind_1004.png", "sun_1003.png"] {
+    fs::copy(card.join(name), candidate.join(name))?;
+  }
+  let recovered = choose(&app, folder, &["Other"])?;
+  let check = &recovered["folder_panel"]["check"];
+  assert_eq!(check["full"], 1);
+  assert_eq!(check["reference_only"]["full"], 1);
+  assert!(check["failed_members"].is_null() && check["reference_only"]["failed_members"].is_null());
+  app.capture("matched")?;
+  confirm()?;
+  let updated = app.wait(|v| {
+    v["folder_panel"]["generation"] != *generation && v["folder_panel"]["open"] == false
+  })?;
+  assert_eq!(updated["compare"], saved["base"]);
+  assert_eq!(updated["token"], working["token"]);
+  assert_eq!(updated["at"], initial["at"]);
+  ensure!(docs()? == before);
+  app.quit()
+}

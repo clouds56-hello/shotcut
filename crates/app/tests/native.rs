@@ -730,6 +730,8 @@ mod find;
 mod media_files;
 #[path = "native/navigation.rs"]
 mod navigation;
+#[path = "native/renders.rs"]
+mod renders;
 #[path = "native/shortlist.rs"]
 mod shortlist;
 

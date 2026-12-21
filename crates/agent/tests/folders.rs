@@ -336,3 +336,128 @@ fn check_only_additional_originals_of_the_requested_reference() -> Result<()> {
   assert_eq!(identities["reference_only"]["problems"]["sky"], "different");
   Ok(())
 }
+
+#[test]
+fn two_passes_sharing_a_poster_reconnect_only_after_every_required_member_matches() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let root = dir.path().canonicalize()?;
+  let disk = root.join("source");
+  let home = root.join("project");
+  fs::create_dir(&disk)?;
+  fs::create_dir(&home)?;
+  let file = home.join("film.review");
+  let working = home.join("cut.changes");
+  let history = History::create(&file)?;
+  let work = history.checkout(history.head(&"main".parse().unwrap())?, &working)?;
+  let token = work.status()?.token;
+  let host = Session {
+    project: Some(file.clone()),
+    working: Some(working.clone()),
+    media_root: Some(home),
+    locations: Some(root.join("local")),
+    source_folder: Some(disk.clone()),
+    ..Default::default()
+  };
+  for i in 0..5 {
+    for label in ["a", "b"] {
+      put(
+        &disk.join(format!("{label}{}.png", u16::from(i) + 1001)),
+        if i == 2 && label == "b" { 17 } else { 100 + i },
+      )?;
+    }
+  }
+  let folders = run(&host, json!({"op":"folders"}))?;
+  let linked = run(
+    &host,
+    json!({"op":"connect_folder","token":token,"generation":folders["generation"],"folder":"external"}),
+  )?;
+  let import = |label: &str, t: &Value| {
+    run(
+      &host,
+      json!({"op":"import","token":t,"folder_generation":linked["generation"],
+        "items":[{"id":"banner","name":"Lift","folder":"external","path":format!("{label}1001.png"),
+        "frames":{"count":5,"frame_duration":{"ticks":1,"scale":24}}}]
+      }),
+    )
+  };
+  let first = import("a", &json!(token))?;
+  let saved = run(
+    &host,
+    json!({"op":"publish","token":first["token"],"branch":"main","message":"First light"}),
+  )?;
+  let reference = json!({"kind":"revision","revision":saved["base"]});
+  let remove = run(
+    &host,
+    json!({"op":"apply","token":saved["token"],"edits":[{"op":"remove","id":"banner"}]}),
+  )?;
+  let second = import("b", &remove["token"])?;
+  let token = &second["token"];
+  let docs = || -> Result<_> { Ok((fs::read(&file)?, fs::read(&working)?)) };
+  let before = docs()?;
+  let moved = root.join("moved");
+  fs::rename(&disk, &moved)?;
+  let new = Session {
+    source_folder: Some(moved.clone()),
+    ..host.clone()
+  };
+  let check = json!({"op":"check_folder","folder":"external","reference":reference,"token":token});
+  let reconnect = json!({"op":"connect_folder","folder":"external","reference":reference,"token":token,"generation":linked["generation"]});
+  fs::copy(moved.join("b1003.png"), moved.join("a1003.png"))?;
+  let wrong = run(&new, check.clone())?;
+  assert_eq!(wrong["full"], 1);
+  assert_eq!(wrong["reference_only"]["problems"]["banner"], "different");
+  assert_eq!(
+    wrong["reference_only"]["failed_members"]["banner"],
+    "a1003.png"
+  );
+  assert!(!wrong.to_string().contains(root.to_str().unwrap()));
+  rejected(&new, reconnect.clone())?;
+  let mut partial = reconnect.clone();
+  partial["allow_missing"] = json!(true);
+  rejected(&new, partial)?;
+  fs::remove_file(moved.join("b1004.png"))?;
+  let broken = run(&new, check.clone())?;
+  assert_eq!(broken["problems"]["banner"], "missing");
+  assert_eq!(broken["failed_members"]["banner"], "b1004.png");
+  assert_eq!(
+    broken["reference_only"]["failed_members"]["banner"],
+    "a1003.png"
+  );
+  assert_eq!(
+    run(&host, json!({"op":"folders"}))?["generation"],
+    linked["generation"]
+  );
+  put(&moved.join("a1003.png"), 102)?;
+  put(&moved.join("b1004.png"), 103)?;
+  let retry = run(&new, check)?;
+  assert_eq!(retry["full"], 1);
+  assert_eq!(retry["reference_only"]["full"], 1);
+  assert!(retry.get("failed_members").is_none());
+  let accepted = run(&new, reconnect.clone())?;
+  assert_ne!(accepted["generation"], linked["generation"]);
+  rejected(&new, reconnect)?;
+  for revision in [Value::Null, saved["base"].clone()] {
+    let verified = run(
+      &host,
+      json!({"op":"verify_media","id":"banner","revision":revision,"full":true}),
+    )?;
+    assert_eq!(verified["match"], "full");
+  }
+  ensure!(docs()? == before);
+  // Same folder, ID and path, a new render with a different interior.
+  fs::copy(moved.join("b1003.png"), moved.join("a1003.png"))?;
+  let replacement = run(
+    &new,
+    json!({"op":"relink","token":token,"folder":"external","id":"banner","path":"a1001.png"}),
+  )?;
+  let conflict = run(
+    &new,
+    json!({"op":"check_folder","folder":"external","token":replacement["token"],"reference":reference}),
+  )?;
+  assert_eq!(conflict["full"], 1);
+  assert_eq!(
+    conflict["reference_only"]["failed_members"]["banner"],
+    "a1003.png"
+  );
+  Ok(())
+}

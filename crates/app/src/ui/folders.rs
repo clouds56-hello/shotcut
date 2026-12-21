@@ -442,6 +442,12 @@ impl Review {
       } else {
         Some(self.model.project.as_ref())
       };
+      let failed = if earlier {
+        check.reference_only.as_ref()
+      } else {
+        Some(&check.working)
+      }
+      .and_then(|files| files.failed_members.get(id));
       let path = graph
         .and_then(|g| g.get(id).ok())
         .and_then(|entry| match &entry.object {
@@ -463,6 +469,9 @@ impl Review {
               })
               .child(strong(path, TEXT, 12.)),
           )
+          .when_some(failed, |row, member| {
+            row.child(detail(member.clone()).text_color(rgb(AMBER)))
+          })
           .child(txt(crate::media_files::state_name(*state), AMBER, 11.)),
       );
     }

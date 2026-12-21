@@ -2,6 +2,8 @@ use anyhow::{Result, ensure};
 use review_core::{Content, Edit, Id, Time};
 use review_media::{Engine, MediaRoot};
 use review_store::{History, WorkingCopy};
+#[path = "composition/renders.rs"]
+mod renders;
 mod support;
 
 fn id(value: &str) -> Id {

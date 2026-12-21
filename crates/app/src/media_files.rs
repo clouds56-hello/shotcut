@@ -18,6 +18,11 @@ use std::{
   thread,
 };
 use uuid::Uuid;
+mod progress;
+mod renders;
+use progress::ImportWatch;
+pub use progress::{Phase, Progress};
+pub use renders::RenderChoice;
 
 #[derive(Clone, Copy, PartialEq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,7 +106,10 @@ impl Listing {
             format!("{folder}/{path}\n{label}/{path}")
           })
           .unwrap_or_default();
-        if !terms.matches(&SearchText::new(&format!("{id}\n{name}\n{path}\n{origin}"))) {
+        let failed = link.failed_member.as_deref().unwrap_or_default();
+        if !terms.matches(&SearchText::new(&format!(
+          "{id}\n{name}\n{path}\n{origin}\n{failed}"
+        ))) {
           continue;
         }
       }
@@ -187,6 +195,7 @@ struct Job {
   result: Receiver<Result<Outcome>>,
   _alive: Sender<()>,
   scanning: bool,
+  import: Option<ImportWatch>,
 }
 
 #[derive(Default)]
@@ -202,6 +211,7 @@ pub struct MediaFiles {
   pub visible: std::ops::Range<usize>,
   pub selected: BTreeSet<(Option<Id>, String)>,
   pub full: bool,
+  pub render: Option<RenderChoice>,
   pub error: Option<String>,
   pub notice: Option<String>,
   checked: bool,
@@ -237,6 +247,16 @@ impl MediaFiles {
       .or(self.waiting.map(|_| "Updating library…"))
   }
 
+  pub fn import_progress(&self) -> Option<Progress> {
+    Some(self.job.as_ref()?.import.as_ref()?.status())
+  }
+
+  pub fn stop_import(&self) {
+    if let Some(meter) = self.job.as_ref().and_then(|job| job.import.as_ref()) {
+      meter.cancel();
+    }
+  }
+
   pub fn link(&self, id: &Id) -> Option<&Link> {
     self.listing.report.sources.get(id)
   }
@@ -248,7 +268,8 @@ impl MediaFiles {
       "folder_problem":self.listing.report.folder_problem, "issues":self.listing.issues.len(), "linked":self.listing.linked.len(),
       "available":self.listing.len(Group::New), "selected":self.selected.len(),
       "query":self.query, "matches":self.listing.len(self.group), "outside_filter":self.outside_filter(),
-      "full":self.full
+      "import_progress":self.import_progress(),
+      "full":self.full,"png_runs":self.listing.report.frame_runs.len(),"render":self.render
     })
   }
 
@@ -327,6 +348,7 @@ impl MediaFiles {
     } else {
       self.selected.extend(paths);
     }
+    self.changed_selection();
   }
 
   pub fn folders_changed(
@@ -339,6 +361,8 @@ impl MediaFiles {
         .as_ref()
         .is_none_or(|id| previous.directory(id) == updated.directory(id))
     });
+    self.invalidate();
+    self.refreshed_selection();
     if self
       .folder_id
       .as_ref()
@@ -347,7 +371,6 @@ impl MediaFiles {
       self.folder_id = None;
       self.choose_group = true;
     }
-    self.invalidate();
   }
 
   fn invalidate(&mut self) {
@@ -371,6 +394,7 @@ impl MediaFiles {
     self
       .selected
       .extend(paths.into_iter().map(|path| (folder.clone(), path)));
+    self.changed_selection();
   }
 
   pub fn set_open(&mut self, open: bool) {
@@ -402,6 +426,7 @@ impl MediaFiles {
       result,
       _alive: alive,
       scanning,
+      import: None,
     });
     self.error = None;
     Ok(())
@@ -422,34 +447,45 @@ impl MediaFiles {
 
   pub fn select(&mut self, path: String) {
     let path = (self.folder_id.clone(), path);
-    if self.progress().is_none() && !self.selected.remove(&path) {
+    if self.progress().is_some() {
+      return;
+    }
+    if !self.selected.remove(&path) {
       self.selected.insert(path);
     }
+    self.changed_selection();
   }
 
   pub fn import(&mut self, session: Session, token: Uuid, generation: Uuid) -> Result<()> {
     ensure!(self.checked, "Refresh the file list first");
     ensure!(!self.selected.is_empty(), "Select files to import");
     let mut items = vec![];
-    for (folder, path) in &self.selected {
-      let name = Path::new(path)
-        .file_stem()
-        .and_then(|n| n.to_str())
-        .context("Invalid name")?;
-      let id = format!("media-{}", Uuid::new_v4())
-        .parse()
-        .expect("valid media id");
-      items.push(ImportItem {
-        id,
-        name: name.to_owned(),
-        path: path.clone(),
-        folder: folder.clone(),
-      });
+    if let Some(render) = self.selected_render()? {
+      items.push(render);
+    } else {
+      for (folder, path) in &self.selected {
+        let name = Path::new(path)
+          .file_stem()
+          .and_then(|n| n.to_str())
+          .context("Invalid name")?;
+        let id = format!("media-{}", Uuid::new_v4())
+          .parse()
+          .expect("valid media id");
+        items.push(ImportItem {
+          id,
+          name: name.to_owned(),
+          path: path.clone(),
+          folder: folder.clone(),
+          frames: None,
+        });
+      }
     }
     let full = self.full;
     self.notice = None;
-    self.launch("Importing files…", false, move |_| {
-      let status = session.import_media(
+    let progress = ImportWatch::new(ImportItem::file_count(&items)?);
+    let watch = progress.clone();
+    self.launch("Importing files…", false, move |closed| {
+      let status = session.import_media_while(
         MediaWrite {
           actor: Actor::Human,
           token,
@@ -457,15 +493,20 @@ impl MediaFiles {
           full,
         },
         &items,
+        |event| matches!(closed.try_recv(), Err(TryRecvError::Empty)) && watch.accept(event),
       )?;
       let count = items.len();
-      let msg = if count == 1 {
+      let msg = if let Some(range) = items.first().and_then(|item| item.frames) {
+        format!("Imported one render · {} frames", range.count)
+      } else if count == 1 {
         "Imported one file".to_owned()
       } else {
         format!("Imported {count} files")
       };
       Ok(Outcome::Applied(status, msg))
-    })
+    })?;
+    self.job.as_mut().expect("launched import").import = Some(progress);
+    Ok(())
   }
 
   pub fn relink(
@@ -529,12 +570,22 @@ impl MediaFiles {
     root: &MediaRoot,
   ) -> Option<Update> {
     let mut redraw = false;
-    if let Some(job) = &self.job {
+    if let Some(job) = self.job.as_mut() {
       let result = match job.result.try_recv() {
-        Err(TryRecvError::Empty) => return None,
+        Err(TryRecvError::Empty) => {
+          return job
+            .import
+            .as_mut()
+            .is_some_and(ImportWatch::changed)
+            .then_some(Update::Panel);
+        }
         Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("Media operation interrupted")),
         Ok(result) => result,
       };
+      let stopped = job
+        .import
+        .as_ref()
+        .is_some_and(|watch| watch.status().phase == Phase::Stopping);
       self.job = None;
       redraw = true;
       match result {
@@ -553,6 +604,7 @@ impl MediaFiles {
               .binary_search_by(|f| f.path.cmp(path))
               .is_ok()
           });
+          self.refreshed_selection();
           if self.choose_group {
             let group = [Group::Issues, Group::New, Group::Linked]
               .into_iter()
@@ -567,10 +619,11 @@ impl MediaFiles {
         Ok(Outcome::Scanned(_)) => self.checked = false,
         Ok(Outcome::Applied(status, notice)) => {
           self.waiting = Some(status.generation);
-          self.selected.clear();
+          self.clear_selection();
           self.notice = (generation <= status.generation).then_some(notice);
           self.checked = false;
         }
+        Err(_) if stopped => self.notice = Some("Import cancelled. Selection kept.".into()),
         Err(e) => self.error = Some(e.to_string()),
       }
     }

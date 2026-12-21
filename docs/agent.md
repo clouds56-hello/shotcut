@@ -86,7 +86,7 @@ For a shortlist, choose the project state, filter, order and page together. This
 {"op":"find_sources","query":"ridge","filter":{"scope":"clips","content":"video","min_image_quality":80,"suggested_camera":true,"usage":"unused","sequence":"film"},"order":"quality","limit":20}
 ```
 
-- The text query and all filters are optional. Omit `scope` to search all four collections. Restrict `filter.scope` to `assets`, `clips`, `scenes` or `shots`. Each row has exactly one `scope`. For a clip, `content` is its input type. Supported values are `video`, `audio`, `image`, `title`, `shot`, `animation`, `geometry`, `scene_2d`, `scene_3d` and `lut_3d`. A shot and a clip made from it both have `content` equal to `shot`. Use the scope to distinguish them. `folder` matches a registered folder ID. `source` finds clips and shots with the given direct input. Filter shots by name, input, projection or tracked layer with `query`.
+- The text query and all filters are optional. Omit `scope` to search all four collections. Restrict `filter.scope` to `assets`, `clips`, `scenes` or `shots`. Each row has exactly one `scope`. For a clip, `content` is its input type. Supported values are `video`, `audio`, `image`, `frames`, `title`, `shot`, `animation`, `geometry`, `scene_2d`, `scene_3d` and `lut_3d`. A shot and a clip made from it both have `content` equal to `shot`. Use the scope to distinguish them. `folder` matches a registered folder ID. `source` finds clips and shots with the given direct input. Filter shots by name, input, projection or tracked layer with `query`.
 - `scored`, `min_image_quality` and `suggested_camera` select clips only. `scored: false` finds unrated clips. A zero is a score. The inclusive minimum is an integer in 0–100. A camera proposal belongs to the clip even when no shot has copied it.
 - `usage` accepts `unused`, `used` or `repeated` (at least two placements). Supply a `sequence` ID to count only within that timeline. To just include counts, pass `"include_usage":true` at the request root. Otherwise the graph walk runs only when needed for filtering, ordering or a sequence restriction. It counts each authored interval like `occurrences`. An edit using two different clips of one recording can have one use of each and two of the recording. A count failure fails the request.
 - `order` defaults to `relevance`. `quality`, `duration` and `uses` are descending with unknown values last. `source_time` groups by folder, path and input ID, then increasing source in-point. Ties retain the original result order. Each row includes `duration`, `source_start`, `image_quality`, `suggested_camera` and, when requested, `uses`.
@@ -636,7 +636,7 @@ The first two requests accept an optional `revision`. Regions identify the origi
 
 ## Sources and delivery
 
-Pass `--media-root DIR` to select the primary folder. A native session already has its own root. Leave `folder` out for the primary root. Refer to other folders by their portable IDs. Paths are always relative to the selected folder. Audio, video and stills can share one import across multiple folders.
+Pass `--media-root DIR` to select the primary folder. A native session already has its own root. Leave `folder` out for the primary root. Refer to other folders by their portable IDs. Paths are always relative to the selected folder. Audio, video, stills and numbered PNGs can share one import across multiple folders.
 
 | Operation | Required fields | Behavior |
 | --- | --- | --- |
@@ -647,7 +647,8 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 | `scan_media` | optional `folder` | List candidate paths under one folder, skipping hidden entries and symbolic links |
 | `media_report` | optional `revision`, `folder` | Check all saved sources and discover candidates and new files under one folder |
 | `inspect_media` | `path` | Probe a source, optionally in `folder`, and calculate its identity without adding it |
-| `import` | `token`, `items` | Each item has `id`, `name`, `path` and an optional `folder`. The batch is one undoable edit |
+| `import` | `token`, `items` | Each item has `id`, `name`, `path` and optional `folder` and [`frames`](#import-a-numbered-png-render). The batch is one undoable edit |
+| `frame_member` | `id`, `at` | Resolve an asset or clip to a numbered image, optionally at `revision` |
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
 | `measure_color` | `from`, `sequence`, `at` | [Measure a frame](#grade-a-shot-and-measure-the-output) with optional `without` and `preview_edge` |
@@ -663,6 +664,22 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 Inspection, import, verification and single-file relinking accept `full: true` to calculate or compare the complete digest. Recordings default to a sample of up to 2 MiB, which can miss changes. A bounded 3D color table always uses a full digest. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
 
 `media_report` returns the selected `from` state and a read-only `report`. Each `sources[id]` gives the saved path, identity and current state (`missing`, `different`, `unreadable`, `unverified`, `sample` or `full`). For a missing or changed file, look up `candidates` by its saved `sample_sha256`. For a 3D color table, use `sha256:` followed by its saved full digest instead. Check `occurrences` and the list of alternatives before choosing one. A match never changes a project by itself. Pass the returned working token when importing or relinking. Unclaimed files are listed in `available`. File names alone do not guarantee that the decoder can read them.
+
+### Import a numbered PNG render
+
+Open `media_report` first. Each entry in `report.frame_runs` has `path`, `last` and `count` for a contiguous group in `available`. Discovery uses names. The import checks each file. You can choose a shorter interval by changing the first path and count. Omit `frames` to add a single image.
+
+```json
+{"op":"import","token":"<working-token>","items":[{"id":"snow","name":"Blowing snow","path":"art/snow_1001.png","frames":{"count":72,"frame_duration":{"ticks":1,"scale":24}}}]}
+{"op":"find_sources","query":"#1013","filter":{"content":"frames"}}
+{"op":"frame_member","id":"snow","at":{"ticks":1,"scale":2}}
+```
+
+The asset lasts three seconds. At half a second the last query returns `{"index":12,"number":1013,"path":"art/snow_1013.png","at":{"ticks":1,"scale":2}}`. Supply an asset ID or clip ID and its local time, optionally with `revision`. The result gives the original frame's start on the asset clock. The exclusive end falls outside the selection. A filename or `#1013` in search can return both the asset and a clip. Use the row's `at` to open the match at its local time. The row's `frame` identifies the actual file. A clip can begin partway through that file's exposure.
+
+The counter is the final decimal field before `.png`. Numbering can begin at zero. Preserve the spelling of the suffix and the initial minimum digit width. All files must resolve inside the selected folder, decode as single PNG pictures and have identical dimensions. The frame duration is an exact positive interval, for example `{"ticks":1001,"scale":30000}`. The asset carries a full digest for each member. Duration and order include repeated frames.
+
+The reader checks all items, then checks the resolved path and filesystem metadata of each input before requesting one transaction. Errors leave the batch unapplied. This last check avoids a second read of a large original. Changes after the check remain possible. Use `verify_media` with `full: true` to check all render members again. In `media_report` a damaged range identifies its first `failed_member`. Look under `candidates` with `sha256:` and the saved range digest. Each suggested path names the first file of a complete matching range. Pass this path to `relink`. The same artwork can move to a different starting number.
 
 ### Connect a recording folder
 

@@ -4,6 +4,7 @@ use crate::{Id, Object, Project, Time};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 mod filters;
+mod frames;
 pub use filters::*;
 
 fn normalize(text: &str) -> String {
@@ -87,7 +88,10 @@ pub struct SourceHit<'a> {
   /// Omitted when the query does not request a graph walk.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub uses: Option<usize>,
-  /// Clip-local time of a matching observation, if there is one.
+  /// Matching rendered file with the original asset's frame clock.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub frame: Option<crate::FrameMember>,
+  /// Local time of a matching observation or render member.
   pub at: Option<Time>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub matched: Option<&'a SourceMatch>,
@@ -103,6 +107,7 @@ struct Row {
   folder: Option<Id>,
   path: Option<String>,
   text: SearchText,
+  render: Option<frames::Render>,
   identity: SearchText,
   parts: Vec<(SourceMatch, SearchText)>,
   notes: Vec<(Time, SearchText)>,
@@ -233,14 +238,27 @@ impl SourceIndex {
       };
       let path = original.map(|m| m.path.clone());
       let folder = original.and_then(|m| m.folder.clone());
-      if let (Some(id), Some(relative)) = (&folder, &path) {
-        text.push(&format!("{id}/{relative}"));
-        if let Some(name) = label(id) {
-          text.push(&format!("{name}/{relative}"));
+      let mut render = None;
+      let directory = folder.as_ref().and_then(&label);
+      if let Some(media) = original {
+        let relative = if let crate::MediaKind::Frames(frames) = &media.media {
+          render = Some(frames::Render::new(frames, directory));
+          text.push("png frames image sequence");
+          // The first filename belongs to the asset. It may be entirely
+          // outside a selection. Search the common prefix separately.
+          crate::NumberedPng::parse(&media.path)
+            .expect("validated PNG")
+            .prefix()
+        } else {
+          media.path.as_str()
+        };
+        if let Some(id) = &folder {
+          text.push(&format!("{id}/{relative}"));
+          if let Some(name) = directory {
+            text.push(&format!("{name}/{relative}"));
+          }
         }
-      }
-      if let Some(p) = &path {
-        text.push(p);
+        text.push(relative);
       }
       let (underlying, clip) = match &entry.object {
         Object::Clip(c) => (
@@ -266,6 +284,7 @@ impl SourceIndex {
         folder,
         path,
         text,
+        render,
         identity,
         parts,
         notes,
@@ -305,7 +324,14 @@ impl SourceIndex {
           .iter()
           .all(|word| row.text.0.contains(word) || field.0.contains(word))
       };
-      let (rank, at, matched) = if terms.is_empty() || terms.matches(&row.identity) {
+      let member = if terms.is_empty() {
+        None
+      } else {
+        row.member(terms)
+      };
+      let (rank, at, matched) = if let Some((at, _)) = &member {
+        (1, Some(*at), None)
+      } else if terms.is_empty() || terms.matches(&row.identity) {
         (0, None, None)
       } else if terms.matches(&row.text) {
         (1, None, None)
@@ -327,6 +353,7 @@ impl SourceIndex {
         name: &row.name,
         scope: row.scope,
         kind: row.kind,
+        frame: member.map(|(_, m)| m),
         facts: row.facts,
         uses: None,
         source: row.source.as_ref(),

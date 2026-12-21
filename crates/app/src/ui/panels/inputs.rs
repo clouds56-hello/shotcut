@@ -278,7 +278,33 @@ impl Review {
             info = info.child(txt("Disconnected", AMBER, 11.));
           }
         }
-        info = info.child(detail(media.path.clone()));
+        if let MediaKind::Frames(frames) = &media.media {
+          let size = frames.size;
+          let step = frames.frame_duration;
+          info = info
+            .child(field("Size", format!("{} × {}", size.width, size.height)))
+            .child(field(
+              "Rate",
+              format!("{} fps", sequences::frame_rate(step)),
+            ))
+            .child(field(
+              "Frame length",
+              format!("{}/{} s", step.ticks(), step.scale()),
+            ))
+            .child(field("PNG files", frames.members.len().to_string()));
+          if let Some(name) = review_core::NumberedPng::parse(&media.path) {
+            info = info.child(field(
+              "Range",
+              format!(
+                "#{}–{}",
+                name.number(0).unwrap(),
+                name.number(frames.members.len() - 1).unwrap()
+              ),
+            ));
+          }
+        } else {
+          info = info.child(detail(media.path.clone()));
+        }
         if let MediaKind::Lut3d { cube } = media.media {
           let label = |[x, y, z]: [f32; 3]| format!("{x}  {y}  {z}");
           info = info
@@ -348,6 +374,33 @@ impl Review {
         }
       }
       _ => (),
+    }
+    if m.project.frame_sequence(id).is_some()
+      || m
+        .reference
+        .as_ref()
+        .is_some_and(|a| a.project.frame_sequence(id).is_some())
+    {
+      for (side, label, accent) in [
+        (true, "A · Frame", BLUE),
+        (
+          false,
+          if m.reference.is_some() {
+            "B · Frame"
+          } else {
+            "Frame"
+          },
+          MINT,
+        ),
+      ] {
+        if let Some(frame) = self.preview.shown_member(m, side) {
+          info = info
+            .child(field(label, format!("#{}", frame.number)))
+            .child(detail(frame.path).text_color(rgb(accent)));
+        } else if !side && let Some((first, _)) = m.project.frame_sequence(id) {
+          info = info.child(detail(format!("Starts at {first}")));
+        }
+      }
     }
     let mut body = if matches!(entry.object, Object::Shot(_)) {
       self.take_details(id, m.current(), info, cx)

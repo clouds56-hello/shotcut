@@ -12,6 +12,11 @@ fn brief_duration(time: Time) -> String {
     .unwrap_or_else(|| full.trim_end_matches(".00").to_owned())
 }
 fn duration_label(object: &Object, label: &str, duration: Time, compact: bool) -> String {
+  if let Object::Media(m) = object
+    && let MediaKind::Frames(frames) = &m.media
+  {
+    return format!("{}f · {}", frames.members.len(), brief_duration(duration));
+  }
   let full = seconds(duration);
   if !compact {
     return format!("{label}  ·  {full}");
@@ -249,10 +254,12 @@ impl Review {
         .link(&id)
         .map(|l| l.state)
         .filter(|s| s.offline());
+      let cue = self.library.cues.get(&id);
+      let note = cue.map(|c| c.at);
+      let tile = Tile::live(id.clone(), note);
       let error = state.is_some()
-        || self.preview.thumbs.get(&id).is_some_and(|i| i.is_err())
+        || self.preview.tile(&tile).is_some_and(|i| i.is_err())
         || (selected && self.source_wave.missing.is_some());
-      let note = self.library.notes.get(&id).copied();
       let (hint, layer, when) = match self.library.parts.get(&id) {
         Some(review_core::SourceMatch::Layer { layer, source, at }) => (
           Some(format!("{} · {}", layer, m.label(source))),
@@ -292,6 +299,12 @@ impl Review {
         }
       } else if let Some(detail) = &hint {
         detail.clone()
+      } else if let Some(crate::library::Cue {
+        at,
+        member: Some(frame),
+      }) = cue
+      {
+        format!("#{}  ·  {}", frame.number, elapsed(*at))
       } else if let Some(at) = note
         && let Object::Clip(clip) = obj
       {
@@ -374,6 +387,9 @@ impl Review {
         }
         _ => format!("Inspect {name}"),
       };
+      if let Some(frame) = cue.and_then(|cue| cue.member.as_ref()) {
+        tip.push_str(&format!("    {}", frame.path));
+      }
       if let Some(q) = score {
         tip.push_str(&format!(" · Image quality {q}/100"))
       }
@@ -399,7 +415,7 @@ impl Review {
                 .hover(|s| s.bg(rgb(HOVER)))
                 .child(
                   self
-                    .thumbnail(&id, thumb_w, thumb_w * 9. / 16.)
+                    .source_tile(&tile, thumb_w, thumb_w * 9. / 16.)
                     .relative()
                     .when_some(
                       uses.filter(|_| {

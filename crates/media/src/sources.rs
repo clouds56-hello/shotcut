@@ -10,8 +10,10 @@ use std::{
   path::{Path, PathBuf},
 };
 
+mod images;
 mod prepare;
 mod proxies;
+mod reads;
 pub use prepare::{Preparation, PreparedVideo};
 
 /// Timing fields cover synchronous work only. A speculative read is
@@ -33,6 +35,8 @@ pub struct SourceCost {
   pub cursors: usize,
   pub video_bytes: u64,
   pub image_bytes: u64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub frames: Option<crate::FrameCost>,
   pub metal_bytes: Option<u64>,
 }
 
@@ -267,7 +271,8 @@ fn verify(path: &Path, stamp: Stamp, media: &Media) -> Result<()> {
       path,
       stamp,
       reference,
-      matches!(media.media, MediaKind::Lut3d { .. }),
+      matches!(media.media, MediaKind::Lut3d { .. })
+        || (matches!(media.media, MediaKind::Image { .. }) && reference.sha256.is_some()),
     )
     .with_context(|| format!("mismatched media '{}'", media.path))?;
   }
@@ -275,13 +280,13 @@ fn verify(path: &Path, stamp: Stamp, media: &Media) -> Result<()> {
 }
 
 const VIDEO_LIMIT: usize = 4;
-const IMAGE_BUDGET: u64 = 512 * 1024 * 1024;
 
 /// Per-worker caches. Revisions can resolve the same ID to different files.
 /// Different times in the same file can also need independent video cursors.
 pub struct Sources {
   root: MediaRoot,
-  images: BTreeMap<PathBuf, Cached<Input>>,
+  readers: reads::Workers,
+  images: BTreeMap<PathBuf, Cached<images::Texture>>,
   /// A/B can show two wordings under one ID. Index the small cache by
   /// recency and compare complete text and style before reusing a texture.
   titles: BTreeMap<u64, (Title, Input)>,
@@ -292,6 +297,7 @@ pub struct Sources {
   prepared: Vec<PreparedVideo>,
   pub(crate) cost: Option<SourceCost>,
   last_video: Option<Id>,
+  render_timing: Option<(Id, crate::FrameTimes)>,
   pub(crate) proxies: proxies::LocalPreviews,
   clock: u64,
 }
@@ -300,6 +306,7 @@ impl Sources {
   pub fn new(root: MediaRoot) -> Self {
     Self {
       root,
+      readers: Default::default(),
       images: BTreeMap::new(),
       titles: BTreeMap::new(),
       videos: VecDeque::new(),
@@ -307,6 +314,7 @@ impl Sources {
       prepared: Vec::new(),
       cost: None,
       last_video: None,
+      render_timing: None,
       proxies: Default::default(),
       clock: 0,
     }
@@ -321,6 +329,7 @@ impl Sources {
     self.images.retain(|_, entry| same(&entry.media));
     self.videos.retain(|entry| same(&entry.media));
     self.last_video = None;
+    self.render_timing = None;
     self.prepared.clear();
     self.proxies = proxies::LocalPreviews {
       files: self.proxies.files.clone(),
@@ -332,25 +341,37 @@ impl Sources {
   // Check on both sides of synchronous decoder work. A blocked call must
   // return on this worker, but an expired draw can release its textures
   // without submitting the rest of a composite.
-  pub(crate) fn input_while(
+  pub(crate) fn inputs<'a>(
+    &'a mut self,
+    project: &'a Project,
+    samples: &[&Sample],
+    current: &'a dyn Fn() -> bool,
+  ) -> impl FnMut(&Gpu, &Sample) -> Result<Input> + 'a {
+    let mut reads = self.start_reads(project, samples, current);
+    move |gpu, sample| {
+      ensure!(current(), "render superseded");
+      let input = self.measured_input(project, gpu, sample, &mut reads)?;
+      ensure!(current(), "render superseded");
+      Ok(input)
+    }
+  }
+
+  pub fn input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
+    self.measured_input(project, gpu, sample, &mut reads::Reads::new(&|| true))
+  }
+
+  fn measured_input(
     &mut self,
     project: &Project,
     gpu: &Gpu,
     sample: &Sample,
-    current: &dyn Fn() -> bool,
+    reads: &mut reads::Reads<'_>,
   ) -> Result<Input> {
-    ensure!(current(), "render superseded");
-    let input = self.input(project, gpu, sample)?;
-    ensure!(current(), "render superseded");
-    Ok(input)
-  }
-
-  pub fn input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
     if self.cost.is_none() {
-      return self.resolve_input(project, gpu, sample);
+      return self.resolve_input(project, gpu, sample, reads);
     }
     let start = std::time::Instant::now();
-    let result = self.resolve_input(project, gpu, sample);
+    let result = self.resolve_input(project, gpu, sample, reads);
     if let Some(cost) = &mut self.cost {
       cost.inputs += 1;
       cost.source_us += start.elapsed().as_micros() as u64;
@@ -384,24 +405,52 @@ impl Sources {
     let mut cost = self.cost.take()?;
     cost.cursors = self.videos.len();
     cost.video_bytes = self.videos.iter().map(|v| v.source.retained_bytes()).sum();
-    cost.image_bytes = self
-      .images
-      .values()
-      .map(|v| v.source.bytes())
-      .chain(self.titles.values().map(|(_, i)| i.bytes()))
-      .sum();
+    cost.image_bytes = self.image_bytes();
+    self.frame_storage(&mut cost.frames);
     cost.metal_bytes = crate::surface::device_bytes(gpu);
     Some(cost)
   }
 
-  fn resolve_input(&mut self, project: &Project, gpu: &Gpu, sample: &Sample) -> Result<Input> {
+  fn resolve_input(
+    &mut self,
+    project: &Project,
+    gpu: &Gpu,
+    sample: &Sample,
+    reads: &mut reads::Reads<'_>,
+  ) -> Result<Input> {
     self.clock += 1;
     self.last_video = None;
     self.proxies.timing = None;
+    self.render_timing = None;
     let media = match &project.get(&sample.media)?.object {
       Object::Title(title) => return self.title(gpu, &sample.media, title),
       Object::Media(media) => media,
       _ => bail!("expected a media source or title"),
+    };
+    let frame;
+    let media = if let MediaKind::Frames(frames) = &media.media {
+      let (member, still) = media
+        .frame_member(sample.at)
+        .context("time outside the PNG render")?;
+      let step = frames.frame_duration;
+      self.render_timing = Some((
+        sample.media.clone(),
+        crate::FrameTimes {
+          current: member.at,
+          previous: member
+            .index
+            .checked_sub(1)
+            .and_then(|n| step.times(n as u64).ok()),
+          next: (member.index + 1 < frames.members.len())
+            .then(|| step.times((member.index + 1) as u64))
+            .transpose()?,
+          cadence: Some(step),
+        },
+      ));
+      frame = still;
+      &frame
+    } else {
+      media
     };
     let path = self
       .root
@@ -410,50 +459,7 @@ impl Sources {
     let stamp = Stamp::from(path.metadata()?);
     match media.media {
       MediaKind::Image { .. } | MediaKind::Lut3d { .. } => {
-        if let Some(item) = self.images.get_mut(&path)
-          && item.matches(media, stamp)
-        {
-          item.used = self.clock;
-          return Ok(item.source.clone());
-        }
-        self.images.remove(&path);
-        verify(&path, stamp, media)?;
-        let source = match media.media {
-          MediaKind::Image { size } => {
-            let pixels = u64::from(size.width) * u64::from(size.height);
-            ensure!(
-              pixels <= 64 * 1024 * 1024,
-              "image exceeds the still texture budget"
-            );
-            ensure!(
-              image::image_dimensions(&path)? == (size.width, size.height),
-              "image size differs from project"
-            );
-            self.trim_images(IMAGE_BUDGET - pixels * 4);
-            let rgba = image::open(&path)?.into_rgba8();
-            gpu.upload(size, &rgba)?
-          }
-          MediaKind::Lut3d { cube } => {
-            let table = crate::cube::Cube::open(&path, stamp)?;
-            ensure!(
-              cube == table.info,
-              "color table dimensions or domain differ from project"
-            );
-            self.trim_images(IMAGE_BUDGET - u64::from(cube.edge).pow(3) * 8);
-            gpu.upload_cube(cube, &table.values)?
-          }
-          _ => unreachable!(),
-        };
-        self.images.insert(
-          path,
-          Cached {
-            stamp,
-            media: media.clone(),
-            used: self.clock,
-            source: source.clone(),
-          },
-        );
-        Ok(source)
+        self.texture(gpu, media, path, stamp, reads)
       }
       MediaKind::Video { .. } => {
         let start = self.cost.as_ref().map(|_| std::time::Instant::now());
@@ -473,6 +479,7 @@ impl Sources {
         Ok(result)
       }
       MediaKind::Audio { .. } => bail!("an audio asset has no picture"),
+      MediaKind::Frames(_) => unreachable!("numbered render resolved as a still"),
     }
   }
 
@@ -547,6 +554,11 @@ impl Sources {
   }
 
   pub(crate) fn frame_times(&self, id: &Id) -> Option<crate::FrameTimes> {
+    if let Some((media, timing)) = &self.render_timing
+      && id == media
+    {
+      return Some(*timing);
+    }
     if self.last_video.as_ref() != Some(id) {
       return None;
     }
@@ -554,57 +566,6 @@ impl Sources {
       .proxies
       .timing
       .or_else(|| self.videos.back()?.source.frame_times())
-  }
-
-  fn title(&mut self, gpu: &Gpu, id: &Id, title: &Title) -> Result<Input> {
-    if let Some((&used, _)) = self
-      .titles
-      .iter()
-      .rev()
-      .find(|(_, (cached, _))| title == cached)
-    {
-      let entry = self.titles.remove(&used).unwrap();
-      let input = entry.1.clone();
-      self.titles.insert(self.clock, entry);
-      return Ok(input);
-    }
-    let rgba = crate::typography::rgba(id, title)?;
-    if self.titles.len() >= 128 {
-      self.titles.pop_first();
-    }
-    self.trim_images(IMAGE_BUDGET - rgba.len() as u64);
-    let input = gpu.upload(title.size, &rgba)?;
-    self
-      .titles
-      .insert(self.clock, (title.clone(), input.clone()));
-    Ok(input)
-  }
-
-  fn trim_images(&mut self, limit: u64) {
-    let mut total = 0;
-    let mut items = Vec::new();
-    for (path, item) in &self.images {
-      let cost = item.source.bytes();
-      total += cost;
-      items.push((item.used, Some(path.clone()), cost));
-    }
-    for (&used, (_, title)) in &self.titles {
-      let cost = title.bytes();
-      total += cost;
-      items.push((used, None, cost));
-    }
-    items.sort_unstable();
-    for (used, path, cost) in items {
-      if total <= limit {
-        break;
-      }
-      if let Some(path) = path {
-        self.images.remove(&path);
-      } else {
-        self.titles.remove(&used);
-      }
-      total -= cost;
-    }
   }
 }
 

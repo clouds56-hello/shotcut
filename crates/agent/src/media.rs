@@ -32,6 +32,14 @@ pub struct MediaWrite {
   pub full: bool,
 }
 
+/// A caller may cancel up to and including the final commit request.
+/// The counter covers physical files, including individual render frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportStep {
+  Checking(usize),
+  Commit,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportItem {
@@ -39,6 +47,23 @@ pub struct ImportItem {
   pub name: String,
   pub path: String,
   pub folder: Option<Id>,
+  pub frames: Option<review_media::FrameRange>,
+}
+
+impl ImportItem {
+  /// Number of physical files the reader and the final metadata pass visit.
+  pub fn file_count(items: &[Self]) -> Result<usize> {
+    if items.is_empty() {
+      return Err(Error::Invalid("Choose at least one file"));
+    }
+    items.iter().try_fold(0usize, |count, item| {
+      let n = item.frames.map_or(1, |range| range.count);
+      if n == 0 {
+        return Err(Error::Invalid("Empty render range"));
+      }
+      count.checked_add(n).ok_or(Error::Invalid("Too many files"))
+    })
+  }
 }
 
 fn source<'a>(project: &'a Project, id: &Id) -> Result<&'a Media> {
@@ -154,21 +179,52 @@ impl Session {
 
   /// The local caller supplies the actor. Wire requests always use Agent.
   pub fn import_media(&self, options: MediaWrite, items: &[ImportItem]) -> Result<Status> {
+    self.import_media_while(options, items, |_| true)
+  }
+
+  pub fn import_media_while(
+    &self,
+    options: MediaWrite,
+    items: &[ImportItem],
+    mut accept: impl FnMut(ImportStep) -> bool,
+  ) -> Result<Status> {
     let state = self.checked(options.token)?;
     let (root, generation) =
       self.selected_root(options, &state, items.iter().any(|i| i.folder.is_some()))?;
-    let mut batch = Vec::with_capacity(items.len());
+    let total = ImportItem::file_count(items)?;
+    let mut pending = Vec::with_capacity(items.len());
+    let mut complete = 0usize;
     for item in items {
+      let selected = root.select(item.folder.as_ref());
+      let media = match item.frames {
+        Some(range) => selected.prepare_frames_while(&item.path, range, |position| {
+          accept(ImportStep::Checking(complete + position))
+        }),
+        None => {
+          if !accept(ImportStep::Checking(complete)) {
+            return Err(Error::Invalid("Import cancelled"));
+          }
+          selected.prepare_file(&item.path, options.full)
+        }
+      }
+      .map_err(|err| err.context(format!("Could not import '{}'", item.path)))?;
+      complete += item.frames.map_or(1, |range| range.count);
+      pending.push(media);
+    }
+    // Sources from the first item may have changed while reading the last.
+    let mut batch = Vec::with_capacity(items.len());
+    for (item, receipt) in items.iter().zip(pending) {
+      let media = receipt
+        .finish_while(|| accept(ImportStep::Checking(total)))
+        .map_err(|err| err.context(format!("Could not import '{}'", item.path)))?;
       batch.push(Edit::Create {
         id: item.id.clone(),
         name: item.name.clone(),
-        object: Object::Media(
-          root
-            .select(item.folder.as_ref())
-            .import(&item.path, options.full)
-            .map_err(|err| err.context(format!("Could not import '{}'", item.path)))?,
-        ),
+        object: Object::Media(media),
       });
+    }
+    if !accept(ImportStep::Commit) {
+      return Err(Error::Invalid("Import cancelled"));
     }
     self.apply_media(options, &state, generation, &batch)
   }

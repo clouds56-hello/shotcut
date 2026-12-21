@@ -761,6 +761,7 @@ impl<'a> Evaluator<'a> {
               space: TableSpace::Srgb,
             });
           }
+          MediaKind::Frames(ref frames) => frames.size,
           MediaKind::Video { size, .. } => size,
           MediaKind::Image { size } => size,
           MediaKind::Audio { .. } => return Err(invalid(id, "expected picture input")),

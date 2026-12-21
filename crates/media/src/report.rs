@@ -1,9 +1,9 @@
 //! Resolve a project against one local folder without changing either.
 //! Location, byte count and sampled content are separate checks. Searching
 //! for matches uses bounded samples for recordings and full digests for LUTs.
-use crate::MediaRoot;
-use anyhow::{Result, ensure};
-use review_core::{Id, Media, MediaKind, Object, Project, SourceIdentity};
+use crate::{FrameRun, MediaRoot};
+use anyhow::{Context, Result, ensure};
+use review_core::{FrameSequence, Id, MediaKind, NumberedPng, Object, Project, SourceIdentity};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +30,10 @@ pub struct Link {
   pub path: String,
   pub state: LinkState,
   pub saved: Option<SourceIdentity>,
+  /// Keep the first locator for relinking. Report the missing or changed
+  /// member separately so a broken middle frame can be found by name.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub failed_member: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +49,9 @@ pub struct MediaReport {
   pub folder_problem: Option<LinkState>,
   pub sources: BTreeMap<Id, Link>,
   pub available: Vec<MediaFile>,
+  /// Contiguous suggestions in the selected folder. Keep stills available
+  /// separately until a person or agent explicitly chooses a range.
+  pub frame_runs: Vec<FrameRun>,
   /// Recordings use their sample digest. Tables use a prefixed full digest
   /// so different looks cannot be suggested for the same missing input.
   pub candidates: BTreeMap<String, Vec<String>>,
@@ -62,12 +69,18 @@ impl MediaReport {
   }
 }
 
-type Samples<'a> = BTreeMap<(Option<&'a Id>, &'a str, bool), Option<SourceIdentity>>;
+type Samples = BTreeMap<(Option<Id>, String, bool), Option<SourceIdentity>>;
 
 impl MediaRoot {
-  fn link_state<'a>(&self, media: &'a Media, samples: &mut Samples<'a>) -> LinkState {
+  fn file_state(
+    &self,
+    path: &str,
+    saved: Option<&SourceIdentity>,
+    full: bool,
+    samples: &mut Samples,
+  ) -> LinkState {
     let result = self
-      .resolve(&media.path)
+      .resolve(path)
       .and_then(|file| Ok(file.metadata()?.len()));
     let bytes = match result {
       Ok(bytes) => bytes,
@@ -80,16 +93,15 @@ impl MediaRoot {
       }
       Err(_) => return LinkState::Unreadable,
     };
-    let Some(saved) = &media.identity else {
+    let Some(saved) = saved else {
       return LinkState::Unverified;
     };
     if bytes != saved.bytes {
       return LinkState::Different;
     }
-    let full = matches!(media.media, MediaKind::Lut3d { .. });
     match samples
-      .entry((media.folder.as_ref(), &media.path, full))
-      .or_insert_with(|| self.read_identity(&media.path, full).ok())
+      .entry((self.folder_id().cloned(), path.to_owned(), full))
+      .or_insert_with(|| self.read_identity(path, full).ok())
     {
       Some(actual) if actual.sample_sha256 != saved.sample_sha256 => LinkState::Different,
       Some(actual) if full && actual.sha256 != saved.sha256 => LinkState::Different,
@@ -97,6 +109,82 @@ impl MediaRoot {
       Some(_) => LinkState::Sample,
       None => LinkState::Unreadable,
     }
+  }
+
+  fn frame_state(
+    &self,
+    frames: &FrameSequence,
+    name: NumberedPng<'_>,
+    full: bool,
+    samples: &mut Samples,
+    current: &impl Fn() -> bool,
+  ) -> Result<(LinkState, Option<String>)> {
+    let mut state = LinkState::Unverified;
+    for (i, saved) in frames.members.iter().enumerate() {
+      ensure!(current(), "media scan cancelled");
+      let path = name.member(i).context("frame number overflow")?;
+      state = self.file_state(&path, Some(saved), full, samples);
+      if state.offline() {
+        return Ok((state, Some(path)));
+      }
+    }
+    Ok((state, None))
+  }
+
+  /// Match a range inside a longer render even if the numbering changed.
+  /// Reuse matching prefixes after a miss or an overlap. A long transparent
+  /// hold should require one scan, not a fresh read at each possible start.
+  fn find_renders(
+    &self,
+    runs: &[FrameRun],
+    frames: &FrameSequence,
+    samples: &mut Samples,
+    current: &impl Fn() -> bool,
+    mut matched: impl FnMut(String, Option<String>),
+  ) -> Result<()> {
+    let saved = &frames.members;
+    let count = saved.len();
+    ensure!(count > 0, "empty render");
+    let mut fallback = vec![0; count];
+    for i in 1..count {
+      let mut n = fallback[i - 1];
+      while n > 0 && saved[i] != saved[n] {
+        n = fallback[n - 1];
+      }
+      fallback[i] = n + usize::from(saved[i] == saved[n]);
+    }
+    for run in runs.iter().filter(|r| r.count >= count) {
+      let name = NumberedPng::parse(&run.path).context("expected a numbered PNG")?;
+      let mut n = 0;
+      let mut covered = 0;
+      for i in 0..run.count {
+        ensure!(current(), "media scan cancelled");
+        let file = name.member(i).context("frame number overflow")?;
+        loop {
+          if self.file_state(&file, Some(&saved[n]), true, samples) == LinkState::Full {
+            n += 1;
+            break;
+          }
+          if n == 0 {
+            break;
+          }
+          n = fallback[n - 1];
+        }
+        if n == count {
+          let begin = i + 1 - count;
+          let mut first = name.member(begin);
+          for j in begin.max(covered)..=i {
+            matched(
+              name.member(j).context("frame number overflow")?,
+              first.take(),
+            );
+          }
+          covered = i + 1;
+          n = fallback[n - 1];
+        }
+      }
+    }
+    Ok(())
   }
 
   pub fn report(&self, project: &Project) -> Result<MediaReport> {
@@ -111,26 +199,60 @@ impl MediaRoot {
     let mut saved_paths = BTreeSet::new();
     let mut wanted_sizes = BTreeSet::new();
     let mut table_sizes = BTreeSet::new();
+    let mut missing_renders = BTreeMap::new();
     for (id, entry) in project.entries() {
       let Object::Media(media) = &entry.object else {
         continue;
       };
       ensure!(current(), "media scan cancelled");
-      if self.folder_id() == media.folder.as_ref() {
-        saved_paths.insert(&media.path);
-      }
-      let state = self
-        .select(media.folder.as_ref())
-        .link_state(media, &mut samples);
+      let local = self.folder_id() == media.folder.as_ref();
+      let source = self.select(media.folder.as_ref());
+      let (state, failed_member) = if let MediaKind::Frames(frames) = &media.media {
+        let name = NumberedPng::parse(&media.path).context("expected a numbered PNG")?;
+        if local {
+          for i in 0..frames.members.len() {
+            saved_paths.insert(name.member(i).context("frame number overflow")?);
+          }
+        }
+        source.frame_state(frames, name, false, &mut samples, &current)?
+      } else {
+        if local {
+          saved_paths.insert(media.path.clone());
+        }
+        (
+          source.file_state(
+            &media.path,
+            media.identity.as_ref(),
+            matches!(media.media, MediaKind::Lut3d { .. }),
+            &mut samples,
+          ),
+          None,
+        )
+      };
       if state.offline()
         && let Some(identity) = &media.identity
       {
-        wanted_sizes.insert(identity.bytes);
-        let key = if matches!(media.media, MediaKind::Lut3d { .. }) {
-          table_sizes.insert(identity.bytes);
-          format!("sha256:{}", identity.sha256.as_deref().unwrap_or_default())
-        } else {
-          identity.sample_sha256.clone()
+        let key = match &media.media {
+          MediaKind::Frames(frames) => {
+            let key = format!(
+              "sha256:{}",
+              identity
+                .sha256
+                .as_deref()
+                .context("missing render digest")?
+            );
+            missing_renders.insert(key.clone(), frames);
+            key
+          }
+          MediaKind::Lut3d { .. } => {
+            table_sizes.insert(identity.bytes);
+            wanted_sizes.insert(identity.bytes);
+            format!("sha256:{}", identity.sha256.as_deref().unwrap_or_default())
+          }
+          _ => {
+            wanted_sizes.insert(identity.bytes);
+            identity.sample_sha256.clone()
+          }
         };
         report.candidates.entry(key).or_default();
       }
@@ -140,6 +262,7 @@ impl MediaRoot {
           folder: media.folder.clone(),
           path: media.path.clone(),
           state,
+          failed_member,
           saved: media.identity.clone(),
         },
       );
@@ -159,6 +282,21 @@ impl MediaRoot {
         return Ok(report);
       }
     };
+    let runs = if missing_renders.is_empty() {
+      vec![]
+    } else {
+      FrameRun::ranges(paths.iter().map(String::as_str), 1)
+    };
+    for (key, frames) in missing_renders {
+      let matches = report.candidates.get_mut(&key).expect("offline render");
+      self.find_renders(&runs, frames, &mut samples, &current, |path, first| {
+        if let Some(start) = first {
+          matches.push(start);
+        }
+        saved_paths.insert(path);
+      })?;
+      matches.sort();
+    }
     for path in paths {
       ensure!(current(), "media scan cancelled");
       let Ok(bytes) = self
@@ -171,7 +309,7 @@ impl MediaRoot {
       if wanted_sizes.contains(&bytes) {
         let full = table_sizes.contains(&bytes) && crate::cube::supported(path.as_ref());
         let Some(identity) = samples
-          .get(&(self.folder_id(), path.as_str(), full))
+          .get(&(self.folder_id().cloned(), path.clone(), full))
           .cloned()
           .unwrap_or_else(|| self.read_identity(&path, full).ok())
         else {
@@ -190,6 +328,7 @@ impl MediaRoot {
         report.available.push(MediaFile { path, bytes });
       }
     }
+    report.frame_runs = FrameRun::find(report.available.iter().map(|file| file.path.as_str()));
     Ok(report)
   }
 }

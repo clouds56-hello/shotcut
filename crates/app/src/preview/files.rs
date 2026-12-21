@@ -15,7 +15,7 @@ impl FileSample {
       .then(|| root.import(path, true))
       .transpose()?;
     let media = match &table {
-      Some(m) => m.media,
+      Some(m) => m.media.clone(),
       None => root.inspect(path)?,
     };
     if let MediaKind::Audio { duration } = media {
@@ -45,7 +45,7 @@ impl FileSample {
       object: Object::Media(table.unwrap_or_else(|| Media {
         folder: root.folder_id().cloned(),
         path: path.into(),
-        media,
+        media: media.clone(),
         identity: None,
       })),
     }])?;

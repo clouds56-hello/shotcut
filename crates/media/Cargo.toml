@@ -9,9 +9,11 @@ review-core.workspace = true
 review-render.workspace = true
 anyhow.workspace = true
 image.workspace = true
+png = "0.18.1"
 wgpu.workspace = true
 pollster.workspace = true
 tempfile.workspace = true
+hex.workspace = true
 sha2.workspace = true
 serde.workspace = true
 

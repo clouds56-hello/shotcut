@@ -89,6 +89,13 @@ impl Group {
   }
 }
 
+/// A search can point at an observation or a specific held PNG. Both
+/// the thumbnail and the selected source should land at that local time.
+pub struct Cue {
+  pub at: Time,
+  pub member: Option<review_core::FrameMember>,
+}
+
 #[derive(Default)]
 pub struct Library {
   groups: [Group; Scope::ALL.len()],
@@ -97,7 +104,7 @@ pub struct Library {
   counts: counts::Counts,
   pub sequences: Vec<Id>,
   pub query: String,
-  pub notes: BTreeMap<Id, Time>,
+  pub cues: BTreeMap<Id, Cue>,
   pub parts: BTreeMap<Id, SourceMatch>,
   pub ambiguous: BTreeSet<Id>,
   pub clip_inputs: BTreeSet<Id>,
@@ -207,7 +214,7 @@ impl Library {
   }
 
   fn filter(&mut self) {
-    self.notes.clear();
+    self.cues.clear();
     self.parts.clear();
     let terms = SearchTerms::new(&self.query);
     for (scope, group) in Scope::ALL.into_iter().zip(&mut self.groups) {
@@ -243,7 +250,13 @@ impl Library {
       let mut ids = Vec::with_capacity(rows.len());
       for hit in rows {
         if let Some(at) = hit.at {
-          self.notes.insert(hit.id.clone(), at);
+          self.cues.insert(
+            hit.id.clone(),
+            Cue {
+              at,
+              member: hit.frame,
+            },
+          );
         }
         if let Some(detail) = hit.matched {
           self.parts.insert(hit.id.clone(), detail.clone());

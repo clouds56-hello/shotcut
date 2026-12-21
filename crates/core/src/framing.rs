@@ -189,6 +189,7 @@ impl Project {
   pub(crate) fn clip_image(&self, id: &Id, clip: &Clip) -> Result<Size, Error> {
     match &self.get(&clip.source)?.object {
       Object::Media(m) => match m.media {
+        MediaKind::Frames(ref frames) => return Ok(frames.size),
         MediaKind::Image { size } | MediaKind::Video { size, .. } => return Ok(size),
         _ => {}
       },

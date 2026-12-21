@@ -73,7 +73,7 @@ pub(crate) fn input_hash(base: &str, origin: &str, overlay: &str) -> String {
     digest.update((part.len() as u64).to_le_bytes());
     digest.update(part.as_bytes());
   }
-  format!("{:x}", digest.finalize())
+  hex::encode(digest.finalize())
 }
 
 pub(crate) fn revision_body(db: &Connection, id: Uuid) -> Result<String> {

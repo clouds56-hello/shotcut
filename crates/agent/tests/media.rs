@@ -206,3 +206,196 @@ fn report_distinguishes_missing_changed_shared_and_unclaimed_files() -> Result<(
   assert_eq!(linked, copy.status()?);
   Ok(())
 }
+
+#[test]
+fn frame_ranges_are_atomic_and_replay_at_the_saved_rate() -> Result<()> {
+  use review_core::Time;
+  let dir = tempfile::tempdir()?;
+  let path = dir.path();
+  let session = Session {
+    project: Some(path.join("cut.review")),
+    working: Some(path.join("cut.changes")),
+    media_root: Some(path.to_owned()),
+    ..Default::default()
+  };
+  let history = History::create(session.project.as_ref().unwrap())?;
+  let work = history.checkout(
+    history.head(&"main".parse().unwrap())?,
+    session.working.as_ref().unwrap(),
+  )?;
+  let token = work.status()?.token;
+  let path_for = |n: u32| path.join(format!("flare_{n:04}.png"));
+  let make = |n: u32, color: u8| {
+    image::RgbaImage::from_pixel(160, 90, image::Rgba([color, 81, 10, 150])).save(path_for(n))
+  };
+  for n in 1..=12 {
+    if n != 4 {
+      make(n, n as u8)?;
+    }
+  }
+  let step = Time::new(1001, 30000)?;
+  let items = json!([
+    {"id":"poster","name":"Poster","path":"flare_0001.png"},
+    {"id":"flare","name":"Flare","path":"flare_0001.png","frames":{"count":12,"frame_duration":step}}
+  ]);
+  let import = json!({"op":"import","token":token,"items":items});
+  let failed = run(&session, import.clone());
+  assert_eq!(failed["code"], "media_error");
+  assert!(failed.to_string().contains("0004.png"), "{failed}");
+  assert_eq!(work.status()?.token, token);
+  assert_eq!(work.state()?.project.entries().count(), 0);
+  make(4, 4)?;
+  let batch = serde_json::from_value::<Vec<review_agent::ImportItem>>(items.clone())?;
+  let options = review_agent::MediaWrite {
+    token,
+    actor: review_store::Actor::Agent,
+    folder_generation: None,
+    full: false,
+  };
+  use review_agent::ImportStep::{Checking, Commit};
+  for interrupt in [Checking(0), Checking(3), Checking(13), Commit] {
+    let mut stopped = false;
+    let cancelled = session.import_media_while(options, &batch, |next| {
+      stopped = next == interrupt;
+      !stopped
+    });
+    assert!(stopped && cancelled.is_err());
+    assert_eq!(work.status()?.token, token);
+    assert_eq!(work.state()?.project.entries().count(), 0);
+  }
+  let scan = run(&session, json!({"op":"media_report"}));
+  assert_eq!(scan["report"]["frame_runs"][0]["count"], 12);
+  let loaded = run(&session, import.clone());
+  assert_eq!(loaded["dirty"], true, "{loaded}");
+  assert_eq!(run(&session, import)["code"], "stale_working_copy");
+  let added = run(
+    &session,
+    json!({"op":"apply","token":loaded["token"],"edits":[
+      {"op":"create","id":"pick","name":"Flash","object":{"kind":"clip","source":"flare","span":{"start":step,"duration":step.times(6)?}}}
+    ]}),
+  );
+  let report = run(&session, json!({"op":"media_report"}));
+  assert_eq!(report["report"]["available"], json!([]));
+  assert_eq!(report["report"]["sources"]["poster"]["state"], "sample");
+  assert_eq!(
+    run(
+      &session,
+      json!({"op":"find_sources","filter":{"content":"frames"}})
+    )["total"],
+    2
+  );
+  let at = step.times(2)?;
+  let query = json!({"op":"frame_member","id":"pick","at":at});
+  let sample = run(&session, query.clone());
+  assert_eq!(sample["number"], 4, "{sample}");
+  assert_eq!(sample["at"], json!(step.times(3)?));
+  let published = run(
+    &session,
+    json!({"op":"publish","token":added["token"],"branch":"main","message":"Flare before the cut"}),
+  );
+  assert!(published["base"].is_string(), "{published}");
+  for n in 1..=12 {
+    fs::rename(path_for(n), path_for(1000 + n))?;
+  }
+  let renamed = run(
+    &session,
+    json!({"op":"relink","token":work.status()?.token,"id":"flare","path":"flare_1001.png"}),
+  );
+  assert_eq!(renamed["dirty"], true, "{renamed}");
+  assert_eq!(run(&session, query.clone())["number"], 1004);
+  let past = run(
+    &session,
+    json!({"op":"frame_member","id":"pick","at":at,"revision":published["base"]}),
+  );
+  assert_eq!(past, sample);
+  let undo = run(&session, json!({"op":"undo","token":renamed["token"]}));
+  assert_eq!(run(&session, query.clone()), sample);
+  let redo = run(&session, json!({"op":"redo","token":undo["token"]}));
+  assert_eq!(run(&session, query)["number"], 1004);
+  make(1009, 200)?;
+  let wrong = run(
+    &session,
+    json!({"op":"verify_media","id":"flare","full":true}),
+  );
+  assert_eq!(wrong["code"], "media_error");
+  assert!(wrong.to_string().contains("1009.png"), "{wrong}");
+  assert_eq!(json!(work.status()?.token), redo["token"]);
+  Ok(())
+}
+
+/// Replacing one already-read file while a later pass is checked must
+/// never create a broken first asset or a partial undo entry.
+#[test]
+fn a_batch_rechecks_earlier_stills_and_renders_just_before_commit() -> Result<()> {
+  use review_agent::ImportStep::{Checking, Commit};
+  let dir = tempfile::tempdir()?;
+  let path = dir.path();
+  let project = path.join("cut.review");
+  let working = path.join("cut.changes");
+  let session = Session {
+    project: Some(project.clone()),
+    working: Some(working.clone()),
+    media_root: Some(path.to_owned()),
+    ..Default::default()
+  };
+  let history = History::create(&project)?;
+  let work = history.checkout(history.head(&"main".parse().unwrap())?, &working)?;
+  let options = review_agent::MediaWrite {
+    token: work.status()?.token,
+    actor: review_store::Actor::Agent,
+    folder_generation: None,
+    full: false,
+  };
+  let frames = json!({"count":3,"frame_duration":{"ticks":1,"scale":24}});
+  for n in 1..=6 {
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([n as u8, 8, 14, 255]))
+      .save(path.join(format!("fog_{n}.png")))?;
+  }
+  let before = (fs::read(&project)?, fs::read(&working)?);
+  for (first, changed, during) in [
+    (Value::Null, "fog_1.png", 2),
+    (frames.clone(), "fog_2.png", 4),
+  ] {
+    let batch = serde_json::from_value::<Vec<review_agent::ImportItem>>(json!([
+      {"id":"near","name":"Near","path":"fog_1.png","frames":first},
+      {"id":"far","name":"Far","path":"fog_4.png","frames":frames}
+    ]))?;
+    let file = path.join(changed);
+    let bytes = fs::read(&file)?;
+    for change in ["edit", "replace", "remove", "move"] {
+      let mut modified = false;
+      let mut committing = false;
+      let backup = path.join("old.png");
+      let result = session.import_media_while(options, &batch, |step| {
+        committing |= step == Commit;
+        if step == Checking(during) && !modified {
+          modified = true;
+          match change {
+            "edit" => fs::write(&file, [0; 12]).unwrap(),
+            "replace" => {
+              let replacement = path.join("new.png");
+              fs::write(&replacement, vec![0; bytes.len()]).unwrap();
+              fs::rename(replacement, &file).unwrap();
+            }
+            "remove" => fs::remove_file(&file).unwrap(),
+            _ => fs::rename(&file, &backup).unwrap(),
+          }
+        }
+        true
+      });
+      assert!(
+        modified && !committing && result.is_err(),
+        "{changed} {change}"
+      );
+      let message = format!("{:#}", result.unwrap_err());
+      assert!(message.contains(changed), "{message}");
+      assert_eq!(work.status()?.token, options.token);
+      assert_eq!((fs::read(&project)?, fs::read(&working)?), before);
+      if backup.is_file() {
+        fs::rename(&backup, &file)?;
+      }
+      fs::write(&file, &bytes)?;
+    }
+  }
+  Ok(())
+}

@@ -46,6 +46,7 @@ impl Choice {
       }
       Self::Content(Some(kind)) => match kind {
         SourceType::Video => "Video",
+        SourceType::Frames => "PNG frames",
         SourceType::Image => "Image",
         SourceType::Audio => "Audio",
         SourceType::Title => "Title",
@@ -120,6 +121,7 @@ fn options(page: Drawer, scope: Scope) -> Vec<Choice> {
       } else {
         items.extend([Animation, Geometry, Lut3d].map(|kind| Content(Some(kind))));
       }
+      items.push(Content(Some(Frames)));
       items
     }
     Drawer::Quality => vec![

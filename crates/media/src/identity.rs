@@ -51,7 +51,16 @@ fn sample(source: &mut (impl Read + Seek), bytes: u64) -> io::Result<String> {
     digest.update(offset.to_le_bytes());
     digest.update(chunk);
   }
-  Ok(format!("{:x}", digest.finalize()))
+  Ok(hex::encode(digest.finalize()))
+}
+
+pub(crate) fn from_bytes(data: &[u8]) -> Result<SourceIdentity> {
+  let bytes = data.len() as u64;
+  Ok(SourceIdentity {
+    bytes,
+    sample_sha256: sample(&mut io::Cursor::new(data), bytes)?,
+    sha256: Some(hex::encode(Sha256::digest(data))),
+  })
 }
 
 fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
@@ -64,11 +73,15 @@ fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
   let sha256 = if full {
     input.rewind()?;
     let mut digest = Sha256::new();
-    ensure!(
-      io::copy(&mut input, &mut digest)? == stamp.len,
-      "file changed during verification"
-    );
-    Some(format!("{:x}", digest.finalize()))
+    let mut block = vec![0; BLOCK as usize];
+    let mut left = stamp.len;
+    while left > 0 {
+      let chunk = &mut block[..left.min(BLOCK) as usize];
+      input.read_exact(chunk)?;
+      digest.update(&*chunk);
+      left -= chunk.len() as u64;
+    }
+    Some(hex::encode(digest.finalize()))
   } else {
     None
   };
@@ -125,6 +138,10 @@ impl crate::MediaRoot {
   }
 
   pub fn import(&self, path: &str, full: bool) -> Result<Media> {
+    self.prepare_file(path, full)?.finish_while(|| true)
+  }
+
+  pub fn prepare_file(&self, path: &str, full: bool) -> Result<crate::PendingMedia> {
     let file = self.resolve(path)?;
     let stamp = Stamp::from(file.metadata()?);
     let media = self.inspect(path)?;
@@ -133,16 +150,19 @@ impl crate::MediaRoot {
       stamp,
       full || matches!(media, review_core::MediaKind::Lut3d { .. }),
     )?;
-    ensure!(file == self.resolve(path)?, "source moved during import");
-    Ok(Media {
+    let source = Media {
       folder: self.folder_id().cloned(),
       path: path.to_owned(),
       media,
       identity: Some(identity),
-    })
+    };
+    Ok(crate::PendingMedia::new(self, source, vec![(file, stamp)]))
   }
 
   pub fn verify(&self, media: &Media, locator: &str, full: bool) -> Result<()> {
+    if let review_core::MediaKind::Frames(frames) = &media.media {
+      return self.verify_frames(frames, locator, full, || true);
+    }
     let reference = media
       .identity
       .as_ref()

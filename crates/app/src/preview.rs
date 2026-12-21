@@ -1216,6 +1216,21 @@ impl Preview {
   }
   /// The two monitors share a displayed slot. Each caption uses its
   /// own mapping from that slot, independently of the requested time.
+  /// Read the member from the picture each pane actually presented. An
+  /// earlier revision may point at another range or use a different rate.
+  pub fn shown_member(&self, m: &Model, reference: bool) -> Option<review_core::FrameMember> {
+    let id = m.source.as_ref()?;
+    let project = if reference {
+      &m.reference.as_ref()?.project
+    } else {
+      &m.project
+    };
+    project.frame_sequence(id)?;
+    project
+      .render_member(id, self.shown_time(m, reference)?)
+      .ok()
+  }
+
   pub fn shown_time(&self, m: &Model, reference: bool) -> Option<Time> {
     if m.plot_source().is_some() {
       return m.monitor_time(reference);

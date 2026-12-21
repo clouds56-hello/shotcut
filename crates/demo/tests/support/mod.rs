@@ -9,6 +9,16 @@ pub fn verify_movie(
   project: &Project,
   frames: &[u64],
 ) -> Result<()> {
+  verify_samples(dir, engine, project, frames, |_, _| Ok(()))
+}
+
+pub fn verify_samples(
+  dir: &Path,
+  engine: &mut Engine,
+  project: &Project,
+  frames: &[u64],
+  mut inspect: impl FnMut(u64, &[u8]) -> Result<()>,
+) -> Result<()> {
   let film: Id = "film".parse().unwrap();
   let size = project.sequence(&film)?.size;
   let step = project.sequence(&film)?.frame_duration;
@@ -47,6 +57,7 @@ pub fn verify_movie(
   let bytes = size.width as usize * size.height as usize * 3;
   assert_eq!(data.stdout.len(), bytes * frames.len());
   for (n, decoded) in frames.iter().copied().zip(data.stdout.chunks_exact(bytes)) {
+    inspect(n, decoded)?;
     let target = engine.pixels(project, &film, step.times(n)?)?;
     let mut diff = 0usize;
     let mut count = 0usize;

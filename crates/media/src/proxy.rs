@@ -216,7 +216,7 @@ impl ProxyEncoder {
     let index = ProxyIndex {
       media: id.clone(),
       source,
-      original: media.media,
+      original: media.media.clone(),
       window,
       movie: file_identity(destination, false)?,
       size,

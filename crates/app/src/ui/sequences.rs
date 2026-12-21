@@ -22,13 +22,19 @@ impl TabStrip {
   }
 }
 
-pub(super) fn format_label(sequence: &review_core::Sequence) -> String {
-  let rate = 1. / sequence.frame_duration.as_seconds();
-  let fps = if rate.fract().abs() < 0.001 {
+pub(super) fn frame_rate(step: Time) -> String {
+  let rate = 1. / step.as_seconds();
+  if rate.fract().abs() < 0.001 {
     format!("{rate:.0}")
+  } else if step == Time::new(1001, 24000).unwrap() {
+    format!("{rate:.3}")
   } else {
     format!("{rate:.2}")
-  };
+  }
+}
+
+pub(super) fn format_label(sequence: &review_core::Sequence) -> String {
+  let fps = frame_rate(sequence.frame_duration);
   format!(
     "{} × {}   /   {fps} fps",
     sequence.size.width, sequence.size.height

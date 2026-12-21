@@ -68,6 +68,7 @@ pub(super) enum Icon {
   Zebra,
   Animation,
   Image,
+  Frames,
   Title,
   Video,
   Check,
@@ -179,6 +180,7 @@ impl Icon {
       Self::Zebra => glyph!("M2 4h16v12H2zM3 9l5-5M3 15L14 4M8 16l10-10m-4 10 4-4"),
       Self::Histogram => glyph!("M2 17h16M4 14v-3m3 3V6m3 8V3m3 11V9m3 5v-2"),
       Self::Animation => glyph!("M10 3l6 7-6 7-6-7zM1 10h3m12 0h3"),
+      Self::Frames => glyph!("M2 4h12v10H2z M5 17h12V7 M3 13l4-5 2 2 2-1 3 4 M5.5 6.5h.25"),
       Self::Image => {
         glyph!("M2 3h16v14H2z M2 14l5-5 4 4 3-3 4 4 M14 7a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 1 1 2.4 0")
       }

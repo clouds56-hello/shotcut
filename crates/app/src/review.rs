@@ -525,6 +525,16 @@ impl Review {
     let mut ids = Vec::new();
     if self.show_library && !self.files.open {
       self.library.schedule(self.model.scope, &mut ids);
+      if !self.library.cues.is_empty() {
+        ids.retain(|id| {
+          if let Some(cue) = self.library.cues.get(id) {
+            samples.push(Tile::live(id.clone(), Some(cue.at)));
+            false
+          } else {
+            true
+          }
+        });
+      }
     }
     if let Some(id) = &self.model.source {
       ids.push(id.clone());
@@ -1077,6 +1087,7 @@ impl Review {
       "preview_edge":p.quality.limit(m.reference.is_some()),
       "monitor_size":p.monitor_size(false),"reference_size":p.monitor_size(true),
       "quality_menu":self.quality_menu && self.can_choose_quality(),
+      "frame_member":p.shown_member(m,false),"reference_member":p.shown_member(m,true),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"shown_a_at":p.shown_time(m,true),"shown_b_at":p.shown_time(m,false),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),

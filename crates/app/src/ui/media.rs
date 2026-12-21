@@ -1,4 +1,5 @@
 use super::*;
+mod renders;
 use crate::media_files::{Group, state_name};
 use crate::preview::FileSample;
 use panels::{detail, kind, section};
@@ -15,6 +16,7 @@ fn file_icon(path: &str) -> Icon {
   {
     "mov" | "mp4" | "m4v" => Icon::Video,
     "png" | "jpg" | "jpeg" => Icon::Image,
+    "cube" => Icon::Color,
     _ => Icon::Music,
   }
 }
@@ -137,7 +139,9 @@ impl Review {
       .child(header)
       .child(tabs)
       .children(self.find_bar(cx));
-    if let Some(msg) = files.progress() {
+    if let Some(progress) = files.import_progress() {
+      panel = panel.child(self.import_progress(progress, cx));
+    } else if let Some(msg) = files.progress() {
       panel = panel.child(section().child(txt(msg, BLUE, 12.)));
     } else if let Some(msg) = &files.error {
       panel = panel.child(
@@ -245,6 +249,7 @@ impl Review {
       thumbnail = Some(match self.preview.files.samples.get(&file.path) {
         Some(Ok(FileSample::Picture(frame, kind))) => {
           let info = match kind {
+            MediaKind::Frames(frames) => format!("{} PNG frames", frames.members.len()),
             MediaKind::Image { size } => format!("{} × {}", size.width, size.height),
             MediaKind::Video { duration, .. } => seconds(*duration),
             MediaKind::Lut3d { cube } => format!("3D LUT · {}³", cube.edge),
@@ -297,7 +302,10 @@ impl Review {
           if matches == 1 { "match" } else { "matches" }
         ));
       }
-      let location = self.file_location(link.folder.as_ref(), &link.path);
+      let location = self.file_location(
+        link.folder.as_ref(),
+        link.failed_member.as_deref().unwrap_or(&link.path),
+      );
       if files.group == Group::Issues {
         issue = Some(state_name(link.state));
       }
@@ -318,7 +326,13 @@ impl Review {
       SOFT
     };
     let path = new.then(|| list.file(index).path.clone());
-    column().w_full().h(px(54.)).pb(px(3.)).child(
+    let run = path.as_deref().and_then(|file| self.suggested_run(file));
+    let description = if let Some(run) = run {
+      format!("{} PNGs  ·  {description}", run.count)
+    } else {
+      description
+    };
+    let row = column().w_full().h(px(54.)).pb(px(3.)).child(
       clickable(("media-file", index), tooltip)
         .w_full()
         .h_full()
@@ -341,7 +355,8 @@ impl Review {
             )
             .child(txt(description, color, 11.)),
         )
-        .when(new, |r| r.child(check(selected)))
+        .when_some(run, |r, group| r.child(self.run_button(index, group, cx)))
+        .when(new && run.is_none(), |r| r.child(check(selected)))
         .when(!new, |r| r.child(Icon::Arrow.draw(DIM, 13.)))
         .on_click(cx.listener(move |v, _, w, cx| {
           if let Some(path) = &path {
@@ -361,6 +376,44 @@ impl Review {
             );
           }
         })),
+    );
+    self.trace_control(format!("media-row-{index}"), row)
+  }
+
+  fn import_progress(&self, progress: crate::media_files::Progress, cx: &mut Context<Self>) -> Div {
+    use crate::media_files::Phase;
+    let label = match progress.phase {
+      Phase::Checking if progress.checked == progress.total => "Checking for changes…".into(),
+      Phase::Checking => format!("Checking {} / {}", progress.checked, progress.total),
+      Phase::Writing => "Adding to library…".into(),
+      Phase::Stopping => "Stopping import…".into(),
+    };
+    let cancel = icon(
+      "cancel-import",
+      Icon::Close,
+      "Cancel import and keep the selection",
+      false,
+    )
+    .size(px(24.))
+    .on_click(cx.listener(|v, _, _, c| {
+      v.files.stop_import();
+      c.notify();
+    }));
+    let row = row()
+      .child(txt(label, BLUE, 12.))
+      .child(space())
+      .when(progress.phase == Phase::Checking, |r| {
+        r.child(self.trace_control("cancel-import", div().flex_none().child(cancel)))
+      });
+    section().py(px(4.)).child(row).child(
+      div().h(px(2.)).w_full().bg(rgb(EDGE)).child(
+        div()
+          .h_full()
+          .w(gpui::relative(
+            progress.checked as f32 / progress.total.max(1) as f32,
+          ))
+          .bg(rgb(BLUE)),
+      ),
     )
   }
 
@@ -368,7 +421,11 @@ impl Review {
     let files = &self.files;
     let count = files.selected.len();
     let enabled = files.progress().is_none();
-    let ready = enabled && count > 0;
+    let render = files.render.as_ref();
+    let grouped = render.and_then(|choice| choice.step.map(|step| (choice, step)));
+    let ready = enabled
+      && count > 0
+      && grouped.is_none_or(|(choice, step)| step.times(choice.run.count as u64).is_ok());
     let token = self.model.status.token;
     let generation = self.folders.locations.generation;
     let n = files.listing.len(Group::New);
@@ -380,6 +437,7 @@ impl Review {
       "Select all matching files"
     };
     section()
+      .when(render.is_some(), |s| s.px(px(8.)).py(px(6.)))
       .when(outside > 0, |s| {
         s.child(txt(
           format!("{outside} selected outside this list"),
@@ -387,24 +445,32 @@ impl Review {
           11.,
         ))
       })
+      .when_some(render.filter(|_| grouped.is_none()), |s, choice| {
+        s.child(row().child(self.render_toggle(choice, enabled, cx)))
+      })
       .child(
         row()
           .h(px(26.))
           .gap_1()
-          .child(
-            clickable("full-import", "Save full SHA-256 for every selected file")
-              .gap_2()
-              .h(px(26.))
-              .child(check(files.full))
-              .child(txt("Full SHA-256", SOFT, 12.))
-              .when(enabled, |el| {
-                el.on_click(cx.listener(|v, _, _, cx| {
-                  v.files.full = !v.files.full;
-                  cx.notify();
-                }))
-              }),
-          )
-          .child(space())
+          .when_some(grouped, |r, (choice, _)| {
+            r.child(self.render_toggle(choice, enabled, cx))
+          })
+          .when(grouped.is_none(), |r| {
+            r.child(
+              clickable("full-import", "Save full SHA-256 for every selected file")
+                .gap_2()
+                .h(px(26.))
+                .child(check(files.full))
+                .child(txt("Full SHA-256", SOFT, 12.))
+                .when(enabled, |el| {
+                  el.on_click(cx.listener(|v, _, _, cx| {
+                    v.files.full = !v.files.full;
+                    cx.notify();
+                  }))
+                }),
+            )
+            .child(space())
+          })
           .when(!enabled || n == 0, |s| {
             s.child(div().size(px(25.)).flex_none())
           })
@@ -426,46 +492,56 @@ impl Review {
               icon("clear-selected", Icon::Close, "Clear all selections", false)
                 .size(px(25.))
                 .on_click(cx.listener(|v, _, _, c| {
-                  v.files.selected.clear();
+                  v.files.clear_selection();
                   c.notify();
                 })),
             )
           }),
       )
+      .when_some(grouped, |s, (choice, step)| {
+        s.child(self.render_rate(choice, step, enabled, cx))
+      })
       .child(
-        clickable(
+        self.trace_control(
           "confirm-import",
-          "Import selected files into the working copy",
-        )
-        .mt_1()
-        .w_full()
-        .h(px(32.))
-        .gap_2()
-        .justify_center()
-        .rounded(px(5.))
-        .bg(rgb(if ready { SELECTED } else { RAISED }))
-        .child(Icon::Import.draw(if ready { MINT } else { DIM }, 16.))
-        .child(strong(
-          if count == 0 {
-            "Select files to import".into()
-          } else {
-            format!("Import {}", count_label(count, "file"))
-          },
-          if ready { MINT } else { DIM },
-          12.,
-        ))
-        .when(ready, |el| {
-          el.hover(|s| s.bg(rgb(0x2b534f)))
-            .on_click(cx.listener(move |v, _, _, cx| {
-              if let Err(e) = v
-                .active_session()
-                .and_then(|session| v.files.import(session, token, generation))
-              {
-                v.files.error = Some(e.to_string());
-              }
-              cx.notify();
-            }))
-        }),
+          div().w_full().flex_none().child(
+            clickable(
+              "confirm-import",
+              "Import selected files into the working copy",
+            )
+            .mt_1()
+            .w_full()
+            .h(px(32.))
+            .gap_2()
+            .justify_center()
+            .rounded(px(5.))
+            .bg(rgb(if ready { SELECTED } else { RAISED }))
+            .child(Icon::Import.draw(if ready { MINT } else { DIM }, 16.))
+            .child(strong(
+              if count == 0 {
+                "Select files to import".into()
+              } else if grouped.is_some() {
+                "Import 1 render".to_owned()
+              } else {
+                format!("Import {}", count_label(count, "file"))
+              },
+              if ready { MINT } else { DIM },
+              12.,
+            ))
+            .when(ready, |el| {
+              el.hover(|s| s.bg(rgb(0x2b534f)))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                  if let Err(e) = v
+                    .active_session()
+                    .and_then(|session| v.files.import(session, token, generation))
+                  {
+                    v.files.error = Some(e.to_string());
+                  }
+                  cx.notify();
+                }))
+            }),
+          ),
+        ),
       )
   }
 
@@ -492,6 +568,9 @@ impl Review {
       if offline { AMBER } else { MINT },
       12.,
     ));
+    if let Some(missing) = &link.failed_member {
+      body = body.child(detail(format!("Check frame · {missing}")).text_color(rgb(AMBER)));
+    }
     if offline && let Some(folder) = &media.folder {
       let target = folder.clone();
       body = body.child(

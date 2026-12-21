@@ -35,6 +35,8 @@ IDs survive a rename, reorder, trim or source replacement. Names, file locations
 
 An asset can exist without a clip. A still can be held for a duration chosen at placement. A clip references its input and can carry a description, timed observations, an image quality rating and a suggested camera path. A suggestion is inert until applied. Cutting one recording into several clips leaves its media intact. A shot using just a recording needs no placeholder scene, base track or black image.
 
+A numbered PNG pass is one media asset. It owns a relative first filename, an exact sample period, dimensions and ordered member identities. The actual pictures stay in their source folder. A single still can refer to the same first filename independently. A clip adds an interval. Timing and placement in the scene or shot remain local to that use.
+
 A scene is reusable. Give every object one home in the editor. Assets holds original media, titles, geometry and motion. Clips holds saved spans, including spans taken from a shot. Scenes holds both kinds of stage. Shots holds every camera and finishing setup, regardless of its placement count. These four scopes share search, selection and preview. The sequence tabs above them refer to the same working graph. A tab stores a placement, time and local viewing choices in the workspace. Organize the cut by authored shots, including when visible layers change inside one shot. Derive usage and the list of active inputs from the selected state and time.
 
 ### Separate camera proposals from shots

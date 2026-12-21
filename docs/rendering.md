@@ -32,6 +32,12 @@ Authored times retain exact rational arithmetic. Nonlinear interpolation uses 3,
 
 [The example movie test](../crates/demo/tests/tempo.rs) compares input clocks and lens focus, checks that one pane stays fixed while the others move, and independently decodes frames around the beats and transitions. [The decoder test](../crates/media/tests/video.rs) starts cold immediately before and after a cut with subnanosecond requests.
 
+### Numbered images
+
+A PNG pass is one timed picture source. An asset clock advances by its own rational frame duration. First map the shot or layer time through any trim, speed curve and hold. Choose the frame whose half-open interval contains the result. A frame step from a partial exposure reaches the next real boundary. The same rule drives source inspection, the native monitor and movie export. Transparent pixels use the same path as still artwork. A missing, changed or unreadable member fails the requested sample.
+
+The [reader](../crates/media/src/sources/reads.rs) can decode different cold members of a composed picture in parallel. At most three extra read slots are available with a 32 MiB allowance per slot. Larger work runs on the requesting worker. Repeated references to the same sample can share work. A superseded request is checked before upload. The [texture cache](../crates/media/src/sources/images.rs) accounts for stills and numbered images together under a 512 MiB budget. Moving members also have a 12-picture, 80 MiB rolling allowance. One oversized current member may remain. These are cache limits. A GPU command in flight can still retain its inputs.
+
 ## Color and output
 
 Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied before interpolation to keep invisible colors out of transparent edges. A composite uses linear premultiplied RGBA16F. Exposure multiplies linear intensity by two raised to the requested stops. Saturation interpolates from luminance. Contrast scales about linear 18 percent gray. Each effect consumes the preceding composite. An explicit capture unpremultiplies to straight sRGB with an 8-bit alpha channel and copies aligned rows into tightly packed bytes.

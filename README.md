@@ -20,7 +20,7 @@ Use the top tabs to switch sequences. Open **Assets**, **Clips**, **Scenes** or 
 
 Use the funnel to [find unused clips](docs/review.md#find-an-input) by image quality, original and camera suggestion. The [agent](docs/agent.md#search-and-rate-selections) supports the same search, including older revisions.
 
-Use the folder-plus button in the library to [import recordings, stills and sound or locate missing originals](docs/review.md#bring-in-files-and-recover-missing-originals). In History, [compare two working files](docs/review.md#compare-unpublished-alternatives) in the same folder before publishing either one. In both workflows, A shows the selected alternative while B remains the live edit target.
+Use the folder-plus button in the library to [import recordings, stills and sound or locate missing originals](docs/review.md#bring-in-files-and-recover-missing-originals). A [numbered PNG render](docs/review.md#add-a-render-from-blender) can enter as one moving asset with its own rate and alpha. In History, [compare two working files](docs/review.md#compare-unpublished-alternatives) in the same folder before publishing either one. In both workflows, A shows the selected alternative while B remains the live edit target.
 
 Inspect the open working state from the repository root with the bundled agent.
 

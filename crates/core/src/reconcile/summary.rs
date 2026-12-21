@@ -127,6 +127,12 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
   if all.iter().any(|p| p.media != m.media) {
     fields.push(match m.media {
       MediaKind::Lut3d { cube } => format!("3D LUT · {}³", cube.edge),
+      MediaKind::Frames(ref frames) => format!(
+        "PNG frames · {} · {} frames · {:.3} fps",
+        size(&frames.size),
+        frames.members.len(),
+        1. / frames.frame_duration.as_seconds()
+      ),
       MediaKind::Image { size: s } => format!("Image · {}", size(&s)),
       MediaKind::Audio { duration } => format!("Audio · {}", time(&duration)),
       MediaKind::Video {

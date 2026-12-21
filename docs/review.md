@@ -216,6 +216,14 @@ To reconnect a drive, click the link beside the folder or use **Reconnect folder
 
 Refresh to retry a restored file without rewriting its locator. Close a candidate comparison with B or Escape. A comparison ends if its source changes. Edits elsewhere keep it in place and apply to both pictures. A relink updates the working file only. Previous revisions keep their own paths and require the matching media to remain available there.
 
+### Add a render from Blender
+
+Render an animation as a numbered series of individual PNGs, including transparency if needed. In **Media files** open **New** and clear the search. The first file of a contiguous group shows the count and a stack of pictures. Click that stack to select one moving asset. Clicking the filename selects one still. To choose a smaller group, tick consecutive files and enable **One render**.
+
+Check the first and last numbers, duration and frame rate. The initial rate follows the selected sequence, or 24 fps if there is no sequence. Use minus and plus to change the input rate or click the rate to return to the sequence setting. Trimming from either end retains the rate. Turn off **One render** to select nonconsecutive stills. If the files change during a refresh, confirm the new selection before importing.
+
+Choose **Import**. Review checks every PNG. You can stop the check until the write begins. Once added, find the asset by name, by a frame such as `#1013` or by its filename. Open the match and step in either direction. The inspector follows the displayed file, even inside a clip starting between two frames. A missing frame appears under **Issues**. A matching first image alone cannot establish a recovery candidate.
+
 ### Acceptance checks
 
 Use one entry in the library for images, video and sound. Scan the active media root on request, show files available for import and distinguish missing or changed sources from matches. Let the reviewer select several new files for a single explicit edit. Checking the folder, selecting rows and inspecting matches must be read-only. Keep file access and verification off the window thread.
