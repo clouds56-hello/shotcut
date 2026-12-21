@@ -27,9 +27,20 @@ pub enum PointerPhase {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenWorking {
+  pub token: Uuid,
+  pub target: Uuid,
+  pub folder: Id,
+  pub project: Id,
+  pub working: Id,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
+  OpenWorking(OpenWorking),
   HandoffUpdate {
     process_id: u32,
     build: String,

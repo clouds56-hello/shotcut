@@ -815,6 +815,8 @@ mod proxies;
 mod framing;
 #[path = "native/handoff.rs"]
 mod handoff;
+#[path = "native/open.rs"]
+mod open;
 
 #[path = "native/scene_lanes.rs"]
 mod scene_lanes;

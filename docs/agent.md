@@ -959,6 +959,18 @@ During an update the launcher first runs the isolated installation check. The re
 
 A socket worker verifies the installed signature and build away from the window thread. The window rechecks the session and working token before committing to the update. The outgoing process waits for active edits and jobs. It stages local navigation and comparison references, reopens the proposed workspace and checks the selection before replacing the last usable workspace. It saves the acknowledgement with the verified local workspace in one atomic write. The agent finishes the reply before normal exit. The launcher checks the acknowledgement against the previous process, instance, build, project, working copy and token. If the final reply times out or the connection drops, it waits for the previous process to exit before looking for that same acknowledgement in `resume.handoff`. A missing or mismatched receipt or an explicit rejection cannot authorize a restart. This recovery never sends a second close request. It keeps the update lock and the last acknowledged view while the process exits. It reports slow shutdown after twelve seconds and stops waiting after ninety seconds. If this happens, retry after the process exits. Playback resumes paused. Clients reconnect at the same socket name after a brief interruption. The launcher checks the new process, build, document identity, edit token, time and view. A changed comparison, pending work or an uncertain identity can delay the switch. There is no forced exit.
 
+### Open a prepared project in the running window
+
+An explicit `open_working` request changes the active session of a viewer launched from a local workspace. Only send one when the user wants to switch projects. A normal edit, import or refresh never changes projects. Obtain the current `token` from `view` and the destination `target` from a direct `status` on the prepared working file.
+
+```json
+{"op":"open_working","token":"CURRENT_TOKEN","target":"DESTINATION_TOKEN","folder":"first-light","project":"first-light","working":"take"}
+```
+
+Each name is an ID. The viewer resolves these names to `first-light/first-light.review` and `first-light/take.changes` beside the workspace. Both must be regular files in one real child directory. Media uses that directory and the project's local folder mappings. No path, directory mapping or focus request is accepted. Use the native picker to open a file elsewhere.
+
+An accepted request returns `opening: true`. Read `view` until `opening` clears, then check the destination token, project ID, working ID, `ready` and `error`. The old project stays open when validation fails. Playback, an unfinished comment or an active viewer operation can block a switch. Previously accepted headless operations retain their original session. Read the new token before editing in the new session.
+
 ## Verify the local installation
 
 Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot and the full movie match against its published base, requests focus in hidden mode, plays across a cut, compares a separate working snapshot, checks the native source list against the agent's media report and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.

@@ -66,18 +66,7 @@ impl Review {
       .workspace
       .as_deref()
       .context("Cannot save a fallback workspace")?;
-    ensure!(
-      !self.opening
-        && !self.versions.busy()
-        && !self.comments.busy()
-        && !self.proxies.busy()
-        && !self.files.editing()
-        && !self.files.has_imports()
-        && self.folders.progress().is_none()
-        && !self.versions.movie.busy()
-        && self.drag.is_none(),
-      "A viewer operation is in progress"
-    );
+    self.ready_to_leave()?;
     let server = self
       .server
       .as_ref()

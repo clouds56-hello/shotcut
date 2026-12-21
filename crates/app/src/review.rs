@@ -28,6 +28,7 @@ pub mod discussion;
 mod exports;
 pub(crate) mod handoff;
 mod mix;
+mod open;
 mod proxies;
 pub use exports::MovieSearch;
 pub use proxies::Proxies;
@@ -1080,7 +1081,7 @@ impl Review {
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
       "update_supported":self.update_instance.is_some() && self.workspace.is_some(),
       "update_instance":self.update_instance,
-      "working_id":m.status.id, "project_id":m.status.project,
+      "working_id":m.status.id, "project_id":m.status.project, "opening":self.opening,
       "occurrences":m.occurrences.as_ref().ok().map(|v|v.len()),
       "source_shots":m.source_shots,
       "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
@@ -1253,6 +1254,11 @@ impl Review {
     let mut visiting_a = false;
     match action {
       View {} => return Ok(None),
+      OpenWorking(request) => {
+        let target = request.target;
+        self.open_working(request, cx)?;
+        return Ok(payload(json!({"opening":true,"target":target})));
+      }
       HandoffUpdate {
         process_id,
         build,
