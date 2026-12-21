@@ -75,6 +75,10 @@ pub struct Still {
   pub overlay: Overlay,
 }
 
+mod observer;
+use observer::Orbit;
+pub use observer::ViewAngle;
+
 struct Request {
   advancing: bool,
   screen: Screen,
@@ -552,6 +556,7 @@ enum Command {
   Locations(MediaRoot),
   Schedule {
     epoch: u64,
+    replace_view: bool,
     advancing: bool,
     from: Time,
     until: Time,
@@ -562,6 +567,7 @@ enum Command {
 }
 
 struct Displayed {
+  observer: Option<ViewAngle>,
   framing_generation: u64,
   prefetched: bool,
   cost: Option<Box<trace::Work>>,
@@ -640,12 +646,18 @@ fn run(
         }
         Command::Schedule {
           epoch,
+          replace_view,
           advancing,
           from,
           until,
           pictures: jobs,
         } => {
           incoming.revise(epoch, advancing);
+          // An orbit changes all projected pictures, including the one
+          // at the same time. Preserve decoded inputs and the sound clock.
+          if replace_view {
+            pictures.clear();
+          }
           // A queued picture can survive a pause or a resume at the
           // same instant. The newest schedule owns its playback policy.
           pictures.retain_mut(|job| {
@@ -717,6 +729,7 @@ fn run(
         Instant::now() + SEEK_SETTLE
       };
       Ready::Frame(Displayed {
+        observer: (job.mode == Mode::Scene).then(|| job.pose.into()),
         cost,
         prefetched: false,
         epoch: job.epoch,
@@ -778,6 +791,7 @@ pub struct Preview {
   tx: Sender<Command>,
   rx: Receiver<Ready>,
   target: Time,
+  orbit: Orbit,
   scheduled: std::collections::BTreeSet<Time>,
   future: BTreeMap<Time, Displayed>,
   pub hits: u64,
@@ -830,6 +844,7 @@ impl Preview {
       tx,
       rx,
       target: Time::ZERO,
+      orbit: Orbit::default(),
       trace: Default::default(),
       quality: Quality::default(),
       scopes: false,
@@ -900,6 +915,7 @@ impl Preview {
   fn advance_epoch(&mut self) {
     self.epoch += 1;
     self.active_epoch.store(self.epoch, Ordering::Relaxed);
+    self.orbit = Orbit::default();
     self.scheduled.clear();
     self.future.clear();
   }
@@ -919,11 +935,25 @@ impl Preview {
       }
     }
     self.target = now;
+    if self.orbit.rendering {
+      // Poll will sample the newest pose and time after the in-flight
+      // pair arrives. Cancelling here can starve every frame of a drag.
+      return;
+    }
+    let replace_view = self.orbit.schedule(ViewAngle::requested(m));
+    if replace_view {
+      self.scheduled.clear();
+      self.future.clear();
+    }
     let duration = m.duration();
     let playing = playing && duration > Time::ZERO;
     let step = m.step();
     let screen = Screen::new(self.quality, m.reference.is_some());
-    let count = if playing { screen.count(m, step) } else { 0 };
+    let count = if playing {
+      self.orbit.lookahead(screen.count(m, step))
+    } else {
+      0
+    };
     let start = m.frame_start(now);
     let mut times = Vec::with_capacity(count as usize + 1);
     times.push(now);
@@ -988,10 +1018,13 @@ impl Preview {
         });
       }
     }
+    // Empty sequences have no worker result to wait for.
+    self.orbit.rendering &= !pictures.is_empty();
     if self
       .tx
       .send(Command::Schedule {
         epoch: self.epoch,
+        replace_view,
         advancing: playing,
         from: now,
         until,
@@ -1004,6 +1037,8 @@ impl Preview {
     }
   }
 
+  /// Swap both panes and their overlays in one operation. The front
+  /// surfaces stay immutable for as long as GPUI retains them.
   fn present(&mut self, frame: Displayed) {
     self.presented += 1;
     self.latest = Some(frame);
@@ -1125,30 +1160,33 @@ impl Preview {
   }
 
   #[cfg(feature = "visual-tests")]
-  pub fn withhold_frames(&mut self, blocked: bool, playing: bool) {
+  pub fn withhold_frames(&mut self, blocked: bool, playing: bool, paused: bool) {
     self.delay_start = blocked && !playing;
-    self.withheld = (blocked && playing).then_some(self.epoch);
+    self.withheld = (blocked && (playing || paused)).then_some(self.epoch);
   }
 
-  pub fn poll(&mut self, playing: bool) -> bool {
+  pub fn poll(&mut self, m: &Model, playing: bool) -> bool {
     #[cfg(feature = "visual-tests")]
     {
       if playing && std::mem::take(&mut self.delay_start) {
         self.withheld = Some(self.epoch);
       }
-      if playing && self.withheld == Some(self.epoch) {
+      if (playing || self.delay_start) && self.withheld == Some(self.epoch) {
         return false;
       }
       self.withheld = None;
     }
     let mut changed = false;
+    let mut turned = false;
     while let Ok(item) = self.rx.try_recv() {
       match item {
         Ready::Frame(frame) => {
-          self.trace.received(&frame, self.epoch);
-          if frame.epoch != self.epoch {
+          let obsolete = frame.epoch != self.epoch || frame.observer != self.orbit.scheduled;
+          self.trace.received(&frame, obsolete);
+          if obsolete {
             continue;
           }
+          turned |= std::mem::take(&mut self.orbit.rendering);
           if frame.at > self.target {
             if self.scheduled.contains(&frame.at) {
               self.future.insert(frame.at, frame);
@@ -1184,8 +1222,28 @@ impl Preview {
       }
       changed = true;
     }
+    if turned && (self.at() != Some(self.target) || self.orbit.scheduled != ViewAngle::requested(m))
+    {
+      self.request(m, false, playing);
+    }
     changed
   }
+
+  pub fn shown_observer(&self) -> Option<ViewAngle> {
+    let frame = self.latest.as_ref()?;
+    if frame.image.as_ref().is_some_and(Result::is_ok)
+      || frame.reference.as_ref().is_some_and(Result::is_ok)
+    {
+      frame.observer
+    } else {
+      None
+    }
+  }
+
+  pub fn orbiting(&self) -> bool {
+    self.orbit.active()
+  }
+
   pub fn image(&self, reference: bool) -> Option<&MonitorImage> {
     self.latest.as_ref().and_then(|s| {
       if reference {
@@ -1260,6 +1318,11 @@ impl Preview {
     self.latest.as_ref().map(|s| s.latency.as_millis())
   }
   pub fn ready(&self, m: &Model) -> bool {
+    self.error.is_some() || (!self.orbit.rendering && self.time_ready(m))
+  }
+
+  /// A new view of an already displayed time need not stop playback.
+  pub fn time_ready(&self, m: &Model) -> bool {
     self.error.is_some()
       || m.subject().is_none()
       || (m.source.is_none() && m.total() == Time::ZERO)

@@ -732,6 +732,8 @@ mod imports;
 mod media_files;
 #[path = "native/navigation.rs"]
 mod navigation;
+#[path = "native/orbit.rs"]
+mod orbit;
 #[path = "native/renders.rs"]
 mod renders;
 #[path = "native/shortlist.rs"]

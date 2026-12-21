@@ -1354,6 +1354,43 @@ impl Review {
       )
   }
 
+  fn displayed_angle(&self) -> crate::preview::ViewAngle {
+    self
+      .preview
+      .shown_observer()
+      .unwrap_or_else(|| self.model.pose().into())
+  }
+
+  // Start on the monitor, then follow the pointer throughout the
+  // window, including the release coordinate between two move events.
+  pub(super) fn move_orbit(
+    &mut self,
+    position: gpui::Point<Pixels>,
+    w: &mut Window,
+    c: &mut Context<Self>,
+  ) {
+    let Some((start, pose)) = self.orbit_drag else {
+      return;
+    };
+    let dx = f64::from(f32::from(position.x - start.x));
+    let dy = f64::from(f32::from(position.y - start.y));
+    let yaw = if dx == 0. {
+      pose.yaw
+    } else {
+      (pose.yaw - dx * 0.2 + 180.).rem_euclid(360.) - 180.
+    };
+    let pitch = (pose.pitch + dy * 0.18).clamp(-90., 90.);
+    self.apply(
+      Action::Orbit {
+        yaw,
+        pitch,
+        zoom: self.model.pose().zoom,
+      },
+      w,
+      c,
+    );
+  }
+
   pub(super) fn monitor(
     &self,
     left: f32,
@@ -1390,28 +1427,6 @@ impl Review {
             v.orbit_drag = Some((e.position, v.model.pose()))
           }),
         )
-        .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, w, c| {
-          if !e.dragging() {
-            v.orbit_drag = None;
-            return;
-          }
-          if let Some((start, pose)) = v.orbit_drag {
-            let yaw = ((pose.yaw - f64::from(f32::from(e.position.x - start.x)) * 0.2) + 180.)
-              .rem_euclid(360.)
-              - 180.;
-            let pitch =
-              (pose.pitch + f64::from(f32::from(e.position.y - start.y)) * 0.18).clamp(-90., 90.);
-            v.apply(
-              Action::Orbit {
-                yaw,
-                pitch,
-                zoom: pose.zoom,
-              },
-              w,
-              c,
-            );
-          }
-        }))
         .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
           let Observer {
             yaw, pitch, zoom, ..
@@ -1432,7 +1447,7 @@ impl Review {
     if self.show_paths() {
       monitor = monitor.child(self.trail_legend(width));
     } else if observing {
-      let pose = m.pose();
+      let pose = self.displayed_angle();
       let has_focus = [false, true].into_iter().any(|reference| {
         (!reference || m.reference.is_some()) && matches!(self.preview.image(reference),
           Some(Ok(frame)) if matches!(&frame.overlay, Overlay::Scene(guides, _) if guides.focal_plane.is_some()))
@@ -1443,10 +1458,10 @@ impl Review {
           .h(px(24.))
           .gap_2()
           .justify_center()
-          .when(!m.pose().include_camera, |b| {
+          .when(!pose.include_camera, |b| {
             b.child(txt("Asset view", MINT, 11.))
           })
-          .when(m.guides && m.pose().include_camera, |b| {
+          .when(m.guides && pose.include_camera, |b| {
             b.child(txt("Taking camera", AMBER, 11.))
               .child(txt("Frame", MINT, 11.))
               .when(has_focus, |b| b.child(txt("Focus", 0xdba4ff, 11.)))

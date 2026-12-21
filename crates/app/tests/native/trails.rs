@@ -40,8 +40,20 @@ fn follow_a_part_and_its_camera_under_independent_observers() -> Result<()> {
     monitor_distance(&plain, &painted) > 0.05,
     "motion paths missing from picture"
   );
-  app.send(json!({"op":"orbit","yaw":26.,"pitch":-23.,"zoom":1.1}))?;
+  app.send(json!({"op":"delay_video_test","blocked":true,"paused":true}))?;
+  let waiting = app.send(json!({"op":"orbit","yaw":26.,"pitch":-23.,"zoom":1.1}))?;
+  assert_eq!(waiting["shown_observer"], seen["observer"]);
+  assert_eq!(waiting["motion_trails"]["b"]["exact"], b["exact"]);
+  let held = app.readback("held-trail")?;
+  // Include the legend and the motion path under the old projection.
+  ensure!(
+    image::imageops::crop_imm(&held, 285, 120, 760, 465).to_image()
+      == image::imageops::crop_imm(&painted, 285, 120, 760, 465).to_image(),
+    "the trail or legend moved ahead of the picture"
+  );
+  app.send(json!({"op":"delay_video_test","blocked":false}))?;
   let turned = app.wait(settled)?;
+  assert_eq!(turned["shown_observer"], waiting["observer"]);
   assert_eq!(turned["motion_trails"]["b"]["exact"], b["exact"]);
   ensure!(monitor_distance(&painted, &app.capture("turned")?) > 3.);
   key("f")?;

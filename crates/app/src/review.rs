@@ -395,6 +395,15 @@ impl Review {
   fn next_tick(&self, now: Instant) -> Instant {
     let m = &self.model;
     let ready = self.preview.ready(m);
+    // A still Scene can receive another move before the next paused
+    // tick. Poll promptly for the back buffer only during interaction.
+    let inspecting = self.preview.orbiting();
+    if inspecting && !ready {
+      return now + Duration::from_millis(4);
+    }
+    if !self.transport.playing() && inspecting {
+      return now + Duration::from_millis(8);
+    }
     if !self.transport.playing() {
       return now + Duration::from_millis(if ready { 28 } else { 10 });
     }
@@ -407,7 +416,12 @@ impl Review {
       && !self.transport.video_buffering
       && let Ok(next) = m.frame_start(m.current()).sample_plus(m.step())
     {
-      return self.transport.wake_for(next.min(m.duration()), now);
+      let wake = self.transport.wake_for(next.min(m.duration()), now);
+      return if inspecting {
+        wake.min(now + Duration::from_millis(8))
+      } else {
+        wake
+      };
     }
     now + Duration::from_millis(6)
   }
@@ -892,11 +906,11 @@ impl Review {
       changed = true;
     }
     // Receive both sides before making a playback decision on this tick.
-    changed |= self.preview.poll(self.transport.playing());
+    changed |= self.preview.poll(&self.model, self.transport.playing());
     let was_buffering = (self.transport.buffering, self.transport.video_buffering);
     if let Some(at) = self.transport.position(
       self.model.current(),
-      self.preview.ready(&self.model),
+      self.preview.time_ready(&self.model),
       self.preview.at(),
       !self.transport.preparing() || self.preview.first_motion_ready(),
     ) {
@@ -1083,7 +1097,7 @@ impl Review {
       "solo":m.visibility.solo.as_ref().map(|s|s.key()),
       "solo_scope":m.visibility.solo.as_ref().map(|s|s.scope()),
       "solo_frame":{"a":p.solo_frame(true),"b":p.solo_frame(false)},
-      "guides":m.guides,"observing":m.observing(),"observer":{"include_camera":m.pose().include_camera,"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
+      "guides":m.guides,"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
     });
     let playback = json!({
       "proxy":self.proxies.status(m), "a_inputs":p.inputs(true), "b_inputs":p.inputs(false),
@@ -1561,15 +1575,24 @@ impl Review {
           self.model.observing(),
           "Open Scene view or a 3D model first"
         );
+        let prior = self.model.pose();
         let pose = Observer {
           yaw,
           pitch,
           zoom,
-          ..self.model.pose()
+          ..prior
         };
         ensure!(pose.valid(), "observer outside supported range");
-        self.model.set_pose(pose);
-        reframe = true;
+        if (yaw, pitch, zoom) != (prior.yaw, prior.pitch, prior.zoom) {
+          self.error = None;
+          self.model.set_pose(pose);
+          self
+            .preview
+            .request(&self.model, false, self.transport.playing());
+          // The next completed pair notifies the window. Repainting here
+          // would just draw the old pair again for every pointer event.
+        }
+        return Ok(None);
       }
       ColorWarnings { enabled } => {
         ensure!(
@@ -2054,14 +2077,14 @@ impl Review {
         .map(payload);
       }
       #[cfg(feature = "visual-tests")]
-      DelayVideoTest { blocked } => {
+      DelayVideoTest { blocked, paused } => {
         ensure!(
           self.offscreen && !window.is_visible() && !window.is_window_active(),
           "a hidden test window is required"
         );
         self
           .preview
-          .withhold_frames(blocked, self.transport.playing());
+          .withhold_frames(blocked, self.transport.playing(), paused);
       }
       #[cfg(feature = "visual-tests")]
       DelayPositionTest { blocked } => {
@@ -2112,6 +2135,7 @@ impl Review {
     if prior_subject != self.model.subject() || prior_mode != self.model.view_mode() {
       self.image_zoom = Default::default();
       self.pan = None;
+      self.orbit_drag = None;
       self.quality_menu = false;
       self.proxies.close();
     }

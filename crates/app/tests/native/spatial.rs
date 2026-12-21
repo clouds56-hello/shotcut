@@ -67,7 +67,12 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   app.send(json!({"op":"inspect_input","id":"station","at":at}))?;
   assert_eq!(app.ready()?["observing"], true);
   app.capture("station")?;
-  app.send(json!({"op":"orbit","yaw":150.,"pitch":38.,"zoom":1.15}))?;
+  let room_view = app.view()?;
+  let turning = app.send(json!({"op":"orbit","yaw":150.,"pitch":38.,"zoom":1.15}))?;
+  assert_eq!(turning["ready"], false);
+  assert_eq!(turning["shown_observer"], room_view["observer"]);
+  assert_eq!(turning["monitor_size"], room_view["monitor_size"]);
+  assert_eq!(app.ready()?["shown_observer"], turning["observer"]);
   let back = app.capture("back")?;
   ensure!(monitor_distance(&room, &back) > 10.);
   details("station", "sign")?;

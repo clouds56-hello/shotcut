@@ -1,7 +1,7 @@
 //! Observe pictures actually submitted to the GPUI monitor. A worker may
 //! finish several frames while the window paints one, and an audio tick may
 //! cause the same image to be repainted. Include both times in every record.
-use super::{Displayed, Model, Preview};
+use super::{Displayed, Model, Preview, ViewAngle};
 use crate::transport::Transport;
 use anyhow::{Context as _, Result, ensure};
 use review_core::{Size, Time};
@@ -107,6 +107,8 @@ struct Completed {
   request: u64,
   epoch: u64,
   at: Time,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  observer: Option<ViewAngle>,
   advancing: bool,
   obsolete: bool,
   cancelled: bool,
@@ -233,6 +235,10 @@ struct Frame {
   buffered: usize,
   scheduled: usize,
   visible: Time,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  observer: Option<ViewAngle>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  requested_observer: Option<ViewAngle>,
   target: Time,
   step: Time,
   slot: u64,
@@ -283,7 +289,7 @@ impl Trace {
     Some(log.issued)
   }
 
-  pub(super) fn received(&self, frame: &Displayed, epoch: u64) {
+  pub(super) fn received(&self, frame: &Displayed, obsolete: bool) {
     let Some(work) = frame.cost.as_deref() else {
       return;
     };
@@ -302,7 +308,8 @@ impl Trace {
       epoch: frame.epoch,
       at: frame.at,
       advancing: work.advancing,
-      obsolete: frame.epoch != epoch,
+      observer: frame.observer,
+      obsolete,
       cancelled: work.cancelled,
       failed: frame.image.as_ref().is_some_and(Result::is_err)
         || frame.reference.as_ref().is_some_and(Result::is_err),
@@ -498,6 +505,8 @@ impl Preview {
       buffered: self.buffered(),
       scheduled: self.scheduled.len(),
       visible,
+      observer: image.observer,
+      requested_observer: ViewAngle::requested(m),
       target,
       step,
       slot: visible.index_of(step).ok()?,

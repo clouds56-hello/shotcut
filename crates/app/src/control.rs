@@ -17,6 +17,15 @@ pub type Sessions = Arc<RwLock<Session>>;
 
 pub use review_core::GradeTarget;
 
+#[cfg(feature = "visual-tests")]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerPhase {
+  Down,
+  Move,
+  Up,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
@@ -303,6 +312,7 @@ pub enum Action {
   },
   #[cfg(feature = "visual-tests")]
   PointerTest {
+    phase: Option<PointerPhase>,
     #[serde(default)]
     double: bool,
     from: [f32; 2],
@@ -326,6 +336,8 @@ pub enum Action {
   #[cfg(feature = "visual-tests")]
   DelayVideoTest {
     blocked: bool,
+    #[serde(default)]
+    paused: bool,
   },
   #[cfg(feature = "visual-tests")]
   DelayPositionTest {
@@ -465,7 +477,16 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
   w.refresh();
   w.draw(c).clear(c);
   match action {
-    Action::PointerTest { from, to, double } => {
+    Action::PointerTest {
+      from,
+      to,
+      double,
+      phase,
+    } => {
+      ensure!(
+        phase.is_none() || (to.is_none() && !*double),
+        "a pointer phase takes one position"
+      );
       let click_count = if *double { 2 } else { 1 };
       let end = to.as_ref().unwrap_or(from);
       let locate = |p: &[f32; 2]| point(px(p[0]), px(p[1]));
@@ -479,25 +500,27 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         );
       }
       let button = MouseButton::Left;
-      w.dispatch_event(
-        PlatformInput::MouseMove(MouseMoveEvent {
-          position: start,
-          pressed_button: None,
-          modifiers: Default::default(),
-        }),
-        c,
-      );
-      w.dispatch_event(
-        PlatformInput::MouseDown(MouseDownEvent {
-          button,
-          position: start,
-          click_count,
-          first_mouse: false,
-          modifiers: Default::default(),
-        }),
-        c,
-      );
-      if start != finish {
+      if matches!(phase, None | Some(PointerPhase::Down)) {
+        w.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position: start,
+            pressed_button: None,
+            modifiers: Default::default(),
+          }),
+          c,
+        );
+        w.dispatch_event(
+          PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: start,
+            click_count,
+            first_mouse: false,
+            modifiers: Default::default(),
+          }),
+          c,
+        );
+      }
+      if start != finish || matches!(phase, Some(PointerPhase::Move)) {
         w.dispatch_event(
           PlatformInput::MouseMove(MouseMoveEvent {
             position: finish,
@@ -507,15 +530,17 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
           c,
         );
       }
-      w.dispatch_event(
-        PlatformInput::MouseUp(MouseUpEvent {
-          button,
-          position: finish,
-          click_count,
-          modifiers: Default::default(),
-        }),
-        c,
-      );
+      if matches!(phase, None | Some(PointerPhase::Up)) {
+        w.dispatch_event(
+          PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: finish,
+            click_count,
+            modifiers: Default::default(),
+          }),
+          c,
+        );
+      }
     }
     Action::ScrollTest { at, delta } => {
       let position = point(px(at[0]), px(at[1]));

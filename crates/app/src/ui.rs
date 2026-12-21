@@ -536,6 +536,8 @@ impl Render for Review {
         if !e.dragging() {
           v.pan = None;
           v.end_scrub(c);
+        } else if v.orbit_drag.is_some() {
+          v.move_orbit(e.position, w, c);
         } else if let Some(pan) = v.pan {
           v.image_zoom = pan.moved(e.position);
           c.notify();
@@ -545,14 +547,16 @@ impl Render for Review {
       }))
       .on_mouse_up(
         MouseButton::Left,
-        cx.listener(|v, _, _, c| {
+        cx.listener(|v, e: &gpui::MouseUpEvent, w, c| {
+          v.move_orbit(e.position, w, c);
           v.pan = None;
           v.end_scrub(c)
         }),
       )
       .on_mouse_up_out(
         MouseButton::Left,
-        cx.listener(|v, _, _, c| {
+        cx.listener(|v, e: &gpui::MouseUpEvent, w, c| {
+          v.move_orbit(e.position, w, c);
           v.pan = None;
           v.end_scrub(c)
         }),

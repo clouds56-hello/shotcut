@@ -271,7 +271,7 @@ impl Review {
 
   pub(super) fn trail_legend(&self, width: f32) -> Div {
     let m = &self.model;
-    let pose = m.pose();
+    let pose = self.displayed_angle();
     let pair = m.reference.is_some();
     row()
       .h(px(24.))
@@ -280,7 +280,7 @@ impl Review {
       .justify_center()
       .flex_none()
       .overflow_hidden()
-      .when(m.pose().include_camera, |v| {
+      .when(pose.include_camera, |v| {
         v.child(Icon::Camera.draw(LENS, 14.))
           .when(pair || width > 528., |b| b.child(txt("Camera", LENS, 11.)))
       })
