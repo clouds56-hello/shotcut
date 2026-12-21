@@ -1,4 +1,6 @@
 mod counts;
+mod drag;
+pub(crate) use drag::Drag;
 pub mod field;
 mod find;
 mod folders;
@@ -24,8 +26,8 @@ use crate::{
   review::Review,
 };
 use gpui::{
-  Bounds, Context, Div, ElementId, FontWeight, MouseButton, MouseMoveEvent, PathBuilder, Pixels,
-  SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
+  Bounds, Context, Div, ElementId, FontWeight, MouseButton, PathBuilder, Pixels, SharedString,
+  Stateful, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use icons::{Icon, button, clickable, icon};
 use review_core::{Id, MediaKind, Object, Time};
@@ -491,7 +493,7 @@ impl Render for Review {
     self.overlay_thumbnails.begin_frame();
     if self.image_zoom.scale != crate::magnify::Scale::Fit && !self.can_zoom_monitor() {
       self.image_zoom = Default::default();
-      self.pan = None;
+      self.cancel_pan();
     }
     if self.quality_menu && !self.can_choose_quality() {
       self.quality_menu = false;
@@ -533,35 +535,9 @@ impl Render for Review {
       .overflow_hidden()
       .track_focus(self.focus.as_ref().unwrap())
       .on_key_down(cx.listener(Self::keyboard))
-      .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, w, c| {
-        if !e.dragging() {
-          v.pan = None;
-          v.end_scrub(c);
-        } else if v.orbit_drag.is_some() {
-          v.move_orbit(e.position, w, c);
-        } else if let Some(pan) = v.pan {
-          v.image_zoom = pan.moved(e.position);
-          c.notify();
-        } else {
-          v.move_scrub(e.position.x, w, c);
-        }
-      }))
-      .on_mouse_up(
-        MouseButton::Left,
-        cx.listener(|v, e: &gpui::MouseUpEvent, w, c| {
-          v.move_orbit(e.position, w, c);
-          v.pan = None;
-          v.end_scrub(c)
-        }),
-      )
-      .on_mouse_up_out(
-        MouseButton::Left,
-        cx.listener(|v, e: &gpui::MouseUpEvent, w, c| {
-          v.move_orbit(e.position, w, c);
-          v.pan = None;
-          v.end_scrub(c)
-        }),
-      )
+      .on_mouse_move(cx.listener(Self::drag_pointer))
+      .on_mouse_up(MouseButton::Left, cx.listener(Self::release_pointer))
+      .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_pointer))
       .child(self.header(w, left, cx))
       .child(split)
       .when_some(error, |el, msg| {

@@ -73,9 +73,7 @@ impl Review {
         && !self.files.has_imports()
         && self.folders.progress().is_none()
         && !self.versions.movie.busy()
-        && self.scrub.is_none()
-        && self.orbit_drag.is_none()
-        && self.pan.is_none(),
+        && self.drag.is_none(),
       "A viewer operation is in progress"
     );
     verify_bundle(bundle, replacement)?;

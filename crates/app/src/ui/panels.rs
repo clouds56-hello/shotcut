@@ -275,7 +275,7 @@ impl Review {
 
   fn detail_tile(&self, mut tile: Tile, width: f32, height: f32) -> Div {
     let moving = !tile.reference
-      && (self.transport.playing() || self.scrub.is_some())
+      && (self.transport.playing() || matches!(self.drag, Some(Drag::Scrub { .. })))
       && self.model.project.sequence(&tile.id).is_err();
     let still = if moving {
       if let Some((key, image)) = self.preview.nearest(&tile) {

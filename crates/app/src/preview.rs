@@ -82,9 +82,22 @@ mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wake {
+  Turn,
+  Scrub,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Demand {
+  Parked,
+  Playback,
+  Scrub,
+}
+
 struct Request {
   advancing: bool,
-  turn_ready: Option<async_channel::Sender<()>>,
+  wake: Option<(async_channel::Sender<Wake>, Wake)>,
   screen: Screen,
   measurement: Option<u64>,
   epoch: u64,
@@ -694,7 +707,7 @@ fn run(
     if pictures.is_empty() && began < settle {
       continue;
     }
-    let mut turn_ready = None;
+    let mut notify = None;
     let task;
     let ready = if let Some(job) = pictures.pop_front() {
       task = trace::Task::Picture;
@@ -751,7 +764,7 @@ fn run(
       });
       if !stopped {
         incoming.schedule(&job, &root, &proxies);
-        turn_ready = job.turn_ready;
+        notify = job.wake;
       }
       settle = if job.advancing {
         began
@@ -811,8 +824,8 @@ fn run(
     }
     // Publish the complete pair before waking the UI. One pending
     // notification covers all results until the next poll.
-    if let Some(wake) = turn_ready {
-      let _ = wake.try_send(());
+    if let Some((signal, reason)) = notify {
+      let _ = signal.try_send(reason);
     }
   }
   Ok(())
@@ -827,7 +840,8 @@ pub struct Preview {
   rx: Receiver<Ready>,
   target: Time,
   orbit: Orbit,
-  pub(crate) turn_ready: Option<async_channel::Sender<()>>,
+  pub(crate) interactive_ready: Option<async_channel::Sender<Wake>>,
+  scrub_in_flight: bool,
   scheduled: std::collections::BTreeSet<Time>,
   future: BTreeMap<Time, Displayed>,
   pub hits: u64,
@@ -881,7 +895,8 @@ impl Preview {
       rx,
       target: Time::ZERO,
       orbit: Orbit::default(),
-      turn_ready: None,
+      interactive_ready: None,
+      scrub_in_flight: false,
       trace: Default::default(),
       quality: Quality::default(),
       scopes: false,
@@ -953,6 +968,7 @@ impl Preview {
     self.epoch += 1;
     self.active_epoch.store(self.epoch, Ordering::Relaxed);
     self.orbit = Orbit::default();
+    self.scrub_in_flight = false;
     self.scheduled.clear();
     self.future.clear();
   }
@@ -961,12 +977,46 @@ impl Preview {
   /// the far side of a cut. A seek or a new document invalidates the whole
   /// window. Presentation stays on the audio clock even when decoding races ahead.
   pub fn request(&mut self, m: &Model, reset: bool, playing: bool) {
+    self.schedule(
+      m,
+      reset,
+      if playing {
+        Demand::Playback
+      } else {
+        Demand::Parked
+      },
+    );
+  }
+
+  /// Leave one complete pair in flight. The model already contains
+  /// the latest pointer position, including a reversal in direction.
+  pub fn scrub(&mut self, m: &Model) {
+    if !self.scrub_in_flight {
+      self.schedule(m, false, Demand::Scrub);
+    }
+  }
+
+  pub fn end_scrub(&mut self, m: &Model, resume: bool) {
+    if resume || self.scrub_in_flight {
+      self.request(m, false, resume);
+    }
+  }
+
+  fn schedule(&mut self, m: &Model, reset: bool, demand: Demand) {
     let now = m.current();
-    // During a forward drag we keep the last visible image but no
-    // longer want the previous in-flight request. A pause at the same
-    // instant can still use a scheduled sample from playback.
-    if reset || now < self.target || (!playing && now != self.target) {
+    let playing = demand == Demand::Playback;
+    let leaving_scrub = std::mem::take(&mut self.scrub_in_flight);
+    // A release can replace an unfinished scrub. Schedule the exact
+    // release slot before resuming the transport in either direction.
+    if reset || now < self.target || ((!playing || leaving_scrub) && now != self.target) {
+      #[cfg(feature = "visual-tests")]
+      let holding_scrub =
+        demand == Demand::Scrub && self.delay_start && self.withheld == Some(self.epoch);
       self.advance_epoch();
+      #[cfg(feature = "visual-tests")]
+      if holding_scrub {
+        self.withheld = Some(self.epoch);
+      }
       if reset {
         self.latest = None;
       }
@@ -1014,6 +1064,13 @@ impl Preview {
       self.present(frame);
     }
     self.future.retain(|t, _| *t > now && *t <= until);
+    let wake = if self.orbit.rendering {
+      Some(Wake::Turn)
+    } else if demand == Demand::Scrub {
+      Some(Wake::Scrub)
+    } else {
+      None
+    };
     let mut pictures = vec![];
     if let Some(subject) = m.subject()
       && match &subject {
@@ -1027,11 +1084,7 @@ impl Preview {
         }
         pictures.push(Request {
           advancing: playing,
-          turn_ready: self
-            .turn_ready
-            .as_ref()
-            .filter(|_| self.orbit.rendering)
-            .cloned(),
+          wake: wake.and_then(|why| self.interactive_ready.clone().map(|signal| (signal, why))),
           screen,
           measurement: self.trace.next_request(),
           epoch: self.epoch,
@@ -1062,6 +1115,7 @@ impl Preview {
     }
     // Empty sequences have no worker result to wait for.
     self.orbit.rendering &= !pictures.is_empty();
+    self.scrub_in_flight = demand == Demand::Scrub && !pictures.is_empty();
     if self
       .tx
       .send(Command::Schedule {
@@ -1220,6 +1274,7 @@ impl Preview {
     }
     let mut changed = false;
     let mut turned = false;
+    let mut scrubbed = false;
     while let Ok(item) = self.rx.try_recv() {
       match item {
         Ready::Frame(frame) => {
@@ -1238,6 +1293,7 @@ impl Preview {
           if frame.at == self.target
             || (playing && self.latest.as_ref().is_none_or(|p| p.at < frame.at))
           {
+            scrubbed |= std::mem::take(&mut self.scrub_in_flight);
             self.present(frame);
           } else {
             continue;
@@ -1264,7 +1320,10 @@ impl Preview {
       }
       changed = true;
     }
-    if turned && (self.at() != Some(self.target) || self.orbit.scheduled != ViewAngle::requested(m))
+    if scrubbed && self.target != m.current() {
+      self.scrub(m);
+    } else if turned
+      && (self.at() != Some(self.target) || self.orbit.scheduled != ViewAngle::requested(m))
     {
       self.request(m, false, playing);
     }
@@ -1282,8 +1341,8 @@ impl Preview {
     }
   }
 
-  pub fn orbiting(&self) -> bool {
-    self.orbit.active()
+  pub fn interacting(&self) -> bool {
+    self.orbit.active() || self.scrub_in_flight
   }
 
   pub fn image(&self, reference: bool) -> Option<&MonitorImage> {

@@ -90,14 +90,12 @@ pub struct Review {
   pub expanded_grade: Option<control::GradeTarget>,
   pub error: Option<String>,
   pub document_error: Option<String>,
-  pub orbit_drag: Option<(gpui::Point<gpui::Pixels>, Observer)>,
-  pub scrub: Option<(f32, f32, bool)>,
+  pub drag: Option<crate::ui::Drag>,
   pub layout: crate::timeline::Layout,
   pub sequence_menu: bool,
   pub tab_strip: crate::ui::TabStrip,
   pub quality_menu: bool,
   pub image_zoom: crate::magnify::Zoom,
-  pub pan: Option<crate::magnify::Pan>,
 }
 
 impl Review {
@@ -223,14 +221,12 @@ impl Review {
       expanded_grade: None,
       error: None,
       document_error: None,
-      orbit_drag: None,
-      scrub: None,
+      drag: None,
       layout: Default::default(),
       sequence_menu: false,
       tab_strip: Default::default(),
       quality_menu: false,
       image_zoom: Default::default(),
-      pan: None,
     };
     if let Some((settings, proposal)) = resumed {
       view.versions.proposal = proposal;
@@ -275,8 +271,8 @@ impl Review {
       self.leave_comment(window, cx);
     }
     let commands = self.commands.take().unwrap();
-    let (signal, turns) = async_channel::bounded(1);
-    self.preview.turn_ready = Some(signal);
+    let (signal, completions) = async_channel::bounded(1);
+    self.preview.interactive_ready = Some(signal);
     let hidden = self.offscreen;
     // An async picker, verification or child event can update a paused
     // view between ticks. Offscreen windows get no platform frames. Fold
@@ -296,11 +292,11 @@ impl Review {
           .saturating_duration_since(Instant::now())
           .max(Duration::from_micros(500));
         // A pointer gesture can start just after a paused tick. Wake on
-        // the finished projection even if the idle timer is still pending.
+        // a finished turn or scrub even if the idle timer is still pending.
         let timer = cx.background_executor().timer(wait);
-        let turn_wake = futures_lite::future::or(async { turns.recv().await.is_ok() }, async {
+        let wake = futures_lite::future::or(async { completions.recv().await.ok() }, async {
           timer.await;
-          false
+          None
         })
         .await;
         let mut draw_hidden = false;
@@ -319,7 +315,7 @@ impl Review {
             let changed = review.tick(window);
             review
               .preview
-              .trace_tick(deadline, started, review.transport.timing, turn_wake);
+              .trace_tick(deadline, started, review.transport.timing, wake);
             if changed {
               cx.notify();
             }
@@ -404,9 +400,8 @@ impl Review {
   fn next_tick(&self, now: Instant) -> Instant {
     let m = &self.model;
     let ready = self.preview.ready(m);
-    // A still Scene can receive another move before the next paused
-    // tick. Poll promptly for the back buffer only during interaction.
-    let inspecting = self.preview.orbiting();
+    // A gesture can receive another move before the next paused tick.
+    let inspecting = self.preview.interacting();
     if inspecting && !ready {
       return now + Duration::from_millis(4);
     }
@@ -479,7 +474,7 @@ impl Review {
     next.files.continue_imports(&mut self.files);
     next.sessions = self.sessions.clone();
     next.server = self.server.take();
-    next.preview.turn_ready = self.preview.turn_ready.take();
+    next.preview.interactive_ready = self.preview.interactive_ready.take();
     next.focus = self.focus.take();
     next.workspace = self.workspace.take();
     next.installation = self.installation.take();
@@ -603,6 +598,7 @@ impl Review {
   }
 
   fn comparison_changed(&mut self) {
+    self.drag = None;
     self.folders.follow_comparison(&self.model);
     let auditioning_a = self.audition == model::Audition::A;
     let restored = self.model.constrain_comparison().unwrap_or_else(|e| {
@@ -1232,6 +1228,7 @@ impl Review {
     let mut sources = false;
     let mut sequence = false;
     let mut thumbs = false;
+    let scrubbing = matches!(action, Scrub { .. });
     let prior_mode = self.model.view_mode();
     let prior_subject = self.model.subject();
     let prior_pair = self.model.audio_pair();
@@ -1296,6 +1293,7 @@ impl Review {
           .map(|log| Some(control::Reply::Trace(log)));
       }
       Play {} => {
+        self.cancel_scrub();
         self.pending_steps = 0;
         ensure!(
           self.model.duration() > Time::ZERO,
@@ -1311,12 +1309,14 @@ impl Review {
         }
       }
       Pause {} => {
+        self.cancel_scrub();
         self.transport.stop();
         self
           .preview
           .request(&self.model, false, self.transport.playing());
       }
       Step { forward } => {
+        self.cancel_scrub();
         self.transport.stop();
         if self.model.source.is_some() && !self.preview.ready(&self.model) {
           self.pending_steps = self
@@ -1326,7 +1326,7 @@ impl Review {
           reposition = self.step(forward);
         }
       }
-      Seek { at } => {
+      Seek { at } | Scrub { at } => {
         self.model.seek(at);
         reposition = true;
       }
@@ -1507,7 +1507,11 @@ impl Review {
         self.reveal_selected_lane();
       }
       Timeline { zoom, start } => {
-        self.model.viewport = crate::timeline::Viewport::new(zoom, start)?;
+        let view = crate::timeline::Viewport::new(zoom, start)?;
+        if self.model.viewport != view {
+          self.cancel_scrub();
+        }
+        self.model.viewport = view;
         self.layout.view = self.model.viewport;
         thumbs = true;
       }
@@ -1529,10 +1533,10 @@ impl Review {
         );
         self.image_zoom.select(scale, center)?;
         self.quality_menu = false;
-        self.pan = None;
+        self.cancel_pan();
       }
       PreviewQuality { quality } => {
-        self.pan = None;
+        self.cancel_pan();
         self.quality_menu = false;
         self
           .preview
@@ -2147,8 +2151,7 @@ impl Review {
     }
     if prior_subject != self.model.subject() || prior_mode != self.model.view_mode() {
       self.image_zoom = Default::default();
-      self.pan = None;
-      self.orbit_drag = None;
+      self.drag = None;
       self.quality_menu = false;
       self.proxies.close();
     }
@@ -2162,7 +2165,8 @@ impl Review {
       self.library.reconcile(&mut self.model);
     }
     thumbs |= self.library.poll(&self.model);
-    if reposition && self.scrub.is_none() {
+    if reposition && !scrubbing {
+      self.cancel_scrub();
       self.model.follow_playhead();
       self.layout.view = self.model.viewport;
       thumbs = true;
@@ -2191,9 +2195,13 @@ impl Review {
     reframe |= self.sync_scopes();
     if reposition || reframe {
       self.pending_steps = 0;
-      self
-        .preview
-        .request(&self.model, self.scrub.is_none(), self.transport.playing());
+      if scrubbing {
+        self.preview.scrub(&self.model);
+      } else {
+        self
+          .preview
+          .request(&self.model, true, self.transport.playing());
+      }
     }
     if sources || thumbs {
       self.thumbnails(None);

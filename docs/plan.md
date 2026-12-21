@@ -895,13 +895,19 @@ Sixteen 1920 × 1080 frames from mixed recordings included both composites and t
 
 A separate run with 1,872 mixed slots and sound missed 22 slots with system RGB and eight with the two-plane path. Peak retained video samples fell from 124.03 to 47.30 MiB. The median of 18 seek round trips fell from 138 to 111 ms while the longest rose from 504 to 524 ms. An earlier two-plane run missed 21 slots and reached 258 ms on the last cut. Keep testing both slow and fast launches.
 
+### Finish a drag at the release position
+
+A mouse-up can arrive over a different panel before another move event. [Native gestures](../crates/app/tests/native/gestures.rs) compare the resulting monitor image and time against a direct click on the timeline, a layer or an input. Check a zoomed ruler in reverse, both sides of a magnified comparison, a release with no move, resuming playback, a separate seek and a change of subject. Hold the renderer through several changes of direction. Verify the previously presented pair and the new images submitted while the pointer is still down. The release must reach the new target with no stale intermediate step afterwards.
+
+Run `cargo test --release --locked -p clip-review-v2 --features visual-tests --test native measure_continuous_scrubs -- --ignored --test-threads=1 --nocapture` for a longer sweep in both directions. The [measurement](../crates/app/tests/native/gestures/performance.rs) counts changes submitted by GPUI before the button is released. Physical display timing is outside this test.
+
 ### Drag the observer during playback
 
 The [gesture checks](../crates/app/tests/native/orbit.rs) hold delivery of a Scene picture, move the mouse repeatedly and read the monitor before releasing it. A complete front picture remains available while the worker renders a second picture or pair. One turn can finish while newer input replaces the target angle in the model. The next turn uses the newest target. A different project, input, viewing mode or edit still invalidates incompatible work. Neither quality nor the taking camera changes.
 
 Compare the held picture with its guides and [motion reading](../crates/app/tests/native/trails.rs). Check the release position across the edge of the monitor, the rolling playback window after movement stops, and both silent and audible playback. During a continuous turn the renderer skips long speculative queues for the old direction. A hidden-window readback checks GPUI output before physical display. Keep measuring device pacing independently.
 
-After a turn, publish the pair before signaling the window. One pending notification suffices because the next tick collects all completed work and requests the latest pose. Only a projection changed by the observer needs this signal. Ordinary playback still uses the transport clock. A delayed turn must stay with its own working file when switching documents in the same window.
+After a turn, publish the pair before signaling the window. One pending notification suffices because the next tick collects all completed work and requests the latest pose. A newly projected observer pair or a completed scrub can wake the window. Ordinary playback still uses the transport clock. A delayed turn must stay with its own working file when switching documents in the same window.
 
 A previously presented slot can fall behind a reader that is already preparing the next cut. One delayed paired turn spent 773 ms reading the recording again. V1 cached complete paused comparisons. A different observer angle needs a fresh projection. [Video checks](../crates/media/tests/video.rs) compare the turned pixels and guides with a fresh render, retain both reading positions for a split using two offsets of one recording and check the next decode on original and proxy movies. [Monitor traces](agent.md#test-the-native-workflow) count loading captions separately on each side. A projection change deliberately clears both panes to exercise the counter. No such captions should appear while turning an already visible Scene.
 

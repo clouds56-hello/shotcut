@@ -86,6 +86,12 @@ pub enum Action {
   Seek {
     at: Time,
   },
+  // A local continuous seek keeps the current window and displayed
+  // picture. An explicit seek supersedes a live pointer gesture.
+  #[serde(skip)]
+  Scrub {
+    at: Time,
+  },
   Play {},
   Pause {},
   Step {

@@ -13,15 +13,6 @@ fn timeline(view: Viewport) -> Action {
   }
 }
 
-fn at_x(x: Pixels, start: f32, width: f32, duration: Time) -> Time {
-  let fraction = ((f32::from(x) - start) / width).clamp(0., 1.);
-  Time::new(
-    (f64::from(fraction) * duration.as_seconds() * 1_000_000.) as u64,
-    1_000_000,
-  )
-  .unwrap_or_default()
-}
-
 fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
   let width = layout.width;
   let mut surface = div().w_full().h(px(23.)).relative().flex_none();
@@ -122,35 +113,6 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
 }
 
 impl Review {
-  pub(super) fn start_scrub(
-    &mut self,
-    x: Pixels,
-    left: f32,
-    width: f32,
-    w: &mut Window,
-    c: &mut Context<Self>,
-  ) {
-    self.scrub = Some((left, width, self.transport.playing()));
-    self.transport.stop();
-    self.move_scrub(x, w, c);
-  }
-
-  pub(super) fn move_scrub(&mut self, x: Pixels, w: &mut Window, c: &mut Context<Self>) {
-    if let Some((left, width, _)) = self.scrub {
-      let at = at_x(x, left, width, self.model.duration());
-      self.apply(Action::Seek { at }, w, c);
-    }
-  }
-  pub(super) fn end_scrub(&mut self, c: &mut Context<Self>) {
-    self.orbit_drag = None;
-    if let Some((_, _, resume)) = self.scrub.take() {
-      if resume {
-        self.play();
-      }
-      c.notify();
-    }
-  }
-
   fn tile_picture(
     &self,
     key: &crate::preview::Tile,

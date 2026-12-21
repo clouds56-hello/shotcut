@@ -49,11 +49,18 @@ impl Review {
       && self.detail_scroll().following_selection();
     let following_lane = self.following_lane();
     let before_subject = self.model.subject();
+    let before_mode = self.model.view_mode();
     let paired = self.model.audio_pair();
     let was_a = self.audition == model::Audition::A;
     match self.model.refresh(state) {
       Ok(effect) => {
         self.document_error = None;
+        if before_subject != self.model.subject() || before_mode != self.model.view_mode() {
+          self.drag = None;
+          self.image_zoom = Default::default();
+        } else if effect.remapped {
+          self.cancel_scrub();
+        }
         if effect.remapped {
           self.model.follow_playhead();
           self.layout.view = self.model.viewport;

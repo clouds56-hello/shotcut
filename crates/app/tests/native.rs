@@ -726,6 +726,8 @@ fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
 mod alternatives;
 #[path = "native/find.rs"]
 mod find;
+#[path = "native/gestures.rs"]
+mod gestures;
 #[path = "native/imports.rs"]
 mod imports;
 #[path = "native/media_files.rs"]

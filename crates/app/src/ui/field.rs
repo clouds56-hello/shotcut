@@ -3,8 +3,8 @@
 mod layout;
 use super::*;
 use gpui::{
-  ClipboardItem, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Point,
-  TextRun, UTF16Selection,
+  ClipboardItem, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+  MouseMoveEvent, Point, TextRun, UTF16Selection,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;

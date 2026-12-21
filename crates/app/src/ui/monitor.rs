@@ -994,7 +994,7 @@ impl Review {
                       c,
                     );
                   } else {
-                    v.pan = Pan::begin(layout, e.position, v.image_zoom);
+                    v.drag = Pan::begin(layout, e.position, v.image_zoom).map(Drag::Pan);
                   }
                 }),
               );
@@ -1360,7 +1360,7 @@ impl Review {
       .bg(rgb(PANEL))
       .px(px(14.))
       .cursor_pointer()
-      .child(track.child(knob))
+      .child(self.trace_control("source-scrubber", track.child(knob)))
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
@@ -1374,36 +1374,6 @@ impl Review {
       .preview
       .shown_observer()
       .unwrap_or_else(|| self.model.pose().into())
-  }
-
-  // Start on the monitor, then follow the pointer throughout the
-  // window, including the release coordinate between two move events.
-  pub(super) fn move_orbit(
-    &mut self,
-    position: gpui::Point<Pixels>,
-    w: &mut Window,
-    c: &mut Context<Self>,
-  ) {
-    let Some((start, pose)) = self.orbit_drag else {
-      return;
-    };
-    let dx = f64::from(f32::from(position.x - start.x));
-    let dy = f64::from(f32::from(position.y - start.y));
-    let yaw = if dx == 0. {
-      pose.yaw
-    } else {
-      (pose.yaw - dx * 0.2 + 180.).rem_euclid(360.) - 180.
-    };
-    let pitch = (pose.pitch + dy * 0.18).clamp(-90., 90.);
-    self.apply(
-      Action::Orbit {
-        yaw,
-        pitch,
-        zoom: self.model.pose().zoom,
-      },
-      w,
-      c,
-    );
   }
 
   pub(super) fn monitor(
@@ -1439,7 +1409,12 @@ impl Review {
         .on_mouse_down(
           MouseButton::Left,
           cx.listener(|v, e: &gpui::MouseDownEvent, _, _| {
-            v.orbit_drag = Some((e.position, v.model.pose()))
+            let Observer { yaw, pitch, .. } = v.model.pose();
+            v.drag = Some(Drag::Orbit {
+              start: e.position,
+              yaw,
+              pitch,
+            })
           }),
         )
         .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
