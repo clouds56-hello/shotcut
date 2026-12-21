@@ -699,6 +699,8 @@ pub struct Preview {
   active_epoch: Arc<AtomicU64>,
   #[cfg(feature = "visual-tests")]
   withheld: Option<u64>,
+  #[cfg(feature = "visual-tests")]
+  delay_start: bool,
   batch: u64,
   latest: Option<Displayed>,
   pub thumbs: BTreeMap<Id, Image>,
@@ -751,6 +753,8 @@ impl Preview {
       active_epoch,
       #[cfg(feature = "visual-tests")]
       withheld: None,
+      #[cfg(feature = "visual-tests")]
+      delay_start: false,
       batch: 0,
       latest: None,
       thumbs: BTreeMap::new(),
@@ -914,6 +918,18 @@ impl Preview {
     self.latest = Some(frame);
   }
 
+  /// Wait only for the next actual slot of this epoch. Audio inputs,
+  /// one-frame shots at the end and empty comparisons may have no work
+  /// scheduled beyond the picture that is already on display.
+  pub fn first_motion_ready(&self) -> bool {
+    self.error.is_some()
+      || self
+        .scheduled
+        .iter()
+        .find(|&&t| t > self.target)
+        .is_none_or(|t| self.future.contains_key(t))
+  }
+
   pub fn buffered(&self) -> usize {
     self.future.len()
   }
@@ -1012,13 +1028,17 @@ impl Preview {
   }
 
   #[cfg(feature = "visual-tests")]
-  pub fn withhold_frames(&mut self, blocked: bool) {
-    self.withheld = blocked.then_some(self.epoch);
+  pub fn withhold_frames(&mut self, blocked: bool, playing: bool) {
+    self.delay_start = blocked && !playing;
+    self.withheld = (blocked && playing).then_some(self.epoch);
   }
 
   pub fn poll(&mut self, playing: bool) -> bool {
     #[cfg(feature = "visual-tests")]
     {
+      if playing && std::mem::take(&mut self.delay_start) {
+        self.withheld = Some(self.epoch);
+      }
       if playing && self.withheld == Some(self.epoch) {
         return false;
       }

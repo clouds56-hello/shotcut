@@ -11,6 +11,7 @@ use review_media::{MediaRoot, Mixer, Playback, SAMPLE_RATE};
 use std::{
   sync::{
     Arc,
+    atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, Sender},
   },
   thread,
@@ -43,7 +44,15 @@ impl Subject {
   }
 }
 
+/// One permit per play request. The decoder and the sound sink can
+/// prepare in parallel with video. Pausing or seeking drops the old
+/// permit and a later play cannot start that old sink.
+type StartPermit = Arc<AtomicBool>;
+const START_HINT: Duration = Duration::from_millis(100);
+const START_LIMIT: Duration = Duration::from_millis(500);
+
 struct Plan {
+  permit: StartPermit,
   root: MediaRoot,
   key: u64,
   project: Arc<Project>,
@@ -66,6 +75,7 @@ struct Stream {
   next: u64,
   end: u64,
   start: Option<Instant>,
+  permit: Option<StartPermit>,
   manual: bool,
   peak: f32,
   rebuffers: u64,
@@ -82,8 +92,11 @@ impl Stream {
     let origin = plan.at.units_ceil(SAMPLE_RATE)?;
     let end = plan.end.units_ceil(SAMPLE_RATE)?;
     let key = plan.key;
+    let permit = plan.permit.clone();
     let pending = decoder.prepare(plan, origin, end)?;
-    Self::connect(key, pending, origin, end, manual)
+    let mut stream = Self::connect(key, pending, origin, end, manual)?;
+    stream.permit = Some(permit);
+    Ok(stream)
   }
 
   fn connect(
@@ -101,6 +114,7 @@ impl Stream {
       next: origin,
       end,
       start: None,
+      permit: None,
       manual,
       peak: 0.,
       rebuffers: 0,
@@ -171,6 +185,14 @@ impl Stream {
       if self.next < self.end && self.next - self.origin < START_AHEAD {
         return Ok(None);
       }
+      if self
+        .permit
+        .as_ref()
+        .is_some_and(|permit| !permit.load(Ordering::Acquire))
+      {
+        return Ok(None);
+      }
+      self.permit = None;
       self.sink.start()?;
       *self.start.insert(Instant::now())
     };
@@ -282,6 +304,7 @@ pub struct Transport {
   rx: Receiver<Pulse>,
   key: u64,
   anchor: Option<(Time, Instant)>,
+  preroll: Option<StartPermit>,
   pub end: Time,
   sample: Option<Time>,
   last_pulse: Instant,
@@ -316,6 +339,7 @@ impl Transport {
       rx,
       key: 0,
       anchor: None,
+      preroll: None,
       end: Time::ZERO,
       sample: None,
       last_pulse: Instant::now(),
@@ -359,6 +383,7 @@ impl Transport {
     self.key += 1;
     self.solo = None;
     self.anchor = None;
+    self.preroll = None;
     self.sample = None;
     self.queued = 0;
     self.buffering = false;
@@ -381,12 +406,15 @@ impl Transport {
     self.warning = None;
     self.end = end;
     self.anchor = Some((at, Instant::now()));
+    let permit = Arc::new(AtomicBool::new(false));
+    self.preroll = Some(permit.clone());
     if !self.muted && subject.sound(&project) {
       self.last_pulse = Instant::now();
       self.sample = Some(at);
       if self
         .tx
         .send(Command::Play(Plan {
+          permit,
           root: self.root.clone(),
           key: self.key,
           project,
@@ -414,11 +442,56 @@ impl Transport {
     }
   }
 
+  /// Target the next slot using the same clock as position(). Waking
+  /// between distant frames keeps the viewer responsive to user input.
+  pub fn wake_for(&self, next: Time, now: Instant) -> Instant {
+    let Some((start, tick)) = self.anchor else {
+      return now;
+    };
+    let until = next.sample_since(start).map_or(Duration::ZERO, |d| {
+      // Bound the conversion even for a very long single frame.
+      let seconds = d.as_seconds() - now.saturating_duration_since(tick).as_secs_f64();
+      Duration::from_secs_f64(seconds.clamp(0., 1.))
+    });
+    let responsive = Duration::from_millis(11);
+    now
+      + if until > responsive {
+        (until / 2).min(responsive)
+      } else {
+        until
+      }
+  }
+
+  pub fn preparing(&self) -> bool {
+    self.preroll.is_some()
+  }
+
   /// The audio clock remains authoritative while the device is running.
   /// Without sound a stalled decoder must not let the wall clock skip
   /// whole shots. Freeze at the last requested slot until it is ready.
-  pub fn position(&mut self, target: Time, ready: bool, shown: Option<Time>) -> Option<Time> {
+  pub fn position(
+    &mut self,
+    target: Time,
+    ready: bool,
+    shown: Option<Time>,
+    next_ready: bool,
+  ) -> Option<Time> {
     let (start, tick) = self.anchor?;
+    if let Some(permit) = &self.preroll {
+      let elapsed = tick.elapsed();
+      if !(ready && next_ready) && elapsed < START_LIMIT {
+        self.video_buffering = elapsed >= START_HINT;
+        return Some(start);
+      }
+      // Start the silent clock here as well. Charging the first hardware
+      // submission to playback can skip several pictures before frame one.
+      permit.store(true, Ordering::Release);
+      self.preroll = None;
+      self.video_buffering = false;
+      self.anchor = Some((start, Instant::now()));
+      self.last_pulse = Instant::now();
+      return Some(start);
+    }
     if self.sample.is_none() {
       let now = Instant::now();
       let elapsed = Time::new(now.duration_since(tick).as_micros() as u64, 1_000_000).ok()?;

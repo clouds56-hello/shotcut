@@ -173,3 +173,81 @@ fn restart_waits_for_the_reserve_and_keeps_a_real_decoder_failure() -> Result<()
   );
   Ok(())
 }
+
+#[test]
+fn audio_can_fill_early_but_cannot_run_until_the_picture_permit_arrives() -> Result<()> {
+  let (tx, rx) = buffer::manual();
+  let permit = Arc::new(AtomicBool::new(false));
+  let mut stream = Stream::connect(27, rx, 0, START_AHEAD, true)?;
+  stream.permit = Some(permit.clone());
+  for i in 0..3 {
+    tx.send(Ok(block(i * buffer::BLOCK))).unwrap();
+  }
+  for _ in 0..3 {
+    assert!(stream.pulse()?.is_none());
+    assert_eq!(stream.next, START_AHEAD);
+    assert!(stream.start.is_none());
+    assert_eq!(stream.sink.position()?, 0);
+  }
+  permit.store(true, Ordering::Release);
+  assert!(stream.pulse()?.is_some());
+  assert!(stream.start.is_some());
+  Ok(())
+}
+
+#[test]
+fn opening_the_silent_clock_never_bills_first_submission_or_reuses_an_old_permit() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let mut t = Transport::new(MediaRoot::new(temp.path())?, true)?;
+  t.muted = true;
+  let at = Time::millis(250);
+  let start = |t: &mut Transport| {
+    t.play(
+      Arc::new(Project::default()),
+      Subject::Source("fixture".parse().unwrap()),
+      at,
+      Time::seconds(4),
+      None,
+    )
+  };
+  start(&mut t);
+  let old = t.preroll.clone().unwrap();
+  t.anchor = Some((at, Instant::now() - Duration::from_millis(180)));
+  assert_eq!(t.position(at, true, Some(at), false), Some(at));
+  assert!(t.video_buffering);
+  assert_eq!(t.video_rebuffers, 0);
+  assert!(t.preparing());
+  t.stop();
+  assert!(t.position(at, true, Some(at), true).is_none());
+  start(&mut t);
+  assert_eq!(t.position(at, true, Some(at), true), Some(at));
+  assert!(!t.preparing());
+  assert!(!old.load(Ordering::Acquire));
+  start(&mut t);
+  t.anchor = Some((at, Instant::now() - START_LIMIT));
+  assert_eq!(t.position(at, false, None, false), Some(at));
+  assert!(!t.preparing());
+  assert!(!t.video_buffering);
+  Ok(())
+}
+
+#[test]
+fn silent_wakes_aim_at_the_real_fractional_boundary_after_layout() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let mut t = Transport::new(MediaRoot::new(temp.path())?, true)?;
+  let start = Time::new(31, 24)?;
+  let step = Time::new(1001, 60_000)?;
+  let next = start.plus(step)?;
+  let tick = Instant::now();
+  t.anchor = Some((start, tick));
+  let first = t.wake_for(next, tick);
+  assert!(first > tick + Duration::from_millis(8) && first < tick + Duration::from_millis(9));
+  // Even a long draw ends at the same deadline while time remains.
+  let deadline = t.wake_for(next, first);
+  assert_eq!(deadline, t.wake_for(next, tick + Duration::from_millis(14)));
+  assert!(deadline.duration_since(tick).as_micros().abs_diff(16683) < 2);
+  let late = tick + Duration::from_millis(19);
+  assert_eq!(t.wake_for(next, late), late);
+  assert!(t.wake_for(Time::seconds(5), tick) <= tick + Duration::from_millis(11));
+  Ok(())
+}

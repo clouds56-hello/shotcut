@@ -853,7 +853,16 @@ impl Review {
       bar = bar.child(if t.buffering {
         strong("Buffering audio…", AMBER, 12.).ml(px(6.))
       } else if t.video_buffering {
-        strong("Buffering video…", AMBER, 12.).ml(px(6.))
+        strong(
+          if t.preparing() {
+            "Preparing video…"
+          } else {
+            "Buffering video…"
+          },
+          AMBER,
+          12.,
+        )
+        .ml(px(6.))
       } else {
         mono(format!(" / {}", stamp(m.duration())), DIM, 12.)
       });

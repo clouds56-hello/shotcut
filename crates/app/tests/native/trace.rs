@@ -364,3 +364,76 @@ fn a_silent_stall_keeps_the_requested_pair_and_seeks_can_interrupt_it() -> Resul
   assert!(original == files());
   app.quit()
 }
+
+#[test]
+fn starting_playback_waits_for_the_first_pair_and_can_be_cancelled() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("first-motion")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let files = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
+  let original = files();
+  let app = Hidden::open(&dir, &project, 1210, 820, &out)?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  let hold = |blocked| app.send(json!({"op":"delay_video_test","blocked":blocked}));
+  for muted in [true, false] {
+    app.send(json!({"op":"mute","muted":muted}))?;
+    app.send(seek(1, 1))?;
+    app.ready()?;
+    let key = if muted { "silent" } else { "audible" };
+    app.send(json!({"op":"start_trace","capacity":512}))?;
+    hold(true)?;
+    app.send(json!({"op":"play"}))?;
+    thread::sleep(Duration::from_millis(190));
+    let frozen = app.view()?;
+    assert_eq!(frozen["playing"], true);
+    assert_eq!(frozen["audio_clock"], !muted);
+    assert_eq!(frozen["at"], seek(1, 1)["at"], "{key}");
+    assert_eq!(frozen["shown_at"], frozen["at"]);
+    assert_eq!(frozen["video_rebuffers"], 0);
+    assert_eq!(frozen["video_buffering"], true);
+    assert_eq!(frozen["audio_peak"], 0.);
+    app.readback(key)?;
+    hold(false)?;
+    let moved = app
+      .wait(|v| v["playing"] == true && v["at"] != frozen["at"] && v["at"] != seek(25, 24)["at"])?;
+    assert_eq!(moved["clock_generation"], frozen["clock_generation"]);
+    app.send(json!({"op":"pause"}))?;
+    app.ready()?;
+    let trace = app.send(json!({"op":"finish_trace"}))?;
+    for reference in [true, false] {
+      let first = trace["paints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["reference"] == reference && p["playing"] == true)
+        .filter_map(|p| p["slot"].as_u64())
+        .find(|&n| n > 24);
+      assert_eq!(first, Some(25), "{key}, side A {reference}");
+    }
+  }
+  app.send(seek(4, 1))?;
+  app.ready()?;
+  hold(true)?;
+  app.send(json!({"op":"play"}))?;
+  app.wait(|v| v["video_buffering"] == true)?;
+  app.send(json!({"op":"pause"}))?;
+  let parked = app.ready()?;
+  assert_eq!(parked["playing"], false);
+  assert_eq!(parked["at"], seek(4, 1)["at"]);
+  assert_eq!(parked["video_buffering"], false);
+  hold(true)?;
+  app.send(json!({"op":"play"}))?;
+  app.wait(|v| v["video_buffering"] == true)?;
+  app.send(seek(6, 1))?;
+  let after = app.wait(|v| {
+    v["playing"] == true && v["at"] != seek(6, 1)["at"] && v["audio_peak"].as_f64() > Some(0.)
+  })?;
+  assert_eq!(after["video_rebuffers"], 0);
+  app.send(json!({"op":"pause"}))?;
+  assert_eq!(files(), original);
+  app.quit()
+}

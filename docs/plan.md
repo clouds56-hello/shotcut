@@ -559,6 +559,24 @@ Store shared discussion inside the project, beside revisions. Put the input over
 
 Let an agent list discussions, read an individual thread, add a note from an explicit source, reply, resolve, reopen, locate the subject and render the pinned input independently. Keep responses bounded and include author kind. The native editor should display counts and positions without requesting the body of every earlier project. Use an explicit action to open the pinned picture, compare it with the corresponding shot or return to current work. Preserve other monitor state through incoming messages. Review long and short labels, focus behaviour, overlaps, changes during typing, corrupted inputs and history reconnects.
 
+### Present the first moving picture after a cold start
+
+A 64-second UHD 60 fps run prepared all fifteen cuts, with a maximum gap at a cut of 22.14 ms. Only frame one was missing between the opening image and frame two. The first worker submission took 30.5 ms and the next wake received three pictures together, 39 ms after the first request. Keep an initial ready picture on screen until enough of the moving run exists to start its clock. Start promptly for a warm cursor. Preserve audio synchronisation, immediate cancellation on seek, frame counts near the end and the existing policy of catching up when late during sustained playback.
+
+Check an initial delay longer than a frame period, one-picture selections, two panes, audio, loop boundaries and changing the working state while waiting for a first frame. Track startup latency and skipped frames independently. Rerun the long fixture and inspect raw submission times across the first few samples and the cuts. A stalled decoder must not prevent a pause or leave a waiting state after a failure.
+
+The earlier viewer could queue a play during preparation of the next shot. The V2 player has one clock for both monitors and prepares audio independently. Give each play request its own release signal. Wait for the next scheduled slot only if it exists and exclude the time spent on first presentation from the silent playback clock. A held first picture and a sustained rebuffer have different counters. Limit the initial wait to half a second and show the delay at 100 ms. Test a forced 190 ms hold with and without audio and ensure both comparison panes present the first moving frame.
+
+### Schedule the next refresh after dispatch
+
+The first rerun reached frame one and all cuts without skips. At three unrelated times the hidden monitor missed a combined seven slots. The pictures were already buffered hundreds of milliseconds earlier. A late dispatch or expensive draw can still prevent a presentation. Inspect the distribution of paint intervals as well as missing frames. Avoid an idle wait immediately after a play command and avoid adding the duration of layout to every timer delay.
+
+Compute the next wake after queued commands. Use actual silent clock deadlines when pictures are ready and keep input and audio responsive. Preserve a minimum timer interval to avoid spinning. Do not advance a late playhead more slowly just to increase frame coverage. Check fractional rates, late wakes, audio, startup, interrupted seeks and repeated 4K60 playback. Count missing slots and report measured limits including the worst cases.
+
+Two consecutive 64-second UHD 60 fps runs in isolated GPUI sessions drew 3,836 and 3,840 distinct slots. The interval from the opening picture to the next includes preparation and was 50.83 and 35.37 ms. Both runs showed frame one and the final frame. The 95th percentile interval was 17.87 and 17.79 ms. The longest of 15 intervals across edits measured 18.18 and 18.21 ms. The longest overall measured 77.33 and 36.11 ms. All four missing slots in the first run were near second 43 and available at least 345 ms before the preceding presentation. Late dispatch still matters even when decoding is ahead.
+
+These readings cover the GPUI monitor in one silent workload on this machine. The [native startup checks](../crates/app/tests/native/trace.rs) cover sound, A/B and a deliberately delayed reader independently. Check a sustained pair with sound, color scopes and a real recording as another workload. Monitor measurements cannot establish physical screen or speaker latency.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.

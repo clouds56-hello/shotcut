@@ -270,10 +270,13 @@ impl Review {
       cx.observe_self(move |_, _| requested.set(true)).detach();
     }
     cx.spawn_in(window, async move |view, cx| {
-      let mut delay = 6;
+      let mut deadline = Instant::now() + Duration::from_millis(6);
       loop {
-        let wait = Duration::from_millis(delay);
-        let deadline = Instant::now() + wait;
+        // Take time spent dispatching and drawing out of the wait. A
+        // timer still yields to other work after a missed deadline.
+        let wait = deadline
+          .saturating_duration_since(Instant::now())
+          .max(Duration::from_micros(500));
         cx.background_executor().timer(wait).await;
         let mut draw_hidden = false;
         let result = cx.update(|window, cx| {
@@ -282,10 +285,10 @@ impl Review {
             cx.quit();
             return false;
           }
-          let Ok((changed, playing, busy)) = view.update(cx, |review, cx| {
+          let Ok(changed) = view.update(cx, |review, cx| {
             if review.server.as_ref().is_some_and(Server::drained) {
               cx.quit();
-              return (false, false, false);
+              return false;
             }
             let started = Instant::now();
             let changed = review.tick(window);
@@ -293,20 +296,9 @@ impl Review {
             if changed {
               cx.notify();
             }
-            (
-              changed,
-              review.transport.playing(),
-              !review.preview.ready(&review.model),
-            )
+            changed
           }) else {
             return false;
-          };
-          delay = if playing {
-            6
-          } else if busy {
-            10
-          } else {
-            28
           };
           // Invisible windows do not receive regular platform frames.
           // Lay out changed views even when paused so virtual lists can
@@ -346,6 +338,12 @@ impl Review {
             };
             let _ = command.reply.send(response);
           }
+          // A queued play can turn an idle viewer into a running one in
+          // this dispatch. Use the new state, even on the first frame.
+          let Ok(next) = view.read_with(cx, |v, _| v.next_tick(Instant::now())) else {
+            return false;
+          };
+          deadline = next;
           true
         });
         if !matches!(result, Ok(true)) {
@@ -368,6 +366,27 @@ impl Review {
     })
     .detach();
     self
+  }
+
+  fn next_tick(&self, now: Instant) -> Instant {
+    let m = &self.model;
+    let ready = self.preview.ready(m);
+    if !self.transport.playing() {
+      return now + Duration::from_millis(if ready { 28 } else { 10 });
+    }
+    if self.transport.preparing() {
+      return now + Duration::from_millis(3);
+    }
+    // A silent clock has an exact next boundary. Audio device pulses
+    // arrive independently and should keep their short polling interval.
+    if ready
+      && !self.transport.uses_audio()
+      && !self.transport.video_buffering
+      && let Ok(next) = m.frame_start(m.current()).sample_plus(m.step())
+    {
+      return self.transport.wake_for(next.min(m.duration()), now);
+    }
+    now + Duration::from_millis(6)
   }
 
   fn flush_preferences(&mut self) {
@@ -811,11 +830,14 @@ impl Review {
       }
       changed = true;
     }
+    // Receive both sides before making a playback decision on this tick.
+    changed |= self.preview.poll(self.transport.playing());
     let was_buffering = (self.transport.buffering, self.transport.video_buffering);
     if let Some(at) = self.transport.position(
       self.model.current(),
       self.preview.ready(&self.model),
       self.preview.at(),
+      !self.transport.preparing() || self.preview.first_motion_ready(),
     ) {
       let end = self.model.duration();
       let old = self.model.current();
@@ -864,7 +886,6 @@ impl Review {
         .visible_files(self.show_library && !self.folders.open),
       false,
     );
-    changed |= self.preview.poll(self.transport.playing());
     if let Some(timing) = self.preview.source_times(&self.model) {
       self.model.cadence = timing.cadence;
     }
@@ -970,6 +991,7 @@ impl Review {
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,
+      "preparing_playback":t.preparing(),
       "video_buffering":t.video_buffering,"video_rebuffers":t.video_rebuffers,
       "audio_buffering":t.buffering,"audio_rebuffers":t.rebuffers,"muted":t.muted,"audio_peak":t.peak,
       "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
@@ -1759,11 +1781,9 @@ impl Review {
           self.offscreen && !window.is_visible() && !window.is_window_active(),
           "a hidden test window is required"
         );
-        ensure!(
-          self.transport.playing() && !self.transport.uses_audio(),
-          "play without audio first"
-        );
-        self.preview.withhold_frames(blocked);
+        self
+          .preview
+          .withhold_frames(blocked, self.transport.playing());
       }
       #[cfg(feature = "visual-tests")]
       DelayAudioTest { blocked } => {
