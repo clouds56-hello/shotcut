@@ -51,7 +51,7 @@ current_bundle || fail_review "The installed app is not the selected build."
 
 read_viewer() {
   "$bin/review-agent" --socket "$socket" '{"op":"view"}' |
-    jq -ce 'select(.ok) | .data | {build,process_id,update_supported,offscreen,ready,visible,
+    jq -ce 'select(.ok) | .data | {build,process_id,update_supported,update_instance,offscreen,ready,visible,
       width,height,working_id,project_id,token,at,sequence,source,mode,zoom,timeline_start}'
 }
 
@@ -88,7 +88,8 @@ if [ -n "$prior" ]; then
     fi
     previous_view=$latest
     jq -e --argjson earlier "$prior" '.process_id == $earlier.process_id and
-      .build == $earlier.build and .offscreen == false and .update_supported == true' \
+      .build == $earlier.build and .update_instance == $earlier.update_instance and
+      .offscreen == false and .update_supported == true' \
       <<<"$previous_view" >/dev/null ||
       fail_review "The process changed or does not support a local update."
     request=$(jq -c --arg replacement "$revision" \
@@ -98,9 +99,13 @@ if [ -n "$prior" ]; then
         fail_review "The working viewer did not acknowledge this build and working copy."
       break
     fi
-    message=$(jq -r '.error.message' <<<"$reply")
+    if handoff=$(recover_review_handoff "$previous_view" "$revision" local/v2/current.workspace "$reply"); then
+      printf '%s\n' 'Recovered the update acknowledgement from the saved workspace.'
+      break
+    fi
+    message=$(jq -r '.error.message // "No matching update acknowledgement"' <<<"$reply")
     case "$message" in
-      "A viewer operation is in progress"|"An agent operation is in progress"|"The working file changed"|"The running session changed")
+      "A viewer operation is in progress"|"An agent operation is in progress"|"The working file changed"|"The running session changed"|"request expired")
         sleep 0.5 ;;
       *) fail_review "The current window did not hand off. $message" ;;
     esac

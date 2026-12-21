@@ -16,13 +16,13 @@ fn id(s: &str) -> Id {
 fn viewer(dir: &Path) -> Result<Review> {
   let mut doc = Document::discover(&dir.join("take.changes"))?;
   doc.session.locations = Some(dir.join("locations"));
-  Review::new(doc, Preferences::default(), None, None, true)
+  Review::new(doc, Preferences::default(), None, None, None, true)
 }
 
 fn reopen(path: &Path) -> Result<Review> {
   let (mut copy, prefs) = read(path)?;
   copy.session.locations = Some(path.with_file_name("locations"));
-  Review::new(copy, prefs, None, None, true)
+  Review::new(copy, prefs, None, None, None, true)
 }
 
 fn fixture(root: &Path) -> Result<(History, WorkingCopy, WorkingCopy)> {
@@ -105,7 +105,19 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
     viewport: Viewport::new(4., 0.32)?,
     ..Default::default()
   };
-  save_update(&path, &view, prefs)?;
+  // A lost reply can only be recovered from this exact outgoing session.
+  view.update_instance = Some(Uuid::new_v4());
+  let receipt = save_update(&path, &view, prefs, "abcdef123456")?;
+  let saved: serde_json::Value = serde_json::from_reader(fs::File::open(&path)?)?;
+  assert_eq!(saved["resume"]["handoff"], receipt);
+  assert_eq!(
+    receipt["update_instance"],
+    serde_json::json!(view.update_instance)
+  );
+  assert_eq!(receipt["token"], saved["resume"]["token"]);
+  assert_eq!(receipt["at"], saved["selection"]["source_at"]);
+  assert_eq!(receipt["working_id"], saved["selection"]["working_id"]);
+  assert_eq!(receipt["replacement"], "abcdef123456");
   let next = reopen(&path)?;
   assert!(next.model.status.dirty);
   assert_eq!(next.model.status.token, w.status()?.token);
@@ -150,7 +162,7 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
   source.model.mode = Mode::Scene;
   source.model.observer.yaw = 39.;
   source.model.guides = false;
-  save_update(&source_path, &source, prefs)?;
+  save_update(&source_path, &source, prefs, "abcdef123456")?;
   let mut restored = read(&source_path)?.0.model;
   assert_eq!(restored.mode, Mode::Scene);
   assert_eq!(restored.observer.yaw, 39.);
@@ -165,7 +177,7 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
   let saved = fs::read(&path)?;
   assert!(!String::from_utf8_lossy(&saved).contains("My edit"));
   rename(&other, "Changed elsewhere")?;
-  assert!(save_update(&path, &view, prefs).is_err());
+  assert!(save_update(&path, &view, prefs, "abcdef123456").is_err());
   assert_eq!(saved, fs::read(&path)?);
   let (fallback, _) = read(&path)?;
   assert!(fallback.model.reference.is_none());
@@ -218,7 +230,7 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   m.observer.yaw = -15.;
   m.viewport = Viewport::default();
   assert!(m.reference_only());
-  save_update(&path, &view, Preferences::default())?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
   let mut copy = read(&path)?.0.model;
   assert!(copy.reference_only());
   assert_eq!(copy.sequence, Some(id("film")));
@@ -266,7 +278,7 @@ fn handoff_recreates_a_merge_preview_without_applying_its_choices() -> Result<()
     let proposal = Proposal::new(w.plan_rebase(&h, &target, &choices)?, None);
     view.model.reference = Some(proposal.reference());
     view.versions.proposal = Some(proposal);
-    save_update(&path, &view, Preferences::default())?;
+    save_update(&path, &view, Preferences::default(), "abcdef123456")?;
     let mut restored = read(&path)?.0;
     let (_, plan) = restored.resumed.take().unwrap();
     let plan = plan.unwrap();
@@ -341,7 +353,7 @@ fn an_update_restores_comment_comparison_and_text_without_copying_the_edit_graph
   });
   let files = || ["take.changes", "film.review"].map(|name| fs::read(dir.join(name)).unwrap());
   let before = files();
-  save_update(&path, &view, Preferences::default())?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
   let restored = reopen(&path)?;
   assert!(restored.reading_comments());
   assert!(
@@ -370,7 +382,7 @@ fn an_update_restores_comment_comparison_and_text_without_copying_the_edit_graph
     },
     text: text.into(),
   });
-  save_update(&path, &view, Preferences::default())?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
   let draft = reopen(&path)?;
   assert!(draft.comments.send_state(&draft.model) == SendState::Ready);
   assert_eq!(files(), before);
@@ -422,7 +434,7 @@ fn handoff_keeps_the_lens_and_observer_separate_on_every_clock() -> Result<()> {
     ..m.pose()
   });
   m.guides = true;
-  save_update(&path, &view, Preferences::default())?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
   let mut loaded = read(&path)?.0.model;
   assert_eq!(loaded.view_mode(), Mode::Scene);
   assert_eq!(loaded.pose().yaw, 61.);
@@ -484,7 +496,7 @@ fn keep_folded_limbs_and_motion_links_between_review_builds() -> Result<()> {
       .contains(&serde_json::json!("lead-coat"))
   );
   assert_eq!(folded["bindings"][0], "echo-turns");
-  save_update(&path, &view, Preferences::default())?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
   let mut resume = reopen(&path)?;
   assert_eq!(resume.model.part_status().unwrap(), folded);
   let lanes = &resume.model.scene_lanes.as_ref().unwrap().tracks;
@@ -507,7 +519,7 @@ fn keep_folded_limbs_and_motion_links_between_review_builds() -> Result<()> {
       .binding_details(scene, id("missing"), true)
       .is_err()
   );
-  save_update(&path, &resume, Preferences::default())?;
+  save_update(&path, &resume, Preferences::default(), "abcdef123456")?;
   let stack = read(&path)?.0.model.part_status().unwrap();
   assert_eq!(stack["tree"], false);
   assert_eq!(stack["shown"], stack["total"]);
@@ -679,7 +691,7 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
   browser.follow(m, id("crossing"), Time::millis(4250))?;
   browser.follow(m, id("cabin"), Time::ZERO)?;
   let saved = browser.browsing();
-  save_update(&path, &app, Preferences::default())?;
+  save_update(&path, &app, Preferences::default(), "abcdef123456")?;
   let mut next = reopen(&path)?;
   assert!(next.library.browsing() == saved);
   let m = &mut next.model;

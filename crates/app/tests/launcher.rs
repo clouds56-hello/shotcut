@@ -4,7 +4,9 @@
 use std::process::Command;
 
 fn run(script: &str) -> String {
+  let folder = tempfile::tempdir().unwrap();
   let result = Command::new("/bin/bash")
+    .current_dir(folder.path())
     .args([
       "-euc",
       &format!(
@@ -31,6 +33,10 @@ fn reject_incomplete_or_unrelated_acknowledgements() {
       if read_review_handoff "$original" second <<<"$broken"; then exit 1; fi
     done
     if read_review_handoff "$original" third <<<"$response"; then exit 1; fi
+    active=$(jq -c '.update_instance="first-run"' <<<"$original")
+    if read_review_handoff "$active" second <<<"$response"; then exit 1; fi
+    current=$(jq -c '.data.update_instance="first-run"' <<<"$response")
+    read_review_handoff "$active" second <<<"$current" | jq -e '.at.ticks == 2'
   "#,
   );
 }
@@ -49,4 +55,50 @@ fn a_slow_exit_keeps_the_handoff_alive_after_twelve_seconds() {
   "#,
   );
   assert!(messages.contains("Waiting for a clean exit"));
+}
+
+#[test]
+fn a_lost_response_requires_both_a_clean_exit_and_the_saved_session() {
+  run(
+    r#"
+    work=./current.workspace
+    /bin/sleep 0.1 &
+    previous=$!
+    wait "$previous"
+    before=$(jq -cn --argjson pid "$previous" '{process_id:$pid,build:"one",working_id:"w",project_id:"p",token:"t",update_instance:"active"}')
+    timeout='{"ok":false,"error":{"code":"viewer_timeout"}}'
+    disconnected='{"ok":false,"error":{"code":"io_error"}}'
+    reply=$(jq -c '. + {replacement:"two",sequence:"film",source:"take",at:{ticks:7,scale:2},mode:"scene",zoom:4,timeline_start:0.25}' <<<"$before")
+    jq -cn --argjson data "$reply" '{
+      selection:{working_id:"w",source:$data.source,source_at:$data.at},
+      resume:{token:"t",sequence:"film",handoff:$data}
+    }' >"$work"
+    # Use this long-lived shell for the negative test, even on a busy host.
+    active=$(jq -c --argjson pid "$$" '.process_id=$pid' <<<"$before")
+    jq -c --argjson pid "$$" '.resume.handoff.process_id=$pid' "$work" >active.workspace
+    if recover_review_handoff "$active" two active.workspace "$timeout" 0; then exit 1; fi
+    kill -0 "$$"
+    for error in "$timeout" "$disconnected" ""; do
+      recovered=$(recover_review_handoff "$before" two "$work" "$error")
+      jq -e --argjson expected "$reply" '. == $expected' <<<"$recovered" >/dev/null
+    done
+    rejected='{"ok":false,"error":{"code":"viewer_error"}}'
+    if recover_review_handoff "$before" two "$work" "$rejected"; then exit 1; fi
+    if recover_review_handoff "$before" two "$work" '{"ok":true}'; then exit 1; fi
+    if recover_review_handoff "$before" third "$work" "$timeout"; then exit 1; fi
+    for field in update_instance build token working_id project_id; do
+      other=$(jq -c --arg key "$field" '.[$key]="stale"' <<<"$before")
+      if recover_review_handoff "$other" two "$work" "$timeout"; then exit 1; fi
+    done
+    for changed in '.resume.token="other"' '.selection.working_id="other"' \
+      '.selection.source_at.ticks=8' '.selection.source=null' '.resume.sequence="other"' \
+      'del(.resume.handoff)' 'del(.resume.handoff.update_instance)' 'del(.resume.handoff.mode)'; do
+      jq -c "$changed" "$work" >broken.workspace
+      if recover_review_handoff "$before" two broken.workspace "$timeout"; then exit 1; fi
+    done
+    ln -s current.workspace link.workspace
+    if recover_review_handoff "$before" two link.workspace "$timeout"; then exit 1; fi
+    if recover_review_handoff "$before" two missing.workspace "$timeout"; then exit 1; fi
+  "#,
+  );
 }

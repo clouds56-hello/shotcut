@@ -26,7 +26,7 @@ use std::{
 mod color;
 pub mod discussion;
 mod exports;
-mod handoff;
+pub(crate) mod handoff;
 mod mix;
 mod proxies;
 pub use exports::MovieSearch;
@@ -73,7 +73,7 @@ pub struct Review {
   pub server: Option<Server>,
   sessions: control::Sessions,
   workspace: Option<PathBuf>,
-  pub installation: Option<PathBuf>,
+  pub(crate) update_instance: Option<uuid::Uuid>,
   pub opening: bool,
   pending_steps: i32,
   commands: Option<Receiver<control::Pending>>,
@@ -119,6 +119,7 @@ impl Review {
     prefs: Preferences,
     workspace: Option<PathBuf>,
     socket: Option<PathBuf>,
+    installation: Option<PathBuf>,
     offscreen: bool,
   ) -> Result<Self> {
     let Document {
@@ -144,7 +145,10 @@ impl Review {
     let folders = crate::folders::Panel::new(locations, &model.project);
     let files = MediaFiles::new(&session, model.status.id);
     let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
-    let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
+    let installation =
+      installation.filter(|_| !offscreen && workspace.is_some() && socket.is_some());
+    let update_instance = installation.as_ref().map(|_| uuid::Uuid::new_v4());
+    let (server, commands) = control::listen(socket.as_deref(), sessions.clone(), installation)?;
     let watcher = model::watch(
       work.clone(),
       model.history.clone(),
@@ -200,7 +204,7 @@ impl Review {
       server,
       sessions,
       workspace,
-      installation: None,
+      update_instance,
       opening: false,
       pending_steps: 0,
       commands: Some(commands),
@@ -463,7 +467,14 @@ impl Review {
       "Finishing a comment in the current project. Try again after it saves."
     );
     doc.session.locations = self.active_session()?.locations;
-    let mut next = Self::new(doc, Preferences::default(), None, None, self.offscreen)?;
+    let mut next = Self::new(
+      doc,
+      Preferences::default(),
+      None,
+      None,
+      None,
+      self.offscreen,
+    )?;
     let session = next
       .sessions
       .read()
@@ -479,7 +490,7 @@ impl Review {
     next.preview.interactive_ready = self.preview.interactive_ready.take();
     next.focus = self.focus.take();
     next.workspace = self.workspace.take();
-    next.installation = self.installation.take();
+    next.update_instance = self.update_instance;
     #[cfg(feature = "visual-tests")]
     {
       next.socket = self.socket.take();
@@ -1067,7 +1078,8 @@ impl Review {
     let mut status = json!({
       "shown_filming":{"a":filming(true),"b":filming(false)},
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
-      "update_supported":self.installation.is_some() && self.workspace.is_some(),
+      "update_supported":self.update_instance.is_some() && self.workspace.is_some(),
+      "update_instance":self.update_instance,
       "working_id":m.status.id, "project_id":m.status.project,
       "occurrences":m.occurrences.as_ref().ok().map(|v|v.len()),
       "source_shots":m.source_shots,

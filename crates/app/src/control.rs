@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
 use std::{
-  path::Path,
+  path::{Path, PathBuf},
   sync::mpsc::{self, Receiver, SyncSender},
   time::{Duration, Instant},
 };
@@ -401,6 +401,7 @@ fn result(result: Result<Value>) -> Response {
 pub fn listen(
   path: Option<&Path>,
   sessions: Sessions,
+  installation: Option<PathBuf>,
 ) -> Result<(Option<Server>, Receiver<Pending>)> {
   let (tx, rx) = mpsc::channel();
   let Some(path) = path else {
@@ -421,8 +422,34 @@ pub fn listen(
       }
       return session.respond(bytes);
     };
+    // Keep codesign and plist subprocesses off the window thread. Reserve
+    // time for the reply inside the agent connection's 15-second budget.
+    let started = Instant::now();
+    let wait = if let Action::HandoffUpdate {
+      process_id,
+      build,
+      replacement,
+      ..
+    } = &action
+    {
+      let Some(bundle) = installation.as_deref() else {
+        return error("Only the installed viewer can hand off");
+      };
+      if *process_id != std::process::id() || build != crate::BUILD {
+        return error("The running session changed");
+      }
+      if let Err(e) = crate::review::handoff::verify_bundle(bundle, replacement) {
+        return error(e);
+      }
+      Duration::from_secs(12)
+    } else {
+      Duration::from_secs(6)
+    };
     let (reply, answer) = mpsc::sync_channel(1);
-    let deadline = Instant::now() + Duration::from_secs(6);
+    let deadline = started + wait;
+    if Instant::now() >= deadline {
+      return error("request expired");
+    }
     if tx
       .send(Pending {
         action,
@@ -433,7 +460,9 @@ pub fn listen(
     {
       return error("window closed");
     }
-    match answer.recv_timeout(Duration::from_secs(7)) {
+    match answer
+      .recv_timeout((deadline + Duration::from_secs(1)).saturating_duration_since(Instant::now()))
+    {
       Ok(reply) => result(reply.map(Reply::value)),
       Err(_) => Response {
         ok: false,

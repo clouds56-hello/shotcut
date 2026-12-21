@@ -29,9 +29,31 @@ pub struct Presentation {
   pub solo: Option<Id>,
 }
 
+/// Used only to recover a lost socket response. No path or private
+/// discussion text is part of the message read by the launcher.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Receipt {
+  process_id: u32,
+  update_instance: Option<Uuid>,
+  build: String,
+  replacement: String,
+  working_id: Uuid,
+  project_id: Uuid,
+  token: Uuid,
+  at: Time,
+  sequence: Option<Id>,
+  source: Option<Id>,
+  mode: crate::model::Mode,
+  zoom: f64,
+  timeline_start: f64,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Resume {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(super) handoff: Option<Receipt>,
   token: Uuid,
   sequence: Option<Id>,
   sequence_at: Time,
@@ -46,10 +68,29 @@ pub(super) struct Resume {
 }
 
 impl Resume {
-  pub(super) fn capture(view: &Review) -> Self {
+  pub(super) fn capture(
+    view: &Review,
+    viewport: crate::timeline::Viewport,
+    replacement: &str,
+  ) -> Self {
     let m = &view.model;
     let proposal = view.versions.proposal.as_ref();
     Self {
+      handoff: Some(Receipt {
+        process_id: std::process::id(),
+        update_instance: view.update_instance,
+        build: crate::BUILD.to_owned(),
+        replacement: replacement.to_owned(),
+        working_id: m.status.id,
+        project_id: m.status.project,
+        token: m.status.token,
+        at: m.current(),
+        sequence: m.sequence.clone(),
+        source: m.source.clone(),
+        mode: m.view_mode(),
+        zoom: f64::from(viewport.zoom),
+        timeline_start: f64::from(viewport.start),
+      }),
       token: m.status.token,
       sequence: m.sequence.clone(),
       sequence_at: m.at,

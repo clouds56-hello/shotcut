@@ -237,14 +237,24 @@ pub fn save(path: &Path, session: &Session, m: &Model, prefs: Preferences) -> Re
   persist(path, session, m, prefs, None)
 }
 
-pub fn save_update(path: &Path, view: &crate::Review, prefs: Preferences) -> Result<()> {
+pub fn save_update(
+  path: &Path,
+  view: &crate::Review,
+  prefs: Preferences,
+  replacement: &str,
+) -> Result<serde_json::Value> {
+  let resume = Resume::capture(view, prefs.viewport, replacement);
+  // Commit the exact response in the same atomic write as the checked
+  // workspace. A timeout during that write must not lose the receipt.
+  let receipt = serde_json::to_value(&resume.handoff)?;
   persist(
     path,
     &view.active_session()?,
     &view.model,
     prefs,
-    Some(Resume::capture(view)),
-  )
+    Some(resume),
+  )?;
+  Ok(receipt)
 }
 
 fn persist(

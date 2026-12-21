@@ -2,11 +2,11 @@
 //! the default installation owns both this slot and the reserved socket.
 use super::Review;
 use anyhow::{Context as _, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{path::Path, process::Command};
 use uuid::Uuid;
 
-fn verify_bundle(bundle: &Path, replacement: &str) -> Result<()> {
+pub(crate) fn verify_bundle(bundle: &Path, replacement: &str) -> Result<()> {
   ensure!(
     (12..=64).contains(&replacement.len())
       && replacement.bytes().all(|c| c.is_ascii_hexdigit())
@@ -49,10 +49,12 @@ impl Review {
     replacement: &str,
     token: Uuid,
   ) -> Result<Value> {
-    let bundle = self
-      .installation
-      .as_deref()
-      .context("Only the installed viewer can hand off")?;
+    // The private socket worker has verified the signed bundle. Recheck
+    // the live window and working token after that potentially slow step.
+    ensure!(
+      self.update_instance.is_some(),
+      "Only the installed viewer can hand off"
+    );
     ensure!(
       !self.offscreen
         && process_id == std::process::id()
@@ -76,7 +78,6 @@ impl Review {
         && self.drag.is_none(),
       "A viewer operation is in progress"
     );
-    verify_bundle(bundle, replacement)?;
     let server = self
       .server
       .as_ref()
@@ -87,14 +88,7 @@ impl Review {
           self.work.status()?.token == token,
           "The working file changed"
         );
-        crate::workspace::save_update(path, self, self.preferences())?;
-        let m = &self.model;
-        Ok(json!({
-          "build":build,"process_id":process_id,"replacement":replacement,
-          "working_id":m.status.id,"project_id":m.status.project,"token":token,
-          "at":m.current(),"sequence":m.sequence,"source":m.source,"mode":m.view_mode(),
-          "zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,
-        }))
+        crate::workspace::save_update(path, self, self.preferences(), replacement)
       })?
       .context("An agent operation is in progress")?;
     self.workspace = None;
@@ -106,6 +100,7 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use serde_json::json;
 
   #[test]
   fn handoff_requires_a_different_signed_release_in_the_same_slot() -> Result<()> {

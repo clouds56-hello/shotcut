@@ -143,8 +143,14 @@ fn launch(mut args: Args) -> Result<()> {
     }
   });
   let activate = !offscreen && !args.no_activate;
-  let mut state = Review::new(document, prefs, workspace, args.agent_socket, offscreen)?;
-  state.installation = installation;
+  let state = Review::new(
+    document,
+    prefs,
+    workspace,
+    args.agent_socket,
+    installation,
+    offscreen,
+  )?;
   let platform = gpui_platform::current_platform(false);
   if offscreen {
     platform.set_activation_policy(gpui::ActivationPolicy::Accessory);
