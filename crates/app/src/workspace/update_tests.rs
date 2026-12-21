@@ -65,6 +65,7 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
   let path = dir.join("current.workspace");
   let mut view = viewer(&dir)?;
   view.model.seek(Time::millis(4175));
+  view.model.pin_scene(Some(id("crossing")))?;
   view.panel = Panel::Color;
   view.scopes_open = true;
   view.show_warnings = true;
@@ -98,6 +99,10 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
   assert!(next.model.status.dirty);
   assert_eq!(next.model.status.token, w.status()?.token);
   assert_eq!(next.model.at, Time::millis(4175));
+  assert_eq!(
+    next.model.scene_lanes.as_ref().unwrap().tracks.scene,
+    id("crossing")
+  );
   assert_eq!(next.viewport.start, prefs.viewport.start);
   assert_eq!(next.model.alignment, Alignment::Timeline);
   assert_eq!(next.audition, Audition::A);

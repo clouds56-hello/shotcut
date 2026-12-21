@@ -72,7 +72,10 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
   assert_eq!(v["timeline_start"], 0.25);
   assert_eq!(v["monitor_zoom"], zoom);
   assert_eq!(v["proxy"]["enabled"], false);
-  app.capture("reopened")?;
+  check_scale(&app, "reopened")?;
+  app.send(json!({"op":"timeline","zoom":8.0,"start":0.5}))?;
+  check_scale(&app, "frames")?;
+  app.send(json!({"op":"timeline","zoom":2.0,"start":0.25}))?;
   let denied = call(
     &app.socket,
     &serde_json::to_vec(&json!({
@@ -96,5 +99,48 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
   app.capture("returned")?;
   app.quit()?;
   assert_eq!(before, files());
+  Ok(())
+}
+
+fn check_scale(app: &Hidden, label: &str) -> Result<()> {
+  let v = app.wait(|v| v["inspector_rows"]["links"]["timeline-ruler"].is_array())?;
+  let bounds = &v["inspector_rows"]["links"]["timeline-ruler"];
+  let cx = bounds[0]
+    .as_f64()
+    .context("Missing horizontal ruler center")?;
+  let cy = bounds[1]
+    .as_f64()
+    .context("Missing vertical ruler center")?;
+  let picture = app.capture(label)?;
+  let y = (cy - 11.5).round() as u32;
+  let width = 2. * (picture.width() as f64 - 15. - cx);
+  let x = cx - width * 0.5;
+  let zoom = v["zoom"].as_f64().context("Missing timeline zoom")?;
+  let origin = v["timeline_start"]
+    .as_f64()
+    .context("Missing timeline start")?;
+  let at: review_core::Time = serde_json::from_value(v["at"].clone())?;
+  let duration: review_core::Time = serde_json::from_value(v["duration"].clone())?;
+  let center = x + (at.as_seconds() / duration.as_seconds() - origin) * zoom * width;
+  // The playhead uses coral. The deeper red of the example cabin is
+  // intentionally excluded from both the scale and handle measurements.
+  let coral = |left: u32, top: u32, w: u32, h: u32| {
+    let band = image::imageops::crop_imm(&picture, left, top, w, h);
+    band
+      .to_image()
+      .pixels()
+      .filter(|p| p[0].abs_diff(255) < 18 && p[1].abs_diff(131) < 18 && p[2].abs_diff(110) < 18)
+      .count()
+  };
+  assert_eq!(
+    coral(x.round() as u32, y, width.round() as u32, 14),
+    0,
+    "handle overlaps scale numbers"
+  );
+  let hits = coral((center.round() as u32).saturating_sub(5), y + 15, 11, 8);
+  assert!(
+    hits > 25,
+    "missing handle at {center:.1} and row {y} on {label} ({hits} pixels)"
+  );
   Ok(())
 }

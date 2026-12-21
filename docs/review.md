@@ -73,6 +73,21 @@ The timeline adds an Overlays row only for cuts that use screen layers. Green sp
 
 Open the title from its row or search the library for the actual wording. The inspector lists its typography, canvas, color and uses. A still title keeps the parked playhead when it belongs to a use, otherwise the link previews the middle of that interval to avoid a transparent fade boundary. The thumbnail shows that instant of the assembled sequence. The same source can occur as scene geometry in one shot, an overlay in another and a caption on the final sequence.
 
+## Follow a scene across several shots
+
+While looking at a shot filmed from a scene, click the layers icon in the sequence header or beside **Layers** in the inspector. The scene's name appears in the header. Its input rows occupy the space normally used for overlays. The shots above and sound below keep their positions in time.
+
+- Scroll vertically over the layer names or images to see the rest. Two rows with the same name show simultaneous uses of that layer, for example the outgoing and incoming cameras in a dissolve.
+- Click a name to inspect the layer. During a dissolve you can inspect the same instant from either side. When parked away from the scene, click a layer to visit an occurrence. Click or drag the pictures to scrub the sequence.
+- Use the eye for temporary visibility. An authored hidden layer keeps its muted row and cannot be enabled by a preview control. The input thumbnail identifies the artwork before scene placement.
+- Mint marks show local motion, violet marks show animation roles and amber ticks show speed changes. Violet lines indicate the time a binding is active. At high magnification a movie shows the individual output samples, including repeated pictures on a hold.
+
+The scene remains pinned when playback crosses into an unrelated shot. Opening a source or the mixer hides the rows temporarily. Click the close icon beside the scene name to return to the overlay rows. These actions do not change the working file.
+
+From the library, open a scene and click the use count to reach **Used in project**. The arrow opens the assembled shot. The layers icon next to that arrow opens the same point with the scene's inputs pinned. This also works when a shot was saved as a clip and placed inside another scene. Click an inner layer name to inspect the scene at its own time. Use Back to return to the assembled picture. When a saved clip holds a frame, the link keeps the parked position inside the hold.
+
+In a transition, the shot numbers beside repeated names distinguish the two cameras. Click the layer on the other side to inspect its current values without moving the playhead. The eye applies to every preview of that layer.
+
 ## Find an input
 
 Use the magnifying glass or Command-F. The two tabs count matching assets and saved clips. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return leaves the filter in place. Escape clears the filter and restores the earlier scroll position.

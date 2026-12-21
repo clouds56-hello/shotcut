@@ -1,0 +1,102 @@
+//! Scene rows are pinned to an authored scene, independent of the
+//! current playhead. The model owns the clocks. This file only assigns
+//! simultaneous occurrences to separate drawing rows.
+use crate::model::Model;
+use anyhow::{Result, ensure};
+use review_core::{Id, SceneTracks};
+use std::{cmp::Reverse, collections::BinaryHeap};
+
+pub struct SceneLanes {
+  pub tracks: SceneTracks,
+  pub rows: Vec<SceneLane>,
+}
+
+pub struct SceneLane {
+  pub layer: usize,
+  pub repeated: bool,
+  pub intervals: Vec<super::LayerStrip>,
+}
+
+impl Model {
+  pub fn pin_scene(&mut self, id: Option<Id>) -> Result<()> {
+    let Some(id) = id else {
+      self.scene_lanes = None;
+      return Ok(());
+    };
+    let sequence = self
+      .sequence
+      .as_ref()
+      .ok_or_else(|| anyhow::anyhow!("select a sequence"))?;
+    ensure!(
+      !self.reference_only(),
+      "Open a working sequence to inspect scene layers"
+    );
+    self.scene_lanes = Some(SceneLanes::projected(&self.project, sequence, &id)?);
+    Ok(())
+  }
+
+  pub(crate) fn update_scene_lanes(&mut self) {
+    if let Some(previous) = self.scene_lanes.take()
+      && Some(&previous.tracks.sequence) == self.sequence.as_ref()
+      && !self.reference_only()
+    {
+      // An edit can remove the last route or turn a scene into a
+      // different kind of object. Never keep stale geometry.
+      let _ = self.pin_scene(Some(previous.tracks.scene));
+    }
+  }
+}
+
+impl SceneLanes {
+  pub fn projected(project: &review_core::Project, sequence: &Id, scene: &Id) -> Result<Self> {
+    let tracks = project.scene_tracks(sequence, scene)?;
+    ensure!(
+      !tracks.routes.is_empty(),
+      "This scene does not appear in the selected sequence"
+    );
+    ensure!(!tracks.layers.is_empty(), "This scene has no layers");
+    let mut rows = vec![];
+    for (layer, item) in tracks.layers.iter().enumerate().rev() {
+      let first_row = rows.len();
+      let mut ends = BinaryHeap::new();
+      for (index, interval) in item.intervals.iter().enumerate() {
+        let span = interval.span;
+        let end = span.end()?;
+        let i = match ends.peek() {
+          Some(Reverse((until, _))) if *until <= span.start => ends.pop().unwrap().0.1,
+          _ => {
+            rows.push(SceneLane {
+              repeated: false,
+              layer,
+              intervals: vec![],
+            });
+            rows.len() - 1
+          }
+        };
+        ends.push(Reverse((end, i)));
+        rows[i].intervals.push(super::LayerStrip {
+          owner: tracks.scene.clone(),
+          layer: item.layer.clone(),
+          start: span.start,
+          end,
+          interval: Some((layer, index)),
+        });
+      }
+      if rows.len() > first_row + 1 {
+        for row in &mut rows[first_row..] {
+          row.repeated = true;
+        }
+      }
+      // A disabled or entirely trimmed layer still has an identity in
+      // the scene. Keep the empty row available for inspection.
+      if item.intervals.is_empty() {
+        rows.push(SceneLane {
+          repeated: false,
+          layer,
+          intervals: vec![],
+        });
+      }
+    }
+    Ok(Self { tracks, rows })
+  }
+}

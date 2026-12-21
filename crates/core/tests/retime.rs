@@ -319,3 +319,72 @@ fn prepare_only_selected_video_windows_and_keep_the_last_held_sample() -> Result
   assert!(!intervals[1].covers(windows(8, 8, true)));
   Ok(())
 }
+
+#[test]
+fn a_layer_moves_during_held_video_and_a_shot_can_hold_both_clocks() -> Result<(), Error> {
+  let size = json!({"width":640,"height":360});
+  let p = edit(
+    &fixture(),
+    json!([
+      {"op":"create","id":"stage","name":"Moving picture","object":{"kind":"scene_2d","size":size,"duration":t(5),"layers":[
+        {"id":"panel","source":"rush","span":{"start":ms(2500),"duration":t(2)},"offset":t(5),"time_map":[
+          {"at":t(0),"input":t(0)},{"at":t(1),"input":t(0)},{"at":t(2),"input":t(1)}
+        ],"transform":{"width":640,"height":360},"motion":{"kind":"inline","animation":{"duration":t(2),"channels":[
+          {"property":"x","keys":[{"at":t(0),"value":0},{"at":ms(500),"value":90},{"at":t(2),"value":110}]}
+        ]}}},
+        {"id":"before","source":"rush","span":{"start":ms(0),"duration":ms(500)},"transform":{"width":30,"height":10}}
+      ]}},
+      {"op":"create","id":"take","name":"Camera","object":{"kind":"shot","source":"stage","size":size,"duration":t(4),"offset":ms(500),"time_map":ramp()}},
+      {"op":"create","id":"copy","name":"Another edit","object":{"kind":"sequence","size":size,"frame_duration":ms(40),
+        "shots":[{"id":"placement","shot":"take"}]}}
+    ]),
+  )?;
+  let sequence = id("copy");
+  let tracks = p.scene_tracks(&sequence, &id("stage"))?;
+  assert_eq!(tracks.layers.len(), 2);
+  assert!(tracks.layers[1].intervals.is_empty());
+  let panel = &tracks.layers[0].intervals[0];
+  let layer = &p.get(&id("stage"))?.object.stage().unwrap().layers[0];
+  assert_eq!(panel.span.start, t(1));
+  assert_eq!(panel.span.duration, t(3));
+  assert_eq!(panel.input_start, t(5));
+  let positions = panel
+    .keys
+    .iter()
+    .filter(|k| {
+      matches!(
+        k.source,
+        LayerKeySource::Motion {
+          property: Property::X
+        }
+      )
+    })
+    .map(|k| (k.at, k.terminal))
+    .collect::<Vec<_>>();
+  assert_eq!(positions, [(t(1), false), (t(3), false), (t(4), true)]);
+  for i in 0..4000 {
+    let at = ms(i);
+    let input = tracks.sample(panel, layer, at)?;
+    let frame = p.frame(&sequence, at)?;
+    assert_eq!(
+      frame.sources().first().map(|s| s.at),
+      input.map(|v| v.timing.input)
+    );
+    if let Some(sample) = input {
+      let take = p.shot(&id("take"))?.timing(at)?;
+      let local = take.input.sample_since(ms(2500))?;
+      let read = layer.timing(local)?;
+      assert_eq!(sample.scene_at, take.input);
+      assert_eq!(sample.layer_at, local);
+      assert_eq!(sample.timing.speed, read.speed * take.speed);
+      assert_eq!(sample.timing.holding, read.holding || take.holding);
+    }
+  }
+  let layer_at = |at| tracks.sample(panel, layer, at).unwrap().unwrap();
+  assert_eq!(layer_at(ms(1500)).layer_at, t(0));
+  assert_eq!(layer_at(t(3)).layer_at, ms(500));
+  assert_eq!(layer_at(t(3)).timing.input, t(5));
+  assert!(layer_at(t(3)).timing.holding);
+  assert!(tracks.sample(panel, layer, t(4))?.is_none());
+  Ok(())
+}

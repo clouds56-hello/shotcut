@@ -29,6 +29,7 @@ impl Review {
       .on_click(cx.listener(move |v, _, w, c| {
         v.apply(
           Action::LayerDetails {
+            placement: None,
             scene: scene.clone(),
             layer: Some(target.clone()),
           },

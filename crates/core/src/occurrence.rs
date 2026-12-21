@@ -3,6 +3,8 @@
 use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, TimeMap, invalid};
 use serde::Serialize;
 use std::collections::BTreeSet;
+mod tracks;
+pub use tracks::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Occurrence {
@@ -71,27 +73,49 @@ impl Occurrence {
   /// Allow the right boundary internally for intersection and for finding
   /// the end of an occurrence which settles on a held frame.
   fn forward(&self, at: Time) -> Result<Time, Error> {
-    if self.clocks.is_empty() {
-      return Ok(self.offset.sample_plus(at.sample_since(self.span.start)?)?);
-    }
-    let mut input = at;
-    for step in &self.clocks {
-      input = step
-        .time_map
-        .with_offset(input.sample_since(step.start)?, step.offset)?
-        .input;
-    }
-    Ok(input)
+    Ok(self.forward_timing(at)?.input)
   }
 
-  pub fn input_time(&self, at: Time) -> Result<Option<Time>, Error> {
+  fn forward_timing(&self, at: Time) -> Result<crate::Timing, Error> {
+    let mut timing = crate::Timing {
+      input: at,
+      speed: 1.,
+      holding: false,
+      interval: None,
+    };
+    if self.clocks.is_empty() {
+      timing.input = self.offset.sample_plus(at.sample_since(self.span.start)?)?;
+      return Ok(timing);
+    }
+    for step in &self.clocks {
+      let next = step
+        .time_map
+        .with_offset(timing.input.sample_since(step.start)?, step.offset)?;
+      timing.input = next.input;
+      timing.speed *= next.speed;
+      timing.holding |= next.holding;
+    }
+    Ok(timing)
+  }
+
+  /// The combined playback rate includes every enclosing time map.
+  pub fn input_timing(&self, at: Time) -> Result<Option<crate::Timing>, Error> {
     if self.span.local(at)?.is_none() {
       return Ok(None);
     }
     if self.grade.is_some() {
-      return Ok(Some(Time::ZERO));
+      return Ok(Some(crate::Timing {
+        input: Time::ZERO,
+        speed: 0.,
+        holding: true,
+        interval: None,
+      }));
     }
-    self.forward(at).map(Some)
+    self.forward_timing(at).map(Some)
+  }
+
+  pub fn input_time(&self, at: Time) -> Result<Option<Time>, Error> {
+    Ok(self.input_timing(at)?.map(|timing| timing.input))
   }
 
   /// Return the earliest sequence time that reaches a boundary in the
@@ -216,6 +240,10 @@ impl Project {
   /// Authored occurrences include disabled layers and zero-gain sounds.
   /// They describe time mapping, independent of occlusion or opacity.
   pub fn occurrences(&self, id: &Id) -> Result<Vec<Occurrence>, Error> {
+    self.trace_occurrences(id, None)
+  }
+
+  fn trace_occurrences(&self, id: &Id, in_sequence: Option<&Id>) -> Result<Vec<Occurrence>, Error> {
     let users = self.dependents(id)?;
     let mut uses = Vec::new();
     let mut trace = Trace {
@@ -235,7 +263,7 @@ impl Project {
       let Object::Sequence(s) = &entry.object else {
         continue;
       };
-      if !users.contains(sequence) {
+      if in_sequence.is_some_and(|required| required != sequence) || !users.contains(sequence) {
         continue;
       }
       for cut in self.cuts(sequence)? {

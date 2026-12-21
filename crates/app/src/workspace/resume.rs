@@ -139,6 +139,8 @@ impl Resume {
       && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()
       && r.clip_view == self.clip_view
       && r.visibility == self.visibility
+      && r.scene_lanes.as_ref().map(|l| &l.tracks.scene)
+        == m.scene_lanes.as_ref().map(|l| &l.tracks.scene)
       && restored
         .resumed
         .as_ref()

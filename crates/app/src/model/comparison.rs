@@ -135,6 +135,7 @@ impl Model {
     let overlays = crate::timeline::overlay_rows(project, self.sequence.as_ref(), cuts)?;
     self.speed_rows = crate::timeline::speed_rows(project, cuts);
     self.overlay_rows = overlays;
+    self.update_scene_lanes();
     Ok(())
   }
   pub fn visit_reference(&mut self, id: Id, at: Time) -> Result<()> {

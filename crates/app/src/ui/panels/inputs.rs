@@ -141,10 +141,29 @@ impl Review {
       return column();
     };
     let (icon, label) = kind(&entry.object);
-    let mut info =
-      section()
-        .child(heading(icon, label))
-        .child(strong(entry.name.clone(), TEXT, 17.));
+    let mut header = row().child(heading(icon, label));
+    if let Ok(uses) = &m.occurrences
+      && !uses.is_empty()
+    {
+      let count = count_label(uses.len(), "use");
+      header = header.child(space()).child(
+        clickable("jump-uses", "Show where this input is used")
+          .h(px(25.))
+          .px_1()
+          .gap_1()
+          .rounded(px(4.))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(self.trace_control("jump-uses", strong(count, BLUE, 11.)))
+          .child(Icon::Down.draw(BLUE, 12.))
+          .on_click(cx.listener(|v, _, _, c| {
+            v.detail_scroll().reveal_section("uses".into());
+            c.notify();
+          })),
+      );
+    }
+    let mut info = section()
+      .child(header)
+      .child(strong(entry.name.clone(), TEXT, 17.));
     if let Ok(Some(duration)) = m.project.duration(id) {
       info = info.child(field("Duration", seconds(duration)));
     }
@@ -405,59 +424,79 @@ impl Review {
       } else {
         thumb
       };
-      references = references.child(
-        clickable(
-          ("use", i),
-          if route.is_empty() {
-            format!("Go to {destination} · {name} at {}", seconds(at))
-          } else {
-            format!("Go to {destination} · {name} · {route} at {}", seconds(at))
-          },
-        )
-        .w_full()
-        .py(px(5.))
-        .gap_2()
-        .hover(|s| s.bg(rgb(HOVER)))
-        .child(thumb)
-        .child(
-          column()
-            .flex_1()
-            .child(row().gap_1().child(Icon::Video.draw(DIM, 11.)).child(txt(
-              destination,
-              SOFT,
-              11.,
-            )))
-            .child(strong(name, TEXT, 12.))
-            .when(!route.is_empty(), |c| c.child(txt(route, SOFT, 10.5)))
-            .child(mono(
-              format!("{time}  {}", seconds(at)),
-              if (parked || matched.is_some()) && usage.enabled {
-                MINT
-              } else {
-                SOFT
-              },
-              10.5,
-            )),
-        )
-        .child(Icon::Arrow.draw(SOFT, 14.))
-        .on_click(cx.listener(move |v, _, w, c| {
-          v.apply(
-            Action::Visit {
-              grade: grade.clone(),
-              sequence: sequence.clone(),
-              at,
-              placement: placement.clone(),
-              layer: layer.clone(),
+      let action = Action::Visit {
+        sequence: sequence.clone(),
+        at,
+        placement: placement.clone(),
+        layer: layer.clone(),
+        grade,
+        scene_lanes: None,
+      };
+      let link = clickable(
+        ("use", i),
+        if route.is_empty() {
+          format!("Go to {destination} · {name} at {}", seconds(at))
+        } else {
+          format!("Go to {destination} · {name} · {route} at {}", seconds(at))
+        },
+      )
+      .min_w_0()
+      .flex_1()
+      .py(px(5.))
+      .gap_2()
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(thumb)
+      .child(
+        column()
+          .flex_1()
+          .child(row().gap_1().child(Icon::Video.draw(DIM, 11.)).child(txt(
+            destination.clone(),
+            SOFT,
+            11.,
+          )))
+          .child(strong(name, TEXT, 12.))
+          .when(!route.is_empty(), |c| c.child(txt(route, SOFT, 10.5)))
+          .child(mono(
+            format!("{time}  {}", seconds(at)),
+            if (parked || matched.is_some()) && usage.enabled {
+              MINT
+            } else {
+              SOFT
             },
-            w,
-            c,
-          )
-        })),
-      );
+            10.5,
+          )),
+      )
+      .child(Icon::Arrow.draw(SOFT, 14.))
+      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+      let mut line = row().w_full().child(link);
+      if entry.object.stage().is_some_and(|s| !s.layers.is_empty()) {
+        let title = format!(
+          "Show {} layers in {destination} · {}",
+          entry.name,
+          seconds(at)
+        );
+        let pin = button(
+          cx,
+          ("pin-use", i),
+          Icon::Layers,
+          title,
+          false,
+          Action::Visit {
+            sequence,
+            at,
+            placement,
+            layer,
+            grade: None,
+            scene_lanes: Some(id.clone()),
+          },
+        );
+        line = line.child(self.trace_control(format!("pin-use-{i}"), div().flex_none().child(pin)));
+      }
+      references = references.child(line);
     }
     if uses.is_empty() {
       references = references.child(detail("No placements in this project."));
     }
-    body.child(references)
+    body.child(self.detail_scroll().section("uses".into(), references))
   }
 }

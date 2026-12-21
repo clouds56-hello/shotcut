@@ -1,4 +1,5 @@
 mod overlays;
+mod scene;
 
 use super::*;
 use crate::model::{Alignment, Audition};
@@ -31,7 +32,9 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
   if let Some(frame) = frame {
     let slot = layout.scaled() * frame.as_seconds() as f32 / length;
     if slot >= 18. {
-      let stride = (78. / slot).ceil() as u64;
+      // Reserve enough space for the hour and high-rate frame fields.
+      let label_width = (timecode(time, frame).len() as f32 * 6.5 + 12.).max(78.);
+      let stride = (label_width / slot).ceil() as u64;
       let first =
         (f64::from(layout.view.start) * time.as_seconds() / frame.as_seconds()).floor() as u64;
       for i in first..=first.saturating_add((width / slot).ceil() as u64) {
@@ -43,7 +46,7 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
         }
         let x = layout.x((t.as_seconds() / time.as_seconds()) as f32);
         let major = i.is_multiple_of(stride);
-        if i == first && x < -0.5 && x + slot >= 78. {
+        if i == first && x < -0.5 && x + slot >= label_width {
           surface = surface.child(
             mono(timecode(t, frame), DIM, 10.5)
               .absolute()
@@ -61,7 +64,7 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
               .h(px(if major { 7. } else { 4. }))
               .bg(rgb(if major { DIM } else { EDGE })),
           );
-          if major && x + 76. < width {
+          if major && x + label_width - 2. < width {
             surface = surface.child(
               mono(timecode(t, frame), SOFT, 10.5)
                 .absolute()
@@ -91,7 +94,7 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
     } else {
       format!("{:02}:{:02}", second as usize / 60, second as usize % 60)
     };
-    if left >= -0.5 && left + 40. < width {
+    if left >= -0.5 && left + label.len() as f32 * 6.5 + 6. < width {
       surface = surface.child(
         mono(label, DIM, 10.5)
           .absolute()
@@ -496,7 +499,13 @@ impl Review {
         header = header.child(txt(count_label(m.cuts.len(), "shot"), SOFT, 11.));
       }
     }
-    if let Some(t) = m.overlap().filter(|_| !source && width > 740.) {
+    if !source && !self.mixing() && !m.reference_only() {
+      header = header.child(self.scene_header(compact || width < 960., compact, cx));
+    }
+    if let Some(t) = m
+      .overlap()
+      .filter(|_| !source && width > if m.scene_lanes.is_some() { 1060. } else { 830. })
+    {
       header = header
         .child(rule())
         .child(Icon::Blend.draw(BLUE, 15.))
@@ -584,7 +593,10 @@ impl Review {
     } else {
       (m.speed_rows.len() as f32 * (speed_h + 2.) - 2.).max(0.)
     };
-    let overlays = if self.mixing() {
+    let lanes = m.scene_lanes.as_ref().filter(|_| !self.mixing() && !source);
+    let (scene_lane_h, max_rows) = scene::lane_dimensions(compact);
+    let scene_h = lanes.map_or(0, |l| l.rows.len().min(max_rows)) as f32 * scene_lane_h;
+    let overlays = if self.mixing() || lanes.is_some() {
       0
     } else {
       m.overlay_rows.len().min(if compact { 2 } else { 3 })
@@ -694,6 +706,9 @@ impl Review {
           col.child(track(Icon::Layers, name, overlay_h, 0xdbc1ff))
         }
       })
+      .when(scene_h > 0., |col| {
+        col.child(div().flex_none().h(px(scene_h)))
+      })
       .children(audio_rows.clone().map(|i| {
         let tint = if selected == Some(i) { TEXT } else { DIM };
         row()
@@ -765,10 +780,13 @@ impl Review {
       .flex_none()
       .overflow_hidden()
       .gap(px(5.))
-      .child(ruler(
-        layout,
-        duration,
-        crate::timeline::sequence_grid(m, m.reference_only()),
+      .child(self.trace_control(
+        "timeline-ruler",
+        div().w_full().flex_none().child(ruler(
+          layout,
+          duration,
+          crate::timeline::sequence_grid(m, m.reference_only()),
+        )),
       ))
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
@@ -783,6 +801,9 @@ impl Review {
           .child(self.overlay_tracks(overlay_h, overlay_lane_h, cx));
         col.child(self.trace_control("timeline-overlays", group))
       })
+      .when(scene_h > 0., |col| {
+        col.child(div().flex_none().h(px(scene_h)))
+      })
       .children(audio_rows.map(|i| self.audio_lane(i, lane_h, cx)))
       .child(
         row()
@@ -793,9 +814,20 @@ impl Review {
       );
     if duration > Time::ZERO {
       let x = layout.x(fraction(m));
+      // Keep the hit position while painting the handle in the tick band.
+      let x = if (0.0..=width).contains(&x) {
+        x.min((width - 1.5).max(0.))
+      } else {
+        x
+      };
+      let handle = if (0.0..=width).contains(&x) {
+        (x - 3.5).clamp(0., (width - 8.).max(0.)) - x
+      } else {
+        -3.5
+      };
       let cursor = div()
         .absolute()
-        .top_0()
+        .top(px(15.))
         .bottom_0()
         .w(px(1.5))
         .left(px(x))
@@ -804,9 +836,9 @@ impl Review {
           div()
             .absolute()
             .top_0()
-            .left(px(-3.5))
+            .left(px(handle))
             .w(px(8.))
-            .h(px(9.))
+            .h(px(8.))
             .bg(rgb(RED))
             .rounded(px(2.)),
         );
@@ -837,6 +869,23 @@ impl Review {
       .px(px(15.))
       .pb(px(if compact { 9. } else { 14. }))
       .child(header)
-      .child(row().items_start().child(labels).child(tracks))
+      .child(
+        row()
+          .relative()
+          .items_start()
+          .child(labels)
+          .child(tracks)
+          .when(scene_h > 0., |base| {
+            base.child(
+              div()
+                .absolute()
+                .left_0()
+                .bottom(px(audio_h + 5.))
+                .w_full()
+                .h(px(scene_h))
+                .child(self.scene_rows(scene_h, scene_lane_h, cx)),
+            )
+          }),
+      )
   }
 }

@@ -92,6 +92,7 @@ pub enum Action {
   },
   Visit {
     sequence: Id,
+    scene_lanes: Option<Id>,
     at: Time,
     #[serde(default)]
     placement: Option<Id>,
@@ -111,6 +112,9 @@ pub enum Action {
   ColorPanel {
     open: bool,
     focus: Option<GradeTarget>,
+  },
+  SceneLanes {
+    scene: Option<Id>,
   },
   Timeline {
     zoom: f32,
@@ -159,6 +163,7 @@ pub enum Action {
   },
   LayerDetails {
     scene: Id,
+    placement: Option<Id>,
     layer: Option<Id>,
   },
   ResetPreview {},

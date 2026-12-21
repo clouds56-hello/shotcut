@@ -466,3 +466,110 @@ fn deep_reversed_hierarchies_use_an_iterative_schedule_after_reloading() {
   let reloaded = serde_json::from_slice(&encoded).unwrap();
   assert_eq!(at(&reloaded, 811), actual);
 }
+
+#[test]
+fn follow_hidden_roles_across_overlapping_cameras_and_a_nested_clip() -> Result<(), Error> {
+  let p = pair();
+  let stage = id("stage");
+  let tracks = p.scene_tracks(&id("film"), &stage)?;
+  assert_eq!(tracks.routes.len(), 3);
+  assert_eq!(tracks.layers.len(), 4);
+  let scene = p.get(&stage)?.object.stage().unwrap();
+  let lead = &tracks.layers[2];
+  assert_eq!(lead.layer, id("a"));
+  let second = &lead.intervals[1];
+  assert_eq!(second.bindings[0].animation, Some(id("duet")));
+  assert_eq!(second.bindings[0].span.start, Time::seconds(2));
+  assert_eq!(second.bindings[0].span.end()?, Time::seconds(5));
+  assert_eq!(second.keys.len(), 2);
+  assert!(
+    second
+      .keys
+      .iter()
+      .all(|k| k.terminal && k.at == Time::seconds(5))
+  );
+  let hidden = &tracks.layers[3];
+  assert_eq!(hidden.layer, id("b"));
+  assert!(!hidden.visible);
+  assert_eq!(hidden.intervals.len(), 3);
+  assert!(hidden.intervals.iter().all(|block| !block.enabled));
+  assert_eq!(
+    hidden.intervals[2].bindings[0].span.start,
+    Time::millis(6500)
+  );
+  for (i, expected) in [(0, 2500), (1, 1500), (2, 2000)] {
+    let at = Time::millis(if i == 2 { 6500 } else { 2500 });
+    let sample = tracks
+      .sample(&hidden.intervals[i], &scene.layers[3], at)?
+      .unwrap();
+    assert_eq!(sample.scene_at, Time::millis(expected));
+    assert_eq!(sample.layer_at, sample.scene_at);
+  }
+  assert!(p.scene_tracks(&id("duet"), &stage).is_err());
+  assert!(p.scene_tracks(&id("film"), &id("wide")).is_err());
+  Ok(())
+}
+
+#[test]
+fn a_long_performance_only_visits_keys_in_the_selected_take() -> Result<(), Error> {
+  let keys = (0..=6000)
+    .map(|n| json!({"at":Time::millis(n),"value":n as f64 /100.}))
+    .collect::<Vec<_>>();
+  let mut label = layer("pin", 0., 0., 40.);
+  label["motion"] = json!({"kind":"inline","animation":{"duration":Time::seconds(6),
+    "channels":[{"property":"x","keys":keys}]}});
+  let p = stage(vec![label], json!({}))?;
+  let shots = (0..64)
+    .map(|n| json!({"id":format!("piece-{n}"),"shot":"moment"}))
+    .collect::<Vec<_>>();
+  let size = json!({"width":640,"height":360});
+  let p=p.edit(&batch(json!([
+    {"op":"create","id":"moment","name":"Turn","object":{"kind":"shot","size":size,"source":"stage","duration":Time::millis(200),"offset":Time::millis(4700)}},
+    {"op":"create","id":"long","name":"Many takes","object":{"kind":"sequence","size":size,"frame_duration":Time::millis(40),"shots":shots}}
+  ])))?;
+  let tracks = p.scene_tracks(&id("long"), &id("stage"))?;
+  assert_eq!(tracks.layers[0].intervals.len(), 64);
+  for interval in &tracks.layers[0].intervals {
+    assert_eq!(interval.keys.len(), 201);
+    assert_eq!(interval.keys[0].at, interval.span.start);
+    assert_eq!(interval.keys[200].at, interval.span.end()?);
+    assert!(interval.keys[200].terminal);
+  }
+  Ok(())
+}
+
+#[test]
+fn unrelated_sequences_do_not_spend_the_budget_of_a_short_scene_inspection() -> Result<(), Error> {
+  let p = pair();
+  let film = id("film");
+  let stage = id("stage");
+  let original = p.scene_tracks(&film, &stage)?;
+  // Every generation contains two instances of the preceding shot.
+  // The shared graph is small, the number of paths to the stage is large.
+  let size = json!({"width":640,"height":360});
+  let mut edits = vec![];
+  let mut shot = "wide".to_owned();
+  for i in 0..15 {
+    let cut = format!("input-{i}");
+    let scene = format!("pair-{i}");
+    let next = format!("duo-{i}");
+    let item = |id: &str| {
+      json!({"id":id,"span":span(0,3000),"source":cut,
+        "transform":{"width":260,"height":146}})
+    };
+    edits.extend(batch(json!([
+      {"op":"create","id":cut,"name":"Repeat","object":{"kind":"clip","source":shot,"span":span(0,3000)}},
+      {"op":"create","id":scene,"name":"Pair","object":{"kind":"scene_2d","size":size,"duration":Time::seconds(3),"layers":[item("left"),item("right")]}},
+      {"op":"create","id":next,"name":"Alternate","object":{"kind":"shot","size":size,"source":scene,"duration":Time::seconds(3)}}
+    ])));
+    shot = next;
+  }
+  edits.extend(batch(json!([
+    {"op":"create","id":"crowded","name":"Many appearances","object":{"kind":"sequence","size":size,"frame_duration":Time::millis(40),
+    "shots":[{"id":"all","shot":shot}]}}
+  ])));
+  let others = p.edit(&edits)?;
+  assert_eq!(others.scene_tracks(&film, &stage)?, original);
+  assert!(others.scene_tracks(&id("crowded"), &stage).is_err());
+  Ok(())
+}

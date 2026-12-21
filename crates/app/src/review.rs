@@ -54,6 +54,7 @@ pub struct Review {
   pub inspector_thumbnails: crate::ui::VisibleThumbnails,
   pub overlay_thumbnails: crate::ui::VisibleThumbnails,
   pub overlay_scroll: gpui::UniformListScrollHandle,
+  pub scene_scroll: gpui::UniformListScrollHandle,
   pub preview: Preview,
   pub proxies: Proxies,
   pub transport: Transport,
@@ -178,6 +179,7 @@ impl Review {
       inspector_thumbnails: Default::default(),
       overlay_thumbnails: Default::default(),
       overlay_scroll: Default::default(),
+      scene_scroll: Default::default(),
       model,
       preview,
       proxies,
@@ -935,6 +937,11 @@ impl Review {
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
+      "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
+        "scene":lanes.tracks.scene,"routes":lanes.tracks.routes.len(),
+        "layers":lanes.tracks.layers.len(),"rows":lanes.rows.len(),
+        "visible":!self.mixing() && m.source.is_none()
+      })),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
       "local":cut.and_then(|c|m.at.sample_since(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
@@ -991,7 +998,11 @@ impl Review {
     if self.offscreen {
       status["inspector_rows"] = self.inspector_thumbnails.status(p);
       status["overlay_rows"] = self.overlay_thumbnails.status(p);
-      status["overlay_rows"]["total"] = json!(m.overlay_rows.len());
+      if m.scene_lanes.is_some() && !self.mixing() && m.source.is_none() {
+        status["scene_lanes"]["thumbnails"] = status["overlay_rows"].take();
+      } else {
+        status["overlay_rows"]["total"] = json!(m.overlay_rows.len());
+      }
       status["tile_ids"] = json!(p.thumbs.keys().collect::<Vec<_>>());
     }
     status
@@ -1094,6 +1105,7 @@ impl Review {
       }
       Visit {
         sequence: id,
+        scene_lanes,
         at,
         placement,
         layer,
@@ -1110,6 +1122,26 @@ impl Review {
             .is_some_and(|end| at < end),
           "no picture at the destination"
         );
+        // Verify the exact usage before leaving the source. A concurrent
+        // edit can change the active scene without removing the shot.
+        let pin = if let Some(scene) = scene_lanes {
+          let lanes = crate::timeline::SceneLanes::projected(&self.model.project, &id, &scene)?;
+          ensure!(
+            lanes
+              .tracks
+              .routes
+              .iter()
+              .any(|r| r.span.local(at).ok().flatten().is_some()
+                && placement.as_ref().is_none_or(|p| p == &r.placement)
+                && layer
+                  .as_ref()
+                  .is_none_or(|l| r.layers.is_empty() || r.layers.first() == Some(l))),
+            "the scene is not used at this position"
+          );
+          Some(lanes)
+        } else {
+          None
+        };
         let anchor = if let Some(placement) = placement {
           let span = self.model.project.placement(&id, &placement)?.span;
           let Some(local) = span.local(at)? else {
@@ -1137,6 +1169,11 @@ impl Review {
         };
         self.model.select_sequence(id)?;
         self.model.restore_anchor(anchor, at);
+        if let Some(lanes) = pin {
+          self.model.scene_lanes = Some(lanes);
+          self.scene_scroll = Default::default();
+          self.panel = Panel::Picture;
+        }
         if let Some(target) = grade {
           self.open_color(Some(target));
         }
@@ -1202,6 +1239,10 @@ impl Review {
         self.library.reveal(&self.model);
         sources = true;
         reposition = true;
+      }
+      SceneLanes { scene } => {
+        self.model.pin_scene(scene)?;
+        self.scene_scroll = Default::default();
       }
       Timeline { zoom, start } => {
         self.viewport = crate::timeline::Viewport::new(zoom, start)?;
@@ -1378,7 +1419,11 @@ impl Review {
         self.model.frame_layer = enabled;
         reframe = true;
       }
-      LayerDetails { scene, layer } => {
+      LayerDetails {
+        scene,
+        layer,
+        placement,
+      } => {
         reframe = self.model.frame_layer && self.model.observing();
         if let Some(layer) = layer {
           let obj = &self.model.project.get(&scene)?.object;
@@ -1386,15 +1431,33 @@ impl Review {
             obj.stage().is_some() && obj.layer(&layer).is_some(),
             "expected a scene layer"
           );
-          ensure!(
-            self.model.inspected_scene() == Some(&scene),
-            "inspect a shot or scene containing this layer first"
-          );
+          if let Some(target) = placement {
+            let pair = self
+              .model
+              .overlap()
+              .context("no transition at the playhead")?;
+            let cut = [pair.outgoing, pair.incoming]
+              .into_iter()
+              .find(|c| c.placement == target)
+              .context("select an active transition placement")?;
+            ensure!(
+              self.model.project.shot(&cut.shot)?.source == scene,
+              "layer belongs to another scene"
+            );
+            self.model.inspect_side(target)?;
+            reframe |= self.model.mode != model::Mode::Camera;
+          } else {
+            ensure!(
+              self.model.inspected_scene() == Some(&scene),
+              "inspect a shot or scene containing this layer first"
+            );
+          }
           self.model.expanded_layer = Some((scene, layer));
           self.detail_scroll().reveal();
           self.panel = Panel::Picture;
           self.show_inspector = true;
         } else {
+          ensure!(placement.is_none(), "a placement requires a layer");
           self.model.expanded_layer = None;
           self.model.frame_layer = false;
         }

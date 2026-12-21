@@ -116,6 +116,7 @@ impl Review {
       } else {
         (
           Action::Visit {
+            scene_lanes: None,
             grade: None,
             sequence: u.sequence.clone(),
             placement: u.shot.as_ref().map(|_| u.placement.clone()),

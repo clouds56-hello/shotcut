@@ -1,9 +1,9 @@
 use super::*;
+use crate::timeline::LayerStrip;
 use crate::{
   preview::Tile,
   timeline::{filmstrip, sequence_grid},
 };
-use review_core::Layer;
 
 impl Review {
   pub(super) fn overlay_tracks(
@@ -17,7 +17,7 @@ impl Review {
       self.model.overlay_rows.len(),
       cx.processor(move |v, range: std::ops::Range<usize>, _, _| {
         range
-          .map(|lane| v.overlay_lane(lane, lane_height))
+          .map(|lane| v.input_lane(lane, lane_height, &v.model.overlay_rows[lane]))
           .collect::<Vec<_>>()
       }),
     )
@@ -27,9 +27,8 @@ impl Review {
     .flex_none()
   }
 
-  fn overlay_lane(&self, lane: usize, lane_height: f32) -> Div {
+  pub(super) fn input_lane(&self, lane: usize, lane_height: f32, items: &[LayerStrip]) -> Div {
     let m = &self.model;
-    let items = &m.overlay_rows[lane];
     let layout = self.layout;
     let total = m.total().as_seconds();
     let first_time = f64::from(layout.view.start) * total;
@@ -59,10 +58,47 @@ impl Review {
       let Some(layer) = owner.object.layer(&block.layer) else {
         continue;
       };
-      let Ok(entry) = project.get(&layer.source) else {
+      // A material can carry a moving picture on a reusable solid.
+      // Show the actual texture clock in its lane, not the unpainted model.
+      let input = layer
+        .material
+        .as_ref()
+        .and_then(|m| m.texture.as_ref())
+        .unwrap_or(&layer.source);
+      let Ok(entry) = project.get(input) else {
         continue;
       };
-      let visible = layer.visible && (original || m.visibility.visible(&block.owner, &layer.id));
+      let stage = block.interval.and_then(|(layer, index)| {
+        let tracks = &m.scene_lanes.as_ref()?.tracks;
+        Some((tracks, tracks.layers.get(layer)?.intervals.get(index)?))
+      });
+      let visible = stage.is_none_or(|(_, part)| part.enabled)
+        && layer.visible
+        && (original || m.visibility.visible(&block.owner, &layer.id));
+      let selected = stage.is_some_and(|(tracks, part)| {
+        m.inspected_cut()
+          .is_some_and(|cut| cut.placement == tracks.routes[part.route].placement)
+      }) && m
+        .selected_part()
+        .is_some_and(|(owner, id)| owner == &block.owner && id == &layer.id);
+      let Ok(duration) = block.end.minus(block.start) else {
+        continue;
+      };
+      let timing_at = |local: Time| -> Option<review_core::Timing> {
+        if let Some((tracks, part)) = stage {
+          let at = block.start.sample_plus(local).ok()?;
+          Some(tracks.sample(part, layer, at).ok()??.timing)
+        } else {
+          layer.timing(local).ok()
+        }
+      };
+      let tile_at = |at: Time| -> Option<Tile> {
+        Some(Tile {
+          reference,
+          id: input.clone(),
+          time: Some(timing_at(at)?.input),
+        })
+      };
       let (glyph, label, still) = match &entry.object {
         Object::Title(title) => (Icon::Title, title.text.replace('\n', " · "), true),
         obj => (
@@ -74,18 +110,18 @@ impl Review {
       let active = block.start <= m.at && m.at < block.end && m.source.is_none();
       let (accent, bg) = if !visible {
         (DIM, RAISED)
+      } else if stage.is_some() {
+        (
+          if selected { MINT } else { BLUE },
+          if selected { SELECTED } else { 0x263247 },
+        )
       } else if m.sequence.as_ref() == Some(&block.owner) {
         (0xdbc1ff, 0x423654)
       } else {
         (0x9acca9, 0x2a403b)
       };
       let timing = active
-        .then(|| {
-          m.at
-            .sample_since(block.start)
-            .ok()
-            .and_then(|at| layer.timing(at).ok())
-        })
+        .then(|| m.at.sample_since(block.start).ok().and_then(timing_at))
         .flatten();
       let mut tip = format!(
         "{}  ·  {}  ·  {}  ·  {} – {}",
@@ -95,12 +131,24 @@ impl Review {
         seconds(block.start),
         seconds(block.end)
       );
+      if let Some((tracks, part)) = stage {
+        let route = &tracks.routes[part.route];
+        tip.push_str(&format!(
+          "  ·  {}  ·  {}  ·  {}",
+          route.placement,
+          count_label(part.keys.len(), "key"),
+          count_label(part.bindings.len(), "binding")
+        ));
+      }
       let mut readout = timing.filter(|_| !still).map(input_label);
       if let Some((input, rate, _)) = &readout {
         tip.push_str(&format!("  ·  Playhead input {input}  ·  {rate}"));
       }
       let mut cell = div()
-        .id(SharedString::from(format!("overlay-{lane}-{i}")))
+        .id(SharedString::from(format!(
+          "{}-{lane}-{i}",
+          if stage.is_some() { "scene" } else { "overlay" }
+        )))
         .absolute()
         .left(px(x))
         .h(px(height))
@@ -109,7 +157,11 @@ impl Review {
         .rounded(px(4.))
         .bg(rgb(bg))
         .border_1()
-        .border_color(rgb(if active || width < 4. { accent } else { bg }))
+        .border_color(rgb(if selected || active || width < 4. {
+          accent
+        } else {
+          bg
+        }))
         .tooltip(move |_, cx| cx.new(|_| icons::Tip(tip.clone().into())).into());
       let inner = (width - 2.).max(0.);
       let slot = (height - 4.) * 16. / 9.;
@@ -121,7 +173,7 @@ impl Review {
           // and keep A separate even for assets with the same ID.
           let tile = Tile {
             reference,
-            id: layer.source.clone(),
+            id: input.clone(),
             time: reference.then_some(Time::ZERO),
           };
           cell = cell.child(self.overlay_sample(tile, 0., w, height, visible));
@@ -131,12 +183,11 @@ impl Review {
           let full = (right - left).max(1.);
           let frame = sequence_grid(m, reference);
           let detailed = frame.is_some_and(|step| {
-            step.as_seconds() * f64::from(full) / layer.span.duration.as_seconds()
-              >= f64::from(slot)
+            step.as_seconds() * f64::from(full) / duration.as_seconds() >= f64::from(slot)
           });
           let samples = filmstrip(
             block.start,
-            layer.span.duration,
+            duration,
             frame,
             full,
             slot,
@@ -153,7 +204,7 @@ impl Review {
               continue;
             }
             if detailed {
-              let Some(tile) = layer_tile(layer, at, reference) else {
+              let Some(tile) = tile_at(at) else {
                 continue;
               };
               let span = b - a;
@@ -181,11 +232,11 @@ impl Review {
               if show_name {
                 // In the frame grid the caption belongs to this picture.
                 // The playhead may be several pictures farther along.
-                readout = layer.timing(at).ok().map(input_label);
+                readout = timing_at(at).map(input_label);
                 caption = image_x + image_width..image_x + image_width + room;
                 named = true;
               } else if room > 0.
-                && let Ok(sample) = layer.timing(at)
+                && let Some(sample) = timing_at(at)
               {
                 cell = cell.child(
                   row()
@@ -213,7 +264,7 @@ impl Review {
             } else {
               caption.end = caption.end.min(a);
             }
-            if let Some(tile) = layer_tile(layer, at, reference) {
+            if let Some(tile) = tile_at(at) {
               cell = cell.child(self.overlay_sample(tile, a, b - a, height, visible));
             }
           }
@@ -227,11 +278,13 @@ impl Review {
           None
         };
         let color = if active && visible { TEXT } else { accent };
+        let marked =
+          stage.is_some_and(|(_, part)| !part.keys.is_empty() || !part.bindings.is_empty());
         let caption = column()
           .absolute()
           .left(px(caption.start))
           .justify_center()
-          .h(px(height - 2.))
+          .h(px(height - if marked { 9. } else { 2. }))
           .w(px(room))
           .px(px(5.))
           .overflow_hidden()
@@ -265,6 +318,9 @@ impl Review {
             .child(Icon::Hidden.draw(SOFT, 12.)),
         );
       }
+      if let Some((_, part)) = stage {
+        cell = super::scene::marks(cell, part, layout, total, x, width, height);
+      }
       line = line.child(cell);
     }
     div().h(px(lane_height)).w_full().child(line)
@@ -297,13 +353,4 @@ fn input_label(v: review_core::Timing) -> (String, String, u32) {
     retime::label(v),
     if v.holding { AMBER } else { TEXT },
   )
-}
-
-fn layer_tile(layer: &Layer, local: Time, reference: bool) -> Option<Tile> {
-  let time = layer.timing(local).ok()?.input;
-  Some(Tile {
-    reference,
-    id: layer.source.clone(),
-    time: Some(time),
-  })
 }

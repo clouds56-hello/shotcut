@@ -215,6 +215,27 @@ Use `set_rig` to replace a scene's complete `rig`. Read the existing bindings an
 
 Other relationships include `{"kind":"look_at","layer":"arrow","target":{"layer":"sign"},"offset":0}` and `{"kind":"two_bone_ik","upper":"arm","lower":"sleeve","root":{"layer":"coat","uv":[0.5,0.24]},"goal":{"layer":"hand"},"bend":"clockwise"}`. See [coordinates and evaluation](rendering.md#motion-and-constraints) for the way these interact. The transaction fails on cycles, overlapping drivers, unused or missing roles, invalid anchors and missing layers. The working token stays valid.
 
+### Inspect the inputs of a filmed scene
+
+`scene_tracks` projects the scene into one named sequence. Pass `revision` to inspect an older cut. The result contains one `routes` entry for each appearance, including nested shots. Each scene layer keeps its source, authored visibility and an array of intervals. An empty array is a layer that the current trims do not reach. The zero-based `route` links a part to its placement, span and clock path. Use the interval's `enabled` flag for persistent visibility through that route.
+
+```json
+{"op":"scene_tracks","scene":"crossing","sequence":"film"}
+```
+
+Read times in the sequence clock. `input_start` is the local time of the source at the first covered instant. Each key is marked `motion`, `role` or `retime`. For a role, follow `binding` and `role` to the reusable animation. A terminal key describes the end of a curve at an exclusive edge. Do not request a visible frame at that edge. The layer's own motion can continue while its input holds. Apply enclosing clocks before the layer's time map. A shot hold freezes both.
+
+Open the corresponding timeline rows in a connected viewer with `{"op":"scene_lanes","scene":"crossing"}` and return to the overview with `{"op":"scene_lanes","scene":null}`. The inspector's timeline button performs the same view action. `view.scene_lanes` gives the pinned scene ID, appearance count, number of layers, number of drawing rows and current visibility. The pinned scene belongs to the working sequence. Audio mixing and independent source viewing temporarily suspend the rows. Replacement of the last appearance or switching to another sequence clears the pin.
+
+To follow a specific appearance, supply the scene in `visit.scene_lanes`. Read the position and placement from a `scene_tracks` route. The request checks that the scene occurs at that instant and at the optional placement before leaving the current source. The optional `layer` identifies the direct input of the outer scene. A filmed insert can open its own timeline rows while that outer layer remains selected.
+
+```json
+{"op":"visit","sequence":"film","at":{"ticks":4,"scale":1},"scene_lanes":"crossing"}
+{"op":"layer_details","scene":"crossing","layer":"cabin"}
+```
+
+During a transition pass the active `placement` to `layer_details` to inspect the layer on that side without seeking. It must be one of the two cameras filming the requested scene. Omit `placement` and pass `layer:null` to close the details. These operations change only the viewer.
+
 ## Focus the taking camera
 
 A lens belongs to a perspective shot. Use `set_lens` to change its entrance pupil diameter and focal plane while preserving the existing pan, projection, zoom and roll. Both inputs use scene units. The distance starts at the eye and increases away from the camera. Aperture zero disables softening. A shot with no lens keeps its original sharp rendering.

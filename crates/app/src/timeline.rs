@@ -3,6 +3,8 @@ use crate::{model::Model, preview::Tile};
 use anyhow::{Result, ensure};
 use gpui::Window;
 use review_core::{Id, Time};
+mod scene;
+pub use scene::{SceneLane, SceneLanes};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
@@ -287,7 +289,10 @@ impl Layout {
 
 /// Pack authored screen overlays into rows once per edit. A row remains
 /// stable across zooms and only the visible part needs to be painted.
-pub struct OverlaySpan {
+pub struct LayerStrip {
+  /// Links to the scene and its clock projection. A screen overlay
+  /// uses the clock of its own local interval instead.
+  pub interval: Option<(usize, usize)>,
   pub owner: Id,
   pub layer: Id,
   pub start: Time,
@@ -298,7 +303,7 @@ pub fn overlay_rows(
   project: &review_core::Project,
   sequence: Option<&Id>,
   cuts: &[review_core::Cut],
-) -> Result<Vec<Vec<OverlaySpan>>> {
+) -> Result<Vec<Vec<LayerStrip>>> {
   use std::{cmp::Reverse, collections::BinaryHeap};
   let Some(sequence) = sequence else {
     return Ok(Vec::new());
@@ -312,7 +317,8 @@ pub fn overlay_rows(
       .iter()
       .filter_map(review_core::Effect::overlay)
     {
-      items.push(OverlaySpan {
+      items.push(LayerStrip {
+        interval: None,
         owner: owner.clone(),
         layer: layer.id.clone(),
         start: start.plus(layer.span.start)?,
@@ -326,7 +332,7 @@ pub fn overlay_rows(
     collect(&cut.shot, cut.span.start)?;
   }
   items.sort_by_key(|block| block.start);
-  let mut rows: Vec<Vec<OverlaySpan>> = vec![];
+  let mut rows: Vec<Vec<LayerStrip>> = vec![];
   let mut ends = BinaryHeap::<Reverse<(Time, usize)>>::new();
   for block in items {
     let row = if ends

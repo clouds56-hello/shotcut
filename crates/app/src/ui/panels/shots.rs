@@ -33,7 +33,17 @@ impl Review {
     let motion = self.rig_details(s, &pose, cx);
     body = body.child(
       row()
-        .child(heading(Icon::Layers, "Layers"))
+        .child(
+          if !s.layers.is_empty() && m.source.is_none() && !m.reference_only() {
+            row()
+              .h(px(31.))
+              .gap_1()
+              .child(self.scene_button("scene-track-toggle", scene, true, cx))
+              .child(strong("Layers", TEXT, 12.))
+          } else {
+            heading(Icon::Layers, "Layers")
+          },
+        )
         .child(space())
         .child(txt("Preview only", SOFT, 10.5)),
     );
@@ -253,6 +263,7 @@ impl Review {
           ),
           show,
           Action::LayerDetails {
+            placement: None,
             scene: owner.clone(),
             layer: (!show).then(|| layer.id.clone()),
           },
