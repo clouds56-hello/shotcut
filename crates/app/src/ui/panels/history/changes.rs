@@ -248,6 +248,31 @@ impl Review {
       {
         return panel.child(self.export_reference(sequence, *base, *created_ms, cx));
       }
+      if let Some(ReferenceSource::Thread { id, point, .. }) =
+        self.model.reference.as_ref().map(|r| &r.source)
+      {
+        let thread = *id;
+        let target = clickable("history-thread", "Return to the discussion behind A")
+          .h(px(29.))
+          .w_full()
+          .gap_1()
+          .px_2()
+          .rounded(px(5.))
+          .bg(rgb(RAISED))
+          .hover(|el| el.bg(rgb(HOVER)))
+          .child(Icon::Comment.draw(MINT, 15.))
+          .child(strong("View comment", TEXT, 12.))
+          .child(space())
+          .child(mono(elapsed(point.at), SOFT, 11.))
+          .on_click(
+            cx.listener(move |v, _, w, c| v.apply(Action::ShowThread { id: thread }, w, c)),
+          );
+        return panel
+          .child(detail(
+            "A is the saved cut from this discussion. B follows the working file.",
+          ))
+          .child(self.trace_control("history-thread", div().flex_none().child(target)));
+      }
       if let Some(ReferenceSource::Working { status, .. }) =
         self.model.reference.as_ref().map(|r| &r.source)
         && !self

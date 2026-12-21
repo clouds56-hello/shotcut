@@ -1,5 +1,6 @@
 mod browser;
 mod color;
+mod discussion;
 mod history;
 mod inputs;
 mod rig;
@@ -450,7 +451,10 @@ impl Review {
       .bg(rgb(PANEL))
       .border_l_1()
       .border_color(rgb(DARK))
-      .child(head);
+      .when(!self.reading_comments(), |el| el.child(head));
+    if self.reading_comments() {
+      return frame.child(self.comments_panel(cx));
+    }
     if self.history_open() && self.model.reference.is_none() && self.versions.exports_open {
       return frame.child(self.exports_panel(cx));
     }

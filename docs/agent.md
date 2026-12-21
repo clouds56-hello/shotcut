@@ -119,13 +119,13 @@ A discussion belongs to the project file. It leaves the working file, undo stack
 Use `review_point` to check the placement before writing. For the First Light example, select the cabin in the close-up. The optional `layer` refers to a layer inside a scene. Use the shot's sequence time. In an overlap specify the incoming or outgoing `placement`. Omitting it uses the incoming shot.
 
 ```json
-{"op":"review_point","from":{"kind":"working","token":"TOKEN"},"target":{"sequence":"film","at":{"ticks":4,"scale":1},"placement":"passengers","layer":{"scene":"crossing","layer":"cabin"}}}
+{"op":"review_point","from":{"kind":"working","token":"TOKEN"},"target":{"sequence":"film","at":{"ticks":7,"scale":1},"placement":"passengers","layer":{"scene":"crossing","layer":"cabin"}}}
 ```
 
 The result includes the shot ID, placement-local time, transition side, scene time and the enclosing layer path. Simultaneous uses of a layer can require an explicit `via` array of outer layer IDs and `post` if under a shot overlay. See `scene_tracks.routes`. Omit `layer` for a shot-wide comment. The time must fall inside both the named shot and the selected layer. A hidden layer can still be discussed.
 
 ```json
-{"op":"comment","from":{"kind":"working","token":"TOKEN"},"target":{"sequence":"film","placement":"passengers","at":{"ticks":4,"scale":1}},"text":"Can we keep the cabin in view until it passes the tower?"}
+{"op":"comment","from":{"kind":"working","token":"TOKEN"},"target":{"sequence":"film","placement":"passengers","at":{"ticks":7,"scale":1}},"text":"Can we keep the cabin in view until it passes the tower?"}
 {"op":"threads","sequence":"film","resolved":false,"limit":20}
 {"op":"thread","id":"THREAD_ID"}
 {"op":"reply","id":"THREAD_ID","version":1,"text":"I changed the pan on this shot."}
@@ -139,6 +139,8 @@ Use the version from the latest response. `stale_thread` includes the current ve
 `threads` returns the most recently updated subjects first. Omit both filters for the whole project. `counts` always describes the whole project. `thread` returns the most recent messages in reading order. Both accept `limit` from 1 to 100, default 50. Pass `next` as `before` for older results, ending at null. A new reply moves a discussion to the top, so refresh from the first page when `counts.latest` changes.
 
 `locate_thread` follows the same placement and shot-local time through a reorder. It fails if the shot was replaced, the time was trimmed away or the selected layer no longer appears there. Use the original point from `thread.head.point` and the selector `{"kind":"thread","id":"THREAD_ID"}` to render the pinned picture. This selector also works with `describe_changes`, `render_source`, measurements and export. Supply the original inputs and `--output` for rendering. Temporary preview switches and the observer's angle do not affect the output.
+
+Project operations do not redirect the viewer. For an explicit inspection on the private viewer connection, `comments_panel` with `open` shows or hides the panel. `show_thread` with `id` opens one discussion. `visit_point` takes a `point` returned by `review_point` or `thread.head.point` and seeks the matching live placement. `compare_thread` with `id` opens the saved graph in A beside the working copy in B. Leave with `compare` and a null `revision`. The viewer reports the current selection, live point, displayed message versions, reading and saving state, counts and number of timeline markers under `view.discussion`. Unsent text stays private.
 
 ## Try a suggested camera on a clip
 

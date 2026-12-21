@@ -34,7 +34,7 @@ impl Review {
     let first_time = f64::from(layout.view.start) * total;
     let first = items.partition_point(|block| block.end.as_seconds() <= first_time);
     let reference = m.reference_only();
-    let original = reference && m.delivered_sequence().is_some();
+    let original = reference && m.archived_sequence().is_some();
     let project = m.sequence_project();
     let height = lane_height - 2.;
     let mut line = div()

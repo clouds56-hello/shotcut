@@ -9,7 +9,7 @@ use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-const MAX_CHARS: usize = 4096;
+pub const COMMENT_CHARS: usize = 4096;
 const MAX_PAGE: usize = 100;
 
 /// An idle viewer only needs counts and the latest event number.
@@ -120,7 +120,7 @@ pub(crate) fn counts(db: &Connection) -> Result<ThreadCounts> {
 fn body(text: &str) -> Result<&str> {
   let text = text.trim();
   if text.is_empty()
-    || text.chars().count() > MAX_CHARS
+    || text.chars().count() > COMMENT_CHARS
     || text
       .chars()
       .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
@@ -183,6 +183,33 @@ fn head(db: &Connection, id: Uuid, project: Uuid) -> Result<ThreadHead> {
 }
 
 impl History {
+  /// Fetch every open anchor for a timeline in one read. List pagination
+  /// and filters belong to the discussion panel. A timeline never loads
+  /// the messages, snapshots or other sequences to place its markers.
+  pub fn open_anchors(&self, project: Uuid, sequence: &Id) -> Result<Vec<(Uuid, ReviewPoint)>> {
+    let mut db = db::open(&self.path, db::HISTORY, false)?;
+    let tx = db.transaction()?;
+    if history::identity(&tx)? != project {
+      return Err(Error::Unrelated);
+    }
+    if !present(&tx)? {
+      return Ok(Vec::new());
+    }
+    let mut query = tx.prepare(
+      "SELECT id,subject FROM review_threads WHERE sequence=? AND resolved=0 ORDER BY updated DESC",
+    )?;
+    let mut rows = query.query([sequence.as_str()])?;
+    let mut result = Vec::new();
+    while let Some(r) = rows.next()? {
+      let subject: ThreadSubject = serde_json::from_str(&r.get::<_, String>(1)?)?;
+      if subject.project != project || &subject.point.sequence != sequence {
+        return Err(Error::Invalid("invalid review subject"));
+      }
+      result.push((r.get(0)?, subject.point));
+    }
+    Ok(result)
+  }
+
   pub fn threads(
     &self,
     sequence: Option<&Id>,

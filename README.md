@@ -42,6 +42,8 @@ First Light is an original nine-second example. The opening selects a range of a
 
 To keep the source of a screening copy, supply the history file with [the export command](docs/agent.md#find-the-edit-behind-a-movie). In [History → Exports](docs/review.md#find-a-movie-in-history), choose a movie by its contents, compare the exact edit with the live window or replay a sequence that has since been removed.
 
+For a [picture-specific review](docs/review.md#comment-on-a-picture), press **C** over a working shot. Compare the saved cut with the current one after an edit. Both the native viewer and the [agent](docs/agent.md#discuss-a-specific-shot) can read, reply to and resolve the same discussion in the project.
+
 ## Inspect a layered cut
 
 Generate a new First Light project with a layered edit and a separate focus pass in its history. Open its working file in Clip Review with Command-O.

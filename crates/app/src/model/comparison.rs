@@ -40,7 +40,8 @@ pub struct Position<'a> {
 
 impl Alignment {
   /// Camera shows the completed frame, including both sides of a transition.
-  /// The spatial views can instead inspect the outgoing shot in isolation.
+  /// Inspecting the outgoing shot controls which placement we align to.
+  /// Spatial views also inspect that shot in isolation.
   pub fn locate<'a>(
     self,
     project: &'a Project,
@@ -208,7 +209,7 @@ impl Model {
     let outgoing = self
       .inspect_outgoing
       .as_ref()
-      .filter(|_| self.mode != Mode::Camera);
+      .filter(|_| self.mode != Mode::Camera || alignment == Alignment::Placement);
     Some(alignment.locate(project, &self.project, id, at, outgoing))
   }
   /// Source inspections have their own clock. The sequence stays parked

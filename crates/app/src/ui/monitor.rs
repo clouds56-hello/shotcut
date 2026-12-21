@@ -252,7 +252,7 @@ fn selected_surface(
   image: Still,
   cover: bool,
   active: Option<(Id, Id)>,
-  paint: Option<Box<crate::preview::Paint>>,
+  paint: Option<crate::preview::Paint>,
   zoom: Zoom,
   hit: Option<PointerFrame>,
 ) -> impl IntoElement {
@@ -552,6 +552,21 @@ impl Review {
         (ReferenceSource::Working { .. }, false) => {
           format!("{}  ·  Live", self.alternatives.active_name())
         }
+        (ReferenceSource::Thread { point, .. }, true) => {
+          if m.source.is_none() && m.sequence.as_ref() == Some(&point.sequence) {
+            "Saved cut".into()
+          } else {
+            "Comment snapshot".into()
+          }
+        }
+        (ReferenceSource::Thread { .. } | ReferenceSource::Delivery { .. }, false)
+          if m.visibility != crate::model::Visibility::default() =>
+        {
+          "Live · Preview changes".into()
+        }
+        (ReferenceSource::Thread { .. }, false) if m.time_compare() && !m.reference_only() => {
+          "Live · Same time".into()
+        }
         (ReferenceSource::Delivery { id, sequence, .. }, true) => {
           let label = if m.source.is_none() && m.sequence.as_ref() == Some(sequence) {
             "Export"
@@ -560,7 +575,7 @@ impl Review {
           };
           format!("{label}  ·  {}", &id.simple().to_string()[..8])
         }
-        (ReferenceSource::Delivery { .. }, false) => {
+        (ReferenceSource::Delivery { .. } | ReferenceSource::Thread { .. }, false) => {
           format!("{}  ·  Live", self.alternatives.active_name())
         }
         (ReferenceSource::Revision { revision }, true) => m.revision_name(*revision),

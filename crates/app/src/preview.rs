@@ -72,7 +72,7 @@ struct Request {
   pose: Observer,
   frame_layer: Option<(Id, Id)>,
   visibility: Visibility,
-  delivered: bool,
+  archived: bool,
   scopes: bool,
   warnings: bool,
   table_space: review_core::TableSpace,
@@ -123,7 +123,7 @@ impl Request {
         let outgoing = self
           .inspect_outgoing
           .as_ref()
-          .filter(|_| self.mode != Mode::Camera);
+          .filter(|_| self.mode != Mode::Camera || alignment == model::Alignment::Placement);
         let Ok(sample) = alignment.locate(p, &self.project, id, self.at, outgoing) else {
           // An unmatched placement or an intentional gap is not a decode error.
           return Ok(None);
@@ -157,7 +157,7 @@ impl Request {
       sample
         .and_then(|sample| {
           let render=|engine:&mut Engine|self.render_sample(engine,project,sample,reference,current);
-          if reference && self.delivered
+          if reference && self.archived
             || matches!(&self.subject,Subject::Source(id) if project.clip(id).is_err() && project.shot(id).is_err()){
             engine.with_originals(render)
           }else{render(engine)}
@@ -176,8 +176,8 @@ impl Request {
   ) -> Result<Still> {
     let max = self.screen.edge;
     let mut first;
-    let visibility = if reference && self.delivered {
-      // A is the picture the user delivered. The working side can keep its
+    let visibility = if reference && self.archived {
+      // A is an archived picture. The working side can keep its
       // temporary layer, light and grade overrides throughout comparison.
       first = Visibility::default();
       &first
@@ -703,6 +703,7 @@ pub struct Preview {
   delay_start: bool,
   batch: u64,
   latest: Option<Displayed>,
+  screen_time: trace::ScreenTime,
   pub thumbs: BTreeMap<Id, Image>,
   pub strip: BTreeMap<Tile, Image>,
   pub files: FileTiles,
@@ -757,6 +758,7 @@ impl Preview {
       delay_start: false,
       batch: 0,
       latest: None,
+      screen_time: Default::default(),
       thumbs: BTreeMap::new(),
       strip: BTreeMap::new(),
       files: Default::default(),
@@ -887,7 +889,7 @@ impl Preview {
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           visibility: m.visibility.clone(),
-          delivered: m.delivered_sequence().is_some(),
+          archived: m.archived_sequence().is_some(),
           scopes: self.scopes,
           warnings: self.warnings,
           table_space: m.table_space,
@@ -1103,6 +1105,15 @@ impl Preview {
       return None;
     }
     self.image(false)?.as_ref().ok()?.timing
+  }
+
+  /// A painted image may lag the transport. Only use a slot that still
+  /// belongs to the current project, subject and viewing settings.
+  pub fn displayed_slot(&self, m: &Model) -> Option<Time> {
+    let (epoch, at) = self.screen_time.get()?;
+    (epoch == self.epoch && self.error.is_none()).then_some(())?;
+    self.image(false)?.as_ref().ok()?;
+    m.pane_at(false, at)
   }
 
   pub fn at(&self) -> Option<Time> {

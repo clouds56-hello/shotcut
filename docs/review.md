@@ -29,6 +29,20 @@ Choose **Time** to judge the cut and score together. The two filmstrips share a 
 
 Open a change in History. Follow a removed placement on A, including one from a sequence that no longer exists on B. Review switches to Time and plays the reference sound on request. Closing comparison restores the parked working sequence when the earlier sequence has no counterpart. If a collaborator reordered the parked sequence in the meantime, the same placement and local time should return. A shared clock stays at the same sequence time during a live reorder. Shot alignment follows the working placement instead.
 
+## Comment on a picture
+
+Press **C** to pause on the working picture submitted to the monitor. This may be earlier than the requested time while waiting on video. Use the comment bubble beside History for the project's open count and discussions. A source opened on its own and a sequence visible only in A have no working shot to pin. Open a working sequence first.
+
+In a transition pick a side in the inspector first. For a scene layer, expand the layer in the inspector and use the layers button in the composer. The default comment covers the whole shot. Check the shot name, time and working snapshot. Select the time to revisit the corresponding picture without replacing the subject. The pin explicitly replaces the subject with the current working picture.
+
+- Enter starts a line. Escape and Tab leave the field without sending. Use the send button or **⌘Enter** to post. The trash button asks before discarding text.
+- Posting a first comment saves that cut in the shared project, including every unpublished edit in the snapshot. It does not publish a revision. The camera result excludes local visibility switches, the viewing angle and monitor zoom. Original media stays external.
+- If the working cut changes while you type, choose whether to post on the saved picture or move the pin. A new reply from someone else keeps your text and asks you to review their message before posting.
+- Open a marker to read a discussion at the corresponding shot. Repeated clicks cycle through nearby markers. The marker follows its placement after a reorder. Replies, resolution and reopening are explicit writes to the discussion. They leave the working edit, undo stack and branch heads alone.
+- The shot button jumps to the live placement. Compare opens the saved cut in A and the working cut in B, aligned by shot when possible. A reads originals. If the shot is unavailable, the saved cut opens at its original sequence time and the panel explains what was removed. Leaving a comparison with a deleted sequence returns to the previous working sequence. The History panel links back to the discussion.
+
+Switching panels or working files keeps unsent words separate. A signed update also passes them through the private workspace on this Mac. That file does not store the edit graph. A changed input may require a new pin after reopening. An ordinary quit clears the temporary handoff. The agent can read posted [project discussions](agent.md#discuss-a-specific-shot) without redirecting the window.
+
 ## Compare unpublished alternatives
 
 Two people can try different cuts of the same project before either publishes. Place the working files together and use the same media root. In History, select a neighboring working file to take a read-only snapshot for A. Keep the current working file live on B. Identify both files and distinguish the snapshot from a published revision. Keep the active time, layer visibility, sound selection rules and agent connection when entering or leaving comparison. Refresh the list to see newer edits and explicitly select a new snapshot.

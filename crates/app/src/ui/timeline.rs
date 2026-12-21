@@ -1,3 +1,4 @@
+mod comments;
 mod overlays;
 mod scene;
 
@@ -842,23 +843,27 @@ impl Review {
             .bg(rgb(RED))
             .rounded(px(2.)),
         );
-      tracks = tracks.child(cursor).cursor_pointer().on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
-          if v.model.source.is_some() {
-            v.apply(
-              Action::SelectSource {
-                layer: None,
-                at: None,
-                id: None,
-              },
-              w,
-              c,
-            );
-          }
-          v.start_scrub(e.position.x, x0, layout.scaled(), w, c);
-        }),
-      );
+      tracks = tracks
+        .child(cursor)
+        .children(self.comment_marks(layout, duration, cx))
+        .cursor_pointer()
+        .on_mouse_down(
+          MouseButton::Left,
+          cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
+            if v.model.source.is_some() {
+              v.apply(
+                Action::SelectSource {
+                  layer: None,
+                  at: None,
+                  id: None,
+                },
+                w,
+                c,
+              );
+            }
+            v.start_scrub(e.position.x, x0, layout.scaled(), w, c);
+          }),
+        );
     }
     column()
       .flex_none()

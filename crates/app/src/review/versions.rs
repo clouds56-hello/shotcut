@@ -159,9 +159,49 @@ impl Review {
     })
   }
 
-  fn view_export(&mut self, sequence: review_core::Id) -> Result<()> {
+  pub(super) fn compare_thread(&mut self, id: Uuid) -> Result<()> {
+    let m = &self.model;
+    let history = m
+      .history
+      .clone()
+      .context("Reconnect the project to compare a comment")?;
+    let project = m.status.project;
+    self.stop_update()?;
+    self.alternatives.cancel();
+    self.versions.start(None, move || {
+      let snapshot = history.thread_source(id)?;
+      let head = history.thread(id, None, 1)?.head;
+      ensure!(
+        snapshot.project_id == project
+          && head.subject.project == project
+          && head.base == snapshot.base,
+        "The attached history changed"
+      );
+      let point = head.subject.point;
+      ensure!(
+        snapshot.project.review_point(&point.request())? == point,
+        "The comment target changed"
+      );
+      Ok(Loaded::Reference(Reference {
+        source: ReferenceSource::Thread {
+          id,
+          base: snapshot.base,
+          point: Box::new(point),
+        },
+        project: snapshot.project.into(),
+      }))
+    })
+  }
+
+  fn view_archive(&mut self, sequence: review_core::Id) -> Result<()> {
     let m = &mut self.model;
-    let at = if m.sequence.as_ref() == Some(&sequence)
+    let pinned = match &m.reference.as_ref().context("Missing snapshot")?.source {
+      ReferenceSource::Thread { point, .. } => Some(point.clone()),
+      _ => None,
+    };
+    let at = if let Some(point) = &pinned {
+      point.at
+    } else if m.sequence.as_ref() == Some(&sequence)
       && m
         .reference
         .as_ref()
@@ -172,6 +212,16 @@ impl Review {
       Time::ZERO
     };
     m.visit_reference(sequence, at)?;
+    if let Some(point) = pinned {
+      self.transport.stop();
+      if let Ok(live) = point.locate(&m.project) {
+        m.alignment = model::Alignment::Placement;
+        m.seek(live.at);
+        if live.side == review_core::ShotSide::Outgoing {
+          m.inspect_outgoing = Some(live.placement);
+        }
+      }
+    }
     m.mode = model::Mode::Camera;
     self.sequence_menu = false;
     self.audition = if m.audio_pair() {
@@ -346,8 +396,8 @@ impl Review {
       Loaded::Reference(reference) => {
         self.versions.reset_pair();
         let prior = self.model.reference.replace(reference);
-        if let Some(sequence) = self.model.delivered_sequence().cloned()
-          && let Err(err) = self.view_export(sequence)
+        if let Some(sequence) = self.model.archived_sequence().cloned()
+          && let Err(err) = self.view_archive(sequence)
         {
           self.model.reference = prior;
           return Err(err);

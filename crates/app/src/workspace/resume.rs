@@ -16,6 +16,8 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub struct Presentation {
   pub panel: Panel,
+  #[serde(default)]
+  pub discussion: crate::review::discussion::Reading,
   pub audition: Audition,
   pub zoom: crate::magnify::Zoom,
   pub proxies: bool,
@@ -60,6 +62,7 @@ impl Resume {
       choices: proposal.map(Proposal::resolutions).unwrap_or_default(),
       presentation: Presentation {
         panel: view.panel,
+        discussion: view.comments.resume(),
         audition: view.audition,
         zoom: view.image_zoom,
         proxies: view.proxies.enabled,
@@ -71,8 +74,35 @@ impl Resume {
     }
   }
 
+  /// A stale comparison can be dropped independently of a private
+  /// unsent message. The working identity was already checked by open.
+  pub(super) fn restore_text(self, doc: &mut Document) {
+    if self.presentation.discussion.unsent() {
+      let panel = if self.presentation.panel == Panel::Comments {
+        Panel::Comments
+      } else {
+        Panel::Picture
+      };
+      doc.resumed = Some((
+        Presentation {
+          panel,
+          discussion: self.presentation.discussion,
+          audition: Audition::B,
+          zoom: Default::default(),
+          proxies: self.presentation.proxies,
+          scopes: false,
+          warnings: false,
+          sound: None,
+          solo: None,
+        },
+        None,
+      ));
+    }
+  }
+
   pub(super) fn restore(self, doc: &mut Document) -> Result<()> {
     if doc.model.status.token != self.token {
+      self.restore_text(doc);
       return Ok(());
     }
     let mut zoom = crate::magnify::Zoom::default();
@@ -161,6 +191,15 @@ fn open_reference(doc: &Document, source: ReferenceSource) -> Result<Reference> 
       let (status, project) = doc.work.recorded_base(m.status.token)?;
       ensure!(status.base == *revision, "Changed recorded base");
       project.into()
+    }
+    ReferenceSource::Thread { id, base, point } => {
+      let saved = history()?.thread_source(*id)?;
+      let subject = history()?.thread(*id, None, 1)?.head.subject;
+      ensure!(
+        saved.project_id == m.status.project && saved.base == *base && subject.point == **point,
+        "Changed discussion"
+      );
+      saved.project.into()
     }
     ReferenceSource::Delivery {
       id,

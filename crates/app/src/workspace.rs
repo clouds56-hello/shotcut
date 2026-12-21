@@ -214,12 +214,13 @@ fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
       muted: s.muted,
       looping: s.looping,
     };
-    if resume
-      && let Some(transfer) = state.resume
-      && let Err(e) = transfer.restore(&mut doc)
-    {
-      eprintln!("Could not restore the previous comparison: {e:#}");
-      return open(path, false);
+    if let Some(transfer) = state.resume {
+      if !resume {
+        transfer.restore_text(&mut doc);
+      } else if let Err(e) = transfer.restore(&mut doc) {
+        eprintln!("Could not restore the previous comparison: {e:#}");
+        return open(path, false);
+      }
     }
   }
   Ok((doc, prefs))

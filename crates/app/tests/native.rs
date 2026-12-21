@@ -761,3 +761,6 @@ mod handoff;
 
 #[path = "native/scene_lanes.rs"]
 mod scene_lanes;
+
+#[path = "native/discussion.rs"]
+mod discussion;

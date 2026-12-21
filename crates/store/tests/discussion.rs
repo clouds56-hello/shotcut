@@ -56,6 +56,7 @@ fn share_one_frozen_edit_across_subjects_and_restore_it_after_moving_the_project
   let before = docs();
   assert_eq!(h.info()?.discussion, ThreadCounts::default());
   assert!(h.threads(None, None, None, 10)?.threads.is_empty());
+  assert!(h.open_anchors(input.project_id, &id("film"))?.is_empty());
   for bad in ["  ", "\t\n", "one\0two", &"x".repeat(4097)] {
     assert!(h.comment(&input, &from, &point, Actor::Agent, bad).is_err());
   }
@@ -88,6 +89,15 @@ fn share_one_frozen_edit_across_subjects_and_restore_it_after_moving_the_project
   )?;
   assert_ne!(a.subject.point.placement, b.subject.point.placement);
   assert_eq!(a.preview, "Hold the tail a beat.");
+  assert_eq!(
+    h.open_anchors(input.project_id, &id("film"))?,
+    [
+      (b.id, b.subject.point.clone()),
+      (a.id, a.subject.point.clone())
+    ]
+  );
+  assert!(h.open_anchors(input.base, &id("film")).is_err());
+  assert!(h.open_anchors(input.project_id, &id("gone"))?.is_empty());
   assert_eq!(b.preview.chars().count(), 160);
   assert_eq!(fs::read(&file)?, before[1]);
   assert_eq!(h.info()?.revisions.len(), 1);
@@ -166,6 +176,10 @@ fn concurrent_replies_have_one_winner_and_only_a_reopen_unlocks_replies() -> Res
   ));
   let done = h.change_thread(id, 2, Actor::Human, ThreadChange::Resolve)?;
   assert!(done.resolved);
+  assert!(
+    h.open_anchors(input.project_id, &point.sequence)?
+      .is_empty()
+  );
   assert_eq!(h.info()?.discussion.open, 0);
   assert_eq!(h.threads(None, Some(true), None, 10)?.threads, [done]);
   let path = temp.path().join("project.review");
@@ -179,6 +193,7 @@ fn concurrent_replies_have_one_winner_and_only_a_reopen_unlocks_replies() -> Res
   assert_eq!(fs::read(&path)?, bytes);
   let open = h.change_thread(id, 3, Actor::Agent, ThreadChange::Reopen)?;
   assert!(!open.resolved);
+  assert_eq!(h.open_anchors(input.project_id, &point.sequence)?.len(), 1);
   assert!(
     h.change_thread(id, 4, Actor::Agent, ThreadChange::Reply("  ".into()))
       .is_err()

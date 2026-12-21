@@ -171,6 +171,9 @@ pub enum Action {
     revision: Option<Uuid>,
   },
   CompareBase {},
+  CompareThread {
+    id: Uuid,
+  },
   CompareDelivery {
     id: Uuid,
   },
@@ -213,6 +216,15 @@ pub enum Action {
   },
   SoloSound {
     placement: Option<Id>,
+  },
+  CommentsPanel {
+    open: bool,
+  },
+  ShowThread {
+    id: Uuid,
+  },
+  VisitPoint {
+    point: Box<review_core::ReviewPoint>,
   },
   HistoryPanel {
     open: bool,
@@ -480,6 +492,11 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
           "escape"
             | "cmd-f"
             | "cmd-a"
+            | "cmd-enter"
+            | "tab"
+            | "c"
+            | "up"
+            | "down"
             | "enter"
             | "backspace"
             | "delete"

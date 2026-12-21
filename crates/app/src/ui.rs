@@ -254,7 +254,7 @@ impl Review {
     };
     bar
       .child(space())
-      .when(width > 1020., |b| {
+      .when(width > 1080., |b| {
         b.child(row().gap_1().child(Icon::Agent.draw(agent, 16.)).child(txt(
           if self.server.is_some() {
             "Agent ready"
@@ -266,6 +266,7 @@ impl Review {
         )))
         .child(rule())
       })
+      .child(self.comments_button(width, cx))
       .child(
         clickable("version", "Inspect project history")
           .gap(px(7.))
@@ -369,7 +370,7 @@ impl Review {
       window.remove_window();
       return;
     }
-    if self.find_key(key, cmd, window, cx) {
+    if self.comment_focused(window, cx) || self.find_key(key, cmd, window, cx) {
       return;
     }
     if cmd
@@ -402,6 +403,11 @@ impl Review {
       (true, "3") => Action::InspectorPanel {
         open: !self.show_inspector,
       },
+      (false, "c") if !event.keystroke.modifiers.alt && !event.keystroke.modifiers.control => {
+        window.prevent_default();
+        self.new_comment(false, window, cx);
+        return;
+      }
       (false, "z") if self.can_zoom_monitor() => Action::MonitorZoom {
         scale: self.image_zoom.scale.toggle(),
         center: None,

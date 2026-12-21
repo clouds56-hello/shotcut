@@ -24,6 +24,7 @@ use std::{
 };
 
 mod color;
+pub mod discussion;
 mod exports;
 mod handoff;
 mod mix;
@@ -40,11 +41,13 @@ pub enum Panel {
   History,
   Mixer,
   Color,
+  Comments,
 }
 
 pub struct Review {
   work: review_store::WorkingCopy,
   pub versions: crate::versions::Versions,
+  pub comments: discussion::Comments,
   pub model: Model,
   pub alternatives: Alternatives,
   pub library: Library,
@@ -171,6 +174,7 @@ impl Review {
     let mut view = Self {
       work,
       versions: Default::default(),
+      comments: Default::default(),
       library: Library::open(&model, &root),
       files,
       folders,
@@ -228,6 +232,7 @@ impl Review {
     if let Some((settings, proposal)) = resumed {
       view.versions.proposal = proposal;
       view.panel = settings.panel;
+      view.comments.restore(settings.discussion, &view.model);
       view.audition = settings.audition;
       view.image_zoom = settings.zoom;
       view.proxies.enabled = settings.proxies;
@@ -258,6 +263,10 @@ impl Review {
     let focus = cx.focus_handle();
     window.focus(&focus, cx);
     self.focus = Some(focus);
+    if self.comments.composing() && self.reading_comments() {
+      self.focus_comment(window, cx);
+      self.leave_comment(window, cx);
+    }
     let commands = self.commands.take().unwrap();
     let hidden = self.offscreen;
     // An async picker, verification or child event can update a paused
@@ -415,6 +424,10 @@ impl Review {
   }
 
   fn switch_document(&mut self, mut doc: Document) -> Result<()> {
+    ensure!(
+      !self.comments.busy(),
+      "Finishing a comment in the current project. Try again after it saves."
+    );
     doc.session.locations = self.active_session()?.locations;
     let mut next = Self::new(doc, Preferences::default(), None, None, self.offscreen)?;
     let session = next
@@ -435,6 +448,9 @@ impl Review {
     {
       next.socket = self.socket.take();
     }
+    next
+      .comments
+      .switch_from(&mut self.comments, &self.model, &next.model);
     next.layout = self.layout;
     next.layout.view = next.viewport;
     next.thumbnails(None);
@@ -817,6 +833,7 @@ impl Review {
       changed = true;
     }
     changed |= self.poll_versions();
+    changed |= self.poll_comments();
     changed |= self.poll_folders();
     changed |= self.poll_proxies();
     if let Some(update) = self.files.poll(
@@ -949,6 +966,7 @@ impl Review {
       "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
       "revision_count":m.info.as_ref().map(|i|i.revisions.len()),
       "delivery_count":m.info.as_ref().map(|i|i.deliveries.len()),
+      "discussion": self.comments.status(m,self.reading_comments()),
       "movie_match":self.versions.movie.status(),
       "exports_panel":self.history_open() && self.versions.exports_open && m.reference.is_none(),
       "checkpoint_count":m.info.as_ref().map(|i|i.checkpoints.len()),
@@ -1123,7 +1141,9 @@ impl Review {
       }
       InspectTransition { placement } => {
         self.model.inspect_side(placement)?;
-        reframe = self.model.mode != model::Mode::Camera;
+        reframe = self.model.mode != model::Mode::Camera
+          || (self.model.reference.is_some()
+            && self.model.alignment == model::Alignment::Placement);
       }
       SelectShot { placement } => {
         self.model.select_shot(&placement)?;
@@ -1519,6 +1539,7 @@ impl Review {
       }
       Compare { revision } => self.compare_version(revision)?,
       CompareBase {} => self.compare_base()?,
+      CompareThread { id } => self.compare_thread(id)?,
       CompareDelivery { id } => self.compare_delivery(id)?,
       ClearMovieMatch {} => {
         ensure!(!self.versions.movie.saving, "Finishing the export record");
@@ -1604,6 +1625,36 @@ impl Review {
       }
       SoloSound { placement } => {
         self.change_solo(placement)?;
+      }
+      CommentsPanel { open } => self.show_comments(open),
+      ShowThread { id } => {
+        self.show_comments(true);
+        self.comments.select(Some(id));
+      }
+      VisitPoint { point } => {
+        let target = point.locate(&self.model.project)?;
+        self.transport.stop();
+        if matches!(
+          self.model.reference.as_ref().map(|r| &r.source),
+          Some(model::ReferenceSource::Thread { .. })
+        ) {
+          self.compare_version(None)?;
+        }
+        self.model.select_sequence(target.sequence)?;
+        self.model.select_source(None)?;
+        self.model.seek(target.at);
+        if target.side == review_core::ShotSide::Outgoing {
+          self.model.inspect_side(target.placement)?;
+        }
+        if let Some(layer) = target
+          .layer
+          .filter(|l| l.via.as_ref().is_some_and(Vec::is_empty) && l.post.is_none())
+        {
+          self.model.expanded_layer = Some((layer.scene, layer.layer));
+        }
+        sequence = true;
+        sources = true;
+        reposition = true;
       }
       HistoryPanel { open } => {
         if open {
@@ -1726,7 +1777,17 @@ impl Review {
           self.offscreen && !window.is_visible() && !window.is_window_active(),
           "hidden window required"
         );
-        let field = self.find.as_ref().context("no field")?;
+        let field = self
+          .comments
+          .input
+          .as_ref()
+          .filter(|f| {
+            self.comments.composing()
+              && self.reading_comments()
+              && f.read(cx).focus.is_focused(window)
+          })
+          .or(self.find.as_ref())
+          .context("no field")?;
         ensure!(
           field.read(cx).focus.is_focused(window),
           "field is not focused"
@@ -1809,6 +1870,14 @@ impl Review {
           .finish_request(|| -> Result<Value> { Ok(self.status(window)) })?
           .context("An agent operation is in progress");
       }
+    }
+    if self.reading_comments() && self.comments.composing() && self.comments.input.is_none() {
+      self.focus_comment(window, cx);
+      self.leave_comment(window, cx);
+    } else if (!self.reading_comments() || !self.comments.composing())
+      && self.comments.input.is_some()
+    {
+      self.leave_comment(window, cx);
     }
     if self.model.framing_pair() && prior_subject != self.model.subject() {
       self.compare_version(None)?;

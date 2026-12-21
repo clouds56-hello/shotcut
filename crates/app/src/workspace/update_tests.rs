@@ -250,3 +250,103 @@ fn handoff_recreates_a_merge_preview_without_applying_its_choices() -> Result<()
   assert_eq!(doc.model.status, w.status()?);
   Ok(())
 }
+
+#[test]
+fn an_update_restores_comment_comparison_and_text_without_copying_the_edit_graph() -> Result<()> {
+  use crate::review::discussion::{SendState, Target, Writing};
+  use review_core::PointRequest;
+  use review_store::{Origin, RenderSource};
+
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  let (history, work, _other) = fixture(&dir)?;
+  rename(&work, "Changed elsewhere")?;
+  let path = dir.join("from-comment.workspace");
+  let mut view = viewer(&dir)?;
+  let selection = PointRequest {
+    sequence: id("film"),
+    placement: Some(id("two")),
+    at: Time::seconds(4),
+    layer: None,
+  };
+  let m = &mut view.model;
+  let source = RenderSource {
+    project_id: m.status.project,
+    base: m.status.base,
+    project: (*m.project).clone(),
+  };
+  let origin = Origin::Working {
+    token: m.status.token,
+  };
+  let thread = history.comment(
+    &source,
+    &origin,
+    &selection,
+    Actor::Agent,
+    "Check this exact frame",
+  )?;
+  let point = Box::new(thread.subject.point);
+  m.reference = Some(Reference {
+    source: ReferenceSource::Thread {
+      id: thread.id,
+      base: m.status.base,
+      point: point.clone(),
+    },
+    project: m.project.clone(),
+  });
+  m.alignment = Alignment::Placement;
+  m.seek(selection.at);
+  view.panel = Panel::Comments;
+  view.comments.select(Some(thread.id));
+  let text = "Private unsent text";
+  view.comments.draft = Some(Writing {
+    target: Target::Reply {
+      id: thread.id,
+      version: 1,
+    },
+    text: text.into(),
+  });
+  let files = || ["take.changes", "film.review"].map(|name| fs::read(dir.join(name)).unwrap());
+  let before = files();
+  save_update(&path, &view, Preferences::default())?;
+  let restored = reopen(&path)?;
+  assert!(restored.reading_comments());
+  assert!(
+    matches!(restored.model.reference.unwrap().source,ReferenceSource::Thread{id,..} if id==thread.id)
+  );
+  assert_eq!(restored.comments.inbox.location.selected, Some(thread.id));
+  assert_eq!(restored.comments.draft.unwrap().text, text);
+  assert_eq!(files(), before);
+  assert!(!fs::read_to_string(&path)?.contains("ridge.png"));
+  assert!(
+    files()
+      .iter()
+      .all(|b| !String::from_utf8_lossy(b).contains(text))
+  );
+  view.comments.select(None);
+  let status = &view.model.status;
+  view.comments.draft = Some(Writing {
+    target: Target::Picture {
+      token: status.token,
+      base: status.base,
+      generation: status.generation,
+      dirty: true,
+      point,
+      name: "Shot".into(),
+      changed_view: false,
+    },
+    text: text.into(),
+  });
+  save_update(&path, &view, Preferences::default())?;
+  let draft = reopen(&path)?;
+  assert!(draft.comments.send_state(&draft.model) == SendState::Ready);
+  assert_eq!(files(), before);
+  rename(&work, "Later title")?;
+  let later = files();
+  let resumed = reopen(&path)?;
+  assert!(resumed.model.reference.is_none());
+  assert!(resumed.comments.send_state(&resumed.model) == SendState::Missing);
+  assert_eq!(resumed.comments.draft.unwrap().text, text);
+  assert_eq!(files(), later);
+  Ok(())
+}

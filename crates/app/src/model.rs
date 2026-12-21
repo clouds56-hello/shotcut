@@ -142,6 +142,11 @@ pub enum ReferenceSource {
   ClipFraming {
     clip: Id,
   },
+  Thread {
+    id: Uuid,
+    base: Uuid,
+    point: Box<review_core::ReviewPoint>,
+  },
   Delivery {
     id: Uuid,
     sequence: Id,
@@ -339,9 +344,10 @@ impl Model {
     self.reference.is_none() && self.clip_view != ClipView::Original && self.suggestion().is_some()
   }
 
-  pub fn delivered_sequence(&self) -> Option<&Id> {
+  pub fn archived_sequence(&self) -> Option<&Id> {
     match &self.reference.as_ref()?.source {
       ReferenceSource::Delivery { sequence, .. } => Some(sequence),
+      ReferenceSource::Thread { point, .. } => Some(&point.sequence),
       _ => None,
     }
   }

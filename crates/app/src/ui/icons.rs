@@ -4,6 +4,11 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+  Comment,
+  AddComment,
+  Send,
+  Reply,
+  Pin,
   Folder,
   Find,
   Close,
@@ -75,6 +80,15 @@ macro_rules! glyph{
 impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
+      Self::Comment => glyph!(
+        "M4 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 3.5V14a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M6 7h8M6 10h5"
+      ),
+      Self::AddComment => glyph!(
+        "M4 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 3.5V14a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M10 5.8v5.4M7.3 8.5h5.4"
+      ),
+      Self::Send => glyph!("M2 3l16 7-16 7 2.4-7L2 3z M4.4 10H17"),
+      Self::Reply => glyph!("M8 3 2 9l6 6v-4c4.5 0 7 0 10 5q-1-9-10-9z"),
+      Self::Pin => glyph!("M6 3h8M7 3v6l-3 3h12l-3-3V3M10 12v5"),
       Self::Proxy => glyph!("M4 14H2V3h13v2M6 7h12v10H6z M11 10v4l3-2z"),
       Self::Prepare => glyph!("M3 13v4h14v-4 M10 2v11 M5.5 8.5 10 13l4.5-4.5"),
       Self::Trash => glyph!("M3 5h14M7 5V2h6v3M5 5l1 12h8l1-12M8 8l.4 6M12 8l-.4 6"),

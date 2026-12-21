@@ -1,9 +1,10 @@
-//! One line of native text. GPUI's platform input uses UTF-16, while shaping
+//! Native search and comment fields. GPUI's platform input uses UTF-16, while shaping
 //! uses byte offsets. Keyboard movement and deletion operate on graphemes.
+mod layout;
 use super::*;
 use gpui::{
   ClipboardItem, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Point,
-  ShapedLine, TextRun, UTF16Selection,
+  TextRun, UTF16Selection,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -21,6 +22,8 @@ struct Buffer {
   anchor: usize,
   caret: usize,
   marked: Option<Range<usize>>,
+  multiline: bool,
+  refused: bool,
 }
 
 fn byte(text: &str, offset: usize) -> usize {
@@ -66,11 +69,29 @@ impl Buffer {
       .unwrap_or_else(|| self.selection());
     let mut insertion: String = text
       .chars()
-      .take(4096)
-      .map(|ch| if ch.is_control() { ' ' } else { ch })
+      .take(8193)
+      .map(|ch| {
+        if self.multiline && matches!(ch, '\n' | '\r') {
+          ch
+        } else if ch.is_control() {
+          ' '
+        } else {
+          ch
+        }
+      })
       .collect();
-    let capacity = (4096usize).saturating_sub(self.text.len() - range.len());
-    insertion.truncate(insertion.floor_char_boundary(capacity.min(insertion.len())));
+    if self.multiline {
+      insertion = insertion.replace("\r\n", "\n").replace('\r', "\n");
+      self.refused = self.text.chars().count() - self.text[range.clone()].chars().count()
+        + insertion.chars().count()
+        > 8192;
+      if self.refused {
+        return;
+      }
+    } else {
+      let capacity = (4096usize).saturating_sub(self.text.len() - range.len());
+      insertion.truncate(insertion.floor_char_boundary(capacity.min(insertion.len())));
+    }
     let start = range.start;
     let end = start + insertion.len();
     self.text.replace_range(range, &insertion);
@@ -129,7 +150,9 @@ pub struct Field {
   pub focus: FocusHandle,
   placeholder: &'static str,
   value: Buffer,
-  layout: Option<(ShapedLine, Point<Pixels>)>,
+  layout: Option<layout::Layout>,
+  reveal: bool,
+  preferred_x: Option<Pixels>,
   scroll: Pixels,
   dragging: bool,
 }
@@ -152,19 +175,39 @@ impl Field {
         anchor: 0,
         caret: text.len(),
         text,
-        marked: None,
+        ..Default::default()
       },
       layout: None,
+      reveal: true,
+      preferred_x: None,
       scroll: px(0.),
       dragging: false,
     }
+  }
+
+  pub fn comment(text: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    let mut field = Self::new(text, "Write a comment", window, cx);
+    field.value.multiline = true;
+    field.value.anchor = field.value.caret;
+    field
+  }
+
+  pub fn marked(&self) -> bool {
+    self.value.marked.is_some()
+  }
+
+  pub fn refused(&self) -> bool {
+    self.value.refused
   }
 
   pub fn text(&self) -> &str {
     &self.value.text
   }
 
-  fn changed(&self, window: &Window, cx: &mut Context<Self>) {
+  fn changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+    self.reveal = true;
+    self.layout = None;
+    self.preferred_x = None;
     window.notify_text_input_changed(&self.focus);
     if self.value.marked.is_none() {
       cx.emit(Event::Change);
@@ -172,17 +215,10 @@ impl Field {
     cx.notify()
   }
 
-  fn moved(&self, window: &Window, cx: &mut Context<Self>) {
+  fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+    self.reveal = true;
     window.notify_text_selection_changed(&self.focus);
     cx.notify()
-  }
-
-  fn index(&self, x: Pixels) -> Option<usize> {
-    let (line, origin) = self.layout.as_ref()?;
-    if line.text.as_ref() != self.text() {
-      return None;
-    }
-    Some(line.closest_index_for_x(x - origin.x))
   }
 
   fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,6 +226,9 @@ impl Field {
     let mods = event.keystroke.modifiers;
     if self.value.marked.is_some() {
       return;
+    }
+    if !matches!(key, "up" | "down") {
+      self.preferred_x = None;
     }
     let range = self.value.selection();
     match (mods.platform, key) {
@@ -219,6 +258,12 @@ impl Field {
         mods.platform || matches!(key, "home" | "end"),
         mods.alt,
       ),
+      (false, "up" | "down") if self.value.multiline => self.vertical(key == "down", mods.shift),
+      (true, "enter") if self.value.multiline => cx.emit(Event::Submit),
+      (false, "enter") if self.value.multiline => {
+        self.replace_text_in_range(None, "\n", window, cx)
+      }
+      (false, "tab") if self.value.multiline => cx.emit(Event::Blur),
       (false, "enter" | "tab") => cx.emit(Event::Submit),
       (false, "escape") => cx.emit(Event::Cancel),
       _ => return,
@@ -286,16 +331,11 @@ impl EntityInputHandler for Field {
   fn bounds_for_range(
     &mut self,
     r: Range<usize>,
-    bounds: Bounds<Pixels>,
+    _: Bounds<Pixels>,
     _: &mut Window,
     _: &mut Context<Self>,
   ) -> Option<Bounds<Pixels>> {
-    let (line, pos) = self.layout.as_ref()?;
-    let r = self.value.bytes(r);
-    Some(Bounds::from_corners(
-      point(pos.x + line.x_for_index(r.start), bounds.top()),
-      point(pos.x + line.x_for_index(r.end), bounds.bottom()),
-    ))
+    self.field_bounds(self.value.bytes(r))
   }
   fn character_index_for_point(
     &mut self,
@@ -303,7 +343,7 @@ impl EntityInputHandler for Field {
     _: &mut Window,
     _: &mut Context<Self>,
   ) -> Option<usize> {
-    let i = self.index(position.x)?;
+    let i = self.index(position)?;
     Some(self.value.to_units(0..i).end)
   }
   fn set_selected_text_range(&mut self, r: Range<usize>, w: &mut Window, cx: &mut Context<Self>) {
@@ -323,77 +363,16 @@ impl Render for Field {
       |_, _, _| (),
       move |bounds, _, window, cx| {
         window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
-        let f = entity.read(cx);
-        let empty = f.text().is_empty();
-        let text: SharedString = if empty {
-          f.placeholder.into()
-        } else {
-          f.text().to_owned().into()
-        };
-        let run = TextRun {
-          len: text.len(),
-          font: window.text_style().font(),
-          color: rgb(if empty { DIM } else { TEXT }).into(),
-          background_color: None,
-          underline: None,
-          strikethrough: None,
-        };
-        let line = window.text_system().shape_line(text, px(12.), &[run], None);
-        let cursor = line.x_for_index(f.value.caret);
-        let avail = (bounds.size.width - px(2.)).max(px(1.));
-        let scroll = f
-          .scroll
-          .min(cursor)
-          .min((line.width - avail).max(px(0.)))
-          .max(cursor - avail);
-        let pos = point(bounds.left() - scroll, bounds.top());
-        let at = |i| pos.x + line.x_for_index(i);
-        let sel = f.value.selection();
-        let mark = f.value.marked.clone();
-        if !sel.is_empty() && focus.is_focused(window) {
-          window.paint_quad(fill(
-            Bounds::from_corners(
-              point(at(sel.start), bounds.top()),
-              point(at(sel.end), bounds.bottom()),
-            ),
-            rgb(0x245954),
-          ));
-        }
-        let _ = line.paint(
-          pos,
-          bounds.size.height,
-          gpui::TextAlign::Left,
-          None,
-          window,
-          cx,
-        );
-        if let Some(mark) = mark {
-          window.paint_quad(fill(
-            Bounds::from_corners(
-              point(at(mark.start), bounds.bottom() - px(1.)),
-              point(at(mark.end), bounds.bottom()),
-            ),
-            rgb(MINT),
-          ));
-        }
-        if focus.is_focused(window) && sel.is_empty() {
-          window.paint_quad(fill(
-            Bounds::new(
-              point(pos.x + cursor, bounds.top() + px(1.)),
-              size(px(1.3), bounds.size.height - px(2.)),
-            ),
-            rgb(MINT),
-          ));
-        }
-        entity.update(cx, |f, _| {
-          f.layout = Some((line, pos));
-          f.scroll = scroll;
-        });
+        entity.update(cx, |field, cx| field.draw(bounds, window, cx));
       },
     )
     .size_full();
     div()
-      .id("field")
+      .id(if self.value.multiline {
+        "comment-field"
+      } else {
+        "field"
+      })
       .role(gpui::Role::TextInput)
       .aria_label(self.placeholder)
       .track_focus(&self.focus)
@@ -401,13 +380,15 @@ impl Render for Field {
       .flex_1()
       .min_w_0()
       .overflow_hidden()
-      .h(px(19.))
+      .h(px(if self.value.multiline { 68. } else { 19. }))
+      .on_scroll(cx.listener(Self::scroll_input))
       .on_key_down(cx.listener(Self::key))
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(|f, e: &gpui::MouseDownEvent, w, c| {
           w.focus(&f.focus, c);
-          if let Some(i) = f.index(e.position.x) {
+          f.preferred_x = None;
+          if let Some(i) = f.index(e.position) {
             if e.click_count >= 2 {
               f.value.select(0..f.text().len())
             } else {
@@ -429,7 +410,7 @@ impl Render for Field {
       .on_mouse_move(cx.listener(|f, e: &MouseMoveEvent, w, c| {
         if f.dragging
           && e.dragging()
-          && let Some(i) = f.index(e.position.x)
+          && let Some(i) = f.index(e.position)
         {
           f.value.caret = i;
           f.moved(w, c);
@@ -450,6 +431,30 @@ impl Render for Field {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn comments_keep_newlines_and_count_characters_across_pastes() {
+    let mut note = Buffer {
+      multiline: true,
+      ..Default::default()
+    };
+    let cjk = "\u{96ea}".repeat(review_store::COMMENT_CHARS);
+    note.replace(None, &cjk, false, None);
+    assert_eq!(note.text, cjk);
+    assert_eq!(note.to_units(note.selection()), 4096..4096);
+    note.replace(None, &"a".repeat(5000), false, None);
+    assert!(note.refused);
+    assert_eq!(note.text, cjk);
+    note.select(0..cjk.len());
+    note.replace(None, "one\r\ntwo\r\n\nend", false, None);
+    assert!(!note.refused);
+    assert_eq!(note.text, "one\ntwo\n\nend");
+    let mut search = Buffer::default();
+    search.replace(None, &note.text, false, None);
+    assert_eq!(search.text, "one two  end");
+    search.replace(None, &cjk, false, None);
+    assert!(search.text.len() <= 4096);
+  }
+
   #[test]
   fn edit_marked_text_after_a_surrogate_pair_and_delete_a_combining_cluster() {
     let mut b = Buffer::default();

@@ -41,17 +41,17 @@ pub enum Loaded {
 
 /// Heavy comparison and database work runs outside GPUI. Only the latest
 /// read may replace a selection. A write always runs through to completion.
-struct Job<T>(Receiver<Result<T>>);
+pub(crate) struct Job<T>(Receiver<Result<T>>);
 
 impl<T: Send + 'static> Job<T> {
-  fn start(task: impl FnOnce() -> Result<T> + Send + 'static) -> Self {
+  pub(crate) fn start(task: impl FnOnce() -> Result<T> + Send + 'static) -> Self {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
       let _ = tx.send(task());
     });
     Self(rx)
   }
-  fn take(slot: &mut Option<Self>) -> Option<Result<T>> {
+  pub(crate) fn take(slot: &mut Option<Self>) -> Option<Result<T>> {
     let result = match slot.as_ref()?.0.try_recv() {
       Ok(out) => out,
       Err(TryRecvError::Empty) => return None,

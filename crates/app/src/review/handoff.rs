@@ -67,6 +67,7 @@ impl Review {
     ensure!(
       !self.opening
         && !self.versions.busy()
+        && !self.comments.busy()
         && !self.proxies.busy()
         && !self.files.editing()
         && self.folders.progress().is_none()

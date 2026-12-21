@@ -9,7 +9,7 @@ use review_media::{Measurement, Memory};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-  cell::RefCell,
+  cell::{Cell, RefCell},
   collections::VecDeque,
   rc::Rc,
   time::{Duration, Instant},
@@ -218,13 +218,35 @@ impl Trace {
   }
 }
 
+/// Keep a receipt only for the working monitor. Recording this one
+/// time does not enable the profiler or retain a decoded surface.
+pub(super) type ScreenTime = Rc<Cell<Option<(u64, Time)>>>;
+
 pub(crate) struct Paint {
+  screen: Option<ScreenTime>,
+  epoch: u64,
+  at: Time,
+  trace: Option<Box<TracePaint>>,
+}
+
+impl Paint {
+  pub fn submit(self) {
+    if let Some(screen) = self.screen {
+      screen.set(Some((self.epoch, self.at)));
+    }
+    if let Some(trace) = self.trace {
+      trace.submit();
+    }
+  }
+}
+
+struct TracePaint {
   recorder: Recorder,
   frame: Frame,
   work: Option<Work>,
 }
 
-impl Paint {
+impl TracePaint {
   /// This is the submission to the window, before any platform compositor
   /// or physical display latency. Thumbnails never own a paint ticket.
   pub fn submit(mut self) {
@@ -330,7 +352,17 @@ impl Preview {
     }))
   }
 
-  pub fn monitor_paint(&self, m: &Model, t: &Transport, reference: bool) -> Option<Box<Paint>> {
+  pub fn monitor_paint(&self, m: &Model, t: &Transport, reference: bool) -> Option<Paint> {
+    let image = self.latest.as_ref()?;
+    Some(Paint {
+      screen: (!reference).then(|| self.screen_time.clone()),
+      epoch: image.epoch,
+      at: image.at,
+      trace: self.trace_paint(m, t, reference),
+    })
+  }
+
+  fn trace_paint(&self, m: &Model, t: &Transport, reference: bool) -> Option<Box<TracePaint>> {
     if !self.tracing() {
       return None;
     }
@@ -365,7 +397,7 @@ impl Preview {
       target_slot: target.index_of(step).ok()?,
       timing: None,
     };
-    Some(Box::new(Paint {
+    Some(Box::new(TracePaint {
       recorder: self.trace.0.clone(),
       frame,
       work: image.cost.as_deref().copied(),
