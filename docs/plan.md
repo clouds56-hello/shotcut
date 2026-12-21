@@ -285,6 +285,26 @@ The [native detail check](../crates/app/tests/native/detail.rs) compares 1280 ×
 
 The [history check](../crates/app/tests/native/comparison.rs) visits the same incoming shot at a dissolve on B and a cut on A. The playhead remains parked during inspection. Both native links and the agent resolve the new overlap at 2 seconds and the original hard cut at 6 seconds. The [order check](../crates/core/tests/reconcile.rs) narrows 512 repeated placements to the two in a late swap and exercises both decisions of a three-way ordering conflict.
 
+### Prepare the incoming shot without waiting for it
+
+A new recording may need much longer than one frame before it returns a sample. Let a single background worker try one incoming video cursor shortly before a cut. When the first visible frame is a composite, check whether a second cursor on the same worker can bring in the other layer without holding up the first. Bound the retained samples, count duplicate uses once and test partial readiness at the boundary. It gets a bounded lead and never renders ahead on the GPU. Leave the surface budget and playback clock alone. Take a finished cursor only at the intended cut, after checking the live path, media description, file stamp and timestamp. Skip speculative work on pauses and source inspection. Abandon superseded requests on seeks, document changes or new folder mappings. If nothing is ready, use the normal reader immediately.
+
+Exercise hard cuts, fractional starts, dissolves with no incoming contribution at progress zero, a retimed selection, repeated trims, two panes and camera changes. Force a stale answer by switching roots or changing the underlying file. Check a delayed answer and a disconnected worker. Count which cuts benefit and how long their reads took, including the sample memory awaiting handoff. Inspect the displayed result during a sequence with multiple recordings and stress an edit while a read is outstanding. Any dependency on the completion of unused work, a new frame or thread per tick, playback in an invalidated view, an obsolete input used after relinking or a different selected sample is a failure.
+
+### Keep sound after a slow read
+
+A queue running empty during a long recording currently makes the viewer abandon the sound clock for the rest of the session. A delayed but connected source should recover from the exact next unplayed stereo sample. Avoid a gap by keeping a reserve, then hold the playback cursor and tell the reviewer if that reserve runs out. Start again only after a safe amount of data arrives or the short tail is ready. Count recoveries even if no paint happened during the gap. Preserve real errors for failed reads, disconnected decoders, unordered samples and an unresponsive clock.
+
+Exercise manual playback and the live-device state machine without sending test audio to speakers. Force starvation mid-block, at a boundary, at the end of a short selection and across a replacement request. Verify the sample counter, levels and mix order. Keep the viewer responsive to pause, seek, mute, looping and live edits. Recheck A/B and a sustained edit with frequent cuts. A hidden permanent mute, skipped or repeated music, a stuck playhead, silent substitution of bad audio or reporting a stalled run as uninterrupted is a failure.
+
+### Keep the selected picture ahead of thumbnails
+
+In one of 18 isolated seeks across a short film, the slowest jump took 832 ms. The request spent 649 ms waiting for the worker and 147 ms drawing the two inputs. Inspect the task occupying this gap, including library, inspector, comparison and timeline imagery. Trace work by kind without writing file names. Measure again while changing the inspector, switching folders and scrolling filmstrips. A thumbnail request must not delay an unrelated seek behind slow storage. Limit decoding and texture memory, cancel superseded batches and retire resources when no longer useful. Check that a stable view still fills every visible tile and that a missed prediction cannot block the playhead or show a previous version's thumbnail.
+
+### Recognize the artwork under the shot strip
+
+Follow a specific insert from its layer in the inspector to the frame shown under the cut. The strip of a finished shot already has pictures. An overlay row still shows only the name of the source. Show the actual contents of that input at the indicated local instants, including transparency, offsets, nested shot renders, speed changes and holds. Keep layer identity and read the name on narrow spans. Check overlapping rows, fast zoom, clipping and a source shared by two overlays with different offsets. Compare live edits, undo and a revision, then return to the same instant. Check the cost with many layers and long timelines. Showing another instance's picture, capturing the composite instead of the isolated input, flooding work for hidden spans or making navigation count as an edit is a failure.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
@@ -398,3 +418,24 @@ The [native trace test](../crates/app/tests/native/trace.rs) joins both panes to
 In one run of the 1,872-slot mixed sequence, including seeks and rapid scrubbing, Review issued 1,945 requests. The window received 1,913 completions, including 22 from superseded views. Only 1,887 distinct requests produced monitor paints. The three slowest advancing requests took 131, 160 and 200 ms. The last spent 166 ms reading samples and 0.3 ms waiting on the final monitor submission. All three came in before their planned times. The slowest displayed seek spent 228 of 252 worker milliseconds in sample reads. The trace and comparisons indicate why reading ahead through a cut could help. They do not predict the result of jumping to an arbitrary position.
 
 A tagged 4K run started tracing after the first slot had settled. Each of the following 3,839 requests finished and reached a monitor. The longest worker time was 170 ms. The largest interval crossing a cut was 21.08 ms. This repeat was substantially faster than earlier passes on the same input. Test any change with the per-request timings as well as the monitor cadence.
+
+### First samples at a cut and audio recovery
+
+The [reader test](../crates/media/tests/video.rs) prepares two times of the same file in reverse order and offers only the second time on a second pass. It checks the decoded colors for both times, a change of root, a replaced original and a one millisecond difference across a hard cut. The [native test](../crates/app/tests/native/trace/performance.rs) checks a retimed dissolve starting at slot 24 but contributing at slot 25, followed by a two-layer cut at slot 84. The A/B picture reached in playback matches the one reached by direct seek.
+
+In the mixed 1,872-slot run, preparing just one reader still left an unprepared layer at two of the 15 cuts. At one of them, opening the second layer cost 295 ms in sample reads alone. The interval across the cut was 201.89 ms in A/B with scopes. A repeat with both inputs prepared reduced the read on the render worker to zero decoded samples there, the combined worker time to 10.6 ms and the monitor interval to 39.83 ms. These are independent passes on a shared machine. The largest interval anywhere in the second pass was 85.05 ms. The handoffs retained at most 23.65 MiB of decoded planes, in addition to active readers and presentation buffers. This does not account for the decoder's private allocations.
+
+The [audio interruption check](../crates/app/tests/native/trace.rs) holds the supply of stereo samples while playing two panes. It verifies the displayed time and trace on both sides, resumes on the same device clock and interrupts another wait by seeking. The [device checks](../crates/app/src/transport/tests.rs) and [native player reset](../crates/media/src/playback.rs) exercise the reader and player with an in-memory sink. Review with a physical device, slow removable storage and a real display remains important.
+
+The following runs use two spare readers at most. Cut work measures the first contributing frame of the incoming picture. The cut interval measures the gap between window submissions crossing the boundary. During a dissolve these events can differ by one slot. Starting immediately left the filmstrip and library busy. Waiting for tiles, then seeking, exercised 18 settled jumps and a burst of 55 more before playback.
+
+| Run | Prepared inputs at 15 cuts | Median / longest cut work (ms) | Longest cut interval (ms) | Missing slots | Reversed slots |
+| --- | --- | --- | --- | --- | --- |
+| Mixed recordings with sound, after seeks | 17 | 7.7 / 18.3 | 43.25 | 5 of 1,872 | 0 |
+| Mixed recordings with sound, start immediately | 17 | 7.6 / 14.8 | 68.96 | 7 of 1,872 | 0 |
+| Mixed recordings, A/B with sound and scopes | 17 | 8.1 / 32.6 | 59.83 | 8 of 1,872 | 0 |
+| Tagged 4K60 pattern | 15 | 8.8 / 13.4 | 23.64 | 5 of 3,840 | 0 |
+
+No audio refill was needed in these three runs with sound. A previous run exhausted the queue and lost its audio clock, which motivated the interruption test. For the seeks, the median time until the requested slot was ready was 114 ms. A separate [seek test](#keep-the-selected-picture-ahead-of-thumbnails) must account for the long wait behind other work.
+
+The separate untagged 4K60 check exercised the RGB fallback. All 15 incoming samples arrived. The longest preparation took 246.61 ms and the largest handoff retained 31.64 MiB. The monitor covered 3,837 of 3,840 slots with a 27.27 ms maximum interval over a cut. After 55 rapid seeks the selected region matched the direct seek pixel for pixel and matched again after a visit to a distant frame.

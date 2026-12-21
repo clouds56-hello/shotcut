@@ -12,6 +12,7 @@ unsafe extern "C" {
     frames: u32,
     message: *mut u8,
   ) -> i32;
+  fn rv_sound_reset(handle: *mut c_void, message: *mut u8) -> i32;
   fn rv_sound_position(handle: *mut c_void, start: i32, message: *mut u8) -> i64;
   fn rv_sound_read(handle: *mut c_void, frames: u32, dest: *mut f32, message: *mut u8) -> i32;
 }
@@ -45,6 +46,18 @@ impl Playback {
       )
     } == 0
     {
+      return Err(failure(&message));
+    }
+    Ok(())
+  }
+
+  /// Discard the old schedule and begin a new sample clock without
+  /// reconnecting the audio device. The player remains stopped.
+  pub fn reset(&mut self) -> Result<()> {
+    let mut message = [0; 512];
+    // SAFETY: The sink has a single owner. No native operation retains the
+    // output message or accesses another thread's player.
+    if unsafe { rv_sound_reset(self.0.0.as_ptr(), message.as_mut_ptr()) } == 0 {
       return Err(failure(&message));
     }
     Ok(())
@@ -106,6 +119,25 @@ fn hidden_preview_delivers_scheduled_stereo_and_counts_samples() -> Result<()> {
   assert_eq!(sink.position()?, 6000);
   for (got, want) in out.iter().flatten().zip(a.iter().flatten()) {
     assert!((got - want).abs() < 0.0001, "{got} vs {want}");
+  }
+  Ok(())
+}
+
+#[test]
+fn resetting_the_schedule_preserves_the_device_and_restarts_at_sample_zero() -> Result<()> {
+  let mut sink = Playback::open(true)?;
+  let mut out = [[0.; 2]; 128];
+  for sample in [[0.5, -0.25], [-0.25, 0.75], [0., 0.375]] {
+    sink.queue(&[sample; 256])?;
+    sink.start()?;
+    sink.read(&mut out)?;
+    for frame in out {
+      assert!((frame[0] - sample[0]).abs() < 0.0001);
+      assert!((frame[1] - sample[1]).abs() < 0.0001);
+    }
+    assert_eq!(sink.position()?, 128);
+    sink.reset()?;
+    assert_eq!(sink.position()?, 0);
   }
   Ok(())
 }

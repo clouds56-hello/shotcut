@@ -750,6 +750,7 @@ impl Review {
       }
       changed = true;
     }
+    let was_buffering = self.transport.buffering;
     if let Some(at) = self.transport.position() {
       let end = self.model.duration();
       let old = self.model.current();
@@ -776,6 +777,7 @@ impl Review {
         }
       }
     }
+    changed |= was_buffering != self.transport.buffering;
     let mut layout = crate::timeline::Layout::from_window(window);
     if self.transport.playing() {
       self.viewport.follow(&self.model);
@@ -894,7 +896,8 @@ impl Review {
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
-      "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,"muted":t.muted,"audio_peak":t.peak,
+      "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,
+      "audio_buffering":t.buffering,"audio_rebuffers":t.rebuffers,"muted":t.muted,"audio_peak":t.peak,
       "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
       "color_warnings":p.warnings,
       "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
@@ -1544,6 +1547,15 @@ impl Review {
           window,
           self.socket.as_deref().context("test socket missing")?,
         );
+      }
+      #[cfg(feature = "visual-tests")]
+      DelayAudioTest { blocked } => {
+        ensure!(
+          self.offscreen && !window.is_visible() && !window.is_window_active(),
+          "a hidden test window is required"
+        );
+        ensure!(self.transport.uses_audio(), "play audio first");
+        self.transport.withhold_audio(blocked);
       }
       #[cfg(feature = "visual-tests")]
       QuitTest {} => {

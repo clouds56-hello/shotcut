@@ -204,6 +204,11 @@ impl Video {
         .is_some_and(|last| at <= last || at.as_seconds() - last.as_seconds() <= 0.5)
   }
 
+  pub(crate) fn prime(&mut self, at: Time) -> Result<()> {
+    self.check_time(at)?;
+    self.select(at, &mut None)
+  }
+
   pub fn frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
     self.measured_frame(gpu, at, &mut None)
   }

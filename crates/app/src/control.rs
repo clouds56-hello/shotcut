@@ -244,6 +244,10 @@ pub enum Action {
     marked: bool,
   },
   #[cfg(feature = "visual-tests")]
+  DelayAudioTest {
+    blocked: bool,
+  },
+  #[cfg(feature = "visual-tests")]
   QuitTest {},
 }
 

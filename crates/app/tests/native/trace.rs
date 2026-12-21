@@ -161,3 +161,78 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
 
 #[path = "trace/performance.rs"]
 mod performance;
+
+#[test]
+fn audio_starvation_parks_both_panes_and_a_seek_cancels_the_wait() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let docs = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
+  let before = docs();
+  let out = capture_directory("audio-gap")?;
+  let app = Hidden::open(&dir, &project, 1170, 770, &out)?;
+  let initial = app.ready()?;
+  let block = |blocked| app.send(json!({"op":"delay_audio_test","blocked":blocked}));
+  assert!(block(true).is_err());
+  app.send(json!({"op":"compare","revision":initial["base"]}))?;
+  app.wait(|v| v["ready"] == true && v["sides"] == 2)?;
+  app.send(json!({"op":"start_trace"}))?;
+  app.send(json!({"op":"play"}))?;
+  let playing = app.wait(|v| v["audio_clock"] == true && v["at"] != initial["at"])?;
+  let park = |n| -> Result<Value> {
+    block(true)?;
+    let state = app.wait(|v| v["audio_buffering"] == true && v["ready"] == true)?;
+    assert_eq!(state["clock_generation"], playing["clock_generation"]);
+    assert_eq!(state["at"], state["shown_at"]);
+    assert_eq!(state["a_at"], state["at"]);
+    assert_eq!(state["sides"], 2);
+    assert_eq!(state["audio_queued"], 0);
+    assert_eq!(state["audio_rebuffers"], n);
+    assert!(state["audio_warning"].is_null());
+    assert_eq!(state["playing"], true);
+    Ok(state)
+  };
+  let stalled = park(1)?;
+  app.capture("waiting")?;
+  assert_eq!(app.ready()?["at"], stalled["at"]);
+  block(false)?;
+  let resumed = app.wait(|v| v["audio_buffering"] == false && v["at"] != stalled["at"])?;
+  assert_eq!(resumed["audio_clock"], true);
+  assert_eq!(resumed["clock_generation"], playing["clock_generation"]);
+  assert_eq!(resumed["audio_rebuffers"], 1);
+  assert!(resumed["audio_queued"].as_u64() > Some(0));
+  assert!(resumed["audio_warning"].is_null());
+  let second = park(2)?;
+  app.send(seek(5, 1))?;
+  let moved = app.wait(|v| {
+    v["audio_clock"] == true
+      && v["audio_queued"].as_u64() > Some(0)
+      && v["at"] != second["at"]
+      && v["at"] != seek(5, 1)["at"]
+  })?;
+  assert_ne!(moved["clock_generation"], playing["clock_generation"]);
+  assert_eq!(moved["audio_rebuffers"], 0);
+  assert_eq!(moved["audio_buffering"], false);
+  assert!(moved["audio_warning"].is_null());
+  app.send(json!({"op":"pause"}))?;
+  let paused = app.ready()?;
+  assert_eq!(paused["playing"], false);
+  assert_eq!(paused["token"], initial["token"]);
+  app.capture("recovered")?;
+  let log = app.send(json!({"op":"finish_trace"}))?;
+  let frames = log["paints"].as_array().unwrap();
+  for side in [false, true] {
+    assert!(frames.iter().any(|p| p["reference"] == side
+      && p["audio_buffering"] == true
+      && p["audio_rebuffers"] == 1
+      && p["visible"] == stalled["at"]));
+    assert!(frames.iter().any(|p| p["reference"] == side
+      && p["audio_buffering"] == false
+      && p["audio_rebuffers"] == 1
+      && p["audio"] == true));
+  }
+  assert!(before == docs());
+  app.quit()
+}

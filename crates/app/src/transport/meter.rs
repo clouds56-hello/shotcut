@@ -1,5 +1,5 @@
 //! Meter only audio which passed the playback cursor. The queued samples
-//! can be more than a quarter second ahead of the displayed picture.
+//! can be more than half a second ahead of the displayed picture.
 use review_media::SAMPLE_RATE;
 use std::collections::VecDeque;
 
@@ -14,7 +14,7 @@ impl Meter {
   pub fn new(origin: u64) -> Self {
     Self {
       first: origin,
-      data: VecDeque::with_capacity(24576),
+      data: VecDeque::with_capacity((super::DEVICE_AHEAD + super::buffer::BLOCK + WINDOW) as usize),
     }
   }
 

@@ -10,9 +10,9 @@ use std::{
 };
 
 pub(super) const BLOCK: u64 = 4096;
-// About 1.5 s at 48 kHz. One producer and one bounded queue per player.
+// About 2.5 s at 48 kHz. One producer and one bounded queue per player.
 // Blocks contain both pre-clamp meter samples and the mix for the device.
-const CAPACITY: usize = 18;
+const CAPACITY: usize = 30;
 
 pub(super) struct Block {
   pub at: u64,
@@ -63,8 +63,17 @@ impl Request {
   }
 }
 
-pub(super) struct Decoder(Sender<Request>);
-pub(super) struct Buffer(Receiver<Result<Block>>);
+#[cfg(feature = "visual-tests")]
+pub(super) type Gate = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
+pub(super) struct Decoder(
+  Sender<Request>,
+  #[cfg(feature = "visual-tests")] pub(super) Gate,
+);
+pub(super) struct Buffer(
+  Receiver<Result<Block>>,
+  #[cfg(feature = "visual-tests")] Gate,
+);
 
 impl Decoder {
   pub fn new() -> Result<Self> {
@@ -79,7 +88,11 @@ impl Decoder {
           }
         }
       })?;
-    Ok(Self(tx))
+    Ok(Self(
+      tx,
+      #[cfg(feature = "visual-tests")]
+      Gate::default(),
+    ))
   }
 
   pub fn prepare(&self, plan: Plan, origin: u64, end: u64) -> Result<Buffer> {
@@ -94,12 +107,22 @@ impl Decoder {
       })
       .ok()
       .context("audio decoder unavailable")?;
-    Ok(Buffer(rx))
+    Ok(Buffer(
+      rx,
+      #[cfg(feature = "visual-tests")]
+      self.1.clone(),
+    ))
   }
 }
 
 impl Buffer {
   pub fn poll(&self) -> Result<Option<Block>> {
+    // A hidden integration test can withhold otherwise ready blocks.
+    // Keep the decoder connected and preserve the normal playback path.
+    #[cfg(feature = "visual-tests")]
+    if self.1.load(std::sync::atomic::Ordering::Relaxed) {
+      return Ok(None);
+    }
     match self.0.try_recv() {
       Ok(result) => result.map(Some),
       Err(TryRecvError::Empty) => Ok(None),
@@ -111,5 +134,12 @@ impl Buffer {
 #[cfg(test)]
 pub(super) fn manual() -> (SyncSender<Result<Block>>, Buffer) {
   let (tx, rx) = mpsc::sync_channel(CAPACITY);
-  (tx, Buffer(rx))
+  (
+    tx,
+    Buffer(
+      rx,
+      #[cfg(feature = "visual-tests")]
+      Gate::default(),
+    ),
+  )
 }

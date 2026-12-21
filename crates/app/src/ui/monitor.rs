@@ -728,9 +728,17 @@ impl Review {
       .px(px(12.))
       .h(px(46.))
       .bg(rgb(PANEL))
-      .child(mono(stamp(m.current()), MINT, 13.));
+      .child(if t.buffering && width <= 525. {
+        strong("Buffering…", AMBER, 12.)
+      } else {
+        mono(stamp(m.current()), MINT, 13.)
+      });
     if width > 525. {
-      bar = bar.child(mono(format!(" / {}", stamp(m.duration())), DIM, 12.));
+      bar = bar.child(if t.buffering {
+        strong("Buffering audio…", AMBER, 12.).ml(px(6.))
+      } else {
+        mono(format!(" / {}", stamp(m.duration())), DIM, 12.)
+      });
     }
     bar = bar.child(space());
     let nav = |forward: bool, cx: &mut Context<Review>| {

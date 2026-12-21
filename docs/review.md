@@ -85,6 +85,10 @@ In Camera, Canvas and picture inputs, double-click a detail to inspect the previ
 
 The viewer prepares about 400 ms of pictures across a cut, subject to the [shared memory and slot limits](architecture.md#keep-the-player-clock-independent-of-decoding). At a typical 1280 × 720 preview this allows 12 future frames at 29.97 fps or 24 at 60 fps. The audio clock decides which picture to present. Changes to the viewpoint or document retire the previous generation. A skipped display tick can retire obsolete work. The viewer reports its requested time, shown time, number of queued pictures and count of prefetched pictures used. Use the [monitor trace](agent.md#measure-native-playback) to distinguish a prepared picture from an image submitted to the window. Neither measures physical display scanout.
 
+Before a cut the player can also read the first samples of up to two incoming videos on a separate thread. A jump or change of working file discards the prediction. A late sample follows the ordinary playback path.
+
+If a slow audio read exhausts the queue, **Buffering audio…** appears and both panes wait at the last audible time. Playback resumes on the next sample when sound is ready. You can pause or seek while waiting. A persistent failure appears as an audio error.
+
 Test input dispatch uses the hidden GPUI window directly. Input simulation and scene capture require both the visual test feature and an inactive, invisible test window. No operating system input is synthesized.
 
 When opening a different working file, update the browser, inspector, timeline, media root and the agent's active session together. A failed open must retain the previous session. Keep local window preferences in a separate workspace file. On relaunch, use the saved sequence, placement, local time and observer where available. Never infer an edit, new working copy or release from opening a window. A disconnected history must not invalidate the working file.

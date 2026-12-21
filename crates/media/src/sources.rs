@@ -10,8 +10,11 @@ use std::{
   path::{Path, PathBuf},
 };
 
-/// Optional measurement of a single monitor request. Includes only this
-/// worker's synchronous input preparation. Device totals are wider in scope.
+mod prepare;
+pub use prepare::{Preparation, PreparedVideo};
+
+/// Timing fields cover synchronous work only. A speculative read is
+/// reported separately. Device totals are wider in scope.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct SourceCost {
   pub inputs: u32,
@@ -22,6 +25,8 @@ pub struct SourceCost {
   pub source_us: u64,
   pub video_us: u64,
   pub reader: crate::ReaderCost,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub preparation: Option<Preparation>,
   pub cursors: usize,
   pub video_bytes: u64,
   pub image_bytes: u64,
@@ -241,6 +246,7 @@ pub struct Sources {
   /// recency and compare complete text and style before reusing a texture.
   titles: BTreeMap<u64, (Title, Input)>,
   videos: VecDeque<Cached<Video>>,
+  prepared: Vec<PreparedVideo>,
   pub(crate) cost: Option<SourceCost>,
   last_video: Option<Id>,
   clock: u64,
@@ -253,6 +259,7 @@ impl Sources {
       images: BTreeMap::new(),
       titles: BTreeMap::new(),
       videos: VecDeque::new(),
+      prepared: Vec::new(),
       cost: None,
       last_video: None,
       clock: 0,
@@ -268,6 +275,7 @@ impl Sources {
     self.images.retain(|_, entry| same(&entry.media));
     self.videos.retain(|entry| same(&entry.media));
     self.last_video = None;
+    self.prepared.clear();
     self.root = root;
   }
 
@@ -288,6 +296,7 @@ impl Sources {
     self.clock
   }
   pub(crate) fn retire_unused(&mut self, marker: u64) {
+    self.prepared.clear();
     self.videos.retain(|reader| reader.used > marker);
     if self.videos.is_empty() {
       self.last_video = None;
@@ -406,17 +415,21 @@ impl Sources {
       .filter(|(_, item)| item.matches(media, stamp) && item.source.can_continue(at))
       .max_by_key(|(_, item)| item.source.selected_time())
       .map(|(i, _)| i);
-    if nearest.is_none()
-      && let Some(cost) = &mut self.cost
-    {
-      cost.cold_cursors += 1;
-    }
     let old = if let Some(i) = nearest {
       self.videos.remove(i)
-    } else if self.videos.len() == VIDEO_LIMIT {
-      self.videos.pop_front().filter(|c| c.matches(media, stamp))
+    } else if let Some(ready) = self.prepared_reader(path, stamp, media, at) {
+      if self.videos.len() == VIDEO_LIMIT {
+        self.videos.pop_front();
+      }
+      Some(ready)
     } else {
-      None
+      if let Some(cost) = &mut self.cost {
+        cost.cold_cursors += 1;
+      }
+      (self.videos.len() == VIDEO_LIMIT)
+        .then(|| self.videos.pop_front())
+        .flatten()
+        .filter(|c| c.matches(media, stamp))
     };
     let mut item = match old {
       Some(item) => item,

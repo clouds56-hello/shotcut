@@ -49,7 +49,12 @@ impl Engine {
   /// monitors and every layer of a transition. A superseded 4K cursor
   /// can otherwise hold two large surfaces and its own decoder queue
   /// through an entire unrelated shot. Scrubbing uses a separate policy.
-  pub fn playback_frame<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+  pub fn playback_frame<R>(
+    &mut self,
+    prepared: impl IntoIterator<Item = crate::PreparedVideo>,
+    draw: impl FnOnce(&mut Self) -> R,
+  ) -> R {
+    self.sources.prepare_frame(prepared);
     let marker = self.sources.marker();
     let result = draw(self);
     self.sources.retire_unused(marker);

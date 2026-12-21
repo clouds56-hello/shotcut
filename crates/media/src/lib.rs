@@ -16,7 +16,7 @@ pub use identity::file_identity;
 mod report;
 pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod sources;
-pub use sources::{MediaRoot, SourceCost, Sources, supported_file};
+pub use sources::{MediaRoot, Preparation, PreparedVideo, SourceCost, Sources, supported_file};
 mod mix;
 pub use mix::{LevelsReport, MixReport, Mixer, SAMPLE_RATE, Tap};
 mod output;

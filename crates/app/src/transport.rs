@@ -68,10 +68,14 @@ struct Stream {
   start: Option<Instant>,
   manual: bool,
   peak: f32,
+  rebuffers: u64,
   meter: meter::Meter,
 }
 
-const DEVICE_AHEAD: u64 = 3 * buffer::BLOCK;
+// Start promptly. Once playing, keep enough sound scheduled for a slow
+// disk read or a delayed device tick without changing start latency.
+const START_AHEAD: u64 = 3 * buffer::BLOCK;
+const DEVICE_AHEAD: u64 = 6 * buffer::BLOCK;
 
 impl Stream {
   fn start(plan: Plan, manual: bool, decoder: &buffer::Decoder) -> Result<Self> {
@@ -99,18 +103,30 @@ impl Stream {
       start: None,
       manual,
       peak: 0.,
+      rebuffers: 0,
       meter: meter::Meter::new(origin),
     })
   }
 
   /// No media reads, waiting for channel messages or mixing on this thread.
   fn fill(&mut self, at: u64) -> Result<()> {
-    ensure!(at <= self.next, "preview audio underrun");
-    while self.next < self.end && self.next - at < DEVICE_AHEAD {
+    ensure!(at <= self.next, "device advanced past the audio schedule");
+    let ahead = if self.start.is_some() {
+      DEVICE_AHEAD
+    } else {
+      START_AHEAD
+    };
+    while self.next < self.end && self.next - at < ahead {
       let Some(block) = self.pending.poll()? else {
         break;
       };
       ensure!(block.at == self.next, "audio block out of order");
+      ensure!(
+        !block.mix.is_empty()
+          && block.mix.len() == block.meter.len()
+          && block.mix.len() as u64 <= buffer::BLOCK.min(self.end - self.next),
+        "invalid playback block length"
+      );
       self.sink.queue(&block.mix)?;
       self.meter.push(block.at, &block.meter);
       self.next += block.mix.len() as u64;
@@ -118,10 +134,31 @@ impl Stream {
     Ok(())
   }
 
+  // The player drained its last scheduled block before another block
+  // arrived. Keep the producer and session. Restart the device clock at
+  // the first sample the listener has not heard, ignoring elapsed silence.
+  fn rebuffer(&mut self) -> Result<Option<Reading>> {
+    self.sink.reset()?;
+    self.origin = self.next;
+    self.meter = meter::Meter::new(self.origin);
+    self.start = None;
+    self.rebuffers += 1;
+    Ok(Some(Reading {
+      at: self.origin,
+      queued: 0,
+      peak: self.peak,
+      levels: [0.; 2],
+      buffering: true,
+      rebuffers: self.rebuffers,
+    }))
+  }
+
   fn pulse(&mut self) -> Result<Option<Reading>> {
     if self.origin >= self.end {
       return Ok(Some(Reading {
         at: self.end,
+        buffering: false,
+        rebuffers: self.rebuffers,
         peak: 0.,
         levels: [0.; 2],
         queued: 0,
@@ -131,13 +168,16 @@ impl Stream {
       t
     } else {
       self.fill(self.origin)?;
-      if self.next < self.end && self.next - self.origin < DEVICE_AHEAD {
+      if self.next < self.end && self.next - self.origin < START_AHEAD {
         return Ok(None);
       }
       self.sink.start()?;
       *self.start.insert(Instant::now())
     };
     let mut at = (self.origin + self.sink.position()?).min(self.end);
+    if !self.manual && at >= self.next && self.next < self.end {
+      return self.rebuffer();
+    }
     self.fill(at)?;
     if self.manual {
       let target = (self.origin + (start.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as u64)
@@ -145,7 +185,9 @@ impl Stream {
       let mut samples = [[0.; 2]; buffer::BLOCK as usize];
       while at < target {
         self.fill(at)?;
-        ensure!(self.next > at, "preview audio underrun");
+        if self.next == at {
+          return self.rebuffer();
+        }
         let count = (target.min(self.next) - at).min(buffer::BLOCK);
         let chunk = &mut samples[..count as usize];
         self.sink.read(chunk)?;
@@ -165,11 +207,15 @@ impl Stream {
       peak: self.peak,
       levels,
       queued: self.next - at,
+      buffering: false,
+      rebuffers: self.rebuffers,
     }))
   }
 }
 
 struct Reading {
+  buffering: bool,
+  rebuffers: u64,
   queued: u64,
   at: u64,
   peak: f32,
@@ -229,6 +275,8 @@ fn audio(manual: bool, decoder: buffer::Decoder, rx: Receiver<Command>, tx: Send
 }
 
 pub struct Transport {
+  #[cfg(feature = "visual-tests")]
+  withheld: buffer::Gate,
   pub root: MediaRoot,
   tx: Sender<Command>,
   rx: Receiver<Pulse>,
@@ -241,6 +289,8 @@ pub struct Transport {
   pub muted: bool,
   pub looping: bool,
   pub queued: u64,
+  pub buffering: bool,
+  pub rebuffers: u64,
   pub peak: f32,
   pub levels: [f32; 2],
   pub warning: Option<String>,
@@ -251,10 +301,14 @@ impl Transport {
     let (tx, control) = mpsc::channel();
     let (events, rx) = mpsc::channel();
     let decoder = buffer::Decoder::new()?;
+    #[cfg(feature = "visual-tests")]
+    let withheld = decoder.1.clone();
     thread::Builder::new()
       .name("preview audio".into())
       .spawn(move || audio(manual, decoder, control, events))?;
     Ok(Self {
+      #[cfg(feature = "visual-tests")]
+      withheld,
       root,
       tx,
       rx,
@@ -267,6 +321,8 @@ impl Transport {
       muted: false,
       looping: false,
       queued: 0,
+      buffering: false,
+      rebuffers: 0,
       peak: 0.,
       levels: [0.; 2],
       warning: None,
@@ -283,7 +339,16 @@ impl Transport {
   pub fn uses_audio(&self) -> bool {
     self.sample.is_some()
   }
+  #[cfg(feature = "visual-tests")]
+  pub fn withhold_audio(&self, blocked: bool) {
+    self
+      .withheld
+      .store(blocked, std::sync::atomic::Ordering::Relaxed);
+  }
+
   pub fn stop(&mut self) {
+    #[cfg(feature = "visual-tests")]
+    self.withhold_audio(false);
     if self.uses_audio() {
       let _ = self.tx.send(Command::Stop);
     }
@@ -292,6 +357,7 @@ impl Transport {
     self.anchor = None;
     self.sample = None;
     self.queued = 0;
+    self.buffering = false;
     self.levels = [0.; 2];
   }
   pub fn play(
@@ -303,6 +369,7 @@ impl Transport {
     solo: Option<Id>,
   ) {
     self.stop();
+    self.rebuffers = 0;
     self.peak = 0.;
     self.solo = solo.clone();
     self.warning = None;
@@ -332,6 +399,7 @@ impl Transport {
   fn fallback(&mut self, message: String) {
     self.warning = Some(message);
     self.queued = 0;
+    self.buffering = false;
     self.levels = [0.; 2];
     if let Some(pos) = self.sample.take() {
       let _ = self.tx.send(Command::Stop);
@@ -357,7 +425,11 @@ impl Transport {
           peak,
           levels,
           queued,
+          buffering,
+          rebuffers,
         }) => {
+          self.buffering = buffering;
+          self.rebuffers = rebuffers;
           self.queued = queued;
           self.sample = Time::new(at, SAMPLE_RATE).ok();
           self.peak = peak;

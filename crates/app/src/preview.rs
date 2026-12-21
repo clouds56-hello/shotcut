@@ -21,6 +21,7 @@ mod budget;
 pub use budget::Quality;
 use budget::Screen;
 mod files;
+mod incoming;
 mod trace;
 pub(crate) use trace::Paint;
 mod waveform;
@@ -353,6 +354,7 @@ enum Command {
   Locations(MediaRoot),
   Schedule {
     epoch: u64,
+    advancing: bool,
     from: Time,
     until: Time,
     pictures: Vec<Request>,
@@ -390,6 +392,7 @@ fn format_error(error: anyhow::Error) -> String {
 
 fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<()> {
   let mut engine = Engine::new(root.clone())?;
+  let mut incoming = incoming::Incoming::default();
   let mut files = (0, VecDeque::new(), root.clone());
   let mut thumbs: Option<Thumbs> = None;
   let mut pictures = VecDeque::<Request>::new();
@@ -403,17 +406,25 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
     for request in first.into_iter().chain(rx.try_iter()) {
       match request {
         Command::Locations(updated) => {
+          incoming.cancel();
           root = updated;
           engine.update_root(root.clone());
           files = (0, VecDeque::new(), root.clone());
         }
         Command::Schedule {
           epoch,
+          advancing,
           from,
           until,
           pictures: jobs,
         } => {
-          pictures.retain(|job| job.epoch == epoch && job.at >= from && job.at <= until);
+          incoming.revise(epoch, advancing);
+          // A queued picture can survive a pause or a resume at the
+          // same instant. The newest schedule owns its playback policy.
+          pictures.retain_mut(|job| {
+            job.advancing = advancing;
+            job.epoch == epoch && job.at >= from && job.at <= until
+          });
           pictures.extend(jobs);
         }
         Command::Thumbnails(jobs) => thumbs = Some(jobs),
@@ -427,7 +438,7 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
       });
       let render = |engine: &mut Engine| (job.render(engine, false), job.render(engine, true));
       let (image, reference) = if job.advancing {
-        engine.playback_frame(render)
+        engine.playback_frame(incoming.take(job.epoch, job.at), render)
       } else {
         render(&mut engine)
       };
@@ -441,6 +452,7 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
           measurement: engine.finish_measurement()?,
         }))
       });
+      incoming.schedule(&job, &root);
       Ready::Frame(Displayed {
         cost,
         prefetched: false,
@@ -663,6 +675,7 @@ impl Preview {
       .tx
       .send(Command::Schedule {
         epoch: self.epoch,
+        advancing: playing,
         from: now,
         until,
         pictures,

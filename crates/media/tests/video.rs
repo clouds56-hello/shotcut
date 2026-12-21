@@ -192,3 +192,105 @@ fn sub_nanosecond_seeks_present_the_correct_side_of_a_cut() -> Result<()> {
   }
   Ok(())
 }
+
+#[test]
+fn adopt_only_the_exact_prepared_input_after_a_seek_or_folder_change() -> Result<()> {
+  use review_core::{Edit, Id, Object, Project};
+  use review_media::{Engine, MediaRoot, PreparedVideo};
+  let first = tempfile::tempdir()?;
+  let second = tempfile::tempdir()?;
+  let file = first.path().join("take.mp4");
+  recording(&file, "320x180")?;
+  std::fs::copy(&file, second.path().join("take.mp4"))?;
+  let root = MediaRoot::new(first.path())?;
+  let media = root.import("take.mp4", true)?;
+  let size = Size {
+    width: 320,
+    height: 180,
+  };
+  let id: Id = "video".parse().unwrap();
+  let project = Project::default().edit(&[Edit::Create {
+    id: id.clone(),
+    name: "Cut".into(),
+    object: Object::Media(media.clone()),
+  }])?;
+  let prime = |at| {
+    std::thread::scope(|scope| {
+      scope
+        .spawn(|| root.prepare_video(&media, at, true))
+        .join()
+        .unwrap()
+    })
+  };
+  let picture = |at| -> Result<_> {
+    Ok(Picture {
+      shot: id.clone(),
+      target: None,
+      at,
+      size,
+      camera: Camera::default(),
+      post: vec![],
+      content: project.source_at(&id, at)?,
+    })
+  };
+  let mut engine = Engine::new(root.clone())?;
+  let mut render =
+    |folder: MediaRoot, pending: PreparedVideo, at: Time, used: bool| -> Result<()> {
+      engine.update_root(folder);
+      engine.playback_frame(None, |_| ());
+      let pic = picture(at)?;
+      engine.start_measurement();
+      let frame = engine.playback_frame(Some(pending), |e| e.picture(&project, &pic, size))?;
+      let cost = engine.finish_measurement().unwrap().inputs;
+      let hint = cost.preparation.unwrap();
+      assert_eq!(hint.offered, 1);
+      assert_eq!(hint.adopted, u32::from(used));
+      assert!(hint.video_bytes > 0 && hint.elapsed_us > 0);
+      assert_eq!(cost.cursors, 1);
+      assert_eq!(cost.opened, u32::from(!used));
+      assert_eq!(cost.cold_cursors, u32::from(!used));
+      assert_eq!(cost.reader.seeks, u32::from(!used));
+      assert_eq!(cost.reader.decoded == 0, used);
+      let pixels = engine.renderer.capture(&frame)?;
+      let color = pixels.pixel(160, 90);
+      assert_eq!(color[0] > 200, at < Time::millis(500));
+      assert_eq!(color[2] > 200, at >= Time::millis(500));
+      Ok(())
+    };
+  let at = Time::millis(499);
+  render(root.clone(), prime(at)?, at, true)?;
+  render(root.clone(), prime(at)?, Time::millis(500), false)?;
+  render(MediaRoot::new(second.path())?, prime(at)?, at, false)?;
+  let old = prime(at)?;
+  std::fs::rename(&file, first.path().join("previous.mp4"))?;
+  std::fs::copy(second.path().join("take.mp4"), &file)?;
+  render(root.clone(), old, at, false)?;
+  assert!(prime(Time::seconds(1)).is_err());
+  // Two different instants of one original. Offer them in reverse order
+  // and again with only one ready, then verify each actual image.
+  let red = Time::millis(140);
+  let blue = Time::millis(850);
+  for both in [true, false] {
+    engine.playback_frame(None, |_| ());
+    let mut pending = vec![prime(blue)?];
+    if both {
+      pending.push(prime(red)?);
+    }
+    engine.start_measurement();
+    let pixels = engine.playback_frame(pending, |e| -> Result<_> {
+      let a = e.picture(&project, &picture(red)?, size)?;
+      let b = e.picture(&project, &picture(blue)?, size)?;
+      Ok([e.renderer.capture(&a)?, e.renderer.capture(&b)?])
+    })?;
+    let cost = engine.finish_measurement().unwrap().inputs;
+    let hint = cost.preparation.unwrap();
+    assert_eq!(hint.offered, 1 + u32::from(both));
+    assert_eq!(hint.adopted, hint.offered);
+    assert_eq!(cost.cursors, 2);
+    assert_eq!(cost.cold_cursors, u32::from(!both));
+    assert_eq!(cost.reader.seeks, u32::from(!both));
+    assert!(pixels[0].pixel(160, 90)[0] > 200);
+    assert!(pixels[1].pixel(160, 90)[2] > 200);
+  }
+  Ok(())
+}

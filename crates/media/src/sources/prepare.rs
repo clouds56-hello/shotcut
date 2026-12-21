@@ -1,0 +1,131 @@
+//! A separate media worker may prime incoming readers for the next cut.
+//! No texture or device crosses that boundary. The normal path rechecks
+//! the input before permitting the prepared cursor to serve a frame.
+use super::{Cached, MediaRoot, Sources, Stamp, verify};
+use crate::Video;
+use anyhow::{Result, ensure};
+use review_core::{Media, MediaKind, Time};
+use std::{
+  path::{Path, PathBuf},
+  time::Instant,
+};
+
+/// Cost outside the render worker. Excludes AVFoundation's private buffers.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Preparation {
+  pub offered: u32,
+  pub adopted: u32,
+  pub elapsed_us: u64,
+  pub ready_us: u64,
+  pub video_bytes: u64,
+}
+
+pub struct PreparedVideo {
+  path: PathBuf,
+  item: Cached<Video>,
+  at: Time,
+  measured: Option<(Instant, u64)>,
+}
+
+// SAFETY: This is a one-owner transfer of the retained RVSource after its
+// synchronous reader calls have returned. It contains no thread-bound UI
+// or GPU objects. All native calls, including release, have their own
+// autorelease pool. No other thread retains an access path to the reader.
+// Only immutable retained pixel buffers accompany it. The wrapper exposes
+// no shared reader access and the general native handle remains non-Send.
+unsafe impl Send for PreparedVideo {}
+
+impl PreparedVideo {
+  /// Keep prospective readers separate from the active decoder cache.
+  pub const LIMIT: usize = 2;
+  pub const SAMPLE_BUDGET: u64 = 80 * 1024 * 1024;
+
+  pub fn retained_bytes(&self) -> u64 {
+    self.item.source.retained_bytes()
+  }
+}
+
+impl MediaRoot {
+  /// Speculative reads are optional. Failures here leave the normal
+  /// synchronous error path in charge when the input actually appears.
+  pub fn prepare_video(&self, media: &Media, at: Time, measure: bool) -> Result<PreparedVideo> {
+    let start = measure.then(Instant::now);
+    let path = self.select(media.folder.as_ref()).resolve(&media.path)?;
+    let stamp = Stamp::from(path.metadata()?);
+    verify(&path, stamp, media)?;
+    let mut source = Video::open(&path)?;
+    ensure!(source.kind()? == media.media, "video description changed");
+    let MediaKind::Video { size, .. } = media.media else {
+      anyhow::bail!("expected video")
+    };
+    ensure!(
+      u64::from(size.width) * u64::from(size.height) <= 4096 * 2160,
+      "skip speculative decoding above 4K"
+    );
+    source.prime(at)?;
+    ensure!(
+      Stamp::from(path.metadata()?) == stamp,
+      "video changed while preparing it"
+    );
+    let measured = start.map(|t| {
+      let finished = Instant::now();
+      (finished, finished.duration_since(t).as_micros() as u64)
+    });
+    Ok(PreparedVideo {
+      path,
+      at,
+      measured,
+      item: Cached {
+        source,
+        stamp,
+        media: media.clone(),
+        used: 0,
+      },
+    })
+  }
+}
+
+impl Sources {
+  pub(crate) fn prepare_frame(&mut self, readers: impl IntoIterator<Item = PreparedVideo>) {
+    self.prepared.clear();
+    let mut remaining = PreparedVideo::SAMPLE_BUDGET;
+    for reader in readers.into_iter().take(PreparedVideo::LIMIT) {
+      let bytes = reader.retained_bytes();
+      if bytes > remaining {
+        continue;
+      }
+      remaining -= bytes;
+      if let Some(cost) = &mut self.cost
+        && let Some((when, measured)) = reader.measured
+      {
+        let total = cost.preparation.get_or_insert_with(Preparation::default);
+        total.offered += 1;
+        total.video_bytes += bytes;
+        total.elapsed_us += measured;
+        // Results come from one worker in completion order.
+        total.ready_us = when.elapsed().as_micros() as u64;
+      }
+      self.prepared.push(reader);
+    }
+  }
+
+  pub(super) fn prepared_reader(
+    &mut self,
+    path: &Path,
+    stamp: Stamp,
+    media: &Media,
+    at: Time,
+  ) -> Option<Cached<Video>> {
+    let index = self
+      .prepared
+      .iter()
+      .position(|p| p.path == path && p.item.matches(media, stamp) && p.at == at)?;
+    let reader = self.prepared.swap_remove(index);
+    if reader.measured.is_some()
+      && let Some(metrics) = self.cost.as_mut().and_then(|c| c.preparation.as_mut())
+    {
+      metrics.adopted += 1;
+    }
+    Some(reader.item)
+  }
+}

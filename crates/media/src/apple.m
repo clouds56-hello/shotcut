@@ -532,6 +532,7 @@ int rv_read_audio(void *handle, int64_t start, uint32_t frames, float *dest, cha
 @property(nonatomic, strong) AVAudioPlayerNode *player;
 @property(nonatomic, strong) AVAudioFormat *format;
 @property(nonatomic, strong) AVAudioPCMBuffer *sink;
+@property(nonatomic) AVAudioFramePosition manualOrigin;
 @end
 
 @implementation RVSound
@@ -587,13 +588,27 @@ int rv_sound_schedule(void *handle, const float *input, uint32_t frames, char *m
   }
 }
 
+// Reuse the current device when a late reader exhausts its scheduled PCM.
+// Stopping the node resets its sample time. A manual engine's render time
+// keeps advancing, so expose the same relative clock for both sinks.
+int rv_sound_reset(void *handle, char *message) {
+  @autoreleasepool {
+    @try {
+      RVSound *sound = (__bridge RVSound *)handle;
+      [sound.player stop];
+      if (sound.sink) sound.manualOrigin = sound.engine.manualRenderingSampleTime;
+      return 1;
+    } @catch (NSException *exception) { fail(message,exception.reason); return 0; }
+  }
+}
+
 int64_t rv_sound_position(void *handle, int start, char *message) {
   @autoreleasepool {
     @try {
       RVSound *sound = (__bridge RVSound *)handle;
       if (start) [sound.player play];
       if (!sound.engine.running) { fail(message,@"Audio playback stopped"); return -1; }
-      if (sound.sink) return sound.engine.manualRenderingSampleTime;
+      if (sound.sink) return sound.engine.manualRenderingSampleTime - sound.manualOrigin;
       AVAudioTime *output = sound.player.lastRenderTime;
       AVAudioTime *at = output ? [sound.player playerTimeForNodeTime:output] : nil;
       return at.isSampleTimeValid ? MAX(at.sampleTime,0) : 0;
