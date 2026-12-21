@@ -13,6 +13,27 @@ use std::{
   ptr::{self, NonNull},
 };
 
+/// Time spent in sequential parts of a video request. A held sample may
+/// produce an input without a new decode or a seek.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct ReaderCost {
+  pub cursor_us: u64,
+  pub seeks: u32,
+  pub seek_us: u64,
+  pub decoded: u32,
+  pub read_us: u64,
+  pub import_us: u64,
+  pub fallbacks: u32,
+}
+
+pub(crate) fn timed<T>(counter: Option<&mut u64>, f: impl FnOnce() -> T) -> T {
+  let Some(counter) = counter else { return f() };
+  let start = std::time::Instant::now();
+  let value = f();
+  *counter += start.elapsed().as_micros() as u64;
+  value
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct Info {
@@ -112,20 +133,20 @@ impl Video {
     })
   }
 
-  fn decode(&mut self) -> Result<Option<Decoded>> {
+  fn decode(&mut self, stats: &mut Option<ReaderCost>) -> Result<Option<Decoded>> {
     let mut pts = Stamp::default();
     let mut raw = ptr::null_mut();
     let mut message = [0; 512];
     // SAFETY: This reader is single-owner, all output slots are writable,
     // and the native helper retains a returned buffer before releasing its sample.
-    let result = unsafe {
+    let result = timed(stats.as_mut().map(|s| &mut s.read_us), || unsafe {
       rv_next(
         self.handle.0.as_ptr(),
         &mut pts,
         &mut raw,
         message.as_mut_ptr(),
       )
-    };
+    });
     if result == 0 {
       return Ok(None);
     }
@@ -134,24 +155,31 @@ impl Video {
     }
     let ptr = NonNull::new(raw).context("video frame is missing")?;
     let pixels = Buffer(unsafe { CFRetained::from_raw(ptr) });
+    if let Some(cost) = stats {
+      cost.decoded += 1;
+    }
     Ok(Some(Decoded {
       at: pts.time()?,
       pixels,
     }))
   }
 
-  fn seek(&mut self, start: Time) -> Result<()> {
+  fn seek(&mut self, start: Time, stats: &mut Option<ReaderCost>) -> Result<()> {
     self.current = None;
     self.next = None;
     self.ended = false;
     self.last = None;
     let mut message = [0; 512];
+    let hint = Stamp::seek_hint(start)?;
+    if let Some(cost) = stats {
+      cost.seeks += 1;
+    }
     // SAFETY: The handle is live, the timestamp fits CMTime, and the native
     // helper has a fixed 512-byte error buffer.
-    if unsafe {
+    if timed(stats.as_mut().map(|s| &mut s.seek_us), || unsafe {
       rv_seek(
         self.handle.0.as_ptr(),
-        Stamp::seek_hint(start)?,
+        hint,
         if self.info.matrix != 0 {
           self.info.pixel_format
         } else {
@@ -159,11 +187,11 @@ impl Video {
         },
         message.as_mut_ptr(),
       )
-    } == 0
+    }) == 0
     {
       return Err(failure(&message));
     }
-    self.current = self.decode()?;
+    self.current = self.decode(stats)?;
     Ok(())
   }
 
@@ -177,32 +205,58 @@ impl Video {
   }
 
   pub fn frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
-    match self.read_frame(gpu, at) {
-      Err(_) if self.info.matrix != 0 && at < self.info.duration.time()? => {
+    self.measured_frame(gpu, at, &mut None)
+  }
+
+  pub(crate) fn measured_frame(
+    &mut self,
+    gpu: &Gpu,
+    at: Time,
+    stats: &mut Option<ReaderCost>,
+  ) -> Result<Input> {
+    self.check_time(at)?;
+    match self.read_frame(gpu, at, stats) {
+      Err(_) if self.info.matrix != 0 => {
         // A platform decoder may reject the two-plane format or omit a
         // bindable surface. Retry the exact time once on the RGB path.
         self.info.matrix = 0;
         self.last = None;
-        self.read_frame(gpu, at)
+        if let Some(cost) = stats {
+          cost.fallbacks += 1;
+        }
+        self.read_frame(gpu, at, stats)
       }
       other => other,
     }
   }
 
-  fn read_frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
+  fn check_time(&self, at: Time) -> Result<()> {
     ensure!(self.info.video != 0, "the asset has no video");
     ensure!(
       at < self.info.duration.time()?,
       "time outside video duration"
     );
+    Ok(())
+  }
+
+  fn read_frame(&mut self, gpu: &Gpu, at: Time, stats: &mut Option<ReaderCost>) -> Result<Input> {
+    self.select(at, stats)?;
+    let current = self.current.as_ref().context("no selected frame")?;
+    let input = timed(stats.as_mut().map(|s| &mut s.import_us), || {
+      current.pixels.sampled_video(gpu, self.info.matrix)
+    })?;
+    Ok(input.oriented(self.info.transform.map(|x| x as f32)))
+  }
+
+  fn select(&mut self, at: Time, stats: &mut Option<ReaderCost>) -> Result<()> {
     if !self.can_continue(at) {
-      self.seek(at)?;
+      self.seek(at, stats)?;
       // Unindexed material can have a hold longer than its initial preroll.
       // Widen the search without assuming a particular recording frame rate.
       let mut back = Time::seconds(1);
       while self.current.as_ref().is_none_or(|c| c.at > at) && at > Time::ZERO {
         let start = at.minus(back).unwrap_or_default();
-        self.seek(start)?;
+        self.seek(start, stats)?;
         if start == Time::ZERO {
           break;
         }
@@ -213,7 +267,7 @@ impl Video {
     // the first newer sample for the next frame without presenting it early.
     while self.current.as_ref().is_some_and(|c| c.at < at) && !self.ended {
       if self.next.is_none() {
-        self.next = self.decode()?;
+        self.next = self.decode(stats)?;
         self.ended = self.next.is_none();
       }
       if self.next.as_ref().is_none_or(|n| n.at > at) {
@@ -224,12 +278,7 @@ impl Video {
     let current = self.current.as_ref().context("no decodable frame")?;
     ensure!(current.at <= at, "before the first video sample");
     self.last = Some(at);
-    Ok(
-      current
-        .pixels
-        .sampled_video(gpu, self.info.matrix)?
-        .oriented(self.info.transform.map(|x| x as f32)),
-    )
+    Ok(())
   }
 
   pub(crate) fn retained_bytes(&self) -> u64 {

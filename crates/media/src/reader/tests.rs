@@ -615,3 +615,35 @@ fn retry_a_rejected_plane_on_the_same_sample_and_keep_the_cursor_usable() -> Res
   }
   Ok(())
 }
+
+#[test]
+fn distinguish_holds_and_decode_retries_without_affecting_the_selected_sample() -> Result<()> {
+  let directory = tempfile::tempdir()?;
+  let path = chart(directory.path(), "libx264", "bt709", "tv")?;
+  let renderer = Renderer::new()?;
+  let mut video = Video::open(&path)?;
+  let mut stats = Some(ReaderCost::default());
+  let at = Time::new(1, 24)?;
+  video.measured_frame(renderer.gpu(), at, &mut stats)?;
+  let first = stats.unwrap();
+  assert_eq!(first.seeks, 1);
+  assert_eq!(first.decoded, 2);
+  assert_eq!(first.fallbacks, 0);
+  assert_eq!(video.selected_time(), Some(Time::ZERO));
+  video.measured_frame(renderer.gpu(), at, &mut stats)?;
+  video.measured_frame(renderer.gpu(), Time::new(1, 12)?, &mut stats)?;
+  let held = stats.unwrap();
+  assert_eq!(
+    (held.decoded, held.seeks, held.read_us, held.seek_us),
+    (first.decoded, first.seeks, first.read_us, first.seek_us)
+  );
+  assert_eq!(video.selected_time(), Some(Time::new(1, 12)?));
+  video.info.matrix = 123;
+  video.measured_frame(renderer.gpu(), Time::new(1, 12)?, &mut stats)?;
+  let fallback = stats.unwrap();
+  assert_eq!(fallback.seeks, 2);
+  assert_eq!(fallback.fallbacks, 1);
+  assert!(fallback.decoded > first.decoded);
+  assert_eq!(video.selected_time(), Some(Time::new(1, 12)?));
+  Ok(())
+}

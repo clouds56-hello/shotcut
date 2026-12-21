@@ -1,12 +1,25 @@
 use crate::surface::{BGRA, Buffer, NV12, PreviewSurface};
 use anyhow::{Result, bail};
 use review_render::{Gpu, Rendered};
-use std::time::Duration;
+use std::{
+  sync::Mutex,
+  time::{Duration, Instant},
+};
 use wgpu::TextureFormat as Format;
+
+/// Worker wall time producing completed monitor surfaces for one request.
+/// The final wait can include composition and earlier work on the queue.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct PresentationCost {
+  pub surfaces: u32,
+  pub submit_us: u64,
+  pub wait_us: u64,
+}
 
 /// Convert a finished linear picture to an IOSurface-backed video frame.
 /// Keep the device and conversion on the render worker.
 pub struct Display {
+  measuring: Option<Mutex<PresentationCost>>,
   luma: wgpu::RenderPipeline,
   warning_luma: wgpu::RenderPipeline,
   warning_chroma: wgpu::RenderPipeline,
@@ -49,6 +62,7 @@ impl Display {
       })
     };
     let result = Self {
+      measuring: None,
       luma: pipeline(Format::R8Unorm, "luma"),
       warning_luma: pipeline(Format::R8Unorm, "warning_luma"),
       warning_chroma: pipeline(Format::Rg8Unorm, "warning_chroma"),
@@ -61,6 +75,14 @@ impl Display {
       bail!("{error}")
     }
     Ok(result)
+  }
+
+  pub(crate) fn measure(&mut self) {
+    self.measuring = Some(Mutex::default());
+  }
+
+  pub(crate) fn finish_measurement(&mut self) -> Option<PresentationCost> {
+    self.measuring.take()?.into_inner().ok()
   }
 
   pub fn preview(&self, gpu: &Gpu, frame: &Rendered) -> Result<PreviewSurface> {
@@ -104,6 +126,7 @@ impl Display {
     format: u32,
     passes: &[&wgpu::RenderPipeline],
   ) -> Result<Buffer> {
+    let start = self.measuring.as_ref().map(|_| Instant::now());
     let buffer = Buffer::create(frame.size, format)?;
     let source = frame.linear_view();
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -136,12 +159,21 @@ impl Display {
       pass.draw(0..3, 0..1);
     }
     let submission = gpu.queue.submit([encoder.finish()]);
+    let submitted = start.map(|_| Instant::now());
     // A different Metal queue consumes the result. Wait for this submission
     // on the worker before handing over a buffer, with no pixel readback.
     gpu.device.poll(wgpu::PollType::Wait {
       submission_index: Some(submission),
       timeout: Some(Duration::from_secs(10)),
     })?;
+    if let (Some(start), Some(submitted), Some(record)) = (start, submitted, &self.measuring) {
+      let end = Instant::now();
+      if let Ok(mut cost) = record.lock() {
+        cost.surfaces += 1;
+        cost.submit_us += submitted.duration_since(start).as_micros() as u64;
+        cost.wait_us += end.duration_since(submitted).as_micros() as u64;
+      }
+    }
     Ok(buffer)
   }
 }

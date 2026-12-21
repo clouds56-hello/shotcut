@@ -41,6 +41,46 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   let trace = app.send(json!({"op":"finish_trace"}))?;
   assert_eq!(trace["discarded"], 0);
   let paints = trace["paints"].as_array().unwrap();
+  let renders = trace["renders"].as_array().unwrap();
+  assert_eq!(trace["discarded_renders"], 0);
+  assert!(trace["issued"].as_u64().unwrap() >= renders.len() as u64);
+  let mut requests = std::collections::BTreeMap::new();
+  for render in renders {
+    let id = render["request"].as_u64().unwrap();
+    assert!(requests.insert(id, render).is_none());
+    let [queued, start, finish, received] =
+      ["queued_us", "started_us", "finished_us", "received_us"]
+        .map(|k| render[k].as_u64().unwrap());
+    assert!(queued <= start && start <= finish && finish <= received);
+    assert_eq!(render["failed"], false);
+    let display = &render["presentation"];
+    assert_eq!(display["surfaces"], 2);
+    let sources = &render["inputs"];
+    let video = sources["video_us"].as_u64().unwrap();
+    let preparation: u64 = ["cursor_us", "seek_us", "read_us", "import_us"]
+      .map(|k| sources["reader"][k].as_u64().unwrap())
+      .iter()
+      .sum();
+    assert!(video >= preparation);
+    let total = sources["source_us"].as_u64().unwrap()
+      + display["submit_us"].as_u64().unwrap()
+      + display["wait_us"].as_u64().unwrap();
+    assert!(finish - start >= total);
+  }
+  assert!(
+    renders
+      .iter()
+      .any(|r| r["inputs"]["reader"]["decoded"].as_u64() > Some(0))
+  );
+  for paint in paints.iter().filter(|p| !p["timing"].is_null()) {
+    let timing = &paint["timing"];
+    let job = requests[&timing["request"].as_u64().unwrap()];
+    assert_eq!(job["epoch"], paint["epoch"]);
+    assert_eq!(job["at"], paint["visible"]);
+    assert_eq!(job["presentation"], timing["presentation"]);
+    assert_eq!(job["inputs"], timing["inputs"]);
+    assert!(job["received_us"].as_u64() <= paint["at_us"].as_u64());
+  }
   assert!(
     paints
       .windows(2)
@@ -105,6 +145,14 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   app.wait(|v| v["trace"]["discarded"].as_u64().is_some_and(|n| n > 0))?;
   let tail = app.send(json!({"op":"finish_trace"}))?;
   assert_eq!(tail["paints"].as_array().unwrap().len(), 2);
+  assert_eq!(tail["renders"].as_array().unwrap().len(), 2);
+  assert!(tail["discarded_renders"].as_u64().unwrap() >= 2);
+  assert_eq!(tail["renders"][1]["at"], seek(8, 1)["at"]);
+  assert_eq!(tail["renders"][1]["presentation"]["surfaces"], 1);
+  assert_eq!(
+    tail["renders"][1]["request"],
+    tail["paints"][1]["timing"]["request"]
+  );
   assert_eq!(tail["paints"][1]["visible"], seek(8, 1)["at"]);
   assert_eq!(app.ready()?["token"], initial["token"]);
   assert!(before == docs());

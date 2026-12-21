@@ -53,7 +53,7 @@ pub struct Still {
 struct Request {
   advancing: bool,
   screen: Screen,
-  measure: bool,
+  measurement: Option<u64>,
   epoch: u64,
   start: Instant,
   subject: Subject,
@@ -421,9 +421,9 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
       }
     }
     let ready = if let Some(job) = pictures.pop_front() {
-      let started = job.measure.then(|| {
-        engine.measure_inputs();
-        Instant::now()
+      let started = job.measurement.map(|request| {
+        engine.start_measurement();
+        (request, Instant::now())
       });
       let render = |engine: &mut Engine| (job.render(engine, false), job.render(engine, true));
       let (image, reference) = if job.advancing {
@@ -431,12 +431,14 @@ fn run(mut root: MediaRoot, rx: Receiver<Command>, tx: Sender<Ready>) -> Result<
       } else {
         render(&mut engine)
       };
-      let cost = started.and_then(|start| {
+      let cost = started.and_then(|(request, start)| {
         Some(Box::new(trace::Work {
+          request,
+          advancing: job.advancing,
           queued: job.start,
           started: start,
           finished: Instant::now(),
-          inputs: engine.finish_measurement()?,
+          measurement: engine.finish_measurement()?,
         }))
       });
       Ready::Frame(Displayed {
@@ -628,7 +630,7 @@ impl Preview {
         pictures.push(Request {
           advancing: playing,
           screen,
-          measure: self.tracing(),
+          measurement: self.trace.next_request(),
           epoch: self.epoch,
           start: Instant::now(),
           subject: subject.clone(),
@@ -779,7 +781,11 @@ impl Preview {
     let mut changed = false;
     while let Ok(item) = self.rx.try_recv() {
       match item {
-        Ready::Frame(frame) if frame.epoch == self.epoch => {
+        Ready::Frame(frame) => {
+          self.trace.received(&frame, self.epoch);
+          if frame.epoch != self.epoch {
+            continue;
+          }
           if frame.at > self.target {
             if self.scheduled.contains(&frame.at) {
               self.future.insert(frame.at, frame);

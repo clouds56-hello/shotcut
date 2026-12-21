@@ -6,11 +6,11 @@ mod surface;
 pub use surface::PreviewSurface;
 pub use surface::{Memory, process_memory};
 mod display;
-pub use display::Display;
+pub use display::{Display, PresentationCost};
 mod native;
 mod reader;
 mod typography;
-pub use reader::{FrameTimes, Video};
+pub use reader::{FrameTimes, ReaderCost, Video};
 mod identity;
 pub use identity::file_identity;
 mod report;
@@ -21,6 +21,8 @@ mod mix;
 pub use mix::{LevelsReport, MixReport, Mixer, SAMPLE_RATE, Tap};
 mod output;
 mod writer;
-pub use output::{Engine, Movie, PreparedMovie, encode, export, preview_size, save_png};
+pub use output::{
+  Engine, Measurement, Movie, PreparedMovie, encode, export, preview_size, save_png,
+};
 mod playback;
 pub use playback::Playback;

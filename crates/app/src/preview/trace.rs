@@ -1,11 +1,11 @@
 //! Observe pictures actually submitted to the GPUI monitor. A worker may
 //! finish several frames while the window paints one, and an audio tick may
 //! cause the same image to be repainted. Include both times in every record.
-use super::{Model, Preview};
+use super::{Displayed, Model, Preview};
 use crate::transport::Transport;
 use anyhow::{Context as _, Result, ensure};
 use review_core::{Size, Time};
-use review_media::{Memory, SourceCost};
+use review_media::{Measurement, Memory};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -20,18 +20,40 @@ const DEFAULT_PAINTS: usize = 8_192;
 
 #[derive(Clone, Copy)]
 pub(super) struct Work {
+  pub request: u64,
+  pub advancing: bool,
   pub queued: Instant,
   pub started: Instant,
   pub finished: Instant,
-  pub inputs: SourceCost,
+  pub measurement: Measurement,
 }
 
 #[derive(Serialize)]
 struct Timings {
+  request: u64,
   wait_us: u64,
   render_us: u64,
   submitted_us: u64,
-  inputs: SourceCost,
+  #[serde(flatten)]
+  measurement: Measurement,
+}
+
+/// Include work that finished after a cut or seek and never reached a
+/// monitor. One request may produce two images and any number of paints.
+#[derive(Serialize)]
+struct Completed {
+  request: u64,
+  epoch: u64,
+  at: Time,
+  advancing: bool,
+  obsolete: bool,
+  failed: bool,
+  queued_us: u64,
+  started_us: u64,
+  finished_us: u64,
+  received_us: u64,
+  #[serde(flatten)]
+  measurement: Measurement,
 }
 
 #[derive(Serialize, Default, Clone, Copy)]
@@ -79,11 +101,52 @@ struct Capture {
   capacity: usize,
   frames: VecDeque<Frame>,
   discarded: u64,
+  issued: u64,
+  renders: VecDeque<Completed>,
+  discarded_renders: u64,
 }
 type Recorder = Rc<RefCell<Option<Capture>>>;
 
 #[derive(Default)]
 pub(super) struct Trace(Recorder);
+
+impl Trace {
+  pub(super) fn next_request(&self) -> Option<u64> {
+    let mut slot = self.0.borrow_mut();
+    let log = slot.as_mut()?;
+    log.issued += 1;
+    Some(log.issued)
+  }
+
+  pub(super) fn received(&self, frame: &Displayed, epoch: u64) {
+    let Some(work) = frame.cost.as_deref() else {
+      return;
+    };
+    let mut slot = self.0.borrow_mut();
+    let Some(log) = slot.as_mut() else { return };
+    if work.queued < log.start {
+      return;
+    }
+    if log.renders.len() == log.capacity {
+      log.renders.pop_front();
+      log.discarded_renders += 1;
+    }
+    log.renders.push_back(Completed {
+      request: work.request,
+      epoch: frame.epoch,
+      at: frame.at,
+      advancing: work.advancing,
+      obsolete: frame.epoch != epoch,
+      failed: frame.image.as_ref().is_some_and(Result::is_err)
+        || frame.reference.as_ref().is_some_and(Result::is_err),
+      queued_us: micros(work.queued.duration_since(log.start)),
+      started_us: micros(work.started.duration_since(log.start)),
+      finished_us: micros(work.finished.duration_since(log.start)),
+      received_us: micros(log.start.elapsed()),
+      measurement: work.measurement,
+    });
+  }
+}
 
 pub(crate) struct Paint {
   recorder: Recorder,
@@ -110,12 +173,16 @@ impl Paint {
       log.last_memory = Some(now);
       self.frame.memory = review_media::process_memory();
     }
-    self.frame.timing = self.work.map(|w| Timings {
-      wait_us: w.started.duration_since(w.queued).as_micros() as u64,
-      render_us: w.finished.duration_since(w.started).as_micros() as u64,
-      submitted_us: now.duration_since(w.finished).as_micros() as u64,
-      inputs: w.inputs,
-    });
+    self.frame.timing = self
+      .work
+      .filter(|w| w.queued >= log.start)
+      .map(|w| Timings {
+        request: w.request,
+        wait_us: w.started.duration_since(w.queued).as_micros() as u64,
+        render_us: w.finished.duration_since(w.started).as_micros() as u64,
+        submitted_us: now.duration_since(w.finished).as_micros() as u64,
+        measurement: w.measurement,
+      });
     if log.frames.len() == log.capacity {
       log.frames.pop_front();
       log.discarded += 1;
@@ -159,6 +226,9 @@ impl Preview {
       capacity,
       frames: VecDeque::new(),
       discarded: 0,
+      issued: 0,
+      renders: VecDeque::new(),
+      discarded_renders: 0,
     }))));
     Ok(json!({"capacity":capacity}))
   }
@@ -172,7 +242,8 @@ impl Preview {
       .context("no active trace")?;
     Ok(
       json!({"duration_us":log.start.elapsed().as_micros() as u64,"capacity":log.capacity,
-      "discarded":log.discarded,"paints":log.frames}),
+      "discarded":log.discarded,"paints":log.frames,
+      "issued":log.issued,"renders":log.renders,"discarded_renders":log.discarded_renders}),
     )
   }
 
@@ -183,7 +254,10 @@ impl Preview {
   pub fn trace_status(&self) -> Option<Value> {
     let slot = self.trace.0.borrow();
     let log = slot.as_ref()?;
-    Some(json!({"capacity":log.capacity,"paints":log.frames.len(),"discarded":log.discarded}))
+    Some(json!({
+      "capacity":log.capacity,"paints":log.frames.len(),"discarded":log.discarded,
+      "issued":log.issued,"renders":log.renders.len(),"discarded_renders":log.discarded_renders
+    }))
   }
 
   pub fn monitor_paint(&self, m: &Model, t: &Transport, reference: bool) -> Option<Box<Paint>> {

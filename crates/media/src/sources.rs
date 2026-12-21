@@ -21,6 +21,7 @@ pub struct SourceCost {
   pub opened: u32,
   pub source_us: u64,
   pub video_us: u64,
+  pub reader: crate::ReaderCost,
   pub cursors: usize,
   pub video_bytes: u64,
   pub image_bytes: u64,
@@ -369,14 +370,18 @@ impl Sources {
       }
       MediaKind::Video { .. } => {
         let start = self.cost.as_ref().map(|_| std::time::Instant::now());
-        let result = self
-          .video(&path, stamp, media, sample.at)?
-          .frame(gpu, sample.at)?;
-        if let (Some(start), Some(cost)) = (start, &mut self.cost) {
+        let mut stats = self.cost.map(|c| c.reader);
+        let result = crate::reader::timed(stats.as_mut().map(|s| &mut s.cursor_us), || {
+          self.video(&path, stamp, media, sample.at)
+        })
+        .and_then(|v| v.measured_frame(gpu, sample.at, &mut stats));
+        if let (Some(start), Some(cost), Some(reader)) = (start, &mut self.cost, stats) {
+          cost.reader = reader;
           cost.video_inputs += 1;
-          cost.planar_inputs += u32::from(result.is_planar());
+          cost.planar_inputs += u32::from(result.as_ref().is_ok_and(Input::is_planar));
           cost.video_us += start.elapsed().as_micros() as u64;
         }
+        let result = result?;
         self.last_video = Some(sample.media.clone());
         Ok(result)
       }

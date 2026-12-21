@@ -21,6 +21,12 @@ pub fn preview_size(size: Size, max: u32) -> Size {
   }
 }
 
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Measurement {
+  pub inputs: crate::SourceCost,
+  pub presentation: crate::PresentationCost,
+}
+
 /// A worker owns one device, the native surface bridge and reusable sources.
 pub struct Engine {
   pub renderer: Renderer,
@@ -51,12 +57,19 @@ impl Engine {
   }
 
   /// Collect timing for an explicitly requested measurement. Regular
-  /// rendering has no input timers or memory queries.
-  pub fn measure_inputs(&mut self) {
+  /// rendering has no source or presentation timers or memory queries.
+  pub fn start_measurement(&mut self) {
     self.sources.cost = Some(Default::default());
+    self.display.measure();
   }
-  pub fn finish_measurement(&mut self) -> Option<crate::SourceCost> {
-    self.sources.finish_cost(self.renderer.gpu())
+
+  pub fn finish_measurement(&mut self) -> Option<Measurement> {
+    let presentation = self.display.finish_measurement();
+    let inputs = self.sources.finish_cost(self.renderer.gpu())?;
+    Some(Measurement {
+      inputs,
+      presentation: presentation?,
+    })
   }
 
   /// Replace host locations while keeping the device and unaffected inputs alive.
