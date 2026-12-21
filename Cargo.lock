@@ -811,7 +811,9 @@ name = "clip-review-v2"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "clap",
+ "futures-lite",
  "gpui",
  "gpui_platform",
  "image",

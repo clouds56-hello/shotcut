@@ -901,6 +901,15 @@ The [gesture checks](../crates/app/tests/native/orbit.rs) hold delivery of a Sce
 
 Compare the held picture with its guides and [motion reading](../crates/app/tests/native/trails.rs). Check the release position across the edge of the monitor, the rolling playback window after movement stops, and both silent and audible playback. During a continuous turn the renderer skips long speculative queues for the old direction. A hidden-window readback checks GPUI output before physical display. Keep measuring device pacing independently.
 
+After a turn, publish the pair before signaling the window. One pending notification suffices because the next tick collects all completed work and requests the latest pose. Only a projection changed by the observer needs this signal. Ordinary playback still uses the transport clock. A delayed turn must stay with its own working file when switching documents in the same window.
+
+The [turn measurement](../crates/app/tests/native/orbit/performance.rs) separates worker time, the interval until the window receives a finished pair, and elapsed time from enqueue to first GPUI submission. It exercises 180 pointer moves per case in a generated project. Run separately from builds and other performance tests.
+
+```sh
+cargo test --release --locked -p clip-review-v2 --features visual-tests --test native \
+  measure_observer_turns -- --ignored --test-threads=1 --nocapture
+```
+
 ### Account for skipped work
 
 The [native trace test](../crates/app/tests/native/trace.rs) joins both panes to a single request and checks separate bounded histories for rendering and painting. Cursor selection, positioning, reading samples and importing texture planes are measured sequentially. Monitor submission and the final queue wait are separate. The recorder does no work on thumbnails. A new trace cannot accidentally claim an image queued before its start.

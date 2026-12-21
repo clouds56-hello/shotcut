@@ -2,6 +2,9 @@
 //! can arrive. Waiting for ready after each gesture would hide blank frames.
 use super::*;
 
+#[path = "orbit/performance.rs"]
+mod performance;
+
 fn check_pose(v: &Value) {
   assert_eq!(v["ready"], true);
   assert_eq!(v["shown_at"], v["at"]);
@@ -218,5 +221,70 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
     );
   }
   app.capture("turned")?;
+  app.quit()
+}
+
+#[test]
+fn a_delayed_turn_does_not_follow_the_viewer_into_another_working_file() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("switch-orbit")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let history = review_store::History::open(project.join("first-light.review"))?;
+  let other = history.checkout(
+    history.head(&"main".parse().unwrap())?,
+    project.join("other.changes"),
+  )?;
+  let files = || {
+    ["first-light.review", "take.changes", "other.changes"]
+      .map(|name| fs::read(project.join(name)).unwrap())
+  };
+  let original = files();
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let observe = || -> Result<()> {
+    app.send(seek(163, 24))?;
+    app.send(json!({"op":"mode","mode":"scene"}))?;
+    check_pose(&app.ready()?);
+    Ok(())
+  };
+  observe()?;
+  let first = app.view()?;
+  for (file, token) in [
+    ("other.changes", json!(other.status()?.token)),
+    ("take.changes", first["token"].clone()),
+  ] {
+    app.send(json!({"op":"delay_video_test","blocked":true,"paused":true}))?;
+    app.send(json!({"op":"orbit","yaw":103,"pitch":-6,"zoom":1.4}))?;
+    assert_ne!(app.view()?["shown_observer"]["yaw"], 103.);
+    app.send(json!({"op":"open_test","file":file}))?;
+    let opened = app.ready()?;
+    assert_eq!(opened["token"], token);
+    assert!(opened["shown_observer"].is_null());
+    observe()?;
+    app.send(json!({"op":"start_trace","capacity":256}))?;
+    for yaw in [-24, 12, 30] {
+      app.send(json!({"op":"orbit","yaw":yaw,"pitch":12,"zoom":1.2}))?;
+      let settled = app.ready()?;
+      check_pose(&settled);
+      assert_eq!(settled["shown_observer"]["yaw"], f64::from(yaw));
+      assert_eq!(settled["token"], token);
+    }
+    app.readback(if file == "other.changes" {
+      "other"
+    } else {
+      "returned"
+    })?;
+    let trace = app.send(json!({"op":"finish_trace"}))?;
+    let paints = trace["paints"].as_array().unwrap();
+    assert!(paints.iter().all(|p| p["observer"]["yaw"] != 103.));
+    assert!(
+      paints
+        .iter()
+        .any(|p| p["dispatch"]["turn_wakes"].as_u64().unwrap() > 0)
+    );
+  }
+  assert!(files() == original);
   app.quit()
 }

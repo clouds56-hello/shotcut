@@ -137,6 +137,7 @@ struct Refresh {
 #[derive(Default, Debug, Clone, Copy, Serialize)]
 struct Dispatch {
   ticks: u64,
+  turn_wakes: u64,
   interval_us: u64,
   late_us: u64,
   tick_us: u64,
@@ -148,7 +149,8 @@ struct Dispatch {
 }
 
 impl Dispatch {
-  fn observe(&mut self, refresh: Refresh, t: crate::transport::Timing) {
+  fn observe(&mut self, refresh: Refresh, t: crate::transport::Timing, turn_wake: bool) {
+    self.turn_wakes += u64::from(turn_wake);
     self.ticks += 1;
     self.interval_us = self.interval_us.max(refresh.interval_us);
     self.late_us = self.late_us.max(refresh.late_us);
@@ -179,10 +181,11 @@ fn submitting_one_pane_does_not_erase_the_other_panes_longest_wait() {
     projected: 3360,
   };
   for side in &mut both {
-    side.observe(late, audio)
+    side.observe(late, audio, true)
   }
   let a = std::mem::take(&mut both[0]);
   assert_eq!(a.ticks, 1);
+  assert_eq!(a.turn_wakes, 1);
   for side in &mut both {
     side.observe(
       Refresh {
@@ -195,12 +198,15 @@ fn submitting_one_pane_does_not_erase_the_other_panes_longest_wait() {
         updates: 1,
         ..Default::default()
       },
+      false,
     );
   }
   assert_eq!(both[0].pulses, 1);
+  assert_eq!(both[0].turn_wakes, 0);
   assert_eq!(both[0].interval_us, 6000);
   let b = both[1];
   assert_eq!(b.ticks, 2);
+  assert_eq!(b.turn_wakes, 1);
   assert_eq!(b.interval_us, 190000);
   assert_eq!(b.late_us, 181000);
   assert_eq!(b.tick_us, 940);
@@ -398,6 +404,7 @@ impl Preview {
     deadline: Instant,
     started: Instant,
     timing: crate::transport::Timing,
+    turn_wake: bool,
   ) {
     let mut recorder = self.trace.0.borrow_mut();
     let Some(log) = recorder.as_mut() else { return };
@@ -413,7 +420,7 @@ impl Preview {
       paint_us: 0,
     };
     for pane in &mut log.pending {
-      pane.observe(log.refresh, timing);
+      pane.observe(log.refresh, timing, turn_wake);
     }
   }
   pub fn start_trace(&mut self, capacity: Option<usize>) -> Result<Value> {

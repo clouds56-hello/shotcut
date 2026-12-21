@@ -275,6 +275,8 @@ impl Review {
       self.leave_comment(window, cx);
     }
     let commands = self.commands.take().unwrap();
+    let (signal, turns) = async_channel::bounded(1);
+    self.preview.turn_ready = Some(signal);
     let hidden = self.offscreen;
     // An async picker, verification or child event can update a paused
     // view between ticks. Offscreen windows get no platform frames. Fold
@@ -293,7 +295,14 @@ impl Review {
         let wait = deadline
           .saturating_duration_since(Instant::now())
           .max(Duration::from_micros(500));
-        cx.background_executor().timer(wait).await;
+        // A pointer gesture can start just after a paused tick. Wake on
+        // the finished projection even if the idle timer is still pending.
+        let timer = cx.background_executor().timer(wait);
+        let turn_wake = futures_lite::future::or(async { turns.recv().await.is_ok() }, async {
+          timer.await;
+          false
+        })
+        .await;
         let mut draw_hidden = false;
         let result = cx.update(|window, cx| {
           if hidden && (window.is_window_active() || window.is_visible()) {
@@ -310,7 +319,7 @@ impl Review {
             let changed = review.tick(window);
             review
               .preview
-              .trace_tick(deadline, started, review.transport.timing);
+              .trace_tick(deadline, started, review.transport.timing, turn_wake);
             if changed {
               cx.notify();
             }
@@ -470,6 +479,7 @@ impl Review {
     next.files.continue_imports(&mut self.files);
     next.sessions = self.sessions.clone();
     next.server = self.server.take();
+    next.preview.turn_ready = self.preview.turn_ready.take();
     next.focus = self.focus.take();
     next.workspace = self.workspace.take();
     next.installation = self.installation.take();

@@ -84,6 +84,7 @@ pub use observer::ViewAngle;
 
 struct Request {
   advancing: bool,
+  turn_ready: Option<async_channel::Sender<()>>,
   screen: Screen,
   measurement: Option<u64>,
   epoch: u64,
@@ -691,6 +692,7 @@ fn run(
     if pictures.is_empty() && began < settle {
       continue;
     }
+    let mut turn_ready = None;
     let task;
     let ready = if let Some(job) = pictures.pop_front() {
       task = trace::Task::Picture;
@@ -742,6 +744,7 @@ fn run(
       });
       if !stopped {
         incoming.schedule(&job, &root, &proxies);
+        turn_ready = job.turn_ready;
       }
       settle = if job.advancing {
         began
@@ -799,6 +802,11 @@ fn run(
     if tx.send(ready).is_err() {
       break;
     }
+    // Publish the complete pair before waking the UI. One pending
+    // notification covers all results until the next poll.
+    if let Some(wake) = turn_ready {
+      let _ = wake.try_send(());
+    }
   }
   Ok(())
 }
@@ -812,6 +820,7 @@ pub struct Preview {
   rx: Receiver<Ready>,
   target: Time,
   orbit: Orbit,
+  pub(crate) turn_ready: Option<async_channel::Sender<()>>,
   scheduled: std::collections::BTreeSet<Time>,
   future: BTreeMap<Time, Displayed>,
   pub hits: u64,
@@ -865,6 +874,7 @@ impl Preview {
       rx,
       target: Time::ZERO,
       orbit: Orbit::default(),
+      turn_ready: None,
       trace: Default::default(),
       quality: Quality::default(),
       scopes: false,
@@ -1010,6 +1020,11 @@ impl Preview {
         }
         pictures.push(Request {
           advancing: playing,
+          turn_ready: self
+            .turn_ready
+            .as_ref()
+            .filter(|_| self.orbit.rendering)
+            .cloned(),
           screen,
           measurement: self.trace.next_request(),
           epoch: self.epoch,

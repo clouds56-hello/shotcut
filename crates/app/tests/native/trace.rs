@@ -112,6 +112,11 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
       .as_u64()
       .is_some_and(|n| n > 0)
   }));
+  assert!(
+    paints
+      .iter()
+      .all(|paint| paint["dispatch"]["turn_wakes"] == 0)
+  );
   for side in [true, false] {
     let frames = paints
       .iter()
