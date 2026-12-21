@@ -148,6 +148,13 @@ fn inspect_and_render_the_combined_picture_before_advancing_a_working_file() -> 
   )?;
   assert!(live != expected && remote != expected);
   assert_eq!(initial, bytes());
+  a.output = Some(root.join("screening.mp4"));
+  let movie = run(&a, json!({"op":"export","from":combined,"sequence":"film"}))?;
+  assert_eq!(movie["delivery"]["kind"], "rebase");
+  assert_eq!(movie["base"], head["base"]);
+  assert_eq!(bytes()[1], initial[1]);
+  let recorded = bytes();
+  let take = json!({"kind":"delivery","id":movie["delivery"]["id"]});
   let accepted = run(
     &a,
     json!({"op":"rebase","target":target,"resolutions":choices}),
@@ -156,7 +163,7 @@ fn inspect_and_render_the_combined_picture_before_advancing_a_working_file() -> 
   assert_eq!(accepted["dirty"], true);
   let current = json!({"kind":"working","token":accepted["token"]});
   assert_eq!(render(&mut a, &current, "accepted")?, expected);
-  assert_eq!(initial[0], bytes()[0]);
+  assert_eq!(recorded[0], bytes()[0]);
   let log = run(&a, json!({"op":"events","after":local["generation"]}))?;
   assert_eq!(log[0]["action"], "rebase");
   assert_eq!(log[0]["actor"], "agent");
@@ -175,6 +182,21 @@ fn inspect_and_render_the_combined_picture_before_advancing_a_working_file() -> 
     )?,
     live
   );
+  a.working = None;
+  assert_eq!(render(&mut a, &take, "screening")?, expected);
+  let snapshot = run(&a, json!({"op":"delivery","id":movie["delivery"]["id"]}))?;
+  assert_eq!(snapshot["from"], combined);
+  let color = run(
+    &a,
+    json!({"op":"measure_color","from":take,"sequence":"film","at":at}),
+  )?;
+  assert_eq!(color["from"], take);
+  let audio = run(
+    &a,
+    json!({"op":"measure_audio","from":take,"sequence":"film"}),
+  )?;
+  assert_eq!(audio["from"], take);
+  assert_eq!(recorded[0], bytes()[0]);
   Ok(())
 }
 

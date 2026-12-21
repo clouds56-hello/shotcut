@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod db;
+mod delivery;
 mod history;
+pub use delivery::{Capture, Delivered, Delivery, Encoding, Origin, OriginKind, RenderSource};
 mod working;
 pub use history::{History, HistoryInfo, Revision};
 pub use working::{Action, Event, RebasePlan, RebaseTarget, Snapshot, Status, WorkingCopy};
@@ -42,6 +44,8 @@ pub enum Error {
   Incompatible(String),
   #[error("nothing to {0}")]
   NoStep(&'static str),
+  #[error("unknown or unavailable export {0}")]
+  Delivery(Uuid),
   #[error("unknown revision {0}")]
   Revision(Uuid),
   #[error("unknown branch '{0}'")]

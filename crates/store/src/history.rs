@@ -19,6 +19,7 @@ pub struct HistoryInfo {
   pub branches: BTreeMap<Id, Uuid>,
   pub checkpoints: BTreeMap<Id, Uuid>,
   pub revisions: Vec<Revision>,
+  pub deliveries: Vec<crate::Delivery>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -96,6 +97,7 @@ impl History {
       branches,
       checkpoints,
       revisions,
+      deliveries: crate::delivery::list(&tx, project, true)?,
     })
   }
 
@@ -151,7 +153,7 @@ impl History {
   }
 }
 
-fn identity(db: &Connection) -> Result<Uuid> {
+pub(crate) fn identity(db: &Connection) -> Result<Uuid> {
   Ok(db.query_row("SELECT id FROM project WHERE single=1", [], |r| r.get(0))?)
 }
 

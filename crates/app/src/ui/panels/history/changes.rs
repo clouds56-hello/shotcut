@@ -239,6 +239,15 @@ impl Review {
         .child(card(format!("{}", v.changes().len()), SOFT, RAISED)),
     );
     let Some(u) = update else {
+      if let Some(ReferenceSource::Delivery {
+        sequence,
+        base,
+        created_ms,
+        ..
+      }) = self.model.reference.as_ref().map(|r| &r.source)
+      {
+        return panel.child(self.export_reference(sequence, *base, *created_ms, cx));
+      }
       if let Some(ReferenceSource::Working { status, .. }) =
         self.model.reference.as_ref().map(|r| &r.source)
         && !self

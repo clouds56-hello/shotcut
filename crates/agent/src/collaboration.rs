@@ -3,18 +3,20 @@
 use super::{Error, Origin, Result, Session};
 use review_core::{Address, ComponentChange, Project, Resolution};
 use review_store::RebaseTarget;
+use review_store::RenderSource as Version;
 use serde_json::{Value, json};
-use uuid::Uuid;
-
-pub(crate) struct Version {
-  pub project_id: Uuid,
-  pub base: Uuid,
-  pub project: Project,
-}
 
 impl Session {
   pub(crate) fn read_version(&self, version: &Origin) -> Result<Version> {
     Ok(match version {
+      Origin::Delivery { id } => {
+        let value = self.history()?.delivery(*id)?;
+        Version {
+          project_id: value.delivery.project,
+          base: value.delivery.base,
+          project: value.project,
+        }
+      }
       Origin::Revision { revision } => {
         let (project_id, project) = self.history()?.snapshot(*revision)?;
         Version {

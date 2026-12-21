@@ -421,6 +421,16 @@ impl Review {
         },
       ));
     }
+    let frame = column()
+      .w(px(width))
+      .flex_none()
+      .bg(rgb(PANEL))
+      .border_l_1()
+      .border_color(rgb(DARK))
+      .child(head);
+    if self.history_open() && self.model.reference.is_none() && self.versions.exports_open {
+      return frame.child(self.exports_panel(cx));
+    }
     let (key, body) = if self.coloring() {
       (self.detail_key(), self.color_details(cx))
     } else if self.mixing() {
@@ -432,23 +442,16 @@ impl Review {
     } else {
       (self.detail_key(), self.shot_details(cx))
     };
-    column()
-      .w(px(width))
-      .flex_none()
-      .bg(rgb(PANEL))
-      .border_l_1()
-      .border_color(rgb(DARK))
-      .child(head)
-      .child(
-        column()
-          .flex_1()
-          .id(key)
-          .overflow_y_scroll()
-          .when(
-            matches!(self.active_panel(), Panel::Picture | Panel::Color),
-            |el| el.track_scroll(&self.detail_scroll().handle),
-          )
-          .child(body),
-      )
+    frame.child(
+      column()
+        .flex_1()
+        .id(key)
+        .overflow_y_scroll()
+        .when(
+          matches!(self.active_panel(), Panel::Picture | Panel::Color),
+          |el| el.track_scroll(&self.detail_scroll().handle),
+        )
+        .child(body),
+    )
   }
 }

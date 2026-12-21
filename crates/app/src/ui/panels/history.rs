@@ -1,4 +1,5 @@
 mod changes;
+mod exports;
 use super::*;
 use crate::versions::Write;
 
@@ -113,7 +114,9 @@ impl Review {
         "History offline. Reconnect the matching project file to compare revisions.",
       )));
     };
-    panel = panel.child(heading(Icon::History, "Published revisions").mx_3());
+    panel = panel
+      .child(self.exports_link(info, cx))
+      .child(heading(Icon::History, "Published revisions").mx_3());
     for (i, r) in info.revisions.iter().enumerate().rev() {
       let revision = Some(r.id);
       let label = m.revision_name(r.id);

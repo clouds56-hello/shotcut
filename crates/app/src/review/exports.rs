@@ -1,0 +1,238 @@
+//! Matching an existing movie uses the same reader as the command line.
+//! The file is never imported, opened in the player or added to settings.
+use super::*;
+use review_agent::MatchedMovie;
+use review_store::{Delivery, HistoryInfo};
+use uuid::Uuid;
+
+#[derive(Default)]
+pub struct MovieSearch {
+  pub picking: bool,
+  checking: Option<Uuid>,
+  pub label: Option<String>,
+  pub error: Option<String>,
+  results: Option<MatchedMovie>,
+  pub confirming: Option<Uuid>,
+  pub saving: bool,
+  path: Option<PathBuf>,
+}
+
+impl MovieSearch {
+  pub fn busy(&self) -> bool {
+    self.checking.is_some() || self.picking || self.saving
+  }
+  pub fn filtering(&self) -> bool {
+    self.results.is_some()
+  }
+  pub fn count(&self, info: Option<&HistoryInfo>) -> usize {
+    match &self.results {
+      Some(m) => m.matches.len(),
+      None => info.map_or(0, |i| i.deliveries.len()),
+    }
+  }
+  pub fn row<'a>(&'a self, info: &'a HistoryInfo, i: usize) -> Option<(&'a Delivery, bool)> {
+    match &self.results {
+      Some(m) => m.matches.get(i).map(|r| (&r.delivery, r.complete)),
+      None => info.deliveries.get(i).map(|r| (r, true)),
+    }
+  }
+
+  pub fn pending(&self) -> usize {
+    self
+      .results
+      .as_ref()
+      .map_or(0, |m| m.matches.iter().filter(|r| !r.complete).count())
+  }
+
+  pub fn interrupted(&self, id: Uuid) -> Option<&Delivery> {
+    self
+      .results
+      .as_ref()?
+      .matches
+      .iter()
+      .find(|r| !r.complete && r.delivery.id == id)
+      .map(|r| &r.delivery)
+  }
+
+  pub(super) fn status(&self) -> Value {
+    json!({"busy":self.busy(),"saving":self.saving,"confirming":self.confirming,"error":self.error,"pending":self.pending(),
+      "matches":self.results.as_ref().map(|m|m.matches.iter().filter(|item|item.complete)
+      .map(|e|json!({"id":e.delivery.id,"match":e.strength})).collect::<Vec<_>>())})
+  }
+}
+
+impl Review {
+  pub fn choose_movie(&mut self, cx: &mut Context<Self>) {
+    if self.offscreen || self.versions.movie.busy() {
+      return;
+    }
+    let document = self.model.status.id;
+    let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
+      files: true,
+      directories: false,
+      multiple: false,
+      prompt: Some("Find this export".into()),
+    });
+    self.versions.movie.picking = true;
+    cx.notify();
+    cx.spawn(async move |view, cx| {
+      let result = pick.await;
+      let _ = view.update(cx, |v, cx| {
+        if v.model.status.id != document || !v.versions.movie.picking {
+          return;
+        }
+        v.versions.movie.picking = false;
+        let selection = match result {
+          Ok(Ok(Some(mut paths))) if paths.len() == 1 => v.match_movie_file(paths.remove(0), cx),
+          Ok(Err(e)) => Err(e),
+          _ => Ok(()),
+        };
+        if let Err(e) = selection {
+          v.versions.movie.error = Some(e.to_string());
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+  }
+
+  pub(super) fn match_movie_file(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<()> {
+    ensure!(!self.versions.movie.saving, "Finishing the export record");
+    let project = self.model.status.project;
+    let history = self
+      .model
+      .history
+      .clone()
+      .context("Reconnect the project to find a movie")?;
+    let token = Uuid::new_v4();
+    let label = path
+      .file_name()
+      .context("Select a movie")?
+      .to_string_lossy()
+      .into_owned();
+    self.versions.movie = MovieSearch {
+      checking: Some(token),
+      path: Some(path.clone()),
+      label: Some(label),
+      ..Default::default()
+    };
+    self.versions.export_scroll = Default::default();
+    cx.spawn(async move |view, cx| {
+      let result = cx
+        .background_executor()
+        .spawn(async move { review_agent::identify_movie(&history, &path) })
+        .await;
+      let _ = view.update(cx, |v, cx| {
+        let search = &mut v.versions.movie;
+        if search.checking != Some(token) {
+          return;
+        }
+        search.checking = None;
+        match result {
+          Ok(matches) if matches.project == project => {
+            if !matches.matches.iter().any(|r| !r.complete) {
+              search.path = None;
+            }
+            search.results = Some(matches)
+          }
+          Ok(_) => {
+            search.error =
+              Some("The attached project changed. Reconnect it and check again.".into())
+          }
+          Err(e) => search.error = Some(format!("Could not check the movie · {e}")),
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+    Ok(())
+  }
+
+  /// User confirmation names a specific pending ID. The agent operation
+  /// checks the current file again and commits just that pending row.
+  pub fn recover_export(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    let search = &mut self.versions.movie;
+    if search.busy() || search.confirming != Some(id) {
+      return;
+    }
+    let (Some(history), Some(item), Some(path)) = (
+      self.model.history.clone(),
+      search.interrupted(id).cloned(),
+      search.path.clone(),
+    ) else {
+      return;
+    };
+    search.saving = true;
+    search.error = None;
+    cx.notify();
+    cx.spawn(async move |view, cx| {
+      let result = cx
+        .background_executor()
+        .spawn(async move { review_agent::recover_delivery(&history, &item, &path) })
+        .await;
+      let _ = view.update(cx, |v, cx| {
+        let search = &mut v.versions.movie;
+        if !search.saving || search.confirming != Some(id) {
+          return;
+        }
+        search.saving = false;
+        search.confirming = None;
+        match result {
+          Ok(()) => {
+            if let Some((index, found)) = search.results.as_mut().and_then(|m| {
+              m.matches
+                .iter_mut()
+                .enumerate()
+                .find(|(_, r)| r.delivery.id == id)
+            }) {
+              found.complete = true;
+              v.versions
+                .export_scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Center);
+            }
+            if search.pending() == 0 {
+              search.path = None
+            }
+            v.versions.notice = Some("Export added to project history.".into());
+          }
+          Err(err) => {
+            search.error = Some(format!("Could not recover the export · {err}"));
+            search.path = None;
+            search.results = None;
+          }
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+  }
+
+  #[cfg(feature = "visual-tests")]
+  pub(super) fn fixture_input(&self, window: &Window, name: &str) -> Result<PathBuf> {
+    ensure!(
+      self.offscreen && !window.is_visible() && !window.is_window_active(),
+      "hidden window required"
+    );
+    let dir = self
+      .socket
+      .as_deref()
+      .and_then(std::path::Path::parent)
+      .context("missing fixture directory")?
+      .canonicalize()?;
+    let relative = std::path::Path::new(name);
+    ensure!(
+      relative
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_))),
+      "choose a fixture under the private socket directory"
+    );
+    let path = dir.join(relative);
+    let absolute = path.canonicalize()?;
+    ensure!(
+      absolute != dir && absolute.starts_with(&dir),
+      "choose a fixture inside the private socket directory"
+    );
+    Ok(path)
+  }
+}

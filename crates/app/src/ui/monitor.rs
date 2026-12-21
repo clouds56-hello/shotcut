@@ -449,6 +449,17 @@ impl Review {
         (ReferenceSource::Working { .. }, false) => {
           format!("{}  ·  Live", self.alternatives.active_name())
         }
+        (ReferenceSource::Delivery { id, sequence, .. }, true) => {
+          let label = if m.source.is_none() && m.sequence.as_ref() == Some(sequence) {
+            "Export"
+          } else {
+            "Snapshot"
+          };
+          format!("{label}  ·  {}", &id.simple().to_string()[..8])
+        }
+        (ReferenceSource::Delivery { .. }, false) => {
+          format!("{}  ·  Live", self.alternatives.active_name())
+        }
         (ReferenceSource::Revision { revision }, true) => m.revision_name(*revision),
         (ReferenceSource::Base { revision }, true) => {
           format!("Base · {}", m.revision_name(*revision))

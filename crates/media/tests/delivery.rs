@@ -321,3 +321,33 @@ mod mix;
 
 #[path = "delivery/color.rs"]
 mod color;
+
+#[test]
+fn an_output_claimed_during_encoding_is_never_overwritten() -> Result<()> {
+  use review_media::{encode, file_identity};
+  let dir = tempfile::tempdir()?;
+  let project = cut(dir.path())?;
+  let path = dir.path().join("finished.mp4");
+  let root = MediaRoot::new(dir.path())?;
+  let count = || dir.path().read_dir().unwrap().count();
+  let initial = count();
+  let stage = || encode(root.clone(), &project, &id("film"), &path, false);
+  let pending = stage()?;
+  assert!(!path.exists());
+  let identity = pending.identity(true)?;
+  assert!(identity.valid() && identity.sha256.is_some());
+  fs::write(&path, b"another export")?;
+  assert!(pending.publish().is_err());
+  assert_eq!(fs::read(&path)?, b"another export");
+  assert_eq!(count(), initial + 1);
+  fs::remove_file(&path)?;
+  drop(stage()?);
+  assert_eq!(count(), initial);
+  let movie = stage()?;
+  let info = movie.details();
+  let identity = movie.identity(true)?;
+  assert_eq!(movie.publish()?, info);
+  assert_eq!(file_identity(&path, true)?, identity);
+  assert_eq!(count(), initial + 1);
+  Ok(())
+}

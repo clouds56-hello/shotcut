@@ -142,6 +142,17 @@ Use **Update working file** from Combined to apply one undoable step. The branch
 
 If a writer changes either input, the two pictures remain fixed and the update cannot be applied. **Review latest** loads the current pair and clears earlier choices. Escape leaves the update without writing and reconnects the live side. A normal A/B comparison keeps its reference fixed while B continues to follow edits.
 
+## Find a movie in History
+
+Open **History → Exports**. The list shows the time of each export in your local time zone, a short ID, the sequence name, dimensions, duration, frame rate and the source of the edit. The change count refers to objects differing from its base. An export arriving from another process updates this list without moving the playhead or switching panels.
+
+- Choose the magnifier to identify a local movie, even after a rename or move. This reads the selected file without importing it. **Sample match** compares size and selected bytes. It can miss differences. **Full match** compares the complete digest. If several entries match, look at their time and origin. Clear the search with the cross beside the file name.
+- Choose a completed row to open A/B. **A** renders the saved edit through the original media and the local folder mappings. It does not decode the compressed MP4. **B** follows the working file. Review starts in Camera at the shared time when possible. Temporary layer, grade and lighting overrides remain on B. Selecting a sound in the mixer later lets you listen to that placement alone.
+- A saved film can play even after its working sequence was removed. The empty B strip indicates the gap. The speed and overlay lanes follow the available edit, with a side label. Exit comparison to return to the parked live sequence. If an original is offline, reconnect its directory and replay the same edit.
+- A **Pending** match comes from an interrupted export. Select it to review the verification level. Only **Recover record** writes the pending entry to history after checking the movie again. Cancel to leave the project unchanged. Recovery keeps the working file, branch and movie intact.
+
+Use [the agent](agent.md#find-the-edit-behind-a-movie) to make another working file from an export, measure the original mix or render a new version.
+
 ## Trace the current picture
 
 A reviewer checking a cut in a long recording should reach the corresponding original frame, inspect its neighboring pictures and return to the cut. Inspector links preserve local time through shot offsets, clip in points and layer timing. Opening an independent item from the browser starts at its beginning.

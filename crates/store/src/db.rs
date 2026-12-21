@@ -82,6 +82,9 @@ fn check(db: &Connection, schema: &'static str, kind: i32, write: bool) -> Resul
     return Err(Error::Invalid("unexpected file kind or format version"));
   }
   if write {
+    if db.is_readonly(schema)? {
+      return Err(Error::Invalid("the document is read-only"));
+    }
     // Publication spans two disk files. Both must use durable rollback journals.
     let mode: String = db.query_row(&format!("PRAGMA {schema}.journal_mode"), [], |r| r.get(0))?;
     if mode != "delete" {

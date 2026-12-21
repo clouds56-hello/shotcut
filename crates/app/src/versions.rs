@@ -192,6 +192,9 @@ impl Pair {
 
 #[derive(Default)]
 pub struct Versions {
+  pub exports_open: bool,
+  pub movie: crate::review::MovieSearch,
+  pub export_scroll: gpui::UniformListScrollHandle,
   pub proposal: Option<Proposal>,
   pub deferred: Option<Snapshot>,
   pub error: Option<String>,

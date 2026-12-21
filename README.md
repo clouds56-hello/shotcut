@@ -40,6 +40,8 @@ cargo run -p clip-review-v2 -- --project local/first-light/first-light.review --
 
 First Light is an original nine-second example. The opening selects a range of a compressed video. Two shots then film the same layered alpine crossing. Both reference a reusable animation and moving clouds. A stereo score runs across both cuts. Compare the `assembly` and `close-up` checkpoints. The example also produces a PNG poster and H.264/AAC movie alongside the editable project and working copy. Only the generator is tracked.
 
+To keep the source of a screening copy, supply the history file with [the export command](docs/agent.md#find-the-edit-behind-a-movie). In [History → Exports](docs/review.md#find-a-movie-in-history), choose a movie by its contents, compare the exact edit with the live window or replay a sequence that has since been removed.
+
 ## Inspect a layered cut
 
 Generate a new First Light project with a layered edit and a separate focus pass in its history. Open its working file in Clip Review with Command-O.

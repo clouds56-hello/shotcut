@@ -81,6 +81,12 @@ A working file may start at any revision. Alternatives can coexist, travel indep
 
 Clients read a state token and submit a typed batch against it. Validate the resulting graph as a unit. A failed or stale batch leaves no changes. Changes identify the affected objects and new token. A disconnected client can resynchronize from a complete snapshot. The agent can edit without navigating the viewer. Changes update affected pictures, usage and inspectors in place. Preserve the user's active project, shot and time when possible. Never seize focus or switch pages for a background edit. Only editing operations require agent parity.
 
+### Export records
+
+An export pins the project identity, immutable base and selected editing graph before starting the encoder. The record stores a sparse overlay of changed objects or deletions, the original selector, a checksum of the stored base, selector and overlay bytes, and movie metadata. A revision needs an empty overlay. A resolved update uses the nominated head and its combined edits. Reconstruction validates the checksum, graph, sequence name, format, duration and sample counts. Checkout creates an independent working file atomically. If the overlay is nonempty it becomes one undoable step.
+
+Encoding holds no project lock. After the movie is flushed on the destination volume the agent computes its identity and records a pending row in a short transaction. A no-clobber hard link publishes the movie. A second transaction makes the row visible. If a competing writer occupies the path, their output wins and the pending record is discarded. Interruption between the filesystem and database operations can leave a pending entry. Only a matching file can recover that entry through the [agent protocol](agent.md#find-the-edit-behind-a-movie). Hiding incomplete rows also keeps them out of replay. Neither the movie's file name nor the host's folder mappings belong in the project.
+
 ### Reconciliation and view consistency
 
 Separate a working alternative from the branch it follows. A plan compares the portable base, the current working snapshot and a nominated published head. Its address includes the branch, head and working token. Read and combine these states without mutating either file. Applying recomputes the plan with both guards checked in one transaction. A successful update advances the working base, keeps unshared changes in the working file and records an undoable step. Publication remains explicit.

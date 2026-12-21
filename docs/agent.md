@@ -72,7 +72,7 @@ For an occurrence without `clocks`, the source at sequence time `t` within `span
 
 The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
-Every accepted write rotates the working token. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
+Every successful working edit rotates the working token. Export records change only project history. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
 On macOS, `--socket PATH` addresses a running server instead of local file arguments. Use a private directory with mode 0700, an unused socket name and a path without symbolic links. The server accepts one newline-delimited JSON request per connection, limits it to 16 MiB and checks the peer. Large media and preview frames stay out of JSON.
 
@@ -97,7 +97,7 @@ For example, if both editors changed the same shot camera, use the address retur
 
 The choices are `working` and `published`. Supply the complete set of choices so far at each step. Duplicate or unrelated choices fail. A proposal is ready only when `unresolved` is zero and `problem` is null. Independent changes can produce an invalid graph, for example a new shot pointing to a deleted input. Repair that dependency in a normal edit before replanning or publish the alternative on a separate branch.
 
-Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `render_frame` and `export` accept the same `working`, `base`, `revision` and `rebase` selectors. The base stored with a working token is available without the project file. Previewing and inspecting never write to the working file. A successful `rebase` changes the working base and records one undoable step. Its event lists the IDs whose working content actually changed, so a base-only update may have an empty list. Undo and redo work on the detached file. `publish` remains a separate transaction.
+Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `render_frame` and `export` accept the same `working`, `base`, `revision`, `rebase` and [saved delivery](#find-the-edit-behind-a-movie) selectors. The base stored with a working token is available without the project file. Previewing and inspecting never write to the working file. A successful `rebase` changes the working base and records one undoable step. Its event lists the IDs whose working content actually changed, so a base-only update may have an empty list. Undo and redo work on the detached file. `publish` remains a separate transaction.
 
 The selected branch must descend from the working base in the same project. `diverged_history` and `already_current` leave the working file alone. `stale_working_copy` and `branch_moved` require a new comparison. Never retry an old set of choices against different inputs without review. See the [two-author example](../crates/agent/tests/collaboration.rs).
 
@@ -422,7 +422,12 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
 | `measure_color` | `from`, `sequence`, `at` | [Measure a frame](#grade-a-shot-and-measure-the-output) with optional `without` and `preview_edge` |
 | `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
-| `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to true to require hardware encoding |
+| `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to require hardware encoding. See [recording options](#find-the-edit-behind-a-movie) |
+| `deliveries` | optional `sequence`, `pending` | List recorded exports newest first or inspect only interrupted ones |
+| `delivery` | `id` | Return the immutable `delivery` metadata, its `from` selector and reconstructed `project` |
+| `match_movie` | none | Check the selected `--movie` against both completed and pending exports |
+| `recover_movie` | `id` | Recheck the selected movie and complete one matching pending entry |
+| `checkout_delivery` | `id` | Create a new `--working` file from a saved export |
 
 Inspection, import, verification and single-file relinking accept `full: true` to calculate or compare the complete digest. Recordings default to a sample of up to 2 MiB, which can miss changes. A bounded 3D color table always uses a full digest. Full verification requires a previously saved full digest. A manually authored offline reference can omit its identity. Use `inspect_media` and an explicit `replace` to assign a verified source.
 
@@ -473,6 +478,50 @@ JSON
 ```
 
 Use `{"kind":"revision","revision":"…"}` for `from` and supply `--project` to render a saved revision. A delivery keeps its initial state even if another process edits the working file during rendering.
+
+## Find the edit behind a movie
+
+The direct agent can record a movie's inputs in the attached `.review` file. This adds an export to History without advancing a branch or checkpoint. Supplying `--project` enables recording by default. Set `"record":false` for an untracked review render. A working-only export defaults to untracked. Explicit `"record":true` requires a matching writable project. A still, color reading, mix report or preview creates no entry.
+
+The export request pins the working token before encoding. If somebody changes the edit in the meantime, a stale request fails before it starts or the encoder finishes the exact state it already captured. Run this in a fresh [First Light](../README.md#try-a-cut) directory with `jq` on the path. The output and the new working file must be unused names.
+
+```sh
+set -e
+sample=local/first-light
+agent=target/debug/review-agent
+history_file="$sample/first-light.review"
+work="$sample/take.changes"
+token=$("$agent" --working "$work" '{"op":"status"}' | jq -er .data.token)
+"$agent" --project "$history_file" --working "$work" --media-root "$sample" \
+  --output "$sample/screening.mp4" <<JSON
+{"op":"export","from":{"kind":"working","token":"$token"},"sequence":"film","full":true}
+JSON
+```
+
+An export returns `output`, `identity` and `delivery`. The last value is null for an untracked movie. A record includes the immutable base, origin kind, number of changed objects, frame size, rational duration and frame interval, counts of encoded frames and stereo sample frames, hardware requirement, creation time, input checksum and the movie's identity. `hardware_required` describes the requested encoder constraint. `full` concerns the finished movie. Checking all original recordings is a separate operation.
+
+Rename the MP4, identify it, render an exact input frame and create a separate editable file. The following example stops on absent or ambiguous full matches. For multiple matches inspect all the returned entries and choose the intended ID.
+
+```sh
+test ! -e "$sample/renamed.mp4"
+mv -n "$sample/screening.mp4" "$sample/renamed.mp4"
+test ! -e "$sample/screening.mp4"
+id=$("$agent" --project "$history_file" --movie "$sample/renamed.mp4" '{"op":"match_movie"}' |
+  jq -er '[.data.matches[] | select(.complete and .match == "full")] |
+    if length == 1 then .[0].delivery.id else error("Choose an export explicitly") end')
+"$agent" --project "$history_file" --media-root "$sample" --output "$sample/replay.png" <<JSON
+{"op":"render_frame","sequence":"film","from":{"kind":"delivery","id":"$id"},"at":{"ticks":4,"scale":1}}
+JSON
+"$agent" --project "$history_file" --working "$sample/reopened.changes" <<JSON
+{"op":"checkout_delivery","id":"$id"}
+JSON
+```
+
+`--movie` and `--output` are mutually exclusive and direct-only. Matching ignores titles, extensions and filenames. The quick check reads up to 2 MiB plus metadata. A sample match can miss changes. Full verification reads the complete movie once when the sample agrees with a record containing a full digest. Re-encoding can change the bytes even for the same input graph.
+
+Use `{"kind":"delivery","id":"…"}` for `from` in `render_frame`, `measure_color`, `measure_audio` and `export`, or for either side of `describe_changes`. The project and its current local media mapping are sufficient for replay. A recorded working state survives deletion of the original working file. A recorded update preserves the resolved result even when the branch or working token advances. A new checkout starts at the recorded base with one undoable step if there were changes. It does not overwrite another working file.
+
+After an interrupted publication, `{"op":"deliveries","pending":true}` lists unfinished records. Match the existing file with `--movie`. If a matching entry has `complete: false`, `{"op":"recover_movie","id":"…"}` with the same file and project rechecks its bytes and finishes that record. A missing or changed movie leaves the pending entry untouched. A `delivery_pending` reply means that the movie was published but the last project transaction failed. Keep the file and inspect the returned ID before retrying. [Review can do the same check](review.md#find-a-movie-in-history).
 
 ## Test the native workflow
 

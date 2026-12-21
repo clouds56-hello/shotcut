@@ -11,9 +11,12 @@ use uuid::Uuid;
 mod collaboration;
 mod folders;
 pub use folders::{FolderCheck, FolderStore, FolderSummary, Folders, default_locations};
+mod delivery;
+pub use delivery::{MatchStrength, MatchedMovie, MovieMatch, identify_movie, recover_delivery};
 mod media;
 mod response;
-pub use media::{ImportItem, MediaWrite, Origin};
+pub use media::{ImportItem, MediaWrite};
+pub use review_store::Origin;
 #[cfg(target_os = "macos")]
 pub mod transport;
 pub use response::{Error, Response};
@@ -104,6 +107,24 @@ pub enum Request {
     from: Origin,
     #[serde(default)]
     hardware: bool,
+    record: Option<bool>,
+    #[serde(default)]
+    full: bool,
+  },
+  Deliveries {
+    sequence: Option<Id>,
+    #[serde(default)]
+    pending: bool,
+  },
+  Delivery {
+    id: Uuid,
+  },
+  CheckoutDelivery {
+    id: Uuid,
+  },
+  MatchMovie {},
+  RecoverMovie {
+    id: Uuid,
   },
   Init {},
   History {},
@@ -231,6 +252,7 @@ pub struct Session {
   pub working: Option<PathBuf>,
   pub media_root: Option<PathBuf>,
   pub output: Option<PathBuf>,
+  pub movie: Option<PathBuf>,
   /// Both paths come from the host process. Socket payloads cannot supply either.
   pub locations: Option<PathBuf>,
   pub source_folder: Option<PathBuf>,
@@ -370,12 +392,30 @@ impl Session {
         from,
         span,
       } => self.measure_audio(&sequence, from, span),
-      RenderFrame { sequence, at, from } => self.output(&sequence, from, Some(at), false),
+      RenderFrame { sequence, at, from } => self.still(&sequence, from, at),
       Export {
         sequence,
         from,
         hardware,
-      } => self.output(&sequence, from, None, hardware),
+        record,
+        full,
+      } => self.movie(&sequence, from, hardware, record, full),
+      Deliveries { sequence, pending } => {
+        let mut deliveries = self.history()?.deliveries(!pending)?;
+        if let Some(sequence) = sequence {
+          deliveries.retain(|d| d.sequence == sequence);
+        }
+        value(deliveries)
+      }
+      Delivery { id } => value(self.history()?.delivery(id)?),
+      CheckoutDelivery { id } => value(
+        self
+          .history()?
+          .checkout_delivery(id, self.working_path()?, actor)?
+          .status()?,
+      ),
+      MatchMovie {} => self.match_movie(),
+      RecoverMovie { id } => self.recover_movie(id),
       Init {} => value(review_store::History::create_as(self.project_path()?, actor)?.info()?),
       History {} => value(self.history()?.info()?),
       Checkout { revision } => value(

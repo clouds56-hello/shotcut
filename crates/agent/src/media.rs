@@ -1,8 +1,9 @@
 use crate::{Error, Result, Session};
 use review_core::{Edit, Id, Media, Object, Project, Time};
-use review_media::{Engine, MediaRoot, export, save_png};
+use review_media::{Engine, MediaRoot};
+use review_store::Origin;
 use review_store::{Actor, Snapshot, Status};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -25,25 +26,6 @@ pub struct ImportItem {
   pub folder: Option<Id>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Origin {
-  Working {
-    token: Uuid,
-  },
-  Revision {
-    revision: Uuid,
-  },
-  Base {
-    token: Uuid,
-  },
-  Rebase {
-    target: review_store::RebaseTarget,
-    #[serde(default)]
-    resolutions: Vec<review_core::Resolution>,
-  },
-}
-
 fn source<'a>(project: &'a Project, id: &Id) -> Result<&'a Media> {
   match &project.get(id)?.object {
     Object::Media(media) => Ok(media),
@@ -52,7 +34,7 @@ fn source<'a>(project: &'a Project, id: &Id) -> Result<&'a Media> {
 }
 
 impl Session {
-  fn primary_root(&self) -> Result<MediaRoot> {
+  pub(crate) fn primary_root(&self) -> Result<MediaRoot> {
     Ok(MediaRoot::configured(
       self
         .media_root
@@ -308,41 +290,5 @@ impl Session {
     }
     let report = Mixer::new(&root, project, sequence)?.measure(range)?;
     Ok(json!({"from":from,"base":version.base,"sequence":sequence,"report":report}))
-  }
-
-  pub(crate) fn output(
-    &self,
-    sequence: &Id,
-    from: Origin,
-    at: Option<Time>,
-    hardware: bool,
-  ) -> Result<Value> {
-    let target = self.output.as_deref().ok_or(Error::Path("--output"))?;
-    let ext = if at.is_some() { "png" } else { "mp4" };
-    if !target
-      .extension()
-      .and_then(|v| v.to_str())
-      .is_some_and(|e| e.eq_ignore_ascii_case(ext))
-    {
-      return Err(Error::Invalid(
-        "use .png for render_frame or .mp4 for export",
-      ));
-    }
-    let version = self.read_version(&from)?;
-    let revision = version.base;
-    let project = version.project;
-    let root = self
-      .folder_store(version.project_id)
-      .load()?
-      .bind(self.primary_root()?);
-    let result = if let Some(at) = at {
-      let pixels = Engine::new(root)?.pixels(&project, sequence, at)?;
-      save_png(&pixels, target)?;
-      json!({"at":at,"size":pixels.size})
-    } else {
-      let movie = export(root, &project, sequence, target, hardware)?;
-      json!({"frames":movie.frames,"samples":movie.samples,"duration":movie.duration,"size":movie.size})
-    };
-    Ok(json!({"from":from,"base":revision,"sequence":sequence,"output":result}))
   }
 }

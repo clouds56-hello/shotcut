@@ -310,18 +310,19 @@ impl Review {
     let mut rows = column().w_full().flex_none().gap(px(2.));
     let mut peak = 1.0f32;
     let mut lanes = vec![];
+    let cuts = m.picture_cuts();
     for indices in &m.speed_rows {
       let first =
-        indices.partition_point(|&i| m.cuts[i].span.end().is_ok_and(|t| t.as_seconds() <= left));
+        indices.partition_point(|&i| cuts[i].span.end().is_ok_and(|t| t.as_seconds() <= left));
       let mut items = vec![];
       for &i in indices.iter().skip(first) {
-        let cut = &m.cuts[i];
+        let cut = &cuts[i];
         let x = layout.x((cut.span.start.as_seconds() / duration) as f32);
         if x >= layout.width {
           break;
         }
         let width = layout.scaled() * (cut.span.duration.as_seconds() / duration) as f32;
-        let Ok(shot) = m.project.shot(&cut.shot) else {
+        let Ok(shot) = m.sequence_project().shot(&cut.shot) else {
           continue;
         };
         let curve = retime::Profile::new(&shot.time_map, shot.duration);
@@ -387,16 +388,17 @@ impl Review {
           .x((block.end.as_seconds() / total) as f32)
           .min(layout.width);
         let width = (end - x - 1.).max(1.);
-        let Ok(owner) = m.project.get(&block.owner) else {
+        let Ok(owner) = m.sequence_project().get(&block.owner) else {
           continue;
         };
         let Some(layer) = owner.object.layer(&block.layer) else {
           continue;
         };
-        let Ok(entry) = m.project.get(&layer.source) else {
+        let Ok(entry) = m.sequence_project().get(&layer.source) else {
           continue;
         };
-        let visible = layer.visible && m.visibility.visible(&block.owner, &layer.id);
+        let original = m.reference_only() && m.delivered_sequence().is_some();
+        let visible = layer.visible && (original || m.visibility.visible(&block.owner, &layer.id));
         let (glyph, label) = match &entry.object {
           Object::Title(title) => (Icon::Title, title.text.replace('\n', " · ")),
           obj => (panels::kind(obj).0, entry.name.clone()),
@@ -692,13 +694,26 @@ impl Review {
       .when(speed_total > 0., |col| {
         col.child(track(
           Icon::Clock,
-          if pair { "B · Rate" } else { "Speed" },
+          if m.reference_only() {
+            "A · Rate"
+          } else if pair {
+            "B · Rate"
+          } else {
+            "Speed"
+          },
           speed_total,
           AMBER,
         ))
       })
       .when(overlays > 0, |col| {
-        col.child(track(Icon::Layers, "Overlays", overlay_h, 0xdbc1ff))
+        let name = if m.reference_only() {
+          "A · Layers"
+        } else if pair {
+          "B · Layers"
+        } else {
+          "Overlays"
+        };
+        col.child(track(Icon::Layers, name, overlay_h, 0xdbc1ff))
       })
       .children(audio_rows.clone().map(|i| {
         let tint = if selected == Some(i) { TEXT } else { DIM };

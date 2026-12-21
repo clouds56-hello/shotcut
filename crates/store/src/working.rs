@@ -57,6 +57,16 @@ pub enum Action {
 
 impl WorkingCopy {
   pub(crate) fn create(path: &Path, project: Uuid, base: Uuid, state: &Project) -> Result<Self> {
+    Self::create_with_changes(path, project, base, state, None)
+  }
+
+  pub(crate) fn create_with_changes(
+    path: &Path,
+    project: Uuid,
+    base: Uuid,
+    state: &Project,
+    changes: Option<(&Project, Actor)>,
+  ) -> Result<Self> {
     let path = db::create(path, db::WORKING, |db| {
       db.execute_batch(include_str!("working.sql"))?;
       db.execute(
@@ -69,6 +79,14 @@ impl WorkingCopy {
           Uuid::new_v4()
         ],
       )?;
+      if let Some((next, actor)) = changes {
+        let delta = state.diff(next);
+        if !delta.is_empty() {
+          let step = push(db, &delta)?;
+          record(db, state, next, &delta)?;
+          advance(db, Some(step), Some(step), actor, Action::Apply, &delta)?;
+        }
+      }
       Ok(())
     })?;
     Ok(Self { path })

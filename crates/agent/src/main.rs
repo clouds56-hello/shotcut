@@ -27,9 +27,12 @@ struct Args {
   /// New PNG or MP4 file. Only accepted in a direct call.
   #[arg(long)]
   output: Option<PathBuf>,
+  /// Select a finished movie for local identity checks or recovery.
+  #[arg(long, conflicts_with = "output")]
+  movie: Option<PathBuf>,
   /// Contact an existing viewer using its private local socket.
   #[cfg(target_os = "macos")]
-  #[arg(long,conflicts_with_all=["project","working","media_root","output","locations","source_folder"])]
+  #[arg(long,conflicts_with_all=["project","working","media_root","output","locations","source_folder","movie"])]
   socket: Option<PathBuf>,
   /// One JSON request. Omit to read it from standard input.
   request: Option<String>,
@@ -42,6 +45,7 @@ fn main() -> ExitCode {
     working: args.working,
     media_root: args.media_root,
     output: args.output,
+    movie: args.movie,
     locations: args.locations,
     source_folder: args.source_folder,
   };

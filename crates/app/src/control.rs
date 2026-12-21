@@ -127,6 +127,17 @@ pub enum Action {
     revision: Option<Uuid>,
   },
   CompareBase {},
+  CompareDelivery {
+    id: Uuid,
+  },
+  ClearMovieMatch {},
+  #[cfg(feature = "visual-tests")]
+  ChooseMovieTest {
+    file: String,
+  },
+  ExportsPanel {
+    open: bool,
+  },
   ReviewUpdate {
     target: review_store::RebaseTarget,
   },

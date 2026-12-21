@@ -24,7 +24,9 @@ use std::{
 };
 
 mod color;
+mod exports;
 mod mix;
+pub use exports::MovieSearch;
 mod versions;
 pub use mix::{MixSelection, MixView};
 
@@ -846,6 +848,9 @@ impl Review {
       "source_shots":m.source_shots,
       "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
       "revision_count":m.info.as_ref().map(|i|i.revisions.len()),
+      "delivery_count":m.info.as_ref().map(|i|i.deliveries.len()),
+      "movie_match":self.versions.movie.status(),
+      "exports_panel":self.history_open() && self.versions.exports_open && m.reference.is_none(),
       "checkpoint_count":m.info.as_ref().map(|i|i.checkpoints.len()),
       "branch_count":m.info.as_ref().map(|i|i.branches.len()),
       "token":m.status.token,"generation":m.status.generation,"base":m.status.base,"dirty":m.status.dirty,
@@ -1250,6 +1255,36 @@ impl Review {
       }
       Compare { revision } => self.compare_version(revision)?,
       CompareBase {} => self.compare_base()?,
+      CompareDelivery { id } => self.compare_delivery(id)?,
+      ClearMovieMatch {} => {
+        ensure!(!self.versions.movie.saving, "Finishing the export record");
+        self.versions.movie = MovieSearch::default();
+        self.versions.export_scroll = Default::default();
+      }
+      #[cfg(feature = "visual-tests")]
+      ChooseMovieTest { file } => {
+        ensure!(
+          self.history_open() && self.versions.exports_open,
+          "Browse exports first"
+        );
+        let path = self.fixture_input(window, &file)?;
+        self.match_movie_file(path, cx)?;
+      }
+      ExportsPanel { open } => {
+        if open {
+          self.close_grade_pair();
+          ensure!(
+            self.model.reference.is_none(),
+            "End this comparison to browse exports"
+          );
+          self.panel = Panel::History;
+          self.show_inspector = true;
+        }
+        if !open && !self.versions.movie.saving {
+          self.versions.movie.confirming = None;
+        }
+        self.versions.exports_open = open;
+      }
       ReviewUpdate { target } => self.review_update(target, vec![])?,
       ReloadUpdate {} => self.reload_update()?,
       ResolveUpdate { at, take } => {
@@ -1377,29 +1412,10 @@ impl Review {
           self.files.open && !self.files.editing(),
           "Open the file browser first"
         );
-        let dir = self
-          .socket
-          .as_deref()
-          .and_then(std::path::Path::parent)
-          .context("missing fixture directory")?
-          .canonicalize()?;
-        let mut inputs = Vec::new();
-        for path in paths {
-          let path = std::path::Path::new(&path);
-          ensure!(
-            path
-              .components()
-              .all(|c| matches!(c, std::path::Component::Normal(_))),
-            "choose a fixture under the private socket directory"
-          );
-          let target = dir.join(path);
-          let absolute = target.canonicalize()?;
-          ensure!(
-            absolute != dir && absolute.starts_with(&dir),
-            "choose a fixture inside the private socket directory"
-          );
-          inputs.push(target);
-        }
+        let inputs = paths
+          .iter()
+          .map(|p| self.fixture_input(window, p))
+          .collect::<Result<Vec<_>>>()?;
         if self.find.is_some() {
           self.finish_find(false, window, cx);
         }

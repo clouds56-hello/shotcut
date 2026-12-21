@@ -83,6 +83,13 @@ fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
   })
 }
 
+/// Identify an explicitly selected movie. The input path remains local.
+pub fn file_identity(path: &Path, full: bool) -> Result<SourceIdentity> {
+  let metadata = path.symlink_metadata()?;
+  ensure!(metadata.is_file(), "select an ordinary movie file");
+  read(path, Stamp::from(metadata), full)
+}
+
 pub(crate) fn check(
   path: &Path,
   stamp: Stamp,

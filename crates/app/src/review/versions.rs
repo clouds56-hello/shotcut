@@ -134,6 +134,57 @@ impl Review {
     })
   }
 
+  pub(super) fn compare_delivery(&mut self, id: Uuid) -> Result<()> {
+    let m = &self.model;
+    let history = m
+      .history
+      .clone()
+      .context("Reconnect the project to compare its exports")?;
+    let project = m.status.project;
+    self.stop_update()?;
+    self.alternatives.cancel();
+    self.versions.start(None, move || {
+      let snapshot = history.delivery(id)?;
+      let d = snapshot.delivery;
+      ensure!(d.project == project, "The attached history changed");
+      Ok(Loaded::Reference(Reference {
+        source: ReferenceSource::Delivery {
+          id,
+          sequence: d.sequence,
+          base: d.base,
+          created_ms: d.created_ms,
+        },
+        project: snapshot.project.into(),
+      }))
+    })
+  }
+
+  fn view_export(&mut self, sequence: review_core::Id) -> Result<()> {
+    let m = &mut self.model;
+    let at = if m.sequence.as_ref() == Some(&sequence)
+      && m
+        .reference
+        .as_ref()
+        .is_some_and(|r| r.project.cut_at(&sequence, m.at).is_ok())
+    {
+      m.at
+    } else {
+      Time::ZERO
+    };
+    m.visit_reference(sequence, at)?;
+    m.mode = model::Mode::Camera;
+    self.sequence_menu = false;
+    self.audition = if m.audio_pair() {
+      model::Audition::A
+    } else {
+      model::Audition::B
+    };
+    self.update_live_waveforms(true, true);
+    self.graph_scroll.set_offset(Default::default());
+    self.sync_scopes();
+    Ok(())
+  }
+
   pub(super) fn compare_base(&mut self) -> Result<()> {
     self.stop_update()?;
     self.alternatives.cancel();
@@ -294,7 +345,13 @@ impl Review {
     match output {
       Loaded::Reference(reference) => {
         self.versions.reset_pair();
-        self.model.reference = Some(reference);
+        let prior = self.model.reference.replace(reference);
+        if let Some(sequence) = self.model.delivered_sequence().cloned()
+          && let Err(err) = self.view_export(sequence)
+        {
+          self.model.reference = prior;
+          return Err(err);
+        }
         self.comparison_changed();
       }
       Loaded::Proposal(plan) => {

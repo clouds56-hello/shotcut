@@ -58,6 +58,7 @@ struct Request {
   pose: Observer,
   frame_layer: Option<(Id, Id)>,
   visibility: Visibility,
+  delivered: bool,
   scopes: bool,
   warnings: bool,
   table_space: review_core::TableSpace,
@@ -126,7 +127,12 @@ impl Request {
   ) -> Result<Still> {
     let max = if self.reference.is_some() { 800 } else { 1280 };
     let mut first;
-    let visibility = if reference && let Some(pass) = &self.before_grade {
+    let visibility = if reference && self.delivered {
+      // A is the picture the user delivered. The working side can keep its
+      // temporary layer, light and grade overrides throughout comparison.
+      first = Visibility::default();
+      &first
+    } else if reference && let Some(pass) = &self.before_grade {
       first = self.visibility.clone();
       first.bypassed.insert(pass.clone());
       &first
@@ -598,6 +604,7 @@ impl Preview {
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           visibility: m.visibility.clone(),
+          delivered: m.delivered_sequence().is_some(),
           scopes: self.scopes,
           warnings: self.warnings,
           table_space: m.table_space,

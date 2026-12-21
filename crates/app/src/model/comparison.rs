@@ -120,6 +120,23 @@ impl Model {
     }
     &self.project
   }
+  /// B owns the lower picture lanes while both sequences exist. When a
+  /// removed film is playing, A supplies its own trims and overlays too.
+  pub fn picture_cuts(&self) -> &[Cut] {
+    if self.reference_only() {
+      self.reference_cuts().unwrap_or_default()
+    } else {
+      &self.cuts
+    }
+  }
+  pub(super) fn rebuild_tracks(&mut self) -> Result<()> {
+    let project = self.sequence_project();
+    let cuts = self.picture_cuts();
+    let overlays = crate::timeline::overlay_rows(project, self.sequence.as_ref(), cuts)?;
+    self.speed_rows = crate::timeline::speed_rows(project, cuts);
+    self.overlay_rows = overlays;
+    Ok(())
+  }
   pub fn visit_reference(&mut self, id: Id, at: Time) -> Result<()> {
     let a = self
       .reference
@@ -138,8 +155,7 @@ impl Model {
       }
       self.sequence = Some(id);
       self.cuts.clear();
-      self.speed_rows.clear();
-      self.overlay_rows.clear();
+      self.rebuild_tracks()?;
       self.select_source(None)?;
     }
     self.alignment = Alignment::Timeline;
@@ -209,12 +225,10 @@ impl Model {
         .as_ref()
         .and_then(|id| self.project.cuts(id).ok())
         .unwrap_or_default();
-      self.speed_rows = crate::timeline::speed_rows(&self.project, &self.cuts);
       self.restore_anchor(earlier.anchor, earlier.at);
-      self.overlay_rows =
-        crate::timeline::overlay_rows(&self.project, self.sequence.as_ref(), &self.cuts)?;
       restored = true;
     }
+    self.rebuild_tracks()?;
     if self.reference.is_none() || self.candidate().is_some() {
       self.alignment = Alignment::Placement;
     }

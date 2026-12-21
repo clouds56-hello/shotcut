@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+  #[error(
+    "movie saved, export record {id} is pending. Use recover_movie with the selected movie. {reason}"
+  )]
+  Pending { id: uuid::Uuid, reason: Store },
   #[error("{0:#}")]
   Media(#[from] anyhow::Error),
   #[error("{0}")]
@@ -61,7 +65,8 @@ impl From<Result<Value>> for Response {
           Error::Store(Store::Clean) => json!({"code":"no_changes"}),
           Error::Store(Store::NoStep(_)) => json!({"code":"no_step"}),
           Error::Store(Store::Edit(_)) | Error::Edit(_) => json!({"code":"invalid_edit"}),
-          Error::Store(Store::Revision(_) | Store::Branch(_)) => {
+          Error::Pending { id, .. } => json!({"code":"delivery_pending","delivery":id}),
+          Error::Store(Store::Revision(_) | Store::Branch(_) | Store::Delivery(_)) => {
             json!({"code":"unknown_reference"})
           }
           Error::Store(_) => json!({"code":"document_error"}),

@@ -5,7 +5,10 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use review_core::{Frame, Id, Picture, Project, Size, Time};
 use review_render::{Pixels, Rendered, Renderer};
-use std::{fs, path::Path};
+use std::{
+  fs,
+  path::{Path, PathBuf},
+};
 
 /// Camera preview surfaces have even dimensions for 4:2:0 chroma.
 /// Use the same function for a pinned measurement of a monitor image.
@@ -104,6 +107,7 @@ pub fn save_png(pixels: &Pixels, path: &Path) -> Result<()> {
   Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Movie {
   pub frames: u64,
   pub samples: u64,
@@ -120,7 +124,45 @@ pub fn export(
   path: &Path,
   hardware: bool,
 ) -> Result<Movie> {
-  let temp = tempfile::tempdir_in(parent(path)?)?;
+  encode(root, project, sequence, path, hardware)?.publish()
+}
+
+/// A complete movie on the destination volume. Publication cannot replace
+/// another writer's output. Dropping the handle discards the staged bytes.
+pub struct PreparedMovie {
+  directory: tempfile::TempDir,
+  destination: PathBuf,
+  result: Movie,
+}
+
+impl PreparedMovie {
+  fn file(&self) -> PathBuf {
+    self.directory.path().join("render.mp4")
+  }
+  pub fn details(&self) -> Movie {
+    self.result
+  }
+  pub fn identity(&self, full: bool) -> Result<review_core::SourceIdentity> {
+    crate::file_identity(&self.file(), full)
+  }
+  pub fn publish(self) -> Result<Movie> {
+    fs::hard_link(self.file(), &self.destination)?;
+    Ok(self.result)
+  }
+}
+
+/// Encode without holding a history lock. Callers can save the exact input
+/// and the completed output identity before making the movie available.
+pub fn encode(
+  root: MediaRoot,
+  project: &Project,
+  sequence: &Id,
+  path: &Path,
+  hardware: bool,
+) -> Result<PreparedMovie> {
+  let directory = parent(path)?.canonicalize()?;
+  let destination = directory.join(path.file_name().context("expected a movie name")?);
+  let temp = tempfile::tempdir_in(directory)?;
   let target = temp.path().join("render.mp4");
   let mut sound = Mixer::new(&root, project, sequence)?;
   let seq = project.sequence(sequence)?;
@@ -169,11 +211,14 @@ pub fn export(
   }
   writer.finish(duration)?;
   fs::File::open(&target)?.sync_all()?;
-  fs::hard_link(target, path)?;
-  Ok(Movie {
-    frames,
-    samples,
-    size: seq.size,
-    duration,
+  Ok(PreparedMovie {
+    directory: temp,
+    destination,
+    result: Movie {
+      frames,
+      samples,
+      size: seq.size,
+      duration,
+    },
   })
 }

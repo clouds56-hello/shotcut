@@ -129,6 +129,12 @@ impl Visibility {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReferenceSource {
+  Delivery {
+    id: Uuid,
+    sequence: Id,
+    base: Uuid,
+    created_ms: i64,
+  },
   BeforeGrade {
     owner: Id,
     pass: Id,
@@ -294,6 +300,13 @@ impl Model {
       .filter(|id| !is_picture(&self.project, id))
   }
 
+  pub fn delivered_sequence(&self) -> Option<&Id> {
+    match &self.reference.as_ref()?.source {
+      ReferenceSource::Delivery { sequence, .. } => Some(sequence),
+      _ => None,
+    }
+  }
+
   pub fn audio_pair(&self) -> bool {
     if self.time_compare()
       && let (Some(subject), Some(a)) = (self.subject(), &self.reference)
@@ -440,15 +453,14 @@ impl Model {
 
   pub fn select_sequence(&mut self, id: Id) -> Result<()> {
     let cuts = self.project.cuts(&id)?;
-    self.overlay_rows = crate::timeline::overlay_rows(&self.project, Some(&id), &cuts)?;
     if self.sequence.as_ref() != Some(&id) {
       self.at = Time::ZERO;
     }
     self.inspect_outgoing = None;
     self.parked = None;
     self.sequence = Some(id);
-    self.speed_rows = crate::timeline::speed_rows(&self.project, &cuts);
     self.cuts = cuts;
+    self.rebuild_tracks()?;
     self.select_source(None)
   }
   pub fn select_shot(&mut self, placement: &Id) -> Result<()> {
@@ -495,7 +507,11 @@ impl Model {
     );
     let shared = self.shared_timeline();
     let anchor = self.anchor();
-    let inspecting_reference = self.reference_only()
+    // A live edit may remove the film while its earlier cut is playing.
+    // Keep A and its time. Park the next available live sequence for exit.
+    let immutable = self.candidate().is_none() && self.grade_comparison().is_none();
+    let inspecting_reference = (self.reference_only()
+      || (shared && immutable && self.source.is_none()))
       && self.reference_cuts().is_some()
       && self
         .sequence
@@ -511,7 +527,6 @@ impl Model {
       .map(|id| state.project.cuts(id))
       .transpose()?
       .unwrap_or_default();
-    let overlay_rows = crate::timeline::overlay_rows(&state.project, live_sequence, &cuts)?;
     // A location preview must differ from the live cut only by its locator.
     // Keep it through unrelated edits, but retire it if the source changed.
     let mut candidate_closed = false;
@@ -549,13 +564,18 @@ impl Model {
       }
     }
     self.status = state.status;
-    self.overlay_rows = overlay_rows;
-    self.speed_rows = crate::timeline::speed_rows(&self.project, &cuts);
     self.cuts = cuts;
     self.sequence = selection;
     if !inspecting_reference {
       self.parked = None;
+    } else if self.parked.is_none() {
+      self.parked = Some(comparison::Bookmark {
+        sequence: first_sequence(&self.project),
+        anchor: None,
+        at: Time::ZERO,
+      });
     }
+    self.rebuild_tracks()?;
     if self.sequence != old_sequence {
       self.at = Time::ZERO;
       self.inspect_outgoing = None;
@@ -624,6 +644,7 @@ impl Model {
       || old_cut.map(|s| &s.audio) != new_cut.map(|s| &s.audio)
       || new_cut.is_some_and(|s| s.audio.iter().any(|track| affected.contains(&track.source)));
     let visuals_changed = moved
+      || old_cut.is_some() != new_cut.is_some()
       || old_cut.zip(new_cut).is_some_and(|(a, b)| {
         a.size != b.size
           || a.frame_duration != b.frame_duration
