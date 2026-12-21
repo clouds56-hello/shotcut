@@ -95,10 +95,18 @@ impl Choice {
   }
 }
 
-fn options(page: Drawer, clips: bool) -> Vec<Choice> {
+fn options(page: Drawer, scope: Scope) -> Vec<Choice> {
+  let clips = scope == Scope::Clips;
   use Choice::*;
   use SourceType::*;
   match page {
+    Drawer::Content if scope == Scope::Scenes => {
+      vec![
+        Content(None),
+        Content(Some(Scene2D)),
+        Content(Some(Scene3D)),
+      ]
+    }
     Drawer::Content => {
       let mut items = vec![
         Content(None),
@@ -110,8 +118,7 @@ fn options(page: Drawer, clips: bool) -> Vec<Choice> {
       if clips {
         items.push(Content(Some(Shot)))
       } else {
-        items
-          .extend([Animation, Geometry, Lut3d, Scene2D, Scene3D].map(|kind| Content(Some(kind))));
+        items.extend([Animation, Geometry, Lut3d].map(|kind| Content(Some(kind))));
       }
       items
     }
@@ -373,7 +380,9 @@ impl Review {
     }
     body = body.child(heading);
     if page == Drawer::Overview {
-      body = body.child(self.filter_row(Drawer::Content, Choice::Content(s.content), cx));
+      if scope != Scope::Shots {
+        body = body.child(self.filter_row(Drawer::Content, Choice::Content(s.content), cx));
+      }
       if clips {
         body = body
           .child(self.filter_row(Drawer::Quality, Choice::Quality(s.score), cx))
@@ -403,7 +412,7 @@ impl Review {
       } else {
         2
       };
-      for (n, choices) in options(page, clips).chunks(columns).enumerate() {
+      for (n, choices) in options(page, scope).chunks(columns).enumerate() {
         let mut line = row().gap_1().pb_1();
         for (i, choice) in choices.iter().enumerate() {
           let key = format!("{}-{}", page.key(), n * columns + i);

@@ -36,8 +36,7 @@ impl Viewport {
     let zoom = (self.zoom * factor).clamp(1., 256.);
     Self::new(zoom, at - 0.5 / zoom).unwrap_or_default()
   }
-  pub fn follow(&mut self, m: &Model) {
-    let x = fraction(m);
+  pub fn follow(&mut self, x: f32) {
     let offset = (x - self.start) * self.zoom;
     if !(0.0..=1.).contains(&offset) {
       *self = Self::new(self.zoom, x - 0.22 / self.zoom).unwrap_or_default();

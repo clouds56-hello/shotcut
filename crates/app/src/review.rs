@@ -92,9 +92,9 @@ pub struct Review {
   pub document_error: Option<String>,
   pub orbit_drag: Option<(gpui::Point<gpui::Pixels>, Observer)>,
   pub scrub: Option<(f32, f32, bool)>,
-  pub viewport: crate::timeline::Viewport,
   pub layout: crate::timeline::Layout,
   pub sequence_menu: bool,
+  pub tab_strip: crate::ui::TabStrip,
   pub quality_menu: bool,
   pub image_zoom: crate::magnify::Zoom,
   pub pan: Option<crate::magnify::Pan>,
@@ -126,10 +126,11 @@ impl Review {
     let Document {
       session,
       resumed,
-      model,
+      mut model,
       work,
       media: root,
     } = document;
+    model.viewport = prefs.viewport;
     let mut alternatives = Alternatives::new(
       session
         .working
@@ -224,9 +225,9 @@ impl Review {
       document_error: None,
       orbit_drag: None,
       scrub: None,
-      viewport: prefs.viewport,
       layout: Default::default(),
       sequence_menu: false,
+      tab_strip: Default::default(),
       quality_menu: false,
       image_zoom: Default::default(),
       pan: None,
@@ -235,6 +236,7 @@ impl Review {
       view.versions.proposal = proposal;
       view.panel = settings.panel;
       view.library.resume(settings.browsing);
+      view.library.reconcile(&mut view.model);
       view.comments.restore(settings.discussion, &view.model);
       view.audition = settings.audition;
       view.image_zoom = settings.zoom;
@@ -257,7 +259,7 @@ impl Review {
 
   pub fn attach(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
     self.layout = crate::timeline::Layout::from_window(window);
-    self.layout.view = self.viewport;
+    self.layout.view = self.model.viewport;
     cx.on_app_quit(|v, _| {
       v.flush_preferences();
       async {}
@@ -423,7 +425,7 @@ impl Review {
 
   fn preferences(&self) -> Preferences {
     Preferences {
-      viewport: self.viewport,
+      viewport: self.model.viewport,
       panels: Some([self.show_library, self.show_inspector, self.history_open()]),
       quality: self.preview.quality,
       muted: self.transport.muted,
@@ -460,7 +462,7 @@ impl Review {
       .comments
       .switch_from(&mut self.comments, &self.model, &next.model);
     next.layout = self.layout;
-    next.layout.view = next.viewport;
+    next.layout.view = next.model.viewport;
     next.thumbnails(None);
     *self = next;
     Ok(())
@@ -568,8 +570,8 @@ impl Review {
       self.document_error = Some(format!("Could not restore the overlay tracks · {e:#}"));
       true
     });
-    self.viewport.follow(&self.model);
-    self.layout.view = self.viewport;
+    self.model.follow_playhead();
+    self.layout.view = self.model.viewport;
     if restored {
       self.audition = model::Audition::B;
       self.update_waveforms(true, true);
@@ -911,9 +913,9 @@ impl Review {
     changed |= was_buffering != (self.transport.buffering, self.transport.video_buffering);
     let mut layout = crate::timeline::Layout::from_window(window);
     if self.transport.playing() {
-      self.viewport.follow(&self.model);
+      self.model.follow_playhead();
     }
-    layout.view = self.viewport;
+    layout.view = self.model.viewport;
     if layout != self.layout
       || self.inspector_thumbnails.changed()
       || self.overlay_thumbnails.changed()
@@ -1077,7 +1079,7 @@ impl Review {
       "quality_menu":self.quality_menu && self.can_choose_quality(),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"shown_a_at":p.shown_time(m,true),"shown_b_at":p.shown_time(m,false),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
-      "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.viewport.zoom,"timeline_start":self.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
+      "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,
@@ -1106,6 +1108,12 @@ impl Review {
       "file_tile_errors":p.files.samples.values().filter(|v|v.is_err()).count(),
       "file_start":self.files.visible.start, "file_end":self.files.visible.end,
       "library_start":self.library.group(m.scope).visible.start,
+      "library_offset":self.library.group(m.scope).scroll_top(),
+      "sequences":self.library.sequences,
+      "library_counts":model::Scope::ALL.into_iter().map(|scope|{
+        let g=self.library.group(scope);
+        (scope,(!g.loading && g.error.is_none()).then_some(g.ids.len()))
+      }).collect::<std::collections::BTreeMap<_,_>>(),
       "library_end":self.library.group(m.scope).visible.end,
       "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.history_open(),
     });
@@ -1371,14 +1379,12 @@ impl Review {
         self.sequence_menu = false;
       }
       InspectInput { id, at } => {
-        self.model.inspect_input(id, at)?;
-        self.library.reveal(&self.model);
+        self.library.follow(&mut self.model, id, at)?;
         sources = true;
         reposition = true;
       }
       SourceBack {} => {
         self.model.back()?;
-        self.library.reveal(&self.model);
         if self.model.selected_part().is_some() {
           self.detail_scroll().reveal();
         }
@@ -1408,6 +1414,9 @@ impl Review {
           "a source time requires an input"
         );
         self.model.select_source(id)?;
+        if self.model.source.is_some() {
+          self.library.picked(&self.model);
+        }
         if let Some(selection) = selection {
           self.model.select_part(selection);
           self.detail_scroll().reveal();
@@ -1417,7 +1426,6 @@ impl Review {
         if let Some(time) = at {
           self.model.seek(time);
         }
-        self.library.reveal(&self.model);
         sources = true;
         reposition = true;
       }
@@ -1427,8 +1435,8 @@ impl Review {
         self.reveal_selected_lane();
       }
       Timeline { zoom, start } => {
-        self.viewport = crate::timeline::Viewport::new(zoom, start)?;
-        self.layout.view = self.viewport;
+        self.model.viewport = crate::timeline::Viewport::new(zoom, start)?;
+        self.layout.view = self.model.viewport;
         thumbs = true;
       }
       Scope { scope } => {
@@ -1439,6 +1447,7 @@ impl Review {
         self.files.set_open(false);
         self.folders.open = false;
         self.model.scope = scope;
+        self.library.chose(scope);
         thumbs = true;
       }
       MonitorZoom { scale, center } => {
@@ -1552,8 +1561,7 @@ impl Review {
       PreviewTable { id, space } => {
         ensure!(self.model.is_table(&id), "Select a 3D color table");
         if self.model.source.as_ref() != Some(&id) {
-          self.model.inspect_input(id, Time::ZERO)?;
-          self.library.reveal(&self.model);
+          self.library.follow(&mut self.model, id, Time::ZERO)?;
           sources = true;
           reposition = true;
         }
@@ -1851,8 +1859,6 @@ impl Review {
           self
             .files
             .scan(self.root.clone(), self.model.project.clone())?;
-        } else {
-          self.library.reveal(&self.model);
         }
         thumbs = true;
       }
@@ -2070,10 +2076,13 @@ impl Review {
       self.close_grade_pair();
     }
     self.error = None;
+    if sources {
+      self.library.reconcile(&mut self.model);
+    }
     thumbs |= self.library.poll(&self.model);
     if reposition && self.scrub.is_none() {
-      self.viewport.follow(&self.model);
-      self.layout.view = self.viewport;
+      self.model.follow_playhead();
+      self.layout.view = self.model.viewport;
       thumbs = true;
     }
     if sources {

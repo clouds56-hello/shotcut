@@ -30,70 +30,149 @@ fn duration_label(object: &Object, label: &str, duration: Time, compact: bool) -
   }
 }
 
+fn scope_label(scope: Scope) -> &'static str {
+  match scope {
+    Scope::Assets => "Assets",
+    Scope::Clips => "Clips",
+    Scope::Scenes => "Scenes",
+    Scope::Shots => "Shots",
+  }
+}
+
 impl Review {
+  pub(in crate::ui) fn browser_tools(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    let edge = px(if width < 210. { 23. } else { 26. });
+    let import = button(
+      cx,
+      "media-files",
+      Icon::Import,
+      "Import files and locate originals",
+      false,
+      Action::MediaPanel { open: true },
+    )
+    .size(edge);
+    row()
+      .gap(px(if width < 210. { 1. } else { 3. }))
+      .flex_none()
+      .child(self.filter_button(width, cx))
+      .child(self.trace_control(
+        "find-sources",
+        div().flex_none().child(self.find_button(cx).size(edge)),
+      ))
+      .child(self.trace_control("import-files", div().flex_none().child(import)))
+  }
+
+  fn collections(&self, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+    let mut header = row()
+      .id("library-tabs")
+      .role(gpui::Role::TabList)
+      .aria_label("Library")
+      .h(px(45.))
+      .flex_none()
+      .border_b_1()
+      .border_color(rgb(EDGE));
+    for (i, scope) in Scope::ALL.into_iter().enumerate() {
+      let label = scope_label(scope);
+      let selected = scope == self.model.scope;
+      let group = self.library.group(scope);
+      let filtered = group.selection.active();
+      let mut tip = format!("{label}    {}", group.count_label());
+      if filtered {
+        tip.push_str(" · Filtered");
+      }
+      let tab = clickable(("scope", i), tip)
+        .role(gpui::Role::Tab)
+        .aria_selected(selected)
+        .flex_col()
+        .justify_center()
+        .size_full()
+        .border_b_2()
+        .border_color(rgb(if selected { MINT } else { PANEL }))
+        .hover(|h| h.bg(rgb(RAISED)))
+        .child(
+          strong(
+            label,
+            if selected { TEXT } else { SOFT },
+            if width < 215. { 11. } else { 12. },
+          )
+          .line_height(px(17.))
+          .flex_none(),
+        )
+        .child(
+          row()
+            .gap(px(3.))
+            .when(filtered, |r| r.child(Icon::Filter.draw(MINT, 10.)))
+            .child(
+              mono(
+                group.count_label(),
+                if selected || filtered { MINT } else { DIM },
+                10.5,
+              )
+              .line_height(px(14.)),
+            ),
+        )
+        .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Scope { scope }, w, c)));
+      header = header.child(self.trace_control(
+        format!("scope-{}", label.to_ascii_lowercase()),
+        div().min_w_0().flex_1().h_full().child(tab),
+      ));
+    }
+    header
+  }
+
+  fn empty_collection(&self, scope: Scope, cx: &mut Context<Self>) -> Div {
+    let filtered = self.library.group(scope).selection.active();
+    let searching = !self.library.query.is_empty();
+    let message = if filtered {
+      "No matches. Adjust or reset the filters."
+    } else if searching {
+      "No matches in this list."
+    } else {
+      match scope {
+        Scope::Assets => "No assets in this project.",
+        Scope::Clips => "No saved selections yet.",
+        Scope::Scenes => "No scenes in this project.",
+        Scope::Shots => "No shots in this project.",
+      }
+    };
+    let mut empty = column().p_3().gap_2().child(detail(message));
+    if searching {
+      let mut any = false;
+      for s in Scope::ALL {
+        let group = self.library.group(s);
+        if s == scope || group.ids.is_empty() {
+          continue;
+        }
+        any = true;
+        let label = scope_label(s);
+        let name = format!("{label}  ·  {}", group.count_label());
+        empty = empty.child(
+          clickable(
+            ("other-matches", s as usize),
+            format!("Show matches in {label}"),
+          )
+          .h(px(26.))
+          .px_2()
+          .rounded(px(5.))
+          .bg(rgb(RAISED))
+          .hover(|d| d.bg(rgb(HOVER)))
+          .child(strong(name, MINT, 12.))
+          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Scope { scope: s }, w, c))),
+        );
+      }
+      if !any && !filtered {
+        empty = empty.child(detail("Try a shorter word or clear the search."));
+      }
+    }
+    empty
+  }
+
   pub(in crate::ui) fn browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
     if self.files.open {
       return self.media_browser(width, cx);
     }
     let m = &self.model;
-    let mut header = row()
-      .h(px(45.))
-      .flex_none()
-      .px(px(if width < 215. { 4. } else { 7. }))
-      .gap(px(if width < 230. { 1. } else { 3. }))
-      .border_b_1()
-      .border_color(rgb(EDGE));
-    for (i, (scope, label)) in [(Scope::Assets, "Assets"), (Scope::Clips, "Clips")]
-      .into_iter()
-      .enumerate()
-    {
-      let selected = scope == m.scope;
-      let group = self.library.group(scope);
-      header = header.child(
-        clickable(("scope", i), label)
-          .gap(px(4.))
-          .h_full()
-          .px(px(if width < 210. { 3. } else { 4. }))
-          .border_b_2()
-          .border_color(rgb(if selected { MINT } else { PANEL }))
-          .hover(|h| h.bg(rgb(RAISED)))
-          .child(
-            strong(
-              label,
-              if selected { TEXT } else { SOFT },
-              if width < 210. { 12. } else { 13. },
-            )
-            .flex_none(),
-          )
-          .when(width >= 244. || selected, |el| {
-            el.child(mono(
-              group.count_label(),
-              if selected { MINT } else { DIM },
-              11.,
-            ))
-          })
-          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Scope { scope }, w, c))),
-      );
-    }
-    header = header
-      .child(space())
-      .child(self.filter_button(width, cx))
-      .child(
-        self
-          .find_button(cx)
-          .size(px(if width < 210. { 23. } else { 26. })),
-      )
-      .child(
-        button(
-          cx,
-          "media-files",
-          Icon::Import,
-          "Import files and locate originals",
-          false,
-          Action::MediaPanel { open: true },
-        )
-        .size(px(if width < 210. { 23. } else { 26. })),
-      );
+    let header = self.collections(width, cx);
     let scope = m.scope;
     let group = self.library.group(scope);
     let mut list = column().flex_1().overflow_hidden().p(px(7.));
@@ -106,43 +185,29 @@ impl Review {
           .child(detail(format!("Cannot list matches. {e}"))),
       );
     } else if group.ids.is_empty() {
-      let other = if scope == Scope::Assets {
-        self.library.clips.ids.len()
-      } else {
-        self.library.assets.ids.len()
-      };
-      list = list.child(div().p_3().child(detail(if group.selection.active() {
-        "No matches. Adjust the filters or reset them above."
-      } else if !self.library.query.is_empty() {
-        match (scope, other) {
-          (_, 0) => "No matches. Try a shorter word or clear the search.",
-          (Scope::Assets, _) => "Matching selections are in Clips.",
-          (Scope::Clips, _) => "Matching sources are in Assets.",
-        }
-      } else if scope == Scope::Assets {
-        "No assets in this project."
-      } else {
-        "No saved selections yet."
-      })));
+      list = list.child(self.empty_collection(scope, cx));
     } else {
       let thumb_w = if width < 204. { 52. } else { 67. };
-      let id = if scope == Scope::Assets {
-        "assets"
-      } else {
-        "clips"
-      };
-      list = list.child(
-        gpui::uniform_list(
-          id,
-          group.ids.len(),
-          cx.processor(move |v, range: std::ops::Range<usize>, _, c| {
-            v.library.displayed(scope, range.clone());
-            v.browser_rows(range, thumb_w, c)
-          }),
-        )
-        .track_scroll(&group.scroll)
-        .size_full(),
-      );
+      list = list
+        .on_scroll(cx.listener(move |v, e: &gpui::ScrollEvent, w, _| {
+          if v.library.group(scope).scroll.is_scrollable()
+            && e.delta.pixel_delta(w.line_height()).y != px(0.)
+          {
+            v.library.browsed(scope);
+          }
+        }))
+        .child(
+          gpui::uniform_list(
+            ("sources", scope as usize),
+            group.ids.len(),
+            cx.processor(move |v, range: std::ops::Range<usize>, _, c| {
+              v.library.displayed(scope, range.clone());
+              v.browser_rows(range, thumb_w, c)
+            }),
+          )
+          .track_scroll(&group.scroll)
+          .size_full(),
+        );
     }
     column()
       .w(px(width))
@@ -237,7 +302,7 @@ impl Review {
           .map_or("", |m| m.text.as_str());
         format!("{}  ·  {text}", seconds(at))
       } else if source_order && let Object::Clip(c) = obj {
-        let detail = if self.library.clips.selection.source.is_some() {
+        let detail = if self.library.group(m.scope).selection.source.is_some() {
           brief_duration(c.span.duration)
         } else {
           m.label(&c.source)
@@ -255,6 +320,28 @@ impl Review {
           .map(str::to_owned)
           .unwrap_or_else(|| m.label(&c.source));
         format!("{brief} · {original}")
+      } else if let Object::Shot(shot) = obj {
+        let input = m.label(&shot.source);
+        let duration = m
+          .project
+          .duration(&id)
+          .ok()
+          .flatten()
+          .map(brief_duration)
+          .unwrap_or_default();
+        format!("{duration} · {input}")
+      } else if let Some(stage) = obj.stage() {
+        let space = if matches!(obj, Object::Scene2D(_)) {
+          "2D"
+        } else {
+          "3D"
+        };
+        let layers = count_label(stage.layers.len(), "layer");
+        if thumb_w < 60. {
+          format!("{space} · {layers}")
+        } else {
+          format!("{space} · {layers} · {}", brief_duration(stage.duration))
+        }
       } else if let Object::Title(title) = obj {
         title.text.replace('\n', "  ·  ")
       } else if let Ok(Some(dt)) = m.project.duration(&id) {
@@ -266,7 +353,13 @@ impl Review {
       } else {
         label.to_owned()
       };
-      let name = entry.name.clone();
+      let name = if self.library.ambiguous.contains(&id)
+        && matches!(m.scope, Scope::Scenes | Scope::Shots)
+      {
+        format!("{id} · {}", entry.name)
+      } else {
+        entry.name.clone()
+      };
       let showing = active.contains(&id);
       let score = match obj {
         Object::Clip(c) => c.image_quality,
@@ -276,7 +369,9 @@ impl Review {
       let mut tip = match (note, path) {
         (Some(at), _) => format!("Inspect {name} at {meta} ({})", elapsed(at)),
         (_, Some(p)) => format!("Inspect {name} · {p}"),
-        _ if hint.is_some() => format!("Inspect {name} · {meta}"),
+        _ if hint.is_some() || matches!(m.scope, Scope::Scenes | Scope::Shots) => {
+          format!("Inspect {name} · {meta}")
+        }
         _ => format!("Inspect {name}"),
       };
       if let Some(q) = score {
@@ -286,79 +381,86 @@ impl Review {
         tip.push_str(&format!(" · Uses {n}"))
       }
       rows.push(
-        div().w_full().h(px(54.)).pb(px(3.)).child(
-          clickable(("source", i), tip)
-            .gap(px(9.))
+        self.trace_control(
+          format!("source-row-{id}"),
+          div()
             .w_full()
-            .h_full()
-            .flex_none()
-            .rounded(px(6.))
-            .p(px(6.))
-            .when(selected, |r| r.bg(rgb(SELECTED)))
-            .hover(|s| s.bg(rgb(HOVER)))
+            .h(px(crate::library::ROW_HEIGHT))
+            .pb(px(3.))
             .child(
-              self
-                .thumbnail(&id, thumb_w, thumb_w * 9. / 16.)
-                .relative()
-                .when_some(
-                  uses.filter(|_| {
-                    self.library.group(m.scope).selection.usage
-                      != Some(review_core::SourceUsage::Unused)
-                  }),
-                  |tile, n| {
-                    tile.child(
-                      mono(format!("×{n}"), TEXT, 10.)
-                        .absolute()
-                        .bottom_0()
-                        .right_0()
-                        .px_1()
-                        .bg(rgba(0x080b10e0))
-                        .rounded_tl(px(3.)),
-                    )
-                  },
-                ),
-            )
-            .child(
-              column()
-                .flex_1()
-                .gap(px(4.))
+              clickable(SharedString::from(format!("source-{id}")), tip)
+                .gap(px(9.))
+                .w_full()
+                .h_full()
+                .flex_none()
+                .rounded(px(6.))
+                .p(px(6.))
+                .when(selected, |r| r.bg(rgb(SELECTED)))
+                .hover(|s| s.bg(rgb(HOVER)))
                 .child(
-                  row()
-                    .gap_1()
-                    .child(strong(name, if selected { MINT } else { TEXT }, 12.).flex_1())
-                    .when_some(score, |el, q| {
-                      el.child(mono(format!("Q{q}"), SOFT, 10.).flex_none())
-                    }),
+                  self
+                    .thumbnail(&id, thumb_w, thumb_w * 9. / 16.)
+                    .relative()
+                    .when_some(
+                      uses.filter(|_| {
+                        self.library.group(m.scope).selection.usage
+                          != Some(review_core::SourceUsage::Unused)
+                      }),
+                      |tile, n| {
+                        tile.child(
+                          mono(format!("×{n}"), TEXT, 10.)
+                            .absolute()
+                            .bottom_0()
+                            .right_0()
+                            .px_1()
+                            .bg(rgba(0x080b10e0))
+                            .rounded_tl(px(3.)),
+                        )
+                      },
+                    ),
                 )
                 .child(
-                  row()
-                    .gap_1()
-                    .child(glyph.draw(if showing { MINT } else { DIM }, 12.))
-                    .when(
-                      matches!(obj,Object::Clip(c) if c.suggested_camera.is_some()),
-                      |b| b.child(Icon::Camera.draw(MINT, 12.)),
+                  column()
+                    .flex_1()
+                    .gap(px(4.))
+                    .child(
+                      row()
+                        .gap_1()
+                        .child(strong(name, if selected { MINT } else { TEXT }, 12.).flex_1())
+                        .when_some(score, |el, q| {
+                          el.child(mono(format!("Q{q}"), SOFT, 10.).flex_none())
+                        }),
                     )
-                    .child(txt(
-                      meta,
-                      if error {
-                        AMBER
-                      } else if note.is_some() {
-                        MINT
-                      } else {
-                        SOFT
-                      },
-                      10.5,
-                    )),
-                ),
-            )
-            .on_click(cx.listener(move |v, _, w, c| {
-              let action = Action::SelectSource {
-                id: Some(id.clone()),
-                at: when,
-                layer: layer.clone(),
-              };
-              v.apply(action, w, c)
-            })),
+                    .child(
+                      row()
+                        .gap_1()
+                        .child(glyph.draw(if showing { MINT } else { DIM }, 12.))
+                        .when(
+                          matches!(obj,Object::Clip(c) if c.suggested_camera.is_some()),
+                          |b| b.child(Icon::Camera.draw(MINT, 12.)),
+                        )
+                        .child(txt(
+                          meta,
+                          if error {
+                            AMBER
+                          } else if note.is_some() {
+                            MINT
+                          } else {
+                            SOFT
+                          },
+                          10.5,
+                        )),
+                    ),
+                )
+                .on_click(cx.listener(move |v, _, w, c| {
+                  let action = Action::SelectSource {
+                    id: Some(id.clone()),
+                    at: when,
+                    layer: layer.clone(),
+                  };
+                  v.apply(action, w, c)
+                })),
+            ),
         ),
       );
     }

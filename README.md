@@ -16,6 +16,8 @@ The local build targets macOS with Metal, Rust and the Xcode toolchain. After va
 
 The installer keeps the project in `local/v2/first-light/`. The `.review` file holds published history. The `.changes` file holds work against an exact revision. Closing the window stores navigation in `local/v2/current.workspace`. Updates preserve all three. The executable, agent and app icon are staged and signed together and the bundle is installed atomically. The build uses local ad hoc signing.
 
+Use the top tabs to switch sequences. Open **Assets**, **Clips**, **Scenes** or **Shots** in the library. Click a shot name in the inspector to see its own clock, camera and [uses in the edit](docs/review.md#navigate-the-project). Each tab keeps its place while the agent revises the project.
+
 Use the funnel to [find unused clips](docs/review.md#find-an-input) by image quality, original and camera suggestion. The [agent](docs/agent.md#search-and-rate-selections) supports the same search, including older revisions.
 
 Use the folder-plus button in the library to [import recordings, stills and sound or locate missing originals](docs/review.md#bring-in-files-and-recover-missing-originals). In History, [compare two working files](docs/review.md#compare-unpublished-alternatives) in the same folder before publishing either one. In both workflows, A shows the selected alternative while B remains the live edit target.

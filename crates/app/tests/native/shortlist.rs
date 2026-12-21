@@ -1,7 +1,7 @@
 use super::*;
 use review_core::Time;
 
-fn selections() -> Vec<Value> {
+pub(super) fn selections() -> Vec<Value> {
   (1..=204).map(|i|{
     let quality=match i{1=>Some(0),2=>None,_=>Some(80+i%20)};
     json!({"op":"create","id":format!("turn-{i:03}"),"name":format!("Turn {i:03}"),
@@ -130,7 +130,7 @@ fn shortlist_follows_a_cut_and_keeps_the_top_take_and_monitor() -> Result<()> {
   );
   app.capture("same-source")?;
   app.send(json!({"op":"scope","scope":"assets"}))?;
-  assert_eq!(clips(&app, 10)?["source"], "turn-019");
+  assert_eq!(clips(&app, 9)?["source"], "turn-019");
   app.send(json!({"op":"scope","scope":"clips"}))?;
   assert_eq!(clips(&app, 121)?["at"], opened["at"]);
   click("same-source")?;

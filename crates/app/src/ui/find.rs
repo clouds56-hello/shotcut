@@ -14,6 +14,9 @@ impl Review {
     if self.files.open {
       self.files.search(&self.model.project, query);
     } else {
+      if self.library.query != query {
+        self.library.chose(self.model.scope);
+      }
       self.library.search(query);
       self.thumbnails(None);
     }

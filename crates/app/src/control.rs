@@ -535,6 +535,8 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "cmd-f"
             | "cmd-a"
             | "cmd-enter"
+            | "ctrl-tab"
+            | "ctrl-shift-tab"
             | "tab"
             | "c"
             | "up"
@@ -564,9 +566,14 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         "unknown test key"
       );
       let keystroke = Keystroke {
-        key: key.strip_prefix("cmd-").unwrap_or(key).to_owned(),
+        key: key
+          .rsplit_once('-')
+          .map_or(key.as_str(), |(_, name)| name)
+          .to_owned(),
         modifiers: gpui::Modifiers {
           platform: key.starts_with("cmd-"),
+          control: key.starts_with("ctrl-"),
+          shift: key.contains("shift-"),
           ..Default::default()
         },
         ..Default::default()

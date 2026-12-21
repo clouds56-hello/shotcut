@@ -5,12 +5,32 @@ use crate::{Id, MediaKind, Object, SourceUses, Time};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceScope {
   #[default]
   Assets,
   Clips,
+  Scenes,
+  Shots,
+}
+
+impl SourceScope {
+  pub const ALL: [Self; 4] = [Self::Assets, Self::Clips, Self::Scenes, Self::Shots];
+
+  /// Each object has one home in the project browser. A filmed clip
+  /// stays in Clips, independently of what its shot contains.
+  pub fn of(object: &Object) -> Option<Self> {
+    Some(match object {
+      Object::Clip(_) => Self::Clips,
+      Object::Scene2D(_) | Object::Scene3D(_) => Self::Scenes,
+      Object::Shot(_) => Self::Shots,
+      Object::Sequence(_) => return None,
+      Object::Media(_) | Object::Title(_) | Object::Animation(_) | Object::Geometry(_) => {
+        Self::Assets
+      }
+    })
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,8 +123,13 @@ impl SourceFilter {
     if self.min_image_quality.is_some() && self.scored == Some(false) {
       return Err("a minimum score excludes unscored clips");
     }
-    if self.scope == Some(SourceScope::Assets) && self.clip_only() {
-      return Err("only clips have a source, camera suggestion or quality score");
+    if self.scope.is_some_and(|s| s != SourceScope::Clips) && self.clip_only() {
+      return Err("only clips have a camera suggestion or quality score");
+    }
+    if matches!(self.scope, Some(SourceScope::Assets | SourceScope::Scenes))
+      && self.source.is_some()
+    {
+      return Err("only clips and shots have a single input");
     }
     Ok(())
   }
@@ -114,10 +139,7 @@ impl SourceFilter {
   }
 
   fn clip_only(&self) -> bool {
-    self.scored.is_some()
-      || self.min_image_quality.is_some()
-      || self.suggested_camera.is_some()
-      || self.source.is_some()
+    self.scored.is_some() || self.min_image_quality.is_some() || self.suggested_camera.is_some()
   }
 
   fn accepts(&self, hit: &SourceHit<'_>) -> bool {

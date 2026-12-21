@@ -581,14 +581,59 @@ impl Review {
       }
       body = body.child(info);
     }
-    body.child(self.take_details(&cut.shot, local, format!("SHOT {n:02}"), cx))
+    let title = self.take_title(&cut.shot, local, format!("SHOT {n:02}"), cx);
+    body.child(self.take_details(&cut.shot, local, title, cx))
+  }
+
+  pub(super) fn take_title(
+    &self,
+    id: &Id,
+    at: Time,
+    context: String,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let m = &self.model;
+    let Ok(shot) = m.project.shot(id) else {
+      return section();
+    };
+    let target = id.clone();
+    let label = m.label(id);
+    let open = clickable(
+      "open-shot",
+      format!("Inspect {label} in Shots at {}", elapsed(at)),
+    )
+    .w_full()
+    .gap_1()
+    .rounded(px(4.))
+    .hover(|s| s.bg(rgb(HOVER)))
+    .child(strong(label, TEXT, 17.).flex_1())
+    .child(Icon::Arrow.draw(SOFT, 14.))
+    .on_click(cx.listener(move |v, _, w, c| {
+      v.apply(
+        Action::InspectInput {
+          id: target.clone(),
+          at,
+        },
+        w,
+        c,
+      );
+    }));
+    section()
+      .gap(px(7.))
+      .child(
+        row()
+          .child(strong(context, MINT, 11.))
+          .child(space())
+          .child(mono(format!("{} total", seconds(shot.duration)), SOFT, 11.)),
+      )
+      .child(self.trace_control("open-shot", div().w_full().flex_none().child(open)))
   }
 
   pub(super) fn take_details(
     &self,
     id: &Id,
     local: Time,
-    context: String,
+    title: Div,
     cx: &mut Context<Self>,
   ) -> Div {
     let m = &self.model;
@@ -600,21 +645,12 @@ impl Review {
       Ok(pic) => pic,
       Err(e) => return body.child(section().child(detail(e.to_string()))),
     };
-    let title = section()
-      .gap(px(7.))
-      .child(
-        row()
-          .child(strong(context, MINT, 11.))
-          .child(space())
-          .child(mono(format!("{} total", seconds(shot.duration)), SOFT, 11.)),
-      )
-      .child(strong(m.label(id), TEXT, 17.))
-      .child(self.link(
-        &shot.source,
-        shot.timing(local).map(|t| t.input).unwrap_or(shot.offset),
-        "input",
-        cx,
-      ));
+    let title = title.child(self.link(
+      &shot.source,
+      shot.timing(local).map(|t| t.input).unwrap_or(shot.offset),
+      "input",
+      cx,
+    ));
     body = body.child(title);
     if !shot.time_map.is_empty()
       && let Ok(timing) = shot.timing(local)

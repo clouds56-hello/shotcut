@@ -153,6 +153,7 @@ impl Model {
       self.select_sequence(id)?;
     } else {
       if self.parked.is_none() {
+        self.park_tab();
         self.parked = Some(self.bookmark());
       }
       self.sequence = Some(id);
@@ -258,6 +259,7 @@ impl Model {
     {
       self.sequence = earlier
         .sequence
+        .clone()
         .filter(|id| self.project.sequence(id).is_ok())
         .or_else(|| first_sequence(&self.project));
       self.cuts = self
@@ -265,7 +267,9 @@ impl Model {
         .as_ref()
         .and_then(|id| self.project.cuts(id).ok())
         .unwrap_or_default();
-      self.restore_anchor(earlier.anchor, earlier.at);
+      if !self.resume_tab() && self.sequence == earlier.sequence {
+        self.restore_anchor(earlier.anchor, earlier.at);
+      }
       restored = true;
     }
     self.rebuild_tracks()?;

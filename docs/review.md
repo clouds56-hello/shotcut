@@ -5,7 +5,7 @@ A person opening a cut for the first time should immediately know which sequence
 ## Window
 
 - Keep one monitor. A comparison deliberately shows both results side by side. Window navigation is independent of the last agent request.
-- Use one browser for all asset kinds, with a separate scope for saved selections. Inspect individual inputs and follow their use back to a shot. Show source names and previews. A missing source needs an actionable explanation.
+- Use one browser for assets, clips, scenes and shots. Switch sequences in a separate row of tabs. Inspect individual inputs and follow their use back to a shot. Show source names and previews. A missing source needs an actionable explanation.
 - Keep the timeline organized by authored shot placements. Each shot needs an actual thumbnail, a name and readable time information. Selecting it should move the same monitor and inspector. A repeated shot should retain its place.
 - Describe the current picture in the inspector. Show the active camera, visible layers and motion. Make it clear which controls affect only observation. Distinguish the taking camera from the observer.
 - Use restrained color and readable contrast to separate navigation, selection, playback and working state. Keep persistent text for identity and values. Common actions get accessible icon buttons and tooltips.
@@ -51,7 +51,26 @@ Start two edits from the same checkpoint. Compare the results, change both files
 
 The player uses a 48 kHz audio clock for audible cuts. A muted or silent cut uses monotonic time. The hidden test process uses an in-memory audio engine. The renderer coalesces work while playing and rejects frames from an older seek or view. GPUI receives a retained Core Video surface. Hidden tests additionally read back the window scene.
 
-The browser and inspector distinguish assets from saved clips. Select a file, scene or motion to follow its use back to a shot. Use the layer eye and solo icons for temporary inspection. Use the agent's editing operations to author a change.
+Select a file, scene or motion to follow its use back to a shot. Use the layer eye and solo icons for temporary inspection. Use the agent's editing operations to author a change.
+
+## Navigate the project
+
+The top row has a tab for each working sequence. The active tab has an underline. Switch with a click, Control-Tab or Control-Shift-Tab. Scroll along a crowded row or use the down arrow to list all sequences. Duplicate names show the ID on the second line. A deleted sequence inspected from history is marked **Only in A**.
+
+A tab remembers the inspected placement and time within it, including the selected side of a transition. It also keeps the view, observer angle, layer selection, pinned scene lanes and timeline scale. On return, the reviewer locates the placement in the latest cut. If the placement disappeared, it tries the saved sequence time. Switching tabs leaves the working file, history and playback controls alone.
+
+Choose a collection under **Library**. The counts reflect the current search and each collection’s own filters.
+
+| Collection | What you can inspect |
+| --- | --- |
+| Assets | Original recordings, sound, stills, titles, color tables, motion and geometry |
+| Clips | Selections with their own in and out points, including filmed selections |
+| Scenes | Layered 2D and 3D spaces on their own clocks |
+| Shots | Each filmed result once, including unused shots and shots placed many times |
+
+In First Light, choose **Scenes → Alpine crossing**. The camera button beside the scene name in the inspector filters **Shots** to the two views of the crossing. Open **On the lift** and select the use count to find its place in the edit. If the same shot appears twice, each placement has a separate link. From a placement, click its shot name in the inspector to open the shot at the corresponding local time.
+
+Follow a link to an input, then use Escape to go back a level or click the active sequence tab to go back to the cut. Returning restores the original collection and row. If you change tabs in the library or scroll through other matches yourself, the reviewer honors that choice.
 
 ## Navigation and source inspection
 
@@ -118,9 +137,9 @@ In a transition, the shot numbers beside repeated names distinguish the two came
 
 ## Find an input
 
-Use the magnifying glass or Command-F. Assets and Clips share the search words and keep independent results. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return keeps the words and releases the keyboard. Escape in the field clears the words.
+Use the magnifying glass or Command-F. The four library collections share the search words and keep independent results. Search for a shot by name, input, projection or tracked layer. Combine a folder name and part of a file name to distinguish recordings. Search also covers descriptions and timed notes. Select a matching note result to land on its exact clip time. The sequence keeps its own position. Return keeps the words and releases the keyboard. Escape in the field clears the words.
 
-Use the funnel beside search to narrow either tab. On Clips, try **Image quality → 80+**, **Usage → Unused** and **Sort by → Quality**. The plus and minus buttons adjust a minimum one point at a time. `Q0` is a recorded score. A missing Q is unrated. The camera icon marks a suggestion you can preview before applying it.
+Use the funnel beside search to narrow the current collection. On Clips, try **Image quality → 80+**, **Usage → Unused** and **Sort by → Quality**. The plus and minus buttons adjust a minimum one point at a time. `Q0` is a recorded score. A missing Q is unrated. The camera icon marks a suggestion you can preview before applying it.
 
 Count uses across **Project** or only the current **Sequence**. A sound, a hidden layer or a selection inside a nested shot can still be in the edit. A recording can have several uses while one particular clip of it is unused. Choose **Most uses** for placement counts on thumbnails. Changing sequence updates the results. Changing filters leaves the monitor and playback alone.
 
@@ -183,7 +202,7 @@ Reviewers must be able to scroll through hundreds of saved clips, see real pictu
 
 ## Bring in files and recover missing originals
 
-Select the folder with a plus sign beside Assets and Clips. In **Media files**, the current folder appears under the heading. Click the heading to switch folders. Use the plus button here to choose one directory or several recordings in the same directory. When choosing individual files, Review proposes their parent folder and preselects the files. Check the proposed directory and choose **Connect and review**. Only this Mac remembers its location. Files stay in place. Importing is a separate action.
+Select the folder with a plus sign at the top of Library. In **Media files**, the current folder appears under the heading. Click the heading to switch folders. Use the plus button here to choose one directory or several recordings in the same directory. When choosing individual files, Review proposes their parent folder and preselects the files. Check the proposed directory and choose **Connect and review**. Only this Mac remembers its location. Files stay in place. Importing is a separate action.
 
 New files and candidates come from the selected folder. Issues and Linked cover the entire project. A search can include the folder's local display name or its portable ID. If the drive is missing the existing file status remains visible.
 

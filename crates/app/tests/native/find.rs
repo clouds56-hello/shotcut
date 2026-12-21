@@ -68,9 +68,9 @@ fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   assert_eq!(item["sequence_at"], parked["sequence_at"]);
   key("escape")?;
   let clear = app.view()?;
-  assert_eq!(clear["library_size"], 12);
+  assert_eq!(clear["library_size"], 11);
   assert_eq!(clear["source"], "right");
-  click(104, 73)?;
+  app.press_control("scope-clips")?;
   app.send(json!({"op":"scroll_test","at":[80,275],"delta":-8500.0}))?;
   let end = app.wait(|v| v["library_end"] == 82 && v["pending"] == 0)?;
   key("cmd-f")?;

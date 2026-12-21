@@ -138,6 +138,45 @@ impl Review {
     info
   }
 
+  fn related_inputs(&self, id: &Id, scope: Scope, cx: &mut Context<Self>) -> Div {
+    let clips = scope == Scope::Clips;
+    let (key, icon, what) = if clips {
+      ("same-source", Icon::Filter, "clips from")
+    } else {
+      ("related-shots", Icon::Camera, "shots filming")
+    };
+    let selected =
+      self.model.scope == scope && self.library.group(scope).selection.source.as_ref() == Some(id);
+    let label = if selected {
+      format!("Remove filter for {what} {}", self.model.label(id))
+    } else {
+      format!("Show {what} {}", self.model.label(id))
+    };
+    let id = id.clone();
+    let button = super::icon(key, icon, label, selected)
+      .size(px(23.))
+      .on_click(cx.listener(move |v, _, _, c| {
+        let mut selection = v.library.group(scope).selection.clone();
+        let input = (!selected).then(|| id.clone());
+        if clips {
+          selection.original(input);
+        } else {
+          selection.source = input;
+        }
+        v.model.scope = scope;
+        v.library.chose(scope);
+        v.show_library = true;
+        v.library.group_mut(scope).drawer = crate::library::Drawer::Closed;
+        v.library.refine(scope, selection);
+        if clips && !selected {
+          v.library.center_selection(&v.model);
+        }
+        v.thumbnails(None);
+        c.notify()
+      }));
+    self.trace_control(key, div().flex_none().child(button))
+  }
+
   pub(super) fn source_details(&self, id: &Id, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let Ok(entry) = m.project.get(id) else {
@@ -168,31 +207,18 @@ impl Review {
       Object::Clip(clip) => &clip.source,
       _ => id,
     };
-    if self.library.parents.contains(parent) && !self.files.open {
-      let id = parent.clone();
-      let scope = Scope::Clips;
-      let selected = self.library.clips.selection.source.as_ref() == Some(&id);
-      let label = if selected {
-        "Remove source filter".to_owned()
-      } else {
-        format!("Filter clips from {}", m.label(&id))
-      };
-      let button = super::icon("same-source", Icon::Filter, label, selected)
-        .size(px(23.))
-        .on_click(cx.listener(move |v, _, _, c| {
-          let mut selection = v.library.clips.selection.clone();
-          selection.original((!selected).then(|| id.clone()));
-          v.model.scope = scope;
-          v.show_library = true;
-          v.library.clips.drawer = crate::library::Drawer::Closed;
-          v.library.refine(scope, selection);
-          if !selected {
-            v.library.center_selection(&v.model);
-          }
-          v.thumbnails(None);
-          c.notify()
-        }));
-      header = header.child(self.trace_control("same-source", div().flex_none().child(button)))
+    if !self.files.open {
+      let clips = self.library.clip_inputs.contains(parent);
+      let shots = self.library.shot_inputs.contains(id);
+      if (clips || shots) && !m.occurrences.as_ref().is_ok_and(|rows| !rows.is_empty()) {
+        header = header.child(space());
+      }
+      if clips {
+        header = header.child(self.related_inputs(parent, Scope::Clips, cx));
+      }
+      if shots {
+        header = header.child(self.related_inputs(id, Scope::Shots, cx));
+      }
     }
     let mut info = section()
       .child(header)
@@ -324,7 +350,7 @@ impl Review {
       _ => (),
     }
     let mut body = if matches!(entry.object, Object::Shot(_)) {
-      self.take_details(id, m.current(), "FILMED INPUT".into(), cx)
+      self.take_details(id, m.current(), info, cx)
     } else {
       column().flex_none().child(info)
     };
@@ -360,7 +386,8 @@ impl Review {
       && let Some(film) = m.project.filmed_input(id)
       && let Ok(at) = film.shot_at(m.current())
     {
-      body = body.child(self.take_details(film.id, at, format!("Shot · {}", seconds(at)), cx));
+      let title = self.take_title(film.id, at, format!("Shot · {}", seconds(at)), cx);
+      body = body.child(self.take_details(film.id, at, title, cx));
     }
     let mut references = section().child(heading(Icon::Shot, "Used in project"));
     let uses = match &m.occurrences {
@@ -459,6 +486,14 @@ impl Review {
       } else {
         match (&usage.shot, &usage.post) {
           (Some(shot), Some(_)) => format!("{} · Overlay", m.label(shot)),
+          (Some(shot), None) if shot == id => {
+            let index = m
+              .project
+              .shot_position(&sequence, &usage.placement)
+              .unwrap_or(i)
+              + 1;
+            format!("Shot {index:02} · {}", usage.placement)
+          }
           (Some(shot), None) => m.label(shot),
           (None, Some(_)) => format!("Overlay · {}", usage.placement),
           _ => format!("Audio · {}", usage.placement),
@@ -533,7 +568,7 @@ impl Review {
       )
       .child(Icon::Arrow.draw(SOFT, 14.))
       .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
-      let mut line = row().w_full().child(link);
+      let mut line = self.trace_control(format!("occurrence-{i}"), row().w_full().child(link));
       if entry.object.stage().is_some_and(|s| !s.layers.is_empty()) {
         let title = format!(
           "Show {} layers in {destination} · {}",

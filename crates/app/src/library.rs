@@ -1,12 +1,15 @@
 //! Browser ordering follows the document. Scrolling and the corresponding
-//! thumbnail working set are independent for assets and clips.
+//! thumbnail working set are independent for each browsing scope.
 use crate::model::{Model, Scope};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
 use review_core::{Id, Project, SearchTerms, SourceIndex, SourceMatch, Time};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 mod counts;
+mod places;
 mod resume;
+pub use places::ROW_HEIGHT;
+use places::{Anchor, Departure};
 pub use resume::Browsing;
 mod selection;
 pub use selection::{Drawer, Score, Selection};
@@ -18,10 +21,10 @@ pub struct Group {
   pub drawer: Drawer,
   pub loading: bool,
   pub error: Option<String>,
-  pending_anchor: Option<(Id, usize)>,
+  pending_anchor: Option<Anchor>,
   pub scroll: UniformListScrollHandle,
   pub visible: Range<usize>,
-  bookmark: Option<(UniformListScrollHandle, Option<Id>, usize)>,
+  bookmark: Option<Anchor>,
 }
 
 impl Group {
@@ -37,16 +40,9 @@ impl Group {
     }
   }
 
-  fn first(&self) -> Option<(Id, usize)> {
-    let start = self.visible.start;
-    self.ids.get(start).cloned().map(|id| (id, start))
-  }
-
   /// Never expose stale IDs or an apparent empty result while counting.
   fn unavailable(&mut self, problem: Option<String>) {
-    if self.pending_anchor.is_none() {
-      self.pending_anchor = self.first();
-    }
+    self.pending_anchor = self.anchor();
     self.ids.clear();
     self.visible = 0..0;
     self.loading = problem.is_none();
@@ -54,39 +50,24 @@ impl Group {
   }
 
   fn replace(&mut self, ids: Vec<Id>) {
+    let row = self
+      .pending_anchor
+      .take()
+      .or_else(|| self.anchor().filter(|r| r.scrolled()));
     self.loading = false;
     self.error = None;
-    // Follow the first visible item if another process inserts a row above it.
-    // When that item leaves the list, stay at the same ordinal.
-    let mut start = self.visible.start;
-    if let Some((id, old)) = self.pending_anchor.take().or_else(|| self.first())
-      && old > 0
-    {
-      start = ids
-        .iter()
-        .position(|other| other == &id)
-        .unwrap_or(old)
-        .min(ids.len().saturating_sub(1));
-      if start != self.visible.start {
-        self
-          .scroll
-          .scroll_to_item_strict(start, ScrollStrategy::Top);
-      }
-    }
     self.ids = ids;
-    let start = start.min(self.ids.len().saturating_sub(1));
-    let len = self.visible.len().max(1);
-    self.visible = start..(start + len).min(self.ids.len());
+    if let Some(row) = row {
+      self.position_at(row);
+    } else {
+      let first = self.visible.start.min(self.ids.len().saturating_sub(1));
+      self.visible = first..(first + self.visible.len().max(1)).min(self.ids.len());
+    }
   }
 
   fn refilter(&mut self, empty: bool) {
     if !empty && self.bookmark.is_none() {
-      let first = self.visible.start;
-      self.bookmark = Some((
-        std::mem::take(&mut self.scroll),
-        self.ids.get(first).cloned(),
-        first,
-      ));
+      self.bookmark = self.anchor();
     }
     self.pending_anchor = None;
     self.scroll = Default::default();
@@ -94,16 +75,8 @@ impl Group {
   }
 
   fn restore(&mut self) {
-    if let Some((scroll, id, i)) = self.bookmark.take() {
-      self.scroll = scroll;
-      if let Some(id) = id
-        && let Some(position) = self.ids.iter().position(|k| k == &id)
-        && position != i
-      {
-        self
-          .scroll
-          .scroll_to_item_strict(position, ScrollStrategy::Top);
-      }
+    if let Some(row) = self.bookmark.take() {
+      self.position_at(row);
     }
   }
 
@@ -118,15 +91,17 @@ impl Group {
 
 #[derive(Default)]
 pub struct Library {
-  pub assets: Group,
-  pub clips: Group,
+  groups: [Group; Scope::ALL.len()],
+  departures: Vec<Departure>,
   index: SourceIndex,
   counts: counts::Counts,
+  pub sequences: Vec<Id>,
   pub query: String,
   pub notes: BTreeMap<Id, Time>,
   pub parts: BTreeMap<Id, SourceMatch>,
   pub ambiguous: BTreeSet<Id>,
-  pub parents: BTreeSet<Id>,
+  pub clip_inputs: BTreeSet<Id>,
+  pub shot_inputs: BTreeSet<Id>,
   scheduled: Option<(Scope, Range<usize>)>,
 }
 
@@ -150,13 +125,27 @@ impl Library {
     if changed_routes {
       self.counts.invalidate();
     }
+    self.sequences = project
+      .entries()
+      .filter(|(_, entry)| matches!(entry.object, review_core::Object::Sequence(_)))
+      .map(|(id, _)| id.clone())
+      .collect();
     self.index = SourceIndex::with_folder_labels(project, |id| root.folder_label(id));
     self.ambiguous.clear();
-    self.parents.clear();
+    self.clip_inputs.clear();
+    self.shot_inputs.clear();
     let mut names = BTreeMap::new();
     for hit in self.index.find(&SearchTerms::default()) {
       if let Some(id) = hit.source {
-        self.parents.insert(id.clone());
+        match hit.scope {
+          Scope::Clips => {
+            self.clip_inputs.insert(id.clone());
+          }
+          Scope::Shots => {
+            self.shot_inputs.insert(id.clone());
+          }
+          _ => (),
+        }
       }
       if let Some(other) = names.insert((hit.kind, hit.name.to_lowercase()), hit.id) {
         self.ambiguous.extend([other.clone(), hit.id.clone()]);
@@ -170,7 +159,10 @@ impl Library {
       return;
     }
     self.query = query;
-    for group in [&mut self.assets, &mut self.clips] {
+    for step in &mut self.departures {
+      step.rows.fill(None);
+    }
+    for group in &mut self.groups {
       group.refilter(self.query.is_empty() && !group.selection.active());
     }
     self.filter();
@@ -181,10 +173,11 @@ impl Library {
       selection.here = false
     }
     let empty = self.query.is_empty() && !selection.active();
-    let group = self.group_mut(scope);
-    if group.selection == selection {
+    if self.group(scope).selection == selection {
       return;
     }
+    self.browsed(scope);
+    let group = self.group_mut(scope);
     group.selection = selection;
     group.refilter(empty);
     self.filter();
@@ -192,7 +185,8 @@ impl Library {
 
   pub fn poll(&mut self, m: &Model) -> bool {
     let wants = |here| {
-      [&self.assets, &self.clips]
+      self
+        .groups
         .iter()
         .any(|g| g.selection.counts() && g.selection.here == here)
     };
@@ -216,10 +210,7 @@ impl Library {
     self.notes.clear();
     self.parts.clear();
     let terms = SearchTerms::new(&self.query);
-    for (scope, group) in [
-      (Scope::Assets, &mut self.assets),
-      (Scope::Clips, &mut self.clips),
-    ] {
+    for (scope, group) in Scope::ALL.into_iter().zip(&mut self.groups) {
       let mut filter = group.selection.request(scope);
       let counts = if group.selection.counts() {
         match self.counts.get(group.selection.here) {
@@ -268,17 +259,11 @@ impl Library {
   }
 
   pub fn group_mut(&mut self, scope: Scope) -> &mut Group {
-    match scope {
-      Scope::Assets => &mut self.assets,
-      Scope::Clips => &mut self.clips,
-    }
+    &mut self.groups[scope as usize]
   }
 
   pub fn group(&self, scope: Scope) -> &Group {
-    match scope {
-      Scope::Assets => &self.assets,
-      Scope::Clips => &self.clips,
-    }
+    &self.groups[scope as usize]
   }
 
   pub fn displayed(&mut self, scope: Scope, range: Range<usize>) {
@@ -291,7 +276,7 @@ impl Library {
     let Some(active) = m.source.as_ref() else {
       return;
     };
-    let group = &self.clips;
+    let group = self.group(Scope::Clips);
     let selected = group.ids.iter().position(|id| id == active);
     let preceding = || {
       if group.selection.source.as_ref() != Some(active) {

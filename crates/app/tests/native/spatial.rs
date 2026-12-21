@@ -112,9 +112,12 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   assert_eq!(hits["items"][1]["matched"]["layer"], "gable");
   key("cmd-f")?;
   app.send(json!({"op":"text_test","text":query}))?;
-  app.wait(|v| v["library_size"] == 2)?;
+  app.wait(|v| v["library_counts"]["assets"] == 1 && v["library_counts"]["scenes"] == 1)?;
   app.capture("geometry-results")?;
-  app.send(json!({"op":"pointer_test","from":[97,217]}))?;
+  let scenes = app.click_control("scope-scenes")?;
+  assert_eq!(scenes["library_size"], 1);
+  assert_eq!(scenes["library_first"], "house");
+  app.click_control("source-row-house")?;
   let assembly = app.ready()?;
   assert_eq!(assembly["source"], "house");
   assert_eq!(assembly["expanded_layer"], json!(["house", "gable"]));

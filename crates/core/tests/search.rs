@@ -79,3 +79,90 @@ fn a_named_asset_precedes_the_scene_and_each_match_identifies_one_input() {
     "set"
   );
 }
+
+#[test]
+fn four_disjoint_collections_include_nested_unused_and_repeated_shots() {
+  use review_core::{SourceFilter, SourceOrder, SourceScope, SourceType, SourceUsage};
+  use std::collections::BTreeSet;
+  let size = json!({"width":320,"height":180});
+  let d = Time::seconds(3);
+  let scene = |name: &str, source: &str| {
+    json!({"name":name,"object":{"kind":"scene_2d","size":size,"duration":d,
+     "layers":[{"id":"pane","source":source,"span":{"start":Time::ZERO,"duration":d},"transform":{"width":320,"height":180}}]}})
+  };
+  let shot = |name: &str, source: &str| json!({"name":name,"object":{"kind":"shot","size":size,"duration":d,"source":source}});
+  let project:Project=serde_json::from_value(json!({"objects":{
+    "paper":{"name":"Background","object":{"kind":"media","path":"drawing.png","media":{"kind":"image","size":size}}},
+    "stage":scene("Market","paper"),"inner":shot("Close","stage"),
+    "insert":{"name":"Replay","object":{"kind":"clip","source":"inner","span":{"start":Time::ZERO,"duration":d}}},
+    "screen":scene("Window","insert"),"view":shot("Through glass","screen"),"extra":shot("Close","paper"),
+    "film":{"name":"Edit","object":{"kind":"sequence","size":size,"frame_duration":Time::millis(40),
+      "shots":[{"id":"a","shot":"view"},{"id":"b","shot":"view"}]}}
+  }})).unwrap();
+  let index = SourceIndex::new(&project);
+  let counts = project.source_uses(None).unwrap();
+  let terms = SearchTerms::default();
+  let mut ids = BTreeSet::new();
+  for (scope, expected) in [
+    (SourceScope::Assets, vec!["paper"]),
+    (SourceScope::Clips, vec!["insert"]),
+    (SourceScope::Scenes, vec!["screen", "stage"]),
+    (SourceScope::Shots, vec!["extra", "inner", "view"]),
+  ] {
+    let rows = index
+      .select(
+        &terms,
+        &SourceFilter {
+          scope: Some(scope),
+          ..Default::default()
+        },
+        SourceOrder::Relevance,
+        Some(&counts),
+      )
+      .unwrap();
+    let mut names = Vec::new();
+    for item in rows {
+      assert!(ids.insert(item.id));
+      assert_eq!(item.scope, scope);
+      assert_eq!(
+        item.uses,
+        Some(if item.id.as_str() == "extra" { 0 } else { 2 })
+      );
+      assert_eq!(
+        item.uses.unwrap(),
+        project.occurrences(item.id).unwrap().len()
+      );
+      if scope == SourceScope::Clips {
+        assert_eq!(item.facts.content, SourceType::Shot);
+      }
+      names.push(item.id.as_str());
+    }
+    names.sort_unstable();
+    assert_eq!(names, expected);
+  }
+  assert_eq!(ids.len(), project.entries().count() - 1);
+  let unused = index
+    .select(
+      &terms,
+      &SourceFilter {
+        scope: Some(SourceScope::Shots),
+        usage: Some(SourceUsage::Unused),
+        ..Default::default()
+      },
+      SourceOrder::Uses,
+      Some(&counts),
+    )
+    .unwrap();
+  assert_eq!(unused.len(), 1);
+  assert_eq!(unused[0].id.as_str(), "extra");
+  assert_eq!(unused[0].source.unwrap().as_str(), "paper");
+  let shot = index
+    .find(&SearchTerms::new("market close"))
+    .next()
+    .unwrap();
+  assert_eq!(shot.id.as_str(), "inner");
+  assert_eq!(shot.facts.duration, Some(d));
+  let seq = "film".parse().unwrap();
+  assert_eq!(project.shot_position(&seq, &"b".parse().unwrap()), Some(1));
+  assert_eq!(project.shot_position(&seq, &"gone".parse().unwrap()), None);
+}

@@ -44,7 +44,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `branch`, `checkpoint` | `name`, `revision` | Create a new reference |
 | `status`, `state` | none | Read a working token and cursor flags, or include the full project |
 | `events` | optional `after` generation | Accepted operations, actors and changed IDs in generation order |
-| `find_sources` | Optional `query`, `filter`, `order`, `include_usage`, `offset`, `limit`, `revision` | [Search assets and clips](#search-and-rate-selections) by text, input, usage, image quality or camera proposal |
+| `find_sources` | Optional `query`, `filter`, `order`, `include_usage`, `offset`, `limit`, `revision` | [Search assets, clips, scenes and shots](#search-and-rate-selections) by text, input, usage, image quality or camera proposal |
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
@@ -86,11 +86,18 @@ For a shortlist, choose the project state, filter, order and page together. This
 {"op":"find_sources","query":"ridge","filter":{"scope":"clips","content":"video","min_image_quality":80,"suggested_camera":true,"usage":"unused","sequence":"film"},"order":"quality","limit":20}
 ```
 
-- The text query and all filters are optional. Omit `scope` to search both `assets` and `clips`. For a clip, `content` is its input type. Supported values are `video`, `audio`, `image`, `title`, `shot`, `animation`, `geometry`, `scene_2d`, `scene_3d` and `lut_3d`. A shot is searchable here through its filmed selections. `folder` matches a registered folder ID. `source` finds selections of one input ID.
+- The text query and all filters are optional. Omit `scope` to search all four collections. Restrict `filter.scope` to `assets`, `clips`, `scenes` or `shots`. Each row has exactly one `scope`. For a clip, `content` is its input type. Supported values are `video`, `audio`, `image`, `title`, `shot`, `animation`, `geometry`, `scene_2d`, `scene_3d` and `lut_3d`. A shot and a clip made from it both have `content` equal to `shot`. Use the scope to distinguish them. `folder` matches a registered folder ID. `source` finds clips and shots with the given direct input. Filter shots by name, input, projection or tracked layer with `query`.
 - `scored`, `min_image_quality` and `suggested_camera` select clips only. `scored: false` finds unrated clips. A zero is a score. The inclusive minimum is an integer in 0–100. A camera proposal belongs to the clip even when no shot has copied it.
 - `usage` accepts `unused`, `used` or `repeated` (at least two placements). Supply a `sequence` ID to count only within that timeline. To just include counts, pass `"include_usage":true` at the request root. Otherwise the graph walk runs only when needed for filtering, ordering or a sequence restriction. It counts each authored interval like `occurrences`. An edit using two different clips of one recording can have one use of each and two of the recording. A count failure fails the request.
 - `order` defaults to `relevance`. `quality`, `duration` and `uses` are descending with unknown values last. `source_time` groups by folder, path and input ID, then increasing source in-point. Ties retain the original result order. Each row includes `duration`, `source_start`, `image_quality`, `suggested_camera` and, when requested, `uses`.
 - `total` counts all matches. Pass the returned `next` value as `offset` with the same query until `next` is null. A positive `limit` bounds the response. Omit it for all remaining rows. Check `from` when paging live work or use `revision` for a fixed view.
+
+For example, list every framing of the crossing, including shots that have no placements. Then ask for the time ranges of one result. These requests read the graph without changing the viewer.
+
+```jsonl
+{"op":"find_sources","filter":{"scope":"shots","source":"crossing"},"include_usage":true}
+{"op":"occurrences","id":"detail"}
+```
 
 A rating describes picture quality. Two independent edits in an `apply` transaction can record it and update observations. The following changes leave the camera plan, original and time range intact.
 
@@ -864,6 +871,15 @@ Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --noc
 While paused, background callbacks still need a layout pass. The hidden viewer observes changes to the Review entity and combines outstanding notifications with its next draw. A test can wait for a visible control without forcing a capture or sending unrelated input. Keep the viewer idle after the control appears and verify that repeated status reads do not run a draw loop.
 
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. A direct selection starts a fresh path at zero or the optional `at`. `inspect_input` follows an input `id` at local `at`. Read `source_path` in the view and call `source_back` to return one level. The `visit` request can include a direct scene `layer` to reveal at the chosen placement. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. See [group inspection](#check-a-group-in-the-monitor-and-on-the-timeline) for the optional scope and per-picture readings. Only the explicit authored edit `set_visibility` affects the project. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
+
+The `sequences` array in `view` lists working sequence IDs in tab order. `library_counts` gives the number of matches for `assets`, `clips`, `scenes` and `shots`, with `null` for pending or unavailable counts. `library_offset` is the current collection’s vertical offset in logical pixels. `scope` switches collections without opening an input. `select_sequence` brings the working tab back at its remembered placement and local time. Use `visit` to go to an explicit location. Following an input with `inspect_input` preserves a path back through `source_back`. A direct `select_source` begins a new path. None of these requests edits the project.
+
+```jsonl
+{"op":"scope","scope":"scenes"}
+{"op":"select_source","id":"crossing"}
+{"op":"scope","scope":"shots"}
+{"op":"select_sequence","id":"film"}
+```
 
 For a filmed clip, a shot or a bare scene, `view.mode` follows the current input. `view.sequence_mode` is the parked timeline view. `view.view_modes` lists the available viewpoints. Plots such as sound and motion have an empty list and a null `view.mode`. Bare scenes allow `canvas` and `scene`. A shot or clip of a shot also has `camera`. Each input has its own observer. Use `select_source` with an optional `layer` belonging to the exposed scene. Follow an inner scene explicitly to inspect a nested filming.
 

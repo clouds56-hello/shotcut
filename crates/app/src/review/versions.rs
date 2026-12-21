@@ -54,6 +54,10 @@ impl Review {
     match self.model.refresh(state) {
       Ok(effect) => {
         self.document_error = None;
+        if effect.remapped {
+          self.model.follow_playhead();
+          self.layout.view = self.model.viewport;
+        }
         if let Some(notice) = self.model.lane_notice.take() {
           self.error = Some(notice);
         }
@@ -75,6 +79,7 @@ impl Review {
         self
           .library
           .refresh(&self.model.project, &self.root, !effect.affected.is_empty());
+        self.library.reconcile(&mut self.model);
         if effect.picture {
           self.pending_steps = 0;
           self
@@ -241,6 +246,7 @@ impl Review {
         }
       }
     }
+    self.library.reconcile(m);
     m.mode = model::Mode::Camera;
     self.sequence_menu = false;
     self.audition = if m.audio_pair() {

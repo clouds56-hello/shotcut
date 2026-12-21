@@ -75,7 +75,12 @@ fn a_script_can_edit_publish_compare_and_restore_across_processes() {
   let results = run(json!({"op":"find_sources","query":"ART.PnG"}));
   assert_eq!(results["from"]["token"], change["token"]);
   assert_eq!(results["items"][0]["id"], "image");
-  let earlier = run(json!({"op":"find_sources","query":"art","revision":revision}));
+  let matching = run(json!({"op":"find_sources","query":"art","revision":revision}));
+  assert_eq!(matching["total"], 2);
+  assert_eq!(matching["items"][1]["scope"], "shots");
+  assert_eq!(matching["items"][1]["source"], "image");
+  let earlier =
+    run(json!({"op":"find_sources","query":"art","filter":{"scope":"assets"},"revision":revision}));
   assert_eq!(earlier["from"]["revision"], *revision);
   assert_eq!(earlier["items"], results["items"]);
   assert!(

@@ -36,7 +36,7 @@ fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
     fs::rename(project.join(file), relocated.join(file))?;
   }
   fs::copy(project.join("first-light.mp4"), project.join("ridge.mp4"))?;
-  click(&app, 225, 72)?;
+  app.press_control("import-files")?;
   let checked = settled(&app)?;
   let files = &checked["media_files"];
   ensure!(
@@ -241,7 +241,7 @@ fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
   click(&app, 139, 608)?;
   let imported = settled(&app)?;
   ensure!(
-    imported["media_files"]["linked"] == 11 && imported["library_size"] == 13,
+    imported["media_files"]["linked"] == 11 && imported["library_size"] == 12,
     "{imported}"
   );
   assert_eq!(imported["at"], start["at"]);

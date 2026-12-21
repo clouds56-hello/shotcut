@@ -220,6 +220,7 @@ fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
       muted: s.muted,
       looping: s.looping,
     };
+    m.viewport = prefs.viewport;
     if let Some(transfer) = state.resume {
       if !resume {
         transfer.restore_text(&mut doc);

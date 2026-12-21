@@ -77,7 +77,7 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
       ..Default::default()
     },
   );
-  view.library.clips.drawer = crate::library::Drawer::Quality;
+  view.library.group_mut(crate::model::Scope::Clips).drawer = crate::library::Drawer::Quality;
   view.scopes_open = true;
   view.show_warnings = true;
   view.proxies.enabled = false;
@@ -114,11 +114,20 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
     next.model.scene_lanes.as_ref().unwrap().tracks.scene,
     id("crossing")
   );
-  assert_eq!(next.viewport.start, prefs.viewport.start);
+  assert_eq!(next.model.viewport.start, prefs.viewport.start);
   assert_eq!(next.library.query, "tree line");
-  assert_eq!(next.library.clips.selection, view.library.clips.selection);
-  assert_eq!(next.library.clips.drawer, crate::library::Drawer::Quality);
-  assert_eq!(next.library.clips.ids, [id("summit")]);
+  assert_eq!(
+    next.library.group(crate::model::Scope::Clips).selection,
+    view.library.group(crate::model::Scope::Clips).selection
+  );
+  assert_eq!(
+    next.library.group(crate::model::Scope::Clips).drawer,
+    crate::library::Drawer::Quality
+  );
+  assert_eq!(
+    next.library.group(crate::model::Scope::Clips).ids,
+    [id("summit")]
+  );
   assert_eq!(next.model.alignment, Alignment::Timeline);
   assert_eq!(next.audition, Audition::A);
   assert!(next.scopes_open && next.show_warnings && !next.proxies.enabled);
@@ -197,11 +206,17 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   let mut view = viewer(&dir)?;
   let m = &mut view.model;
   m.seek(Time::millis(6250));
+  m.mode = Mode::Scene;
+  m.observer.yaw = 43.;
+  m.viewport = Viewport::new(4., 0.58)?;
   m.reference = Some(Reference {
     project: project.into(),
     source: ReferenceSource::Revision { revision },
   });
   m.visit_reference(id("film"), Time::millis(4725))?;
+  m.mode = Mode::Canvas;
+  m.observer.yaw = -15.;
+  m.viewport = Viewport::default();
   assert!(m.reference_only());
   save_update(&path, &view, Preferences::default())?;
   let mut copy = read(&path)?.0.model;
@@ -212,6 +227,9 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   assert!(copy.constrain_comparison()?);
   assert_eq!(copy.sequence, Some(id("live")));
   assert_eq!(copy.at, Time::millis(6250));
+  assert_eq!(copy.mode, Mode::Scene);
+  assert_eq!(copy.observer.yaw, 43.);
+  assert_eq!(copy.viewport, Viewport::new(4., 0.58)?);
   Ok(())
 }
 
@@ -608,5 +626,87 @@ fn keep_the_edit_available_when_an_open_timeline_outgrows_its_key_budget() -> Re
   assert_eq!(tracks.routes.len(), 48);
   assert_eq!(tracks.layers.len(), 2);
   assert_eq!(work.status()?.token, token);
+  Ok(())
+}
+
+#[test]
+fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Result<()> {
+  use crate::library::{Drawer, Selection};
+  use gpui::{point, px};
+  use review_core::SourceType;
+  let tmp = tempfile::tempdir()?;
+  let root = tmp.path().canonicalize()?.join("project");
+  review_demo::create_composition(&root)?;
+  let w = WorkingCopy::open(root.join("take.changes"))?;
+  let edit = serde_json::from_value(serde_json::json!({
+    "op":"create","id":"next","name":"Other","object":{"kind":"sequence","size":{"width":1280,"height":720},
+      "frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"first","shot":"opening"}]}
+  }))?;
+  w.apply(w.status()?.token, Actor::Agent, &[edit])?;
+  let mut app = viewer(&root)?;
+  let docs = || ["take.changes", "first-light.review"].map(|s| fs::read(root.join(s)).unwrap());
+  let before = docs();
+  let path = root.join("handoff.workspace");
+  let m = &mut app.model;
+  m.seek(Time::millis(6750));
+  m.mode = Mode::Scene;
+  m.observer.pitch = 21.;
+  m.viewport = Viewport::new(8., 0.7)?;
+  m.pin_scene(Some(id("crossing")), None)?;
+  m.select_part((id("crossing"), id("cabin")));
+  let at = m.anchor();
+  m.select_sequence(id("next"))?;
+  m.seek(Time::millis(1280));
+  m.scope = Scope::Assets;
+  let browser = &mut app.library;
+  browser
+    .group(Scope::Assets)
+    .scroll
+    .0
+    .borrow()
+    .base_handle
+    .set_offset(point(px(0.), px(-231.5)));
+  browser.group_mut(Scope::Shots).drawer = Drawer::Usage;
+  browser.refine(
+    Scope::Scenes,
+    Selection {
+      content: Some(SourceType::Scene2D),
+      ..Default::default()
+    },
+  );
+  browser.follow(m, id("near-view"), Time::millis(500))?;
+  browser.follow(m, id("detail"), Time::millis(750))?;
+  browser.follow(m, id("crossing"), Time::millis(4250))?;
+  browser.follow(m, id("cabin"), Time::ZERO)?;
+  let saved = browser.browsing();
+  save_update(&path, &app, Preferences::default())?;
+  let mut next = reopen(&path)?;
+  assert!(next.library.browsing() == saved);
+  let m = &mut next.model;
+  assert_eq!(m.scope, Scope::Assets);
+  assert_eq!(m.source, Some(id("cabin")));
+  for (scope, source, ms) in [
+    (Scope::Scenes, Some("crossing"), 4250),
+    (Scope::Shots, Some("detail"), 750),
+    (Scope::Clips, Some("near-view"), 500),
+    (Scope::Assets, None, 1280),
+  ] {
+    m.back()?;
+    next.library.reconcile(m);
+    assert_eq!(m.scope, scope);
+    assert_eq!(m.source, source.map(id));
+    assert_eq!(m.current(), Time::millis(ms));
+  }
+  assert_eq!(next.library.group(Scope::Assets).scroll_top(), 231.5);
+  assert_eq!(next.library.group(Scope::Shots).drawer, Drawer::Usage);
+  m.select_sequence(id("film"))?;
+  assert_eq!(m.anchor(), at);
+  assert_eq!(m.at, Time::millis(6750));
+  assert_eq!(m.observer.pitch, 21.);
+  assert_eq!(m.mode, Mode::Scene);
+  assert_eq!(m.viewport, Viewport::new(8., 0.7)?);
+  assert_eq!(m.expanded_layer, Some((id("crossing"), id("cabin"))));
+  assert_eq!(m.scene_lanes.as_ref().unwrap().tracks.scene, id("crossing"));
+  assert!(before == docs());
   Ok(())
 }

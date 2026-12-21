@@ -66,7 +66,15 @@ fn shortlist_work_and_search_the_published_take_independently() -> Result<()> {
   request["offset"] = json!(usize::MAX);
   assert_eq!(items(&run(request)?).len(), 0);
   let used = run(json!({"op":"find_sources","filter":{"usage":"repeated"}}))?;
-  assert_eq!(items(&used), ["rush", "used"]);
+  assert_eq!(items(&used), ["rush", "used", "turn"]);
+  let shots = run(
+    json!({"op":"find_sources","filter":{"scope":"shots","source":"used"},"include_usage":true}),
+  )?;
+  assert_eq!(items(&shots), ["turn"]);
+  assert_eq!(shots["items"][0]["scope"], "shots");
+  assert_eq!(shots["items"][0]["kind"], "shot");
+  assert_eq!(shots["items"][0]["duration"], json!(t(4)));
+  assert_eq!(shots["items"][0]["uses"], 2);
   assert!(
     used["items"]
       .as_array()
@@ -94,6 +102,8 @@ fn shortlist_work_and_search_the_published_take_independently() -> Result<()> {
     json!({"min_image_quality":101}),
     json!({"scored":false,"min_image_quality":0}),
     json!({"scope":"assets","scored":true}),
+    json!({"scope":"scenes","min_image_quality":18}),
+    json!({"scope":"shots","suggested_camera":false}),
     json!({"speling":0}),
   ] {
     assert!(run(json!({"op":"find_sources","filter":bad})).is_err());

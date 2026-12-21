@@ -165,6 +165,10 @@ impl Project {
       .ok_or_else(|| invalid(id, "expected a sequence"))
   }
 
+  /// Zero-based sequence order, including the first side of an overlap.
+  pub fn shot_position(&self, id: &Id, placement: &Id) -> Option<usize> {
+    self.schedules.get(id)?.by_placement.get(placement).copied()
+  }
   pub fn sound_position(&self, id: &Id, placement: &Id) -> Option<usize> {
     self.schedules.get(id)?.by_sound.get(placement).copied()
   }

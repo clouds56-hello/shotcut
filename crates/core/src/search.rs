@@ -62,6 +62,7 @@ pub enum SourceKind {
   Animation,
   Title,
   Clip,
+  Shot,
 }
 
 /// Context for an indirect match. Layer time is local to its scene.
@@ -77,6 +78,7 @@ pub struct SourceHit<'a> {
   pub id: &'a Id,
   pub name: &'a str,
   pub kind: SourceKind,
+  pub scope: SourceScope,
   pub folder: Option<&'a Id>,
   pub path: Option<&'a str>,
   pub source: Option<&'a Id>,
@@ -95,6 +97,7 @@ struct Row {
   id: Id,
   name: String,
   kind: SourceKind,
+  scope: SourceScope,
   facts: SourceFacts,
   source: Option<Id>,
   folder: Option<Id>,
@@ -118,6 +121,9 @@ impl SourceIndex {
   pub fn with_folder_labels<'a>(project: &Project, label: impl Fn(&Id) -> Option<&'a str>) -> Self {
     let mut rows = Vec::new();
     for (id, entry) in project.entries() {
+      let Some(scope) = SourceScope::of(&entry.object) else {
+        continue;
+      };
       let mut notes = Vec::new();
       let mut text = SearchText::new(&entry.name);
       text.push(id.as_str());
@@ -209,7 +215,21 @@ impl SourceIndex {
           };
           (SourceKind::Clip, Some(clip.source.clone()), original)
         }
-        Object::Shot(_) | Object::Sequence(_) => continue,
+        Object::Shot(shot) => {
+          let input = project.get(&shot.source).expect("validated shot input");
+          text.push(shot.source.as_str());
+          text.push(&input.name);
+          text.push(match shot.camera.projection {
+            crate::Projection::Perspective { .. } => "perspective",
+            crate::Projection::Orthographic => "orthographic",
+          });
+          if let Some(follow) = &shot.tracking {
+            text.push("tracking");
+            text.push(follow.target.layer.as_str());
+          }
+          (SourceKind::Shot, Some(shot.source.clone()), None)
+        }
+        Object::Sequence(_) => unreachable!("sequences have their own tabs"),
       };
       let path = original.map(|m| m.path.clone());
       let folder = original.and_then(|m| m.folder.clone());
@@ -237,6 +257,7 @@ impl SourceIndex {
         suggested_camera: clip.is_some_and(|c| c.suggested_camera.is_some()),
       };
       rows.push(Row {
+        scope,
         facts,
         id: id.clone(),
         name: entry.name.clone(),
@@ -275,7 +296,7 @@ impl SourceIndex {
   ) -> impl Iterator<Item = SourceHit<'a>> {
     let mut groups: [Vec<SourceHit<'a>>; 4] = std::array::from_fn(|_| Vec::new());
     for row in &self.0 {
-      if scope.is_some_and(|s| (s == SourceScope::Clips) != (row.kind == SourceKind::Clip)) {
+      if scope.is_some_and(|s| s != row.scope) {
         continue;
       }
       let mixed = |field: &SearchText| {
@@ -304,6 +325,7 @@ impl SourceIndex {
       groups[rank].push(SourceHit {
         id: &row.id,
         name: &row.name,
+        scope: row.scope,
         kind: row.kind,
         facts: row.facts,
         uses: None,

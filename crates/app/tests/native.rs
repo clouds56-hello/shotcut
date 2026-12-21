@@ -103,11 +103,15 @@ impl Hidden {
     );
     Ok(v)
   }
-  fn click_control(&self, key: &str) -> Result<Value> {
+  fn press_control(&self, key: &str) -> Result<()> {
     let v = self
       .wait(|v| v["inspector_rows"]["links"][key].is_array())
       .with_context(|| format!("Missing visible control {key}"))?;
     self.send(json!({"op":"pointer_test","from":v["inspector_rows"]["links"][key]}))?;
+    Ok(())
+  }
+  fn click_control(&self, key: &str) -> Result<Value> {
+    self.press_control(key)?;
     self.ready()
   }
   fn capture(&self, label: &str) -> Result<image::RgbImage> {
@@ -180,14 +184,28 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let initial = (fs::read(&working)?, fs::read(&history)?);
   let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
   let status = app.ready()?;
-  // The library has eight image-bearing inputs. Each visible shot gets
-  // its own timed strip without an extra, unused midpoint decode.
+  // Only the current collection needs midpoint pictures. Shot strips
+  // are sampled independently at the displayed times in every collection.
+  assert_eq!(status["scope"], "assets");
   assert_eq!(
     status["tile_ids"],
     json!([
-      "cabin", "cables", "clouds", "crossing", "forest", "peaks", "ridge", "sky"
+      "cabin", "cables", "clouds", "forest", "peaks", "ridge", "sky"
     ])
   );
+  for (scope, tiles) in [
+    ("clips", json!(["summit"])),
+    ("scenes", json!(["crossing"])),
+    ("shots", json!(["detail", "opening", "wide"])),
+    ("assets", status["tile_ids"].clone()),
+  ] {
+    let selected = app.click_control(&format!("scope-{scope}"))?;
+    assert_eq!(selected["scope"], scope);
+    assert_eq!(selected["tile_ids"], tiles);
+    for key in ["token", "at", "sequence", "strip", "placement"] {
+      assert_eq!(selected[key], status[key], "{scope} changed {key}");
+    }
+  }
   assert_eq!(status["waveform"], 1100);
   ensure!(status["strip"].as_u64().unwrap_or_default() > 8);
   let token = status["token"].clone();
@@ -244,7 +262,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   app.send(json!({"op":"key_test","key":"1"}))?;
   let parked = app.ready()?;
   assert_eq!(parked["mode"], "camera");
-  app.send(json!({"op":"pointer_test","from":[111,70]}))?;
+  app.press_control("scope-clips")?;
   assert_eq!(app.ready()?["scope"], "clips");
   app.send(json!({"op":"pointer_test","from":[70,126]}))?;
   assert_eq!(app.ready()?["source"], "summit");
@@ -264,7 +282,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   );
   app.send(json!({"op":"key_test","key":"escape"}))?;
   assert_eq!(app.ready()?["source"], Value::Null);
-  app.send(json!({"op":"pointer_test","from":[43,71]}))?;
+  app.press_control("scope-assets")?;
   assert_eq!(app.ready()?["scope"], "assets");
   app.send(seek(5, 1))?;
   let wide = app.capture("wide")?;
@@ -465,7 +483,7 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let applied = app.send(json!({"op":"apply","token":updated["token"],"edits":many}))?;
   app.wait(|v| v["token"] == applied["token"])?;
   let saved_other = fs::read(project.join("alternative.changes"))?;
-  app.send(json!({"op":"pointer_test","from":[111,70]}))?;
+  app.press_control("scope-clips")?;
   let top = app.ready()?;
   assert_eq!(top["library_size"], 205);
   assert_eq!(top["library_start"], 0);
@@ -480,9 +498,9 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   ensure!(red_pixels(&rows) > 400, "last clip pictures missing");
   app.send(json!({"op":"pointer_test","from":[70,h-235.]}))?;
   assert_eq!(app.ready()?["source"], "turn-204");
-  app.send(json!({"op":"pointer_test","from":[43,71]}))?;
+  app.press_control("scope-assets")?;
   assert_eq!(app.ready()?["library_start"], 0);
-  app.send(json!({"op":"pointer_test","from":[111,70]}))?;
+  app.press_control("scope-clips")?;
   let returned = app.ready()?;
   assert_eq!(returned["library_end"], 205);
   assert_eq!(returned["source"], "turn-204");
@@ -710,6 +728,8 @@ mod alternatives;
 mod find;
 #[path = "native/media_files.rs"]
 mod media_files;
+#[path = "native/navigation.rs"]
+mod navigation;
 #[path = "native/shortlist.rs"]
 mod shortlist;
 

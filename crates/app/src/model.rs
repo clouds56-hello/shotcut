@@ -124,6 +124,7 @@ pub struct Model {
   pub alignment: Alignment,
   parked: Option<comparison::Bookmark>,
   pub sequence: Option<Id>,
+  pub viewport: crate::timeline::Viewport,
   pub cuts: Vec<Cut>,
   pub speed_rows: Vec<Vec<usize>>,
   pub overlay_rows: Vec<Vec<crate::timeline::LayerStrip>>,
@@ -195,6 +196,7 @@ impl Model {
       alignment: Alignment::default(),
       parked: None,
       sequence,
+      viewport: Default::default(),
       cuts,
       at: Time::ZERO,
       source: None,
@@ -419,18 +421,6 @@ impl Model {
     Ok(())
   }
 
-  pub fn select_sequence(&mut self, id: Id) -> Result<()> {
-    let cuts = self.project.cuts(&id)?;
-    if self.sequence.as_ref() != Some(&id) {
-      self.at = Time::ZERO;
-    }
-    self.inspect_outgoing = None;
-    self.parked = None;
-    self.sequence = Some(id);
-    self.cuts = cuts;
-    self.rebuild_tracks()?;
-    self.select_source(None)
-  }
   pub fn select_shot(&mut self, placement: &Id) -> Result<()> {
     let cut = self
       .cuts
@@ -568,8 +558,7 @@ impl Model {
     }
     self.rebuild_tracks()?;
     if self.sequence != old_sequence {
-      self.at = Time::ZERO;
-      self.inspect_outgoing = None;
+      self.resume_tab();
     } else if shared && self.shared_timeline() {
       if self.at >= self.total() {
         self.restore_anchor(None, self.at);
@@ -886,6 +875,7 @@ impl Inputs<'_> {
   }
   fn picture(&mut self, picture: &Picture) {
     if let Ok(s) = self.project.shot(&picture.shot) {
+      self.ids.insert(picture.shot.clone());
       self.motion(s.motion.as_ref());
     }
     self.content(&picture.content);

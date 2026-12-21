@@ -559,16 +559,16 @@ impl Review {
           Icon::ZoomOut,
           "Zoom out of timeline    −",
           false,
-          timeline(self.viewport.centered(at, 0.5)),
+          timeline(self.model.viewport.centered(at, 0.5)),
         ))
-        .child(mono(format!("{:.0}×", self.viewport.zoom), SOFT, 11.))
+        .child(mono(format!("{:.0}×", self.model.viewport.zoom), SOFT, 11.))
         .child(button(
           cx,
           "zoom-in",
           Icon::ZoomIn,
           "Zoom into timeline    +",
           false,
-          timeline(self.viewport.centered(at, 2.)),
+          timeline(self.model.viewport.centered(at, 2.)),
         ))
         .child(button(
           cx,
@@ -769,9 +769,9 @@ impl Review {
       audio = audio.px_0().child(self.solo_wave(view, s, color));
     } else {
       let n = wave.data.len();
-      let start = ((n as f32 * self.viewport.start / extent) as usize).min(n);
-      let end = ((n as f32 * (self.viewport.start + 1. / self.viewport.zoom) / extent).ceil()
-        as usize)
+      let start = ((n as f32 * self.model.viewport.start / extent) as usize).min(n);
+      let end = ((n as f32 * (self.model.viewport.start + 1. / self.model.viewport.zoom) / extent)
+        .ceil() as usize)
         .min(n);
       audio = audio.child(plots::waveform(wave.data[start..end].to_vec(), color));
     }

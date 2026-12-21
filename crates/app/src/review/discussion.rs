@@ -363,8 +363,8 @@ impl Review {
         self.transport.stop();
         self.pending_steps = 0;
         self.model.seek(at);
-        self.viewport.follow(&self.model);
-        self.layout.view = self.viewport;
+        self.model.follow_playhead();
+        self.layout.view = self.model.viewport;
         self.preview.request(&self.model, false, false);
         self.comments.captured = Some(self.model.project.clone());
         self.comments.error = None;

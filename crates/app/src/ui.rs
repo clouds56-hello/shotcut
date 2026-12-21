@@ -10,6 +10,8 @@ mod plots;
 mod proxies;
 mod resolution;
 mod retime;
+mod sequences;
+pub use sequences::TabStrip;
 mod timeline;
 
 pub use panels::{InspectorScrolls, VisibleThumbnails};
@@ -158,58 +160,42 @@ fn timecode(time: Time, step: Time) -> String {
 }
 
 impl Review {
-  fn header(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  fn header(&self, width: f32, left: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    let label = m
-      .sequence
-      .as_ref()
-      .map(|id| {
-        m.sequence_project()
-          .get(id)
-          .map_or_else(|_| id.to_string(), |e| e.name.clone())
-      })
-      .unwrap_or_else(|| "No sequence".into());
-    let count = m
-      .project
-      .entries()
-      .filter(|(_, e)| matches!(e.object, Object::Sequence(_)))
-      .count();
-    let mut identity = row()
-      .gap_2()
-      .child(Icon::Shot.draw(MINT, 20.))
-      .child(strong(label, TEXT, 15.));
-    if count > 1 || (m.reference_only() && count > 0) {
-      identity = identity.child(
-        icon(
-          "sequences",
-          Icon::Down,
-          "Choose sequence",
-          self.sequence_menu,
-        )
-        .on_click(cx.listener(|v, _, _, cx| {
-          v.sequence_menu = !v.sequence_menu;
-          cx.notify();
-        })),
-      );
+    let mut library = row().gap(px(7.)).flex_none().child(button(
+      cx,
+      "library",
+      Icon::PanelLeft,
+      "Toggle library    ⌘1",
+      self.show_library,
+      Action::LibraryPanel {
+        open: !self.show_library,
+      },
+    ));
+    if self.show_library {
+      library = library
+        .w(px(left - 21.))
+        .child(strong(
+          if self.files.open {
+            "Media files"
+          } else {
+            "Library"
+          },
+          TEXT,
+          13.,
+        ))
+        .child(space())
+        .when(!self.files.open, |r| r.child(self.browser_tools(left, cx)));
     }
     let mut bar = row()
       .flex_none()
       .h(px(50.))
       .bg(rgb(HEADER))
-      .px(px(14.))
-      .gap(px(10.))
+      .px(px(11.))
+      .gap(px(if width < 1030. { 7. } else { 10. }))
       .border_b_1()
       .border_color(rgb(DARK))
-      .child(button(
-        cx,
-        "library",
-        Icon::PanelLeft,
-        "Toggle library    ⌘1",
-        self.show_library,
-        Action::LibraryPanel {
-          open: !self.show_library,
-        },
-      ))
+      .child(library)
       .child(rule())
       .child(
         icon(
@@ -224,24 +210,12 @@ impl Review {
         )
         .on_click(cx.listener(|v, _, _, cx| v.choose_working(cx))),
       )
-      .child(identity);
-    if let Some(id) = &m.sequence
+      .child(self.sequence_strip(width, cx));
+    if width >= 1190.
+      && let Some(id) = &m.sequence
       && let Ok(seq) = m.sequence_project().sequence(id)
     {
-      let rate = 1. / seq.frame_duration.as_seconds();
-      let rate = if rate.fract().abs() < 0.001 {
-        format!("{rate:.0}")
-      } else {
-        format!("{rate:.2}")
-      };
-      bar = bar.child(txt(
-        format!(
-          "{} × {}   /   {} fps",
-          seq.size.width, seq.size.height, rate
-        ),
-        SOFT,
-        12.,
-      ));
+      bar = bar.child(txt(sequences::format_label(seq), SOFT, 12.).flex_none());
     }
     let agent = if self.server.is_some() { MINT } else { DIM };
     let saved = !m.status.dirty && m.info.is_some();
@@ -253,7 +227,6 @@ impl Review {
       "Detached"
     };
     bar
-      .child(space())
       .when(width > 1080., |b| {
         b.child(row().gap_1().child(Icon::Agent.draw(agent, 16.)).child(txt(
           if self.server.is_some() {
@@ -275,7 +248,13 @@ impl Review {
           .rounded(px(5.))
           .hover(|s| s.bg(rgb(HOVER)))
           .child(Icon::History.draw(if self.history_open() { MINT } else { SOFT }, 16.))
-          .child(strong(m.revision_name(m.status.base), TEXT, 12.).max_w(px(135.)))
+          .child(
+            strong(m.revision_name(m.status.base), TEXT, 12.).max_w(px(if width < 1030. {
+              84.
+            } else {
+              135.
+            })),
+          )
           .child(card(
             state,
             if saved { MINT } else { AMBER },
@@ -304,43 +283,6 @@ impl Review {
       ))
   }
 
-  fn sequences(&self, cx: &mut Context<Self>) -> Div {
-    let mut list = column()
-      .absolute()
-      .top(px(45.))
-      .left(px(54.))
-      .p_1()
-      .w(px(245.))
-      .bg(rgb(RAISED))
-      .border_1()
-      .border_color(rgb(EDGE))
-      .rounded(px(8.))
-      .shadow_lg();
-    for (i, (id, entry)) in self.model.project.entries().enumerate() {
-      if !matches!(entry.object, Object::Sequence(_)) {
-        continue;
-      }
-      let target = id.clone();
-      list = list.child(
-        clickable(("choose-sequence", i), entry.name.clone())
-          .w_full()
-          .h(px(32.))
-          .px_2()
-          .rounded(px(4.))
-          .hover(|s| s.bg(rgb(HOVER)))
-          .child(txt(entry.name.clone(), TEXT, 12.))
-          .child(space())
-          .when(self.model.sequence.as_ref() == Some(id), |b| {
-            b.child(Icon::Check.draw(MINT, 15.))
-          })
-          .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(Action::SelectSequence { id: target.clone() }, w, c)
-          })),
-      );
-    }
-    list
-  }
-
   fn keyboard(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let key = event.keystroke.key.as_str();
     let cmd = event.keystroke.modifiers.platform;
@@ -357,6 +299,11 @@ impl Review {
       if key == "escape" {
         return;
       }
+    }
+    if self.sequence_menu && key == "escape" {
+      self.sequence_menu = false;
+      cx.notify();
+      return;
     }
     if cmd && key == "o" {
       self.choose_working(cx);
@@ -396,6 +343,16 @@ impl Review {
       }
       return;
     }
+    if key == "tab"
+      && event.keystroke.modifiers.control
+      && !cmd
+      && !event.keystroke.modifiers.alt
+      && let Some(action) = self.cycle_sequence(event.keystroke.modifiers.shift)
+    {
+      window.prevent_default();
+      self.apply(action, window, cx);
+      return;
+    }
     let action = match (cmd, key) {
       (true, "1") => Action::LibraryPanel {
         open: !self.show_library,
@@ -425,6 +382,7 @@ impl Review {
           _ => 2.,
         };
         let next = self
+          .model
           .viewport
           .centered(crate::timeline::fraction(&self.model), factor);
         Action::Timeline {
@@ -487,11 +445,6 @@ impl Review {
       (false, "l") => Action::Loop {
         enabled: !self.transport.looping,
       },
-      (false, "escape") if self.sequence_menu => {
-        self.sequence_menu = false;
-        cx.notify();
-        return;
-      }
       (false, "escape") if self.show_library && self.files.open && self.folders.open => {
         self.leave_folders(window, cx);
         return;
@@ -518,6 +471,11 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if self.sequence_menu
+      && self.library.sequences.len() + usize::from(self.model.reference_only()) <= 4
+    {
+      self.sequence_menu = false;
+    }
     self.inspector_thumbnails.begin_frame();
     self.overlay_thumbnails.begin_frame();
     if self.image_zoom.scale != crate::magnify::Scale::Fit && !self.can_zoom_monitor() {
@@ -589,7 +547,7 @@ impl Render for Review {
           v.end_scrub(c)
         }),
       )
-      .child(self.header(w, cx))
+      .child(self.header(w, left, cx))
       .child(split)
       .when_some(error, |el, msg| {
         el.child(

@@ -94,7 +94,7 @@ impl Review {
           "build":build,"process_id":process_id,"replacement":replacement,
           "working_id":m.status.id,"project_id":m.status.project,"token":token,
           "at":m.current(),"sequence":m.sequence,"source":m.source,"mode":m.view_mode(),
-          "zoom":self.viewport.zoom,"timeline_start":self.viewport.start,
+          "zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,
         }))
       })?
       .context("An agent operation is in progress")?;

@@ -53,7 +53,7 @@ impl Model {
   }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Detail {
   layer: Option<(Id, Id)>,
@@ -80,6 +80,130 @@ pub struct Navigation {
   modes: BTreeMap<Id, Mode>,
   parents: Vec<Parent>,
   parked: Detail,
+  tabs: BTreeMap<Id, TabPosition>,
+}
+
+/// A background tab holds only local review choices. Resolve the shot
+/// against the latest graph on return, including a moved dissolve.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TabPosition {
+  at: Time,
+  anchor: Option<(Id, Time)>,
+  mode: Mode,
+  observer: [f64; 3],
+  detail: Detail,
+  lanes: Option<(Id, Option<Id>)>,
+  viewport: [f32; 2],
+}
+
+impl Navigation {
+  pub fn same_tabs(&self, other: &Self) -> bool {
+    self.tabs == other.tabs
+  }
+}
+
+impl Model {
+  pub fn follow_playhead(&mut self) {
+    self.viewport.follow(crate::timeline::fraction(self));
+  }
+
+  pub(super) fn park_tab(&mut self) {
+    let Some(sequence) = self.sequence.as_ref().filter(|_| !self.reference_only()) else {
+      return;
+    };
+    let position = TabPosition {
+      at: self.at,
+      anchor: self.anchor(),
+      mode: self.mode,
+      observer: [self.observer.yaw, self.observer.pitch, self.observer.zoom],
+      detail: if self.source.is_none() {
+        self.detail()
+      } else {
+        self.navigation.parked.clone()
+      },
+      lanes: self
+        .scene_lanes
+        .as_ref()
+        .map(|s| (s.tracks.scene.clone(), s.tracks.branch.clone())),
+      viewport: [self.viewport.zoom, self.viewport.start],
+    };
+    // Reopening a deleted A-only sequence first visits its live tab.
+    // The signed workspace can already hold the live tab's real pose.
+    self
+      .navigation
+      .tabs
+      .entry(sequence.clone())
+      .or_insert(position);
+  }
+
+  pub(super) fn resume_tab(&mut self) -> bool {
+    let saved = self
+      .sequence
+      .as_ref()
+      .and_then(|id| self.navigation.tabs.remove(id));
+    let known = saved.is_some();
+    self.lane_notice = None;
+    self.scene_lanes = None;
+    let detail = if let Some(saved) = saved {
+      self.restore_anchor(saved.anchor, saved.at);
+      self.mode = saved.mode;
+      let [yaw, pitch, zoom] = saved.observer;
+      let pose = Observer {
+        yaw,
+        pitch,
+        zoom,
+        ..Default::default()
+      };
+      self.observer = if pose.valid() {
+        pose
+      } else {
+        Observer::default()
+      };
+      self.viewport =
+        crate::timeline::Viewport::new(saved.viewport[0], saved.viewport[1]).unwrap_or_default();
+      if let Some((scene, branch)) = saved.lanes {
+        self.restore_lanes(scene, branch);
+      }
+      saved.detail
+    } else {
+      self.at = Time::ZERO;
+      self.inspect_outgoing = None;
+      self.mode = Mode::Camera;
+      self.observer = Observer::default();
+      self.viewport = Default::default();
+      Detail {
+        guides: Some(true),
+        trails: Some(false),
+        ..Default::default()
+      }
+    };
+    // An agent can remove a sequence while an independent source is
+    // open. Park the new tab behind that source without touching it.
+    if self.source.is_some() {
+      self.navigation.parked = detail;
+    } else {
+      self.restore_detail(detail);
+      self.reveal_part();
+    }
+    self.follow_playhead();
+    known
+  }
+
+  pub fn select_sequence(&mut self, id: Id) -> Result<()> {
+    if !self.reference_only() && self.sequence.as_ref() == Some(&id) {
+      return self.select_source(None);
+    }
+    let cuts = self.project.cuts(&id)?;
+    self.park_tab();
+    self.select_source(None)?;
+    self.parked = None;
+    self.sequence = Some(id);
+    self.cuts = cuts;
+    self.rebuild_tracks()?;
+    self.resume_tab();
+    Ok(())
+  }
 }
 
 /// A viewpoint belongs to the object being inspected. The sequence
@@ -294,12 +418,8 @@ impl Model {
   }
 
   fn open_source(&mut self, id: Id, at: Time, follow: bool) -> Result<()> {
-    let scope = match self.project.get(&id)?.object {
-      Object::Sequence(_) => bail!("select an input or saved clip"),
-      Object::Clip(_) => Scope::Clips,
-      Object::Shot(_) => self.scope,
-      _ => Scope::Assets,
-    };
+    let scope =
+      Scope::of(&self.project.get(&id)?.object).context("select an asset, clip, scene or shot")?;
     if !follow {
       self.navigation.parents.clear();
     }
@@ -373,6 +493,10 @@ impl Model {
   /// workspace. On deletion keep the closest surviving source visible.
   pub fn reconcile_navigation(&mut self) -> Result<()> {
     self.navigation.parts.reconcile(&self.project);
+    self
+      .navigation
+      .tabs
+      .retain(|id, _| self.project.sequence(id).is_ok());
     self.navigation.poses.retain(|id, pose| {
       Viewpoints::of(&self.project, id)
         .modes()

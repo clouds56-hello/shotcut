@@ -167,6 +167,7 @@ impl Resume {
       && r.status.token == self.token
       && r.sequence == self.sequence
       && r.at == self.sequence_at
+      && r.navigation.same_tabs(&m.navigation)
       && r.current() == m.current()
       && r.source == m.source
       && r.mode == m.mode

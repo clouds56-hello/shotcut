@@ -128,7 +128,13 @@ fn retiming_a_layer_through_a_virtual_clip_composes_clocks_in_both_directions() 
   let selected = index
     .select(&query, &filter, SourceOrder::Uses, Some(&scoped))
     .unwrap();
-  assert_eq!(selected.len(), 4);
+  assert_eq!(selected.len(), 6);
+  let shots = selected
+    .iter()
+    .filter(|h| h.scope == SourceScope::Shots)
+    .map(|h| h.id.as_str())
+    .collect::<Vec<_>>();
+  assert_eq!(shots, ["master", "raw"]);
   let found = selected.iter().find(|h| h.id == &id("insert")).unwrap();
   assert_eq!(found.facts.content, SourceType::Shot);
   assert_eq!(found.uses, Some(1));
