@@ -22,6 +22,8 @@ struct Info {
   audio: u32,
   video: u32,
   transform: [f64; 4],
+  matrix: u32,
+  pixel_format: u32,
 }
 
 unsafe extern "C" {
@@ -40,7 +42,7 @@ unsafe extern "C" {
     next: *mut Stamp,
     step: *mut Stamp,
   ) -> i32;
-  fn rv_seek(handle: *mut c_void, at: Stamp, message: *mut u8) -> i32;
+  fn rv_seek(handle: *mut c_void, at: Stamp, pixel_format: u32, message: *mut u8) -> i32;
   fn rv_next(
     handle: *mut c_void,
     pts: *mut Stamp,
@@ -150,6 +152,11 @@ impl Video {
       rv_seek(
         self.handle.0.as_ptr(),
         Stamp::seek_hint(start)?,
+        if self.info.matrix != 0 {
+          self.info.pixel_format
+        } else {
+          crate::surface::BGRA
+        },
         message.as_mut_ptr(),
       )
     } == 0
@@ -170,6 +177,19 @@ impl Video {
   }
 
   pub fn frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
+    match self.read_frame(gpu, at) {
+      Err(_) if self.info.matrix != 0 && at < self.info.duration.time()? => {
+        // A platform decoder may reject the two-plane format or omit a
+        // bindable surface. Retry the exact time once on the RGB path.
+        self.info.matrix = 0;
+        self.last = None;
+        self.read_frame(gpu, at)
+      }
+      other => other,
+    }
+  }
+
+  fn read_frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
     ensure!(self.info.video != 0, "the asset has no video");
     ensure!(
       at < self.info.duration.time()?,
@@ -207,7 +227,7 @@ impl Video {
     Ok(
       current
         .pixels
-        .sampled(gpu)?
+        .sampled_video(gpu, self.info.matrix)?
         .oriented(self.info.transform.map(|x| x as f32)),
     )
   }
@@ -280,3 +300,6 @@ impl Video {
     Ok(data)
   }
 }
+
+#[cfg(test)]
+mod tests;

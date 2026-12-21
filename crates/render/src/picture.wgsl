@@ -4,9 +4,11 @@ struct Params {
   // Exposure multiplier, saturation, contrast, output conversion
   post:vec4<f32>,
   orientation:vec4<f32>,
+  video:vec4<f32>,
   grid:vec4<f32>,
 }
 
+@group(0) @binding(4) var chroma:texture_2d<f32>;
 @group(0) @binding(0) var image:texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler:sampler;
 @group(0) @binding(2) var<uniform> p:Params;

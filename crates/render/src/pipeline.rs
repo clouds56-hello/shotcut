@@ -13,6 +13,7 @@ struct Params {
   center_opacity_straight: [f32; 4],
   post: [f32; 4],
   orientation: [f32; 4],
+  video: [f32; 4],
   grid: [f32; 4],
 }
 
@@ -98,6 +99,7 @@ impl Pipeline {
       ],
       post,
       orientation: input.orientation,
+      video: input.video_params(),
       grid: mesh.map_or([2., 2., 0., 0.], |m| {
         [m.columns as f32, m.rows as f32, m.amount as f32, 0.]
       }),
@@ -109,7 +111,7 @@ impl Pipeline {
         contents: bytemuck::bytes_of(&p),
         usage: wgpu::BufferUsages::UNIFORM,
       });
-    let view = input.texture.create_view(&Default::default());
+    let (view, chroma) = input.planes();
     let grid = mesh.map(|m| {
       gpu
         .device
@@ -126,6 +128,10 @@ impl Pipeline {
         wgpu::BindGroupEntry {
           binding: 0,
           resource: wgpu::BindingResource::TextureView(&view),
+        },
+        wgpu::BindGroupEntry {
+          binding: 4,
+          resource: wgpu::BindingResource::TextureView(&chroma),
         },
         wgpu::BindGroupEntry {
           binding: 1,

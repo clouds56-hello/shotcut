@@ -16,6 +16,7 @@ use std::{
 pub struct SourceCost {
   pub inputs: u32,
   pub video_inputs: u32,
+  pub planar_inputs: u32,
   pub cold_cursors: u32,
   pub opened: u32,
   pub source_us: u64,
@@ -373,6 +374,7 @@ impl Sources {
           .frame(gpu, sample.at)?;
         if let (Some(start), Some(cost)) = (start, &mut self.cost) {
           cost.video_inputs += 1;
+          cost.planar_inputs += u32::from(result.is_planar());
           cost.video_us += start.elapsed().as_micros() as u64;
         }
         self.last_video = Some(sample.media.clone());

@@ -255,6 +255,12 @@ A reviewer should see an uninterrupted run through cuts, immediately recognize a
 
 Opening the recording, scrubbing to a frame and placing it in a scene should retrieve the same sample. Avoid decoding obsolete 4K buffers. Test a compact native video path with synthetic patches, moving detail, video and full range, tagged matrices, rotation, an alpha source and a variable hold. Compare known colors and the existing system decode. Check a film and a spatial texture. Reject a speedup that shifts source times or changes the transfer curve, clips visible colors, rounds paths to assumed frame rates, loses transparency or diverges between monitor and delivery. Keep the native RGB path for unsupported inputs. Measure repeated switches and long runs before adopting a new default.
 
+### Isolate a slow cut
+
+A short pause can start in storage, decoder startup, sample traversal, preparing the monitor on the GPU, waiting for that work or scheduling the window. Inspect a sequence with repeated shots, cold cuts, a transition, audio and two different camera views. Measure each phase on demand. Count repeated or skipped samples correctly and preserve the association between a late picture and the request that produced it. Retain bounded records without identifying local files. A trace that charges lookahead to the current frame, includes texture preparation twice, misses a whole render that was skipped before display or silently changes playback or edit state cannot locate the pause reliably.
+
+Use the resulting measurements to decide how early to request the first source samples for a new shot. Avoid retaining idle readers between unrelated shots. A pending read must never publish stale pictures into a replacement edit or stall a seek to another shot. Exercise normally paced playback, an interrupted comparison, a remapped directory, slow storage, and the first few frames after playback starts.
+
 ### Judge detail while playing
 
 A reviewer who notices a soft edge should know what resolution they are seeing. Let them raise the monitor resolution, revisit the same frame and compare scopes, without editing the shot or losing playback. Let them lower it on a slow composite. Keep an ordinary viewing default. Distinguish the project's dimensions from the rendered monitor dimensions, keep both A and B understandable when their sizes differ, and never claim a scaled image is the full source.
@@ -367,3 +373,20 @@ The table shows individual runs in milliseconds. Count dropped slots between dis
 A longer queue alone did not fix the problem. During the slowest hold in the second pattern run, video preparation reached 691 ms and the monitor fell 73 slots behind. Once the worker retired unrelated readers, the pattern kept one advancing reader and about 32 MiB in retained decoded samples. The sampled process footprint peaked near 187 MiB and Metal allocations near 30 MiB. The first mixed run with retiring decoders peaked near 175 MiB in process footprint and 45 MiB for Metal. The numbers can overlap and exclude some memory used by system services.
 
 That mixed run still encountered a cold 372 ms video read. The first image of that shot took 425 ms in the worker and missed its planned slot. The 18 seek round trips, including command dispatch and status polling, had a median of 131 ms and a maximum of 254 ms. The installed build improved overall coverage on a repeat run but hit a 694 ms video read near the final cut. It missed seven consecutive slots there. Median seek time was 163 ms. Slow cuts and long seeks still need work. Test both immediate playback while tiles are loading and playback after they settle. Keep measurement out of the saved edit and use the image and time checks even when the timing varies.
+
+### Decoder surfaces and timing variance
+
+Use the same pattern with explicit BT.709 video-range tags. Compare the existing system conversion to sampling two decoder planes directly. Each run covers 3,840 slots on the same hidden monitor. Reverse the order for the second pair. The two-plane path retained 11.87 MiB per 4K sample instead of 31.64 MiB. This is the visible sample storage only. Peak sampled process footprint stayed between 174 and 185 MiB across all four runs.
+
+| Run order | Input | Missing slots | Median worker ms | Worker p95 ms | Slowest video preparation ms | Longest cut interval ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | System RGB | 276 | 3.23 | 8.83 | 1259.74 | 258.50 |
+| 2 | Two planes | 135 | 2.65 | 14.92 | 661.15 | 206.31 |
+| 3 | Two planes | 13 | 2.52 | 6.56 | 520.08 | 158.49 |
+| 4 | System RGB | 2 | 2.73 | 8.39 | 171.77 | 22.38 |
+
+The longest wakeup delay reached 391 ms during the first pass. Even without that delay, a 520 ms video read on the third pass exceeded the available lead time. Worker time here includes only pictures that made it to the window. The smaller buffers reduce sample storage and eliminate a full-resolution RGB conversion on the selected path. The measured variance prevents attributing a general playback speedup to the change.
+
+Sixteen 1920 × 1080 frames from mixed recordings included both composites and transitions. Comparing the two renders gave a mean absolute RGB difference of 0.356 code values. The 99th percentile was at most two, the maximum three and the lowest per-frame PSNR 51.50 dB. Alpha was identical. [Controlled inputs](../crates/media/src/reader/tests.rs) also cover exact source selection, range, chroma phase, orientation, fallback and spatial materials.
+
+A separate run with 1,872 mixed slots and sound missed 22 slots with system RGB and eight with the two-plane path. Peak retained video samples fell from 124.03 to 47.30 MiB. The median of 18 seek round trips fell from 138 to 111 ms while the longest rose from 504 to 524 ms. An earlier two-plane run missed 21 slots and reached 258 ms on the last cut. Keep testing both slow and fast launches.

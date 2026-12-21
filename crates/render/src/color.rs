@@ -50,6 +50,7 @@ impl Gpu {
       texture,
       cube: Some(info),
       straight: false,
+      chroma: None,
       orientation: [1., 0., 0., 1.],
     })
   }

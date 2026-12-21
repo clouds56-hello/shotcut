@@ -16,6 +16,7 @@ pub struct Gpu {
 #[derive(Clone)]
 pub struct Input {
   pub(crate) texture: Texture,
+  pub(crate) chroma: Option<crate::video::Chroma>,
   pub(crate) cube: Option<review_core::CubeInfo>,
   pub(crate) straight: bool,
   pub(crate) orientation: [f32; 4],
@@ -23,6 +24,9 @@ pub struct Input {
 
 impl Input {
   pub fn bytes(&self) -> u64 {
+    if self.chroma.is_some() {
+      return u64::from(self.texture.width()) * u64::from(self.texture.height()) * 3 / 2;
+    }
     let bpp = if self.straight { 4 } else { 8 };
     u64::from(self.texture.width())
       * u64::from(self.texture.height())
@@ -44,6 +48,7 @@ impl Input {
     );
     Ok(Self {
       texture,
+      chroma: None,
       cube: None,
       straight: true,
       orientation: [1., 0., 0., 1.],

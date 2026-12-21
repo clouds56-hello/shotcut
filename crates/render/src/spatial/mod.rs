@@ -30,6 +30,7 @@ struct Params {
   clip: [[f32; 4]; 4],
   tint: [f32; 4],
   orientation: [f32; 4],
+  video: [f32; 4],
   flags: [f32; 4],
   lens: [f32; 4],
   ambient: [f32; 4],
@@ -147,6 +148,15 @@ impl Spatial {
           },
         ),
         entry(
+          3,
+          wgpu::ShaderStages::FRAGMENT,
+          wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+          },
+        ),
+        entry(
           1,
           wgpu::ShaderStages::FRAGMENT,
           wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
@@ -228,6 +238,7 @@ impl Spatial {
       clip: s.clip,
       tint: s.tint,
       orientation: input.orientation,
+      video: input.video_params(),
       flags: [
         u8::from(input.straight) as f32,
         u8::from(s.unlit) as f32,
@@ -264,7 +275,7 @@ impl Spatial {
         contents: bytemuck::bytes_of(&params),
         usage: wgpu::BufferUsages::UNIFORM,
       });
-    let view = input.texture.create_view(&Default::default());
+    let (view, chroma) = input.planes();
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: Some("stage surface"),
       layout: &self.layout,
@@ -272,6 +283,10 @@ impl Spatial {
         wgpu::BindGroupEntry {
           binding: 0,
           resource: wgpu::BindingResource::TextureView(&view),
+        },
+        wgpu::BindGroupEntry {
+          binding: 3,
+          resource: wgpu::BindingResource::TextureView(&chroma),
         },
         wgpu::BindGroupEntry {
           binding: 1,

@@ -13,6 +13,8 @@ mod scopes;
 mod spatial;
 pub use scopes::{ColorReport, Excursions, Histogram};
 mod transition;
+mod video;
+pub use video::VideoMatrix;
 
 use anyhow::{Result, bail};
 pub use gpu::{Gpu, Input, Pixels};

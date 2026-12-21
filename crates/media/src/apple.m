@@ -45,6 +45,8 @@ typedef struct {
   uint32_t audio;
   uint32_t video;
   double transform[4];
+  uint32_t matrix;
+  uint32_t pixel_format;
 } RVInfo;
 
 static void fail(char *message, NSString *reason) {
@@ -71,6 +73,64 @@ static RVTime exact_time(CMTime t) {
 - (void)dealloc { [_reader cancelReading]; }
 @end
 
+// Restrict the two-plane path to opaque SDR 4:2:0 recordings. Keep
+// unusual tracks and ambiguous color descriptions on the system decoder.
+static BOOL rv_is_420_8(CMFormatDescriptionRef description, FourCharCode codec) {
+  NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(
+    description, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+  if (![atoms isKindOfClass:[NSDictionary class]]) return NO;
+  if (codec == kCMVideoCodecType_H264) {
+    NSData *config = atoms[@"avcC"];
+    if (![config isKindOfClass:[NSData class]] || config.length < 7) return NO;
+    const uint8_t *avc = config.bytes;
+    // Baseline, Main and High profiles use 8-bit 4:2:0.
+    return avc[0] == 1 && (avc[1] == 66 || avc[1] == 77 || avc[1] == 100);
+  }
+  if (codec == kCMVideoCodecType_HEVC) {
+    NSData *config = atoms[@"hvcC"];
+    if (![config isKindOfClass:[NSData class]] || config.length < 23) return NO;
+    const uint8_t *hevc = config.bytes;
+    // HEVCDecoderConfigurationRecord signals chroma format and both
+    // bit depths, including for Main 10 streams carrying 8-bit pictures.
+    return hevc[0] == 1 && (hevc[16] & 3) == 1 &&
+      (hevc[17] & 7) == 0 && (hevc[18] & 7) == 0;
+  }
+  return NO;
+}
+
+static void rv_planar_options(AVAssetTrack *track, RVInfo *info) {
+  NSArray *descriptions = track.formatDescriptions;
+  if (descriptions.count != 1 || [track hasMediaCharacteristic:AVMediaCharacteristicContainsAlphaChannel]) return;
+  CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)descriptions.firstObject;
+  if (!rv_is_420_8(format, CMFormatDescriptionGetMediaSubType(format))) return;
+  CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(format);
+  if (dims.width <= 0 || dims.height <= 0 || (dims.width & 1) || (dims.height & 1)) return;
+  NSDictionary *tags = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(format);
+  id fieldCount = tags[(__bridge NSString *)kCMFormatDescriptionExtension_FieldCount];
+  if (fieldCount && ![fieldCount isEqual:@1]) return;
+  id transfer = tags[(__bridge NSString *)kCVImageBufferTransferFunctionKey];
+  if (transfer && ![transfer isEqual:(__bridge NSString *)kCVImageBufferTransferFunction_ITU_R_709_2]
+      && ![transfer isEqual:(__bridge NSString *)kCVImageBufferTransferFunction_sRGB]) return;
+  id primaries = tags[(__bridge NSString *)kCVImageBufferColorPrimariesKey];
+  if (primaries && ![primaries isEqual:(__bridge NSString *)kCVImageBufferColorPrimaries_ITU_R_709_2]
+      && ![primaries isEqual:(__bridge NSString *)kCVImageBufferColorPrimaries_SMPTE_C]
+      && ![primaries isEqual:(__bridge NSString *)kCVImageBufferColorPrimaries_EBU_3213]) return;
+  id chroma = tags[(__bridge NSString *)kCVImageBufferChromaLocationTopFieldKey];
+  if (chroma && ![chroma isEqual:(__bridge NSString *)kCVImageBufferChromaLocation_Left]
+      && ![chroma isEqual:(__bridge NSString *)kCVImageBufferChromaLocation_Center]) return;
+  id matrix = tags[(__bridge NSString *)kCVImageBufferYCbCrMatrixKey];
+  if ([matrix isEqual:(__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_709_2]) {
+    info->matrix = 709;
+  } else if ([matrix isEqual:(__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_601_4]) {
+    info->matrix = 601;
+  } else {
+    return;
+  }
+  info->pixel_format = [tags[(__bridge NSString *)kCMFormatDescriptionExtension_FullRangeVideo] isEqual:@YES]
+    ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+}
+
 // All asset and reader calls run on a media worker. Track metadata is
 // fetched once and retained with the source for later seeks.
 void *rv_source_open(const char *path, RVInfo *info, char *message) {
@@ -90,6 +150,13 @@ void *rv_source_open(const char *path, RVInfo *info, char *message) {
       }
       if (source.track) {
         info->video = 1;
+        @try {
+          rv_planar_options(source.track, info);
+        } @catch (NSException *exception) {
+          // Optional color metadata must never prevent an ordinary RGB read.
+          info->matrix = 0;
+          info->pixel_format = 0;
+        }
         CGAffineTransform t = source.track.preferredTransform;
         CGSize size = source.track.naturalSize;
         CGRect bounds = CGRectApplyAffineTransform((CGRect){CGPointZero, size},t);
@@ -139,7 +206,7 @@ static CMTime rv_track_time(AVSampleCursor *cursor, CMTimeMapping range) {
 }
 
 // Starting at the exact preceding presentation sample avoids converting
-// the decoder's internal preroll into large BGRA buffers.
+// the decoder's internal preroll into unused pixel buffers.
 static CMTime rv_video_start(RVSource *source, CMTime requested) {
   if (CMTimeCompare(requested, kCMTimeZero) == 0) return kCMTimeZero;
   CMTimeMapping range;
@@ -178,7 +245,7 @@ int rv_neighbors(void *handle, RVTime at, RVTime *prior, RVTime *next, RVTime *s
   }
 }
 
-int rv_seek(void *handle, RVTime seek, char *message) {
+int rv_seek(void *handle, RVTime seek, uint32_t pixel_format, char *message) {
   @autoreleasepool {
     @try {
       RVSource *source = (__bridge RVSource *)handle;
@@ -188,7 +255,7 @@ int rv_seek(void *handle, RVTime seek, char *message) {
       source.reader = [[AVAssetReader alloc] initWithAsset:source.asset error:&error];
       if (!source.reader) { fail(message,error.localizedDescription); return 0; }
       source.output = [[AVAssetReaderTrackOutput alloc] initWithTrack:source.track
-        outputSettings:pixel_attributes(kCVPixelFormatType_32BGRA)];
+        outputSettings:pixel_attributes(pixel_format)];
       source.output.alwaysCopiesSampleData = NO;
       if (![source.reader canAddOutput:source.output]) {
         fail(message, @"Cannot decode the selected video track");

@@ -10,6 +10,7 @@ struct Params {
   clip:mat4x4<f32>,
   tint:vec4<f32>,
   orientation:vec4<f32>,
+  video:vec4<f32>,
   // Straight alpha, unlit, number of lights, reserved.
   flags:vec4<f32>,
   lens:vec4<f32>,
@@ -17,6 +18,7 @@ struct Params {
   lamps:array<Lamp,8>,
 }
 
+@group(0) @binding(3) var chroma:texture_2d<f32>;
 @group(0) @binding(0) var image:texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler:sampler;
 @group(0) @binding(2) var<uniform> p:Params;

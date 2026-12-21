@@ -48,6 +48,7 @@ unsafe extern "C" {
 }
 
 pub(crate) const BGRA: u32 = kCVPixelFormatType_32BGRA;
+const VIDEO_RANGE: u32 = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 pub(crate) const NV12: u32 = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
 
 #[derive(Clone)]
@@ -80,6 +81,29 @@ impl Buffer {
     CVPixelBufferGetDataSize(&self.0) as u64
   }
 
+  pub(crate) fn sampled_video(&self, gpu: &Gpu, matrix: u32) -> Result<Input> {
+    use review_render::VideoMatrix;
+    let format = CVPixelBufferGetPixelFormatType(&self.0);
+    if format == BGRA {
+      return self.sampled(gpu);
+    }
+    ensure!(
+      matches!(format, NV12 | VIDEO_RANGE) && CVPixelBufferGetPlaneCount(&self.0) == 2,
+      "invalid video planes"
+    );
+    let matrix = match matrix {
+      709 => VideoMatrix::Bt709,
+      601 => VideoMatrix::Bt601,
+      _ => anyhow::bail!("unknown video matrix"),
+    };
+    Input::from_nv12(
+      self.texture(gpu, 0, false)?,
+      self.texture(gpu, 1, false)?,
+      matrix,
+      format == NV12,
+    )
+  }
+
   pub(crate) fn sampled(&self, gpu: &Gpu) -> Result<Input> {
     Input::from_srgb(self.texture(gpu, 0, false)?)
   }
@@ -98,7 +122,7 @@ impl Buffer {
         CVPixelBufferGetWidth(&self.0),
         CVPixelBufferGetHeight(&self.0),
       ),
-      (NV12, 0 | 1) if output => {
+      (NV12 | VIDEO_RANGE, 0 | 1) => {
         let (metal, format) = if plane == 0 {
           (MTLPixelFormat::R8Unorm, Format::R8Unorm)
         } else {
