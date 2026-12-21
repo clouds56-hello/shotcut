@@ -229,6 +229,15 @@ impl Review {
     self.focus = Some(focus);
     let commands = self.commands.take().unwrap();
     let hidden = self.offscreen;
+    // An async picker, verification or child event can update a paused
+    // view between ticks. Offscreen windows get no platform frames. Fold
+    // all such notifications into the next draw, including after a switch
+    // of documents in this same entity.
+    let repaint = std::rc::Rc::new(std::cell::Cell::new(false));
+    if hidden {
+      let requested = repaint.clone();
+      cx.observe_self(move |_, _| requested.set(true)).detach();
+    }
     cx.spawn_in(window, async move |view, cx| {
       let mut delay = 6;
       loop {
@@ -277,6 +286,7 @@ impl Review {
             #[cfg(feature = "visual-tests")]
             if hidden && matches!(command.action, Action::WindowFrame {} | Action::QuitTest {}) {
               draw_hidden = false;
+              repaint.set(false);
             }
             #[cfg(feature = "visual-tests")]
             if hidden && matches!(command.action, Action::WindowFrame {}) {
@@ -308,7 +318,8 @@ impl Review {
         }
         // Flush child events before layout. Text services can update the
         // search results after the input handler has returned.
-        if draw_hidden
+        if hidden
+          && (repaint.replace(false) || draw_hidden)
           && cx
             .update(|window, cx| {
               window.refresh();
@@ -730,6 +741,15 @@ impl Review {
           });
           if matched != self.model.info && self.history_open() && self.show_inspector {
             self.alternatives.scan();
+          }
+          if let Some(info) = &matched
+            && self
+              .model
+              .info
+              .as_ref()
+              .is_none_or(|previous| previous.deliveries != info.deliveries)
+          {
+            self.versions.movie.sync(info);
           }
           self.model.info = matched;
         }

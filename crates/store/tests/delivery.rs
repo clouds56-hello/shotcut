@@ -163,8 +163,27 @@ fn late_conflicts_never_expose_a_failed_movie_as_a_success()
       source.project
     );
   }
+  let shared = history.stage_delivery(prepare()?, output())?;
+  let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+  let finishers = [0, 1].map(|_| {
+    let writer = history.clone();
+    let wait = barrier.clone();
+    let item = shared.clone();
+    std::thread::spawn(move || {
+      wait.wait();
+      writer.complete_delivery(&item)
+    })
+  });
+  for task in finishers {
+    task.join().unwrap()?;
+  }
+  let mut changed = shared.clone();
+  changed.name.push('!');
+  assert!(history.complete_delivery(&changed).is_err());
+  assert!(history.abandon_delivery(&shared).is_err());
   let records = history.info()?.deliveries;
-  assert_eq!(records.len(), 4);
+  assert_eq!(records.len(), 5);
+  assert_eq!(records.iter().filter(|r| r.id == shared.id).count(), 1);
   assert_eq!(work.status()?, revision.status);
   let fresh = history
     .checkout_delivery(records[0].id, root.join("new.changes"), Actor::Human)?

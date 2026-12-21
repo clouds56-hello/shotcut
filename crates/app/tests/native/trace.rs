@@ -137,6 +137,18 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   }
   assert!(app.view()?["trace"].is_null());
   app.send(json!({"op":"compare","revision":null}))?;
+  app.ready()?;
+  app.send(json!({"op":"start_trace","capacity":128}))?;
+  let fixed = app.wait(|v| v["trace"]["paints"].as_u64() > Some(0))?;
+  // Read-only status requests must not pump frames in an idle viewer.
+  for _ in 0..12 {
+    assert_eq!(app.view()?["at"], fixed["at"]);
+  }
+  let idle = app.send(json!({"op":"finish_trace"}))?;
+  ensure!(
+    idle["paints"].as_array().unwrap().len() <= 4,
+    "idle redraw loop"
+  );
   app.send(json!({"op":"start_trace","capacity":2}))?;
   for t in [2, 6, 3, 8] {
     app.send(seek(t, 1))?;

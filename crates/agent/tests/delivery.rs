@@ -91,6 +91,21 @@ fn find_a_renamed_movie_reopen_the_original_cut_and_recover_an_interrupted_write
   assert_eq!(found["matches"][0]["delivery"]["id"], *id, "{found}");
   assert_eq!(found["matches"][0]["match"], "full");
   assert_eq!(found["matches"][0]["complete"], true);
+  let mut partial = review_agent::MatchedMovie {
+    project: original.status.project,
+    identity: review_media::file_identity(&renamed, false)?,
+    matches: vec![],
+  };
+  let mut observed = review_agent::identify_movie(&history, &renamed)?;
+  let info = history.info()?;
+  assert!(partial.refresh_completed(&info)?);
+  assert!(partial.matches.is_empty());
+  assert!(!observed.refresh_completed(&info)?);
+  assert_eq!(observed.matches.len(), 1);
+  let mut unrelated = info.clone();
+  unrelated.project = uuid::Uuid::new_v4();
+  assert!(observed.refresh_completed(&unrelated).is_err());
+  assert_eq!(observed.matches.len(), 1);
   assert_eq!(
     run(&client, json!({"op":"deliveries","sequence":"cut"})),
     json!([])

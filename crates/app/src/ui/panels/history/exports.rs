@@ -84,8 +84,18 @@ impl Review {
                 row()
                   .gap_1()
                   .child(Icon::Video.draw(BLUE, 14.))
-                  .child(strong(name.clone(), TEXT, 12.))
-                  .child(space())
+                  .child(strong(name.clone(), TEXT, 12.).flex_1())
+                  .when(available && search.confirming.is_none(), |r| {
+                    let refresh = icon(
+                      "recheck-movie",
+                      Icon::Refresh,
+                      "Check this movie against the latest exports",
+                      false,
+                    )
+                    .size(px(22.))
+                    .on_click(cx.listener(|v, _, _, c| v.recheck_movie(c)));
+                    r.child(self.trace_control("recheck-movie", div().flex_none().child(refresh)))
+                  })
                   .child(
                     self.trace_control(
                       "clear-movie",
@@ -109,7 +119,25 @@ impl Review {
             s.child(detail("Compare a saved edit or find one by its movie."))
           }),
       )
-      .children(self.history_feedback());
+      .when(self.versions.busy() || self.versions.error.is_some(), |s| {
+        s.children(self.history_feedback())
+      })
+      .when_some(
+        search
+          .recovered
+          .filter(|_| search.error.is_none() && !search.busy() && search.confirming.is_none()),
+        |s, id| {
+          s.child(
+            section().child(
+              detail(format!(
+                "Recovered export {}",
+                &id.simple().to_string()[..8]
+              ))
+              .text_color(rgb(MINT)),
+            ),
+          )
+        },
+      );
     if search.busy() {
       return panel.child(section().child(detail(if search.picking {
         "Choosing a movie…"
@@ -129,6 +157,17 @@ impl Review {
     }
     if let Some(record) = search.confirming.and_then(|id| search.interrupted(id)) {
       return panel.child(self.recovery_prompt(record, cx));
+    }
+    if search.needs_full {
+      panel = panel.child(
+        section().child(
+          detail("A newer export needs a full check. Use Refresh beside the file name.")
+            .text_color(rgb(AMBER)),
+        ),
+      );
+      if count == 0 {
+        return panel;
+      }
     }
     if search.filtering() && count == 0 {
       return panel.child(section().child(detail("No export matches this file.")));
@@ -228,11 +267,32 @@ impl Review {
       OriginKind::Delivery => "Earlier export",
     };
     let filtered = self.versions.movie.filtering();
-    let digest = match (filtered, d.identity.sha256.is_some()) {
-      (true, true) => "Full match",
-      (true, false) => "Sample match",
-      (false, true) => "Full hash",
-      (false, false) => "Sampled hash",
+    let (digest, color, detail) = match (filtered, d.identity.sha256.is_some()) {
+      (true, true) => (
+        "Full match",
+        MINT,
+        "The entire movie matches its recorded digest.",
+      ),
+      (true, false) => (
+        "Sample only",
+        AMBER,
+        "Size and samples match. Other bytes may differ.",
+      ),
+      (false, true) => (
+        "Full hash",
+        SOFT,
+        "A digest of the whole movie is available.",
+      ),
+      (false, false) => (
+        "Sampled hash",
+        SOFT,
+        "Only the size and selected bytes can be verified.",
+      ),
+    };
+    let origin = match (d.kind, d.changed) {
+      (OriginKind::Revision, _) => "As published".to_owned(),
+      (_, 0) => "Same as base".to_owned(),
+      _ => format!("{} changed", count_label(d.changed, "object")),
     };
     let dimensions = format!(
       "{}×{}  ·  {}  ·  {} fps",
@@ -248,7 +308,7 @@ impl Review {
     } else {
       "Review interrupted export for"
     };
-    let label = format!("{verb} {} · {date} · {short}", d.name);
+    let label = format!("{verb} {} · {date} · {short}    {detail}", d.name);
     let key = format!("export-{id}");
     let line = clickable(SharedString::from(key.clone()), label)
       .h(px(113.))
@@ -290,13 +350,9 @@ impl Review {
           .child(
             row()
               .gap_1()
-              .child(txt(
-                format!("{} changed", count_label(d.changed, "object")),
-                DIM,
-                11.,
-              ))
+              .child(txt(origin, DIM, 11.))
               .child(space())
-              .child(txt(digest, if filtered { MINT } else { SOFT }, 11.)),
+              .child(txt(digest, color, 11.)),
           ),
       )
       .on_click(cx.listener(move |v, _, w, c| {

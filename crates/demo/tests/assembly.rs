@@ -35,7 +35,20 @@ fn reopen_shared_space_and_compare_two_published_edits() -> Result<()> {
     assert_eq!(frame.audio.len(), 1);
     assert_eq!(frame.audio[0].input.at, t);
   }
-  let mut delivered = Video::open(&root.join("first-light.mp4"))?;
+  let movie = root.join("first-light.mp4");
+  let renamed = dir.path().join("screening.mp4");
+  std::fs::rename(movie, &renamed)?;
+  let matched = review_agent::identify_movie(&history, &renamed)?;
+  assert_eq!(matched.matches.len(), 1);
+  let found = &matched.matches[0];
+  assert!(found.complete);
+  assert_eq!(found.strength, review_agent::MatchStrength::Full);
+  assert_eq!(found.delivery.base, state.status.base);
+  assert_eq!(found.delivery.kind, review_store::OriginKind::Revision);
+  assert_eq!(found.delivery.sequence, film);
+  assert_eq!(history.delivery(found.delivery.id)?.project, state.project);
+  assert_eq!(history.info()?.deliveries.len(), 1);
+  let mut delivered = Video::open(&renamed)?;
   for start in [0, 115000, 285000, 374000] {
     let data = delivered.audio(start, 10000)?;
     let peak = data.into_iter().flatten().map(f32::abs).fold(0., f32::max);

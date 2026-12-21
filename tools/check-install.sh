@@ -77,7 +77,13 @@ for ((i=0; i<200; i++)); do
 done
 jq -e '.ready and .pending == 0 and .sequence == "film" and .placement == "valley"
   and .shown_at == .at and .at.ticks == 5 * .at.scale and .tiles > 6 and .strip > 3
-  and .waveform > 0 and .presented > 0 and .dirty == false' <<<"$initial" >/dev/null
+  and .waveform > 0 and .presented > 0 and .dirty == false
+  and .delivery_count == 1' <<<"$initial" >/dev/null
+"$bin/review-agent" --project "$sample" --movie "$run/first-light/first-light.mp4" '{"op":"match_movie"}' |
+  jq -e --argjson view "$initial" '.data.matches | length == 1 and
+    (.[0] | .complete and .match == "full" and .delivery.kind == "revision"
+    and .delivery.base == $view.base and .delivery.sequence == $view.sequence
+    and .delivery.changed == 0)' >/dev/null
 request_view '{"op":"focus"}' >/dev/null
 request_view '{"op":"play"}' >/dev/null
 for ((i=0; i<120; i++)); do

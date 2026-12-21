@@ -12,6 +12,8 @@ pub struct MovieSearch {
   pub label: Option<String>,
   pub error: Option<String>,
   results: Option<MatchedMovie>,
+  pub needs_full: bool,
+  pub recovered: Option<Uuid>,
   pub confirming: Option<Uuid>,
   pub saving: bool,
   path: Option<PathBuf>,
@@ -37,6 +39,26 @@ impl MovieSearch {
     }
   }
 
+  pub(super) fn sync(&mut self, info: &HistoryInfo) {
+    let Some(results) = &mut self.results else {
+      return;
+    };
+    match results.refresh_completed(info) {
+      Ok(needed) => self.needs_full = needed,
+      Err(_) => {
+        *self = Self::default();
+        return;
+      }
+    }
+    if !self.saving
+      && self
+        .confirming
+        .is_some_and(|id| self.interrupted(id).is_none())
+    {
+      self.confirming = None;
+    }
+  }
+
   pub fn pending(&self) -> usize {
     self
       .results
@@ -55,7 +77,7 @@ impl MovieSearch {
   }
 
   pub(super) fn status(&self) -> Value {
-    json!({"busy":self.busy(),"saving":self.saving,"confirming":self.confirming,"error":self.error,"pending":self.pending(),
+    json!({"busy":self.busy(),"saving":self.saving,"confirming":self.confirming,"error":self.error,"pending":self.pending(),"needs_full":self.needs_full,"recovered":self.recovered,
       "matches":self.results.as_ref().map(|m|m.matches.iter().filter(|item|item.complete)
       .map(|e|json!({"id":e.delivery.id,"match":e.strength})).collect::<Vec<_>>())})
   }
@@ -96,6 +118,20 @@ impl Review {
     .detach();
   }
 
+  /// The last selection stays in this search only. Re-read it on an
+  /// explicit local request, never on every history notification.
+  pub fn recheck_movie(&mut self, cx: &mut Context<Self>) {
+    if self.versions.movie.busy() {
+      return;
+    }
+    if let Some(path) = self.versions.movie.path.clone()
+      && let Err(e) = self.match_movie_file(path, cx)
+    {
+      self.versions.movie.error = Some(e.to_string());
+      cx.notify();
+    }
+  }
+
   pub(super) fn match_movie_file(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<()> {
     ensure!(!self.versions.movie.saving, "Finishing the export record");
     let project = self.model.status.project;
@@ -104,6 +140,13 @@ impl Review {
       .history
       .clone()
       .context("Reconnect the project to find a movie")?;
+    // A long full-file check can cross a change to history. Merge a
+    // newer list only when the watcher actually advanced during the read.
+    let latest = self
+      .model
+      .info
+      .as_ref()
+      .and_then(|info| info.deliveries.first().map(|d| d.id));
     let token = Uuid::new_v4();
     let label = path
       .file_name()
@@ -130,10 +173,12 @@ impl Review {
         search.checking = None;
         match result {
           Ok(matches) if matches.project == project => {
-            if !matches.matches.iter().any(|r| !r.complete) {
-              search.path = None;
+            search.results = Some(matches);
+            if let Some(info) = &v.model.info
+              && info.deliveries.first().map(|d| d.id) != latest
+            {
+              search.sync(info);
             }
-            search.results = Some(matches)
           }
           Ok(_) => {
             search.error =
@@ -180,25 +225,21 @@ impl Review {
         search.confirming = None;
         match result {
           Ok(()) => {
-            if let Some((index, found)) = search.results.as_mut().and_then(|m| {
-              m.matches
-                .iter_mut()
-                .enumerate()
-                .find(|(_, r)| r.delivery.id == id)
-            }) {
+            if let Some(results) = &mut search.results
+              && let Some(found) = results.matches.iter_mut().find(|r| r.delivery.id == id)
+            {
               found.complete = true;
-              v.versions
-                .export_scroll
-                .scroll_to_item(index, gpui::ScrollStrategy::Center);
+              results.rank();
+              if let Some(index) = results.matches.iter().position(|r| r.delivery.id == id) {
+                v.versions
+                  .export_scroll
+                  .scroll_to_item(index, gpui::ScrollStrategy::Center);
+              }
             }
-            if search.pending() == 0 {
-              search.path = None
-            }
-            v.versions.notice = Some("Export added to project history.".into());
+            search.recovered = Some(id);
           }
           Err(err) => {
             search.error = Some(format!("Could not recover the export · {err}"));
-            search.path = None;
             search.results = None;
           }
         }

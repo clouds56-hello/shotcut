@@ -12,6 +12,7 @@ mod stage;
 mod tempo;
 
 use anyhow::{Context, Result};
+use review_agent::{MovieOptions, Origin};
 use review_core::*;
 use review_media::{Engine, MediaRoot, export, save_png};
 use review_store::{Actor, History, Snapshot, Status, WorkingCopy};
@@ -479,16 +480,24 @@ impl Session {
   }
 
   fn render(self, dir: &Path, root: MediaRoot, poster_ms: u64) -> Result<()> {
-    let project = self.work.state()?.project;
-    let mut engine = Engine::new(root.clone())?;
-    let poster = engine.pixels(&project, &id("film"), Time::millis(poster_ms))?;
+    let revision = self.status.base;
+    let film = id("film");
+    let project = self.history.revision(revision)?;
+    let poster = Engine::new(root)?.pixels(&project, &film, Time::millis(poster_ms))?;
     save_png(&poster, &dir.join("poster.png"))?;
-    export(
-      root,
-      &project,
-      &id("film"),
-      &dir.join("first-light.mp4"),
-      false,
+    let exporter = review_agent::Session {
+      project: Some(dir.join("first-light.review")),
+      media_root: Some(dir.to_owned()),
+      output: Some(dir.join("first-light.mp4")),
+      ..Default::default()
+    };
+    exporter.export_movie(
+      &film,
+      Origin::Revision { revision },
+      MovieOptions {
+        full: true,
+        ..Default::default()
+      },
     )?;
     Ok(())
   }

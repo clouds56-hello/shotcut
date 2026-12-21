@@ -3,13 +3,32 @@
 use super::{Error, Origin, Result, Session};
 use review_core::{Id, SourceIdentity, Time};
 use review_media::{Engine, encode, save_png};
-use review_store::{Delivery, Encoding, History};
+use review_store::{Delivery, Encoding, History, HistoryInfo};
 use serde_json::{Value, json};
 use std::path::Path;
 use uuid::Uuid;
 
 fn quick_match(record: &Delivery, input: &SourceIdentity) -> bool {
   record.identity.bytes == input.bytes && record.identity.sample_sha256 == input.sample_sha256
+}
+
+/// Export policy for a single movie. The default follows the presence
+/// of a project file. A working file alone can still render independently.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MovieOptions {
+  pub hardware: bool,
+  pub record: Option<bool>,
+  pub full: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ExportedMovie {
+  pub from: Origin,
+  pub base: Uuid,
+  pub sequence: Id,
+  pub output: review_media::Movie,
+  pub identity: SourceIdentity,
+  pub delivery: Option<Delivery>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -34,6 +53,69 @@ pub enum MatchStrength {
   Full,
 }
 
+impl MatchedMovie {
+  /// Follow completed exports in the same project without reading the
+  /// selected movie on every update. True means a new candidate needs a
+  /// full digest we did not collect when the user selected the file.
+  pub fn refresh_completed(&mut self, info: &HistoryInfo) -> Result<bool> {
+    if info.project != self.project {
+      return Err(Error::Invalid(
+        "the selected movie belongs to another project",
+      ));
+    }
+    let mut pending = self
+      .matches
+      .iter()
+      .filter(|m| !m.complete)
+      .map(|m| m.delivery.id)
+      .collect::<std::collections::BTreeSet<_>>();
+    let mut completed = Vec::new();
+    let mut needs_full = false;
+    for delivery in &info.deliveries {
+      pending.remove(&delivery.id);
+      if quick_match(delivery, &self.identity) {
+        needs_full |= delivery.identity.sha256.is_some() && self.identity.sha256.is_none();
+        if let Some(found) = self.verified(delivery, true) {
+          completed.push(found);
+        }
+      }
+    }
+    self.matches.retain(|m| pending.contains(&m.delivery.id));
+    self.matches.extend(completed);
+    self.rank();
+    Ok(needs_full)
+  }
+
+  // Only called for candidates that passed the sampled check.
+  fn verified(&self, delivery: &Delivery, complete: bool) -> Option<MovieMatch> {
+    let strength = if delivery.identity.sha256.is_some() {
+      if delivery.identity.sha256 != self.identity.sha256 {
+        return None;
+      }
+      MatchStrength::Full
+    } else {
+      MatchStrength::Sample
+    };
+    Some(MovieMatch {
+      delivery: delivery.clone(),
+      complete,
+      strength,
+    })
+  }
+
+  /// Keep playable results ahead of pending publications. Within each
+  /// group prefer the strongest verification, then the newest recording.
+  pub fn rank(&mut self) {
+    self.matches.sort_by_key(|r| {
+      (
+        !r.complete,
+        r.strength != MatchStrength::Full,
+        std::cmp::Reverse(r.delivery.created_ms),
+      )
+    });
+  }
+}
+
 pub fn identify_movie(history: &History, path: &Path) -> Result<MatchedMovie> {
   let probe = review_media::file_identity(path, false)?;
   let (project, done, pending) = history.movie_records()?;
@@ -54,27 +136,18 @@ pub fn identify_movie(history: &History, path: &Path) -> Result<MatchedMovie> {
   } else {
     probe
   };
-  let mut matches = Vec::new();
-  for (delivery, complete) in candidates {
-    let strength = if delivery.identity.sha256.is_some() {
-      if delivery.identity.sha256 != identity.sha256 {
-        continue;
-      }
-      MatchStrength::Full
-    } else {
-      MatchStrength::Sample
-    };
-    matches.push(MovieMatch {
-      delivery,
-      complete,
-      strength,
-    });
-  }
-  Ok(MatchedMovie {
+  let mut found = MatchedMovie {
     project,
     identity,
-    matches,
-  })
+    matches: Vec::new(),
+  };
+  for (delivery, complete) in candidates {
+    if let Some(item) = found.verified(&delivery, complete) {
+      found.matches.push(item);
+    }
+  }
+  found.rank();
+  Ok(found)
 }
 
 impl Session {
@@ -106,14 +179,19 @@ impl Session {
     )
   }
 
-  pub(crate) fn movie(
+  /// Pin the input, render to a private file and publish the movie and
+  /// its optional history entry using the same path as the JSON command.
+  pub fn export_movie(
     &self,
     sequence: &Id,
     from: Origin,
-    hardware: bool,
-    record: Option<bool>,
-    full: bool,
-  ) -> Result<Value> {
+    options: MovieOptions,
+  ) -> Result<ExportedMovie> {
+    let MovieOptions {
+      hardware,
+      record,
+      full,
+    } = options;
     let target = self.destination("mp4")?;
     let version = self.read_version(&from)?;
     let capture = if record.unwrap_or(self.project.is_some()) {
@@ -156,8 +234,14 @@ impl Session {
     } else {
       None
     };
-    Ok(json!({"from":from,"base":version.base,"sequence":sequence,
-      "output":details,"identity":identity,"delivery":delivery}))
+    Ok(ExportedMovie {
+      from,
+      base: version.base,
+      sequence: sequence.clone(),
+      output: details,
+      identity,
+      delivery,
+    })
   }
 
   fn movie_path(&self) -> Result<&Path> {

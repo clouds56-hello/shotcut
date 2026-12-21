@@ -38,7 +38,7 @@ cargo run -p review-agent -- --working local/first-light/take.changes '{"op":"cu
 cargo run -p clip-review-v2 -- --project local/first-light/first-light.review --working local/first-light/take.changes
 ```
 
-First Light is an original nine-second example. The opening selects a range of a compressed video. Two shots then film the same layered alpine crossing. Both reference a reusable animation and moving clouds. A stereo score runs across both cuts. Compare the `assembly` and `close-up` checkpoints. The example also produces a PNG poster and H.264/AAC movie alongside the editable project and working copy. Only the generator is tracked.
+First Light is an original nine-second example. The opening selects a range of a compressed video. Two shots then film the same layered alpine crossing. Both reference a reusable animation and moving clouds. A stereo score runs across both cuts. Compare the `assembly` and `close-up` checkpoints. The example also produces a PNG poster and H.264/AAC movie alongside the editable project and working copy. In freshly generated examples the movie links back to the final revision through a full-file digest in History. Try finding `first-light.mp4` after changing a shot. The poster and intermediate recordings do not create exports. An update leaves existing sample projects untouched. Only the generator is tracked.
 
 To keep the source of a screening copy, supply the history file with [the export command](docs/agent.md#find-the-edit-behind-a-movie). In [History → Exports](docs/review.md#find-a-movie-in-history), choose a movie by its contents, compare the exact edit with the live window or replay a sequence that has since been removed.
 

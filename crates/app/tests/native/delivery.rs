@@ -40,7 +40,7 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
   app.wait(|v| v["token"] == modified["token"])?;
   app.send(json!({"op":"mode","mode":"canvas"}))?;
   let before = app.ready()?;
-  assert_eq!(before["delivery_count"], 0);
+  assert_eq!(before["delivery_count"], 1);
   let working = project.join("take.changes");
   let history = project.join("first-light.review");
   let movie = dir.join("screen.mp4");
@@ -62,7 +62,7 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
     .as_str()
     .unwrap()
     .to_owned();
-  let arrived = app.wait(|v| v["delivery_count"] == 1)?;
+  let arrived = app.wait(|v| v["delivery_count"] == 2)?;
   for key in [
     "token",
     "at",
@@ -83,6 +83,32 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
   click(&app, "all-exports")?;
   app.wait(|v| v["exports_panel"] == true)?;
   app.capture("list")?;
+  let first = dir.join("published.mp4");
+  fs::copy(project.join("first-light.mp4"), &first)?;
+  app.send(json!({"op":"choose_movie_test","file":"published.mp4"}))?;
+  let found = app.wait(|v| v["movie_match"]["matches"].is_array())?;
+  let first_matches = found["movie_match"]["matches"].as_array().unwrap();
+  assert_eq!(first_matches.len(), 1);
+  assert_eq!(first_matches[0]["match"], "full");
+  let original_id = first_matches[0]["id"].as_str().unwrap();
+  assert_ne!(original_id, id);
+  app.capture("published-match")?;
+  click(&app, &format!("export-{original_id}"))?;
+  let original = app.wait(|v| v["ready"] == true && v["sides"] == 2)?;
+  assert_eq!(original["reference"]["kind"], "delivery");
+  assert_eq!(original["reference"]["id"], original_id);
+  assert_eq!(original["at"], before["at"]);
+  assert_eq!(original["a_at"], before["at"]);
+  assert_eq!(original["changes"]["count"], 1);
+  assert_eq!(original["token"], before["token"]);
+  let published = app.capture("published-grade")?;
+  app.send(json!({"op":"compare","revision":null}))?;
+  app.wait(|v| v["sides"] == 1 && v["exports_panel"] == true)?;
+  click(&app, "clear-movie")?;
+  app.wait(|v| v["movie_match"]["matches"].is_null())?;
+  app.send(json!({"op":"mode","mode":"canvas"}))?;
+  app.ready()?;
+  assert!(files() == saved);
   let candidate = dir.join("screening.mp4");
   let mut damaged = fs::read(&movie)?;
   damaged[80] ^= 1;
@@ -118,6 +144,14 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
   assert!(opened["mixer"]["solo"].is_null());
   assert!(opened["comparison_error"].is_null());
   let pair = app.capture("both")?;
+  ensure!(
+    difference(&pair, &published, true) > 2.,
+    "published grade did not appear on A"
+  );
+  ensure!(
+    difference(&pair, &published, false) < 0.1,
+    "opening an export changed B"
+  );
   app.send(json!({"op":"preview_grade","owner":"film","pass":"print","enabled":false}))?;
   let bypass = app.capture("bypass")?;
   ensure!(
@@ -197,21 +231,32 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
     )?)
   };
   let duplicate = stage()?;
-  archive.complete_delivery(&duplicate)?;
   let pending = stage()?;
-  let copy = files();
   let small = Hidden::open(&dir, &project, 990, 670, &out)?;
   small.send(seek(3, 1))?;
   let bookmark = small.ready()?;
   assert_eq!(bookmark["sequence"], "other");
   small.send(json!({"op":"exports_panel","open":true}))?;
   small.send(choose.clone())?;
-  let candidates = small.wait(|v| v["movie_match"]["matches"].is_array())?;
+  let waiting = small.wait(|v| v["movie_match"]["pending"] == 2)?;
+  assert_eq!(
+    waiting["movie_match"]["matches"].as_array().unwrap().len(),
+    1
+  );
+  assert_eq!(waiting["movie_match"]["matches"][0]["id"], id);
+  // Another writer can publish a pending export while this file remains
+  // selected. It should become playable without a second file check.
+  archive.complete_delivery(&duplicate)?;
+  let candidates = small.wait(|v| v["movie_match"]["pending"] == 1)?;
+  let copy = files();
+  assert_eq!(candidates["at"], waiting["at"]);
+  assert_eq!(candidates["token"], waiting["token"]);
+  assert_eq!(candidates["movie_match"]["needs_full"], false);
   assert_eq!(candidates["movie_match"]["pending"], 1);
   assert_eq!(
     candidates["movie_match"]["matches"],
     json!([
-      {"id":duplicate.id,"match":"sample"},{"id":id,"match":"full"}
+      {"id":id,"match":"full"},{"id":duplicate.id,"match":"sample"}
     ])
   );
   small.capture("small")?;
@@ -245,10 +290,19 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
   small.wait(|v| v["movie_match"]["error"].is_string())?;
   assert!(copy == files());
   fs::copy(&movie, &candidate)?;
-  small.send(choose)?;
+  click(&small, "recheck-movie")?;
   recover()?;
   click(&small, "recover-export")?;
-  let complete = small.wait(|v| v["movie_match"]["pending"] == 0 && v["delivery_count"] == 3)?;
+  let complete = small.wait(|v| {
+    v["movie_match"]["pending"] == 0
+      && v["delivery_count"] == 4
+      && v["movie_match"]["saving"] == false
+  })?;
+  assert_eq!(complete["movie_match"]["matches"][0]["id"], id);
+  assert_eq!(
+    complete["movie_match"]["matches"].as_array().unwrap().len(),
+    3
+  );
   assert_eq!(complete["token"], bookmark["token"]);
   assert_eq!(complete["sequence"], bookmark["sequence"]);
   assert_eq!(complete["at"], bookmark["at"]);
@@ -258,6 +312,65 @@ fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
   assert_ne!(after[0], copy[0]);
   assert!(after[1..] == copy[1..]);
   assert_eq!(fs::read(&candidate)?, fs::read(&movie)?);
+  assert_eq!(complete["movie_match"]["recovered"], json!(pending.id));
   small.capture("recovered")?;
+
+  // Select an untracked movie before its publication. The initial
+  // lookup only has sample bytes. A later full record needs a new check.
+  let film = "film".parse().unwrap();
+  let base = archive.info()?.checkpoints[&"assembly".parse().unwrap()];
+  let from = review_agent::Origin::Revision { revision: base };
+  let draft = Session {
+    project: Some(history.clone()),
+    media_root: Some(project.clone()),
+    output: Some(dir.join("untracked.mp4")),
+    ..Default::default()
+  }
+  .export_movie(
+    &film,
+    from.clone(),
+    review_agent::MovieOptions {
+      record: Some(false),
+      full: true,
+      ..Default::default()
+    },
+  )?;
+  let untracked = json!({"op":"choose_movie_test","file":"untracked.mp4"});
+  small.send(untracked)?;
+  small.wait(|v| {
+    v["movie_match"]["matches"] == json!([]) && v["movie_match"]["needs_full"] == false
+  })?;
+  let recording = archive.prepare_delivery(
+    &review_store::RenderSource {
+      project_id: source.project_id,
+      base,
+      project: archive.revision(base)?,
+    },
+    &from,
+    &film,
+  )?;
+  let new = archive.stage_delivery(
+    recording,
+    review_store::Encoding {
+      frames: draft.output.frames,
+      samples: draft.output.samples,
+      identity: draft.identity,
+      hardware_required: false,
+    },
+  )?;
+  archive.complete_delivery(&new)?;
+  let prompt = small.wait(|v| v["movie_match"]["needs_full"] == true)?;
+  assert_eq!(prompt["movie_match"]["matches"], json!([]));
+  assert!(prompt["movie_match"]["recovered"].is_null());
+  small.capture("new-full")?;
+  let committed = files();
+  click(&small, "recheck-movie")?;
+  let refreshed = small.wait(|v| v["movie_match"]["matches"][0]["id"] == json!(new.id))?;
+  assert_eq!(refreshed["movie_match"]["matches"][0]["match"], "full");
+  assert_eq!(refreshed["movie_match"]["needs_full"], false);
+  assert_eq!(refreshed["at"], bookmark["at"]);
+  assert_eq!(refreshed["token"], bookmark["token"]);
+  assert!(committed == files());
+  small.capture("verified")?;
   small.quit()
 }

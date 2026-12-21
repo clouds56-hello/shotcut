@@ -496,23 +496,25 @@ agent=target/debug/review-agent
 history_file="$sample/first-light.review"
 work="$sample/take.changes"
 token=$("$agent" --working "$work" '{"op":"status"}' | jq -er .data.token)
-"$agent" --project "$history_file" --working "$work" --media-root "$sample" \
+record=$("$agent" --project "$history_file" --working "$work" --media-root "$sample" \
   --output "$sample/screening.mp4" <<JSON
 {"op":"export","from":{"kind":"working","token":"$token"},"sequence":"film","full":true}
 JSON
+)
+expected=$(printf '%s\n' "$record" | jq -er .data.delivery.id)
 ```
 
 An export returns `output`, `identity` and `delivery`. The last value is null for an untracked movie. A record includes the immutable base, origin kind, number of changed objects, frame size, rational duration and frame interval, counts of encoded frames and stereo sample frames, hardware requirement, creation time, input checksum and the movie's identity. `hardware_required` describes the requested encoder constraint. `full` concerns the finished movie. Checking all original recordings is a separate operation.
 
-Rename the MP4, identify it, render an exact input frame and create a separate editable file. The following example stops on absent or ambiguous full matches. For multiple matches inspect all the returned entries and choose the intended ID.
+Rename the MP4, identify it, render an exact input frame and create a separate editable file. New samples record `first-light.mp4` from the published revision. An unchanged working export could produce the same bytes. Retain the ID returned above and require a full match for that specific export. For an unknown movie, inspect every match before choosing its ID. Results group completed exports before interrupted publications. Each group lists full matches before sampled ones, newest first within a verification level.
 
 ```sh
 test ! -e "$sample/renamed.mp4"
 mv -n "$sample/screening.mp4" "$sample/renamed.mp4"
 test ! -e "$sample/screening.mp4"
 id=$("$agent" --project "$history_file" --movie "$sample/renamed.mp4" '{"op":"match_movie"}' |
-  jq -er '[.data.matches[] | select(.complete and .match == "full")] |
-    if length == 1 then .[0].delivery.id else error("Choose an export explicitly") end')
+  jq -er --arg expected "$expected" '.data.matches[] |
+    select(.complete and .match == "full" and .delivery.id == $expected) | .delivery.id')
 "$agent" --project "$history_file" --media-root "$sample" --output "$sample/replay.png" <<JSON
 {"op":"render_frame","sequence":"film","from":{"kind":"delivery","id":"$id"},"at":{"ticks":4,"scale":1}}
 JSON
@@ -525,7 +527,7 @@ JSON
 
 Use `{"kind":"delivery","id":"…"}` for `from` in `render_frame`, `measure_color`, `measure_audio` and `export`, or for either side of `describe_changes`. The project and its current local media mapping are sufficient for replay. A recorded working state survives deletion of the original working file. A recorded update preserves the resolved result even when the branch or working token advances. A new checkout starts at the recorded base with one undoable step if there were changes. It does not overwrite another working file.
 
-After an interrupted publication, `{"op":"deliveries","pending":true}` lists unfinished records. Match the existing file with `--movie`. If a matching entry has `complete: false`, `{"op":"recover_movie","id":"…"}` with the same file and project rechecks its bytes and finishes that record. A missing or changed movie leaves the pending entry untouched. A `delivery_pending` reply means that the movie was published but the last project transaction failed. Keep the file and inspect the returned ID before retrying. [Review can do the same check](review.md#find-a-movie-in-history).
+After an interrupted publication, `{"op":"deliveries","pending":true}` lists unfinished records. Match the existing file with `--movie`. If a matching entry has `complete: false`, `{"op":"recover_movie","id":"…"}` with the same file and project rechecks its bytes and finishes that record. A missing or changed movie leaves the pending entry untouched. If two writers already selected the same pending row, they may both finish after rechecking it. History records it once. A fresh recovery command still requires a pending row. A `delivery_pending` reply means that the movie was published but the last project transaction failed. Keep the file and inspect the returned ID before retrying. [Review can do the same check](review.md#find-a-movie-in-history).
 
 ## Monitor resolution
 
@@ -579,6 +581,8 @@ Use a disposable project or an isolated copy, a private socket and a hidden, ina
 
 Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --nocapture` to generate a disposable project and launch wide and narrow windows. The test prints the relative folder for GPUI scene captures. All captures and source media remain untracked.
 
+While paused, background callbacks still need a layout pass. The hidden viewer observes changes to the Review entity and combines outstanding notifications with its next draw. A test can wait for a visible control without forcing a capture or sending unrelated input. Keep the viewer idle after the control appears and verify that repeated status reads do not run a draw loop.
+
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. A direct selection starts a fresh path at zero or the optional `at`. `inspect_input` follows an input `id` at local `at`. Read `source_path` in the view and call `source_back` to return one level. The `visit` request can include a direct scene `layer` to reveal at the chosen placement. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
 In Scene or a spatial source, `orbit` accepts `yaw` from −180 to 180, `pitch` from −90 to 90 and `zoom` from 0.1 to 8. Inspect `view.observer` after changing sources. Each spatial asset has its own angle. Use `{"op":"preview_light","scene":"station","light":"moon","enabled":false}` to inspect the fill without the moon. `view.disabled_lights` lists the overrides. `reset_preview` restores the preview and current observer without writing an edit.
@@ -603,7 +607,7 @@ Never send test input to the working editor. Avoid foreground windows, browser s
 
 ## Verify the local installation
 
-Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot, requests focus in hidden mode, plays across a cut, compares a separate working snapshot, checks the native source list against the agent's media report and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.
+Run `bash tools/check-install.sh` after installation. It requires `jq` and uses the signed release binaries with fresh generated media. This check binds a separate private socket, confirms the build ID and process ID, verifies the initial shot and the full movie match against its published base, requests focus in hidden mode, plays across a cut, compares a separate working snapshot, checks the native source list against the agent's media report and compares the digests of the input files. The check ends only its own process. No test features are included in the installed release.
 
 The installer reuses the atomic macOS directory exchange from V1. The V2 bundle identity, executable names and workspace are independent. During a production update, preserve the active project's working file and private socket, and resume the matching generation with `--no-activate`. Keep the installed app beside its local data directory.
 

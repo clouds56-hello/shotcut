@@ -12,7 +12,10 @@ mod collaboration;
 mod folders;
 pub use folders::{FolderCheck, FolderStore, FolderSummary, Folders, default_locations};
 mod delivery;
-pub use delivery::{MatchStrength, MatchedMovie, MovieMatch, identify_movie, recover_delivery};
+pub use delivery::{
+  ExportedMovie, MatchStrength, MatchedMovie, MovieMatch, MovieOptions, identify_movie,
+  recover_delivery,
+};
 mod media;
 mod response;
 pub use media::{ImportItem, MediaWrite};
@@ -399,7 +402,15 @@ impl Session {
         hardware,
         record,
         full,
-      } => self.movie(&sequence, from, hardware, record, full),
+      } => Ok(json!(self.export_movie(
+        &sequence,
+        from,
+        MovieOptions {
+          hardware,
+          record,
+          full
+        }
+      )?)),
       Deliveries { sequence, pending } => {
         let mut deliveries = self.history()?.deliveries(!pending)?;
         if let Some(sequence) = sequence {

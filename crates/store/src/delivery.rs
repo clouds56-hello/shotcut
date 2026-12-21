@@ -352,8 +352,22 @@ impl History {
     if crate::history::identity(&tx)? != record.project {
       return Err(Error::Unrelated);
     }
-    if commit && stored(&tx, record.id, false)?.delivery != *record {
-      return Err(Error::Delivery(record.id));
+    if commit {
+      // The writer and the user recovering an interrupted publication
+      // may both finish after the file becomes visible. Only the same
+      // validated record can count as a successful second completion.
+      let (item, completed) = match stored(&tx, record.id, false) {
+        Ok(item) => (item, false),
+        Err(Error::Delivery(_)) => (stored(&tx, record.id, true)?, true),
+        Err(e) => return Err(e),
+      };
+      if item.delivery != *record {
+        return Err(Error::Delivery(record.id));
+      }
+      if completed {
+        tx.commit()?;
+        return Ok(());
+      }
     }
     let sql = if commit {
       "UPDATE deliveries SET complete=1"

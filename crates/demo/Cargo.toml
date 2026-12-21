@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+review-agent.workspace = true
 review-core.workspace = true
 review-media.workspace = true
 review-store.workspace = true
