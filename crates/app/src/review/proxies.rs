@@ -6,7 +6,6 @@ use review_agent::{LocalProxies, ProxyCoverage, ProxyProgress, ProxyStore};
 use review_core::Id;
 use serde_json::{Value, json};
 use std::{
-  collections::BTreeSet,
   sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -41,7 +40,7 @@ enum Signal {
 }
 
 struct Change {
-  state: Option<Result<LocalProxies>>,
+  state: Result<LocalProxies>,
   done: Option<Completion>,
 }
 
@@ -59,7 +58,7 @@ fn listen(store: ProxyStore) -> Result<(Sender<Signal>, Receiver<Change>)> {
       loop {
         let current = store.stamp();
         if check || current != prior || done.is_some() {
-          let state = (check || current != prior).then(|| store.load());
+          let state = store.load();
           check = false;
           prior = current;
           if tx
@@ -91,6 +90,9 @@ pub struct Proxies {
   pub coverage: ProxyCoverage,
   token: Option<Uuid>,
   pub confirm_all: bool,
+  pub browsing: bool,
+  pub entries: Vec<Id>,
+  pub scroll: gpui::UniformListScrollHandle,
   pub progress: Option<ProxyProgress>,
   pub error: Option<String>,
   pub message: Option<String>,
@@ -114,6 +116,9 @@ impl Proxies {
       coverage: ProxyCoverage::NoVideo,
       token: None,
       confirm_all: false,
+      browsing: false,
+      entries: vec![],
+      scroll: Default::default(),
       progress: None,
       error: None,
       message: None,
@@ -134,18 +139,28 @@ impl Proxies {
     }
   }
 
-  pub fn owners(&self) -> BTreeSet<Id> {
-    self
-      .local
-      .summary
-      .pieces
-      .iter()
-      .flat_map(|p| p.owners.iter().cloned())
-      .collect()
+  pub fn browse(&mut self, enabled: bool) {
+    self.confirm_all = false;
+    self.browsing = enabled;
+    self.scroll = Default::default();
+    if enabled {
+      self.refresh_entries();
+      let _ = self.wake.send(Signal::Check);
+    } else {
+      self.entries.clear();
+    }
+  }
+
+  fn refresh_entries(&mut self) {
+    // Keep the order stable when an agent renames or removes a shot.
+    self.entries = self.local.summary.selections.keys().cloned().collect();
   }
 
   pub fn busy(&self) -> bool {
     self.task.is_some()
+  }
+  pub fn clearing(&self) -> bool {
+    self.task.as_ref().is_some_and(|task| task.clearing)
   }
   pub fn can_cancel(&self) -> bool {
     self
@@ -159,7 +174,7 @@ impl Proxies {
   }
   pub fn show(&mut self, m: &Model) {
     self.open = true;
-    self.confirm_all = false;
+    self.browse(false);
     self.target = self.selection(m);
     self.coverage(m);
     let _ = self.wake.send(Signal::Check);
@@ -183,18 +198,19 @@ impl Proxies {
   pub fn close(&mut self) {
     self.target = None;
     self.open = false;
-    self.confirm_all = false;
+    self.browse(false);
   }
 
   pub fn status(&self, m: &Model) -> Value {
     let summary = &self.local.summary;
     json!({
+      "interrupted":summary.interrupted, "interrupted_bytes":summary.interrupted_bytes,
       "enabled": self.enabled, "generation": summary.generation,
       "selection": self.selection(m), "pieces": summary.pieces.len(), "bytes": summary.bytes,
       "job": self.job, "phase": self.phase, "busy": self.busy(), "ids": self.ids,
       "progress": self.progress, "message": self.message, "error": self.error,
       "read_error": self.read_error, "open": self.open, "target": self.target,
-      "confirm_all": self.confirm_all, "coverage": self.open.then_some(self.coverage)
+      "browsing": self.browsing,"selections":summary.selections.len(), "confirm_all": self.confirm_all, "coverage": self.open.then_some(self.coverage)
     })
   }
 
@@ -205,7 +221,7 @@ impl Proxies {
     run: impl FnOnce(&AtomicBool, &Mutex<Option<ProxyProgress>>) -> Result<String> + Send + 'static,
   ) -> Result<Uuid> {
     ensure!(!self.busy(), "Another local preview job is in progress");
-    ensure!(!ids.is_empty(), "Select a clip or shot");
+    ensure!(clearing || !ids.is_empty(), "Select a clip or shot");
     let id = Uuid::new_v4();
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new(None));
@@ -312,13 +328,39 @@ impl Review {
       })
   }
 
+  pub(super) fn discard_interrupted(&mut self, generation: Uuid, jobs: Vec<Uuid>) -> Result<Uuid> {
+    ensure!(!jobs.is_empty(), "Select an interrupted job");
+    let store = self
+      .active_session()?
+      .proxy_store(self.model.status.project);
+    self.proxies.start(vec![], true, move |_, _| {
+      store.reclaim(generation, &jobs)?;
+      Ok("Removed interrupted work".into())
+    })
+  }
   pub(super) fn clear_selected(&mut self, generation: Uuid, ids: Vec<Id>) -> Result<Uuid> {
+    ensure!(!ids.is_empty(), "Select a clip or shot");
     let store = self
       .active_session()?
       .proxy_store(self.model.status.project);
     self.proxies.start(ids.clone(), true, move |_, _| {
-      store.clear(generation, &ids)?;
-      Ok("Removed local previews".into())
+      let report = store.clear(generation, &ids)?;
+      let retained = report.shared_kept > 0;
+      let message = if report.removed_bytes == 0 {
+        if retained {
+          "Selection removed · Shared video kept".into()
+        } else {
+          "Removed missing previews".into()
+        }
+      } else {
+        let size = crate::ui::byte_count(report.removed_bytes);
+        if retained {
+          format!("Released {size} · Shared video kept")
+        } else {
+          format!("Released {size}")
+        }
+      };
+      Ok(message)
     })
   }
 
@@ -335,9 +377,9 @@ impl Review {
     }
     while let Ok(change) = p.events.try_recv() {
       changed = true;
-      if let Some(state) = change.state {
+      {
         let previous = p.local.summary.generation;
-        p.local = match state {
+        let local = match change.state {
           Ok(local) => {
             p.read_error = None;
             local
@@ -347,6 +389,11 @@ impl Review {
             Default::default()
           }
         };
+        refresh |= p.enabled && !p.local.same_inputs(&local);
+        p.local = local;
+        if p.browsing {
+          p.refresh_entries();
+        }
         if p.open {
           p.coverage(&self.model);
         }
@@ -354,7 +401,6 @@ impl Review {
           p.confirm_all = false;
           p.message = None;
           p.error = None;
-          refresh |= p.enabled;
         }
       }
       if let Some(done) = change.done

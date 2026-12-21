@@ -37,6 +37,10 @@ pub enum Action {
   UseProxies {
     enabled: bool,
   },
+  DiscardInterruptedProxies {
+    generation: Uuid,
+    jobs: Vec<Uuid>,
+  },
   RemoveProxies {
     generation: Uuid,
     ids: Vec<Id>,

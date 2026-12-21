@@ -2,17 +2,8 @@
 use super::*;
 use review_agent::ProxyCoverage;
 
-fn disk(n: u64) -> String {
-  if n >= 1_000_000_000 {
-    format!("{:.2} GB", n as f64 / 1e9)
-  } else if n >= 1_000_000 {
-    format!("{:.1} MB", n as f64 / 1e6)
-  } else if n > 0 {
-    format!("{} KB", n.div_ceil(1000))
-  } else {
-    "0 B".into()
-  }
-}
+const ROW_HEIGHT: f32 = 61.;
+const VISIBLE_ROWS: usize = 4;
 
 fn summary(inputs: review_media::PreviewInputs) -> Option<(&'static str, u32)> {
   match (inputs.proxies, inputs.originals, inputs.fallbacks) {
@@ -43,6 +34,8 @@ impl Review {
     let active = panel.open || panel.busy();
     let (label, color) = if panel.error.is_some() || panel.read_error.is_some() {
       ("Preview error", AMBER)
+    } else if panel.clearing() {
+      ("Clearing", BLUE)
     } else if panel.busy() {
       ("Preparing", BLUE)
     } else if self.model.reference.is_none() {
@@ -57,44 +50,63 @@ impl Review {
         },
       )
     };
-    clickable("preview-files", format!("Local video proxies · {label}"))
-      .h(px(29.))
-      .px(px(6.))
-      .rounded(px(5.))
-      .gap_1()
-      .flex_none()
-      .when(active, |b| b.bg(rgb(SELECTED)))
-      .hover(|s| s.bg(rgb(HOVER)))
-      .child(self.trace_control(
+    clickable(
+      "preview-files",
+      "Local video proxies · Prepare, inspect or remove",
+    )
+    .h(px(29.))
+    .px(px(6.))
+    .rounded(px(5.))
+    .gap_1()
+    .flex_none()
+    .when(active, |b| b.bg(rgb(SELECTED)))
+    .hover(|s| s.bg(rgb(HOVER)))
+    .child(
+      self.trace_control(
         "proxy-menu",
-        div().size(px(16.)).child(Icon::Proxy.draw(color, 16.)),
-      ))
-      .when(
-        self.model.reference.is_none()
-          && current.is_some()
-          && !panel.local.summary.pieces.is_empty()
-          && (width > 600. || width > 480. && self.model.source.is_none())
-          && self.model.overlap().is_none(),
-        |b| b.child(strong(label, color, 11.)),
-      )
-      .on_click(cx.listener(|v, _, _, c| {
-        v.sequence_menu = false;
-        v.quality_menu = false;
-        v.proxies.show(&v.model);
-        c.notify();
-      }))
+        div()
+          .size(px(16.))
+          .child(Icon::Proxy.draw(color, 16.))
+          .when(!panel.local.summary.interrupted.is_empty(), |b| {
+            b.child(
+              div()
+                .absolute()
+                .top(px(-2.))
+                .right(px(-3.))
+                .size(px(6.))
+                .rounded_full()
+                .bg(rgb(AMBER)),
+            )
+          }),
+      ),
+    )
+    .when(
+      self.model.reference.is_none()
+        && current.is_some()
+        && !panel.local.summary.pieces.is_empty()
+        && (width > 600. || width > 480. && self.model.source.is_none())
+        && self.model.overlap().is_none(),
+      |b| b.child(strong(label, color, 11.)),
+    )
+    .on_click(cx.listener(|v, _, _, c| {
+      v.sequence_menu = false;
+      v.quality_menu = false;
+      v.proxies.show(&v.model);
+      c.notify();
+    }))
   }
 
   fn proxy_action(
     &self,
-    key: &'static str,
+    key: impl Into<String>,
     glyph: Icon,
     name: &str,
     color: u32,
     action: Action,
     cx: &mut Context<Self>,
   ) -> Stateful<Div> {
-    clickable(key, name.to_owned())
+    let key = key.into();
+    clickable(SharedString::from(key.clone()), name.to_owned())
       .size(px(29.))
       .flex_none()
       .justify_center()
@@ -119,21 +131,11 @@ impl Review {
       "Shot"
     };
     let info = &p.local.summary;
-    let mut owned = false;
-    let mut shared = 0;
-    let mut private = 0;
-    let mut valid = true;
-    for item in &info.pieces {
-      if item.owners.contains(id) {
-        owned = true;
-        valid &= item.available;
-        if item.owners.len() == 1 {
-          private += item.bytes;
-        } else {
-          shared += item.bytes;
-        }
-      }
-    }
+    let usage = info.selections.get(id);
+    let owned = usage.is_some();
+    let shared = usage.map_or(0, |u| u.shared_bytes);
+    let private = usage.map_or(0, |u| u.exclusive_bytes);
+    let valid = usage.is_none_or(|u| u.missing == 0);
     let covered = p.coverage == ProxyCoverage::Full;
     let has_video = p.coverage != ProxyCoverage::NoVideo;
     let partial = p.coverage == ProxyCoverage::Partial;
@@ -149,12 +151,16 @@ impl Review {
       "Video available from another selection".into()
     } else if shared > 0 {
       if private == 0 {
-        format!("{} shared", disk(shared))
+        format!("{} shared", byte_count(shared))
       } else {
-        format!("{} here · {} shared", disk(private), disk(shared))
+        format!(
+          "{} here · {} shared",
+          byte_count(private),
+          byte_count(shared)
+        )
       }
     } else if owned {
-      format!("{} on this Mac", disk(private))
+      format!("{} on this Mac", byte_count(private))
     } else if !has_video {
       "No video in this selection".to_owned()
     } else {
@@ -303,10 +309,173 @@ impl Review {
     })
   }
 
+  fn stored_selection(
+    &self,
+    id: &review_core::Id,
+    usage: &review_agent::ProxyUsage,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let p = &self.proxies;
+    let m = &self.model;
+    let kind = if m.project.clip(id).is_ok() {
+      Some("Clip")
+    } else if m.project.shot(id).is_ok() {
+      Some("Shot")
+    } else {
+      None
+    };
+    let label = if kind.is_some() {
+      m.label(id)
+    } else {
+      id.to_string()
+    };
+    let selected = p.target.as_ref() == Some(id);
+    let available = usage.missing == 0;
+    let tint = if !available || kind.is_none() {
+      AMBER
+    } else if selected {
+      MINT
+    } else {
+      SOFT
+    };
+    let mut size = if usage.exclusive_bytes == 0 && usage.shared_bytes > 0 {
+      format!("{} shared", byte_count(usage.shared_bytes))
+    } else {
+      format!("Frees {}", byte_count(usage.exclusive_bytes))
+    };
+    if usage.exclusive_bytes > 0 && usage.shared_bytes > 0 {
+      size.push_str(&format!(" · {} shared", byte_count(usage.shared_bytes)));
+    }
+    if !available {
+      size.push_str(" · Missing");
+    }
+    let mut row = row()
+      .h(px(ROW_HEIGHT))
+      .w_full()
+      .gap_1()
+      .px(px(5.))
+      .border_b_1()
+      .border_color(rgb(EDGE))
+      .when(selected, |b| b.bg(rgb(SELECTED)))
+      .child(
+        column()
+          .flex_1()
+          .gap(px(2.))
+          .child(strong(label.clone(), TEXT, 12.))
+          .child(txt(
+            kind.map_or_else(|| "Not in this edit".into(), |k| format!("{k} · {id}")),
+            tint,
+            11.,
+          ))
+          .child(txt(size, if available { SOFT } else { AMBER }, 11.)),
+      );
+    if !p.busy() && p.read_error.is_none() {
+      let hint = if usage.shared_bytes > 0 {
+        format!("Remove previews for {label} ({id}) · Keep shared video")
+      } else {
+        format!("Remove previews for {label} ({id})")
+      };
+      row = row.child(self.proxy_action(
+        format!("proxy-drop-{id}"),
+        Icon::Trash,
+        &hint,
+        SOFT,
+        Action::RemoveProxies {
+          generation: p.local.summary.generation,
+          ids: vec![id.clone()],
+        },
+        cx,
+      ));
+    }
+    row
+  }
+
+  fn storage_browser(&self, cx: &mut Context<Self>) -> Div {
+    let p = &self.proxies;
+    let count = p.entries.len();
+    let body = column().w_full().gap_1().child(
+      row()
+        .h(px(29.))
+        .gap_1()
+        .child(
+          clickable("proxy-storage-back", "Back to local preview controls")
+            .size(px(28.))
+            .rounded(px(4.))
+            .justify_center()
+            .hover(|s| s.bg(rgb(HOVER)))
+            .child(self.trace_control(
+              "proxy-storage-back",
+              div().size(px(15.)).child(Icon::Back.draw(TEXT, 15.)),
+            ))
+            .on_click(cx.listener(|v, _, _, c| {
+              v.proxies.browse(false);
+              c.notify();
+            })),
+        )
+        .child(strong("Stored selections", TEXT, 12.))
+        .child(space())
+        .when(count > 0, |b| {
+          let range = if count > VISIBLE_ROWS {
+            let offset = f32::from(p.scroll.0.borrow().base_handle.offset().y);
+            let index = ((-offset / ROW_HEIGHT).round() as usize).min(count - VISIBLE_ROWS);
+            format!("{}–{} / {count}", index + 1, index + VISIBLE_ROWS)
+          } else {
+            count.to_string()
+          };
+          b.child(mono(range, SOFT, 11.).pr_1())
+        }),
+    );
+    if count == 0 {
+      if p.read_error.is_some() || p.message.is_some() || p.busy() {
+        return body;
+      }
+      return body.child(txt("No previews stored on this Mac", SOFT, 12.).p_2());
+    }
+    let list = gpui::uniform_list(
+      "local-storage-owners",
+      count,
+      cx.processor(|v, range: std::ops::Range<usize>, _, cx| {
+        let p = &v.proxies;
+        range
+          .filter_map(|i| {
+            let id = p.entries.get(i)?;
+            Some(v.stored_selection(id, p.local.summary.selections.get(id)?, cx))
+          })
+          .collect::<Vec<_>>()
+      }),
+    )
+    .track_scroll(&p.scroll)
+    .size_full();
+    body
+      .child(
+        div()
+          .bg(rgb(PANEL))
+          .rounded(px(4.))
+          .overflow_hidden()
+          .h(px(ROW_HEIGHT * count.min(VISIBLE_ROWS) as f32))
+          .child(list),
+      )
+      .when(count > 1 && p.message.is_none() && !p.busy(), |b| {
+        b.child(
+          txt(
+            "Shared video stays until its last use is removed.",
+            SOFT,
+            11.,
+          )
+          .px_1(),
+        )
+      })
+  }
+
   pub(super) fn proxy_choices(&self, right: f32, cx: &mut Context<Self>) -> Div {
     let p = &self.proxies;
-    let owners = p.owners();
-    let size = disk(p.local.summary.bytes);
+    let owners = &p.local.summary.selections;
+    let summary = &p.local.summary;
+    let size = byte_count(if p.browsing {
+      summary.bytes
+    } else {
+      summary.bytes.saturating_add(summary.interrupted_bytes)
+    });
     let mut panel = column()
       .absolute()
       .top(px(91.))
@@ -327,11 +496,23 @@ impl Review {
           .h(px(28.))
           .gap_2()
           .child(Icon::Proxy.draw(MINT, 16.))
-          .child(strong("Local video proxies", TEXT, 13.))
+          .child(strong(
+            if p.browsing {
+              "Prepared video"
+            } else {
+              "Local video proxies"
+            },
+            TEXT,
+            13.,
+          ))
           .child(space())
           .child(mono(size, SOFT, 11.)),
       )
-      .child(self.proxy_target(cx))
+      .child(if p.browsing {
+        self.storage_browser(cx)
+      } else {
+        self.proxy_target(cx)
+      })
       .child(self.proxy_feedback(cx));
     let mut toggle = row().gap_1().w_full();
     for (key, caption, enabled) in [
@@ -358,14 +539,47 @@ impl Review {
         .on_click(cx.listener(move |v, _, w, c| v.apply(Action::UseProxies { enabled }, w, c))),
       );
     }
-    panel = panel.child(toggle).child(
-      column()
-        .px_2()
-        .gap(px(3.))
-        .child(txt("Only prepared intervals use local video.", SOFT, 11.))
-        .child(txt("Audio and exports use originals.", SOFT, 11.)),
-    );
-    if !owners.is_empty() && !p.busy() {
+    if !p.browsing {
+      panel = panel.child(toggle).child(
+        column()
+          .px_2()
+          .gap(px(3.))
+          .child(txt("Only prepared intervals use local video.", SOFT, 11.))
+          .child(txt("Audio and exports use originals.", SOFT, 11.)),
+      );
+    }
+    let leftovers = &p.local.summary.interrupted;
+    if !p.browsing && !p.busy() && !leftovers.is_empty() {
+      let total = summary.interrupted_bytes;
+      panel = panel.child(
+        row()
+          .w_full()
+          .pl_2()
+          .gap_1()
+          .border_t_1()
+          .border_color(rgb(EDGE))
+          .pt_1()
+          .child(txt(
+            count_label(leftovers.len(), "interrupted job"),
+            AMBER,
+            12.,
+          ))
+          .child(space())
+          .when(total > 0, |b| b.child(mono(byte_count(total), SOFT, 11.)))
+          .child(self.proxy_action(
+            "proxy-recover",
+            Icon::Trash,
+            "Remove unfinished files from interrupted jobs",
+            AMBER,
+            Action::DiscardInterruptedProxies {
+              generation: p.local.summary.generation,
+              jobs: leftovers.iter().map(|t| t.job).collect(),
+            },
+            cx,
+          )),
+      );
+    }
+    if !p.browsing && !owners.is_empty() && !p.busy() {
       let mut footer = row()
         .w_full()
         .pl_2()
@@ -392,18 +606,34 @@ impl Review {
             AMBER,
             Action::RemoveProxies {
               generation: p.local.summary.generation,
-              ids: owners.into_iter().collect(),
+              ids: owners.keys().cloned().collect(),
             },
             cx,
           ));
       } else {
         footer = footer
-          .child(txt(
-            format!("{} in this project", count_label(owners.len(), "selection")),
-            TEXT,
-            12.,
-          ))
-          .child(space())
+          .child(
+            clickable("proxy-storage", "Browse stored selections and shared space")
+              .flex_1()
+              .min_w_0()
+              .h(px(29.))
+              .gap_1()
+              .rounded(px(5.))
+              .hover(|s| s.bg(rgb(HOVER)))
+              .child(self.trace_control(
+                "proxy-storage",
+                txt(
+                  format!("{} in this project", count_label(owners.len(), "selection")),
+                  MINT,
+                  12.,
+                ),
+              ))
+              .child(Icon::Arrow.draw(MINT, 14.))
+              .on_click(cx.listener(|v, _, _, c| {
+                v.proxies.browse(true);
+                c.notify();
+              })),
+          )
           .child(
             clickable("proxy-clear-all", "Clear all project proxies")
               .size(px(29.))

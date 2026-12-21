@@ -11,7 +11,16 @@ fn private(m: &fs::Metadata) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProxyStamp(u64, u64, i64, i64);
+pub struct ProxyStamp(Option<(u64, u64, i64, i64)>, u64, i64, i64);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct MovieStamp {
+  device: u64,
+  inode: u64,
+  bytes: u64,
+  changed: i64,
+  nanos: i64,
+}
 
 impl ProxyStore {
   fn manifest(&self) -> PathBuf {
@@ -23,13 +32,32 @@ impl ProxyStore {
   }
 
   pub(super) fn present(&self, id: Uuid) -> Option<u64> {
+    self.movie_stamp(id).map(|stamp| stamp.bytes)
+  }
+  fn movie_stamp(&self, id: Uuid) -> Option<MovieStamp> {
     let meta = self.movie(id).symlink_metadata().ok()?;
-    (meta.is_file() && private(&meta) && meta.nlink() == 1).then_some(meta.len())
+    (meta.is_file() && private(&meta) && meta.nlink() == 1).then(|| MovieStamp {
+      device: meta.dev(),
+      inode: meta.ino(),
+      bytes: meta.len(),
+      changed: meta.ctime(),
+      nanos: meta.ctime_nsec(),
+    })
   }
 
   pub fn stamp(&self) -> Option<ProxyStamp> {
-    let m = self.manifest().symlink_metadata().ok()?;
-    Some(ProxyStamp(m.ino(), m.len(), m.ctime(), m.ctime_nsec()))
+    let directory = self.dir.symlink_metadata().ok()?;
+    let index = self
+      .manifest()
+      .symlink_metadata()
+      .ok()
+      .map(|m| (m.ino(), m.len(), m.ctime(), m.ctime_nsec()));
+    Some(ProxyStamp(
+      index,
+      directory.ino(),
+      directory.mtime(),
+      directory.mtime_nsec(),
+    ))
   }
 
   pub(super) fn directory(&self, create: bool) -> anyhow::Result<bool> {
@@ -91,12 +119,28 @@ impl ProxyStore {
   pub(super) fn local(&self, manifest: &Manifest) -> anyhow::Result<LocalProxies> {
     let mut summary = ProxySummary {
       generation: manifest.generation,
+      interrupted: self.interrupted(manifest),
       ..Default::default()
     };
+    summary.interrupted_bytes = summary
+      .interrupted
+      .iter()
+      .try_fold(0u64, |n, job| n.checked_add(job.bytes))
+      .context("Interrupted preview size overflow")?;
+    let mut inputs = Vec::with_capacity(manifest.movies.len());
     let files = manifest.movies.iter().map(|(&id, record)| {
       let index = &record.index;
-      let bytes = self.present(id);
+      let stamp = self.movie_stamp(id);
+      inputs.push((id, stamp));
+      let bytes = stamp.map(|s| s.bytes);
       summary.bytes += bytes.unwrap_or_default();
+      for owner in &record.owners {
+        summary.selections.entry(owner.clone()).or_default().record(
+          bytes.unwrap_or_default(),
+          record.owners.len() > 1,
+          bytes == Some(index.movie.bytes),
+        );
+      }
       summary.pieces.push(ProxyPiece {
         index: index.clone(),
         media: index.media.clone(),
@@ -115,7 +159,11 @@ impl ProxyStore {
     summary
       .pieces
       .sort_by(|a, b| (&a.media, a.window).cmp(&(&b.media, b.window)));
-    Ok(LocalProxies { summary, files })
+    Ok(LocalProxies {
+      summary,
+      files,
+      inputs,
+    })
   }
 
   pub fn load(&self) -> anyhow::Result<LocalProxies> {
@@ -156,33 +204,48 @@ impl ProxyStore {
   ) -> anyhow::Result<ProxySummary> {
     next.generation = Uuid::new_v4();
     next.movies.retain(|_, record| !record.owners.is_empty());
-    let mut index = tempfile::NamedTempFile::new_in(&self.dir)?;
+    let publishing = self.publishing_job(&next, previous, staged)?;
+    let index_path = publishing.path().join("next.json");
+    let mut index = File::options()
+      .write(true)
+      .create_new(true)
+      .mode(0o600)
+      .open(&index_path)?;
     {
-      let mut writer = std::io::BufWriter::new(index.as_file_mut());
+      let mut writer = std::io::BufWriter::new(&mut index);
       serde_json::to_writer(&mut writer, &next)?;
       writer.flush()?;
     }
     ensure!(
-      index.as_file().metadata()?.len() <= LIMIT,
+      index.metadata()?.len() <= LIMIT,
       "Preview index is full. Clear some selections."
     );
-    index.as_file().sync_all()?;
+    index.sync_all()?;
     let mut created = vec![];
-    let publish = || -> anyhow::Result<ProxySummary> {
+    let mut publish = || -> anyhow::Result<ProxySummary> {
       for (&id, from) in staged {
         let to = self.movie(id);
-        fs::hard_link(from, &to)?;
+        rustix::fs::renameat_with(
+          rustix::fs::CWD,
+          from,
+          rustix::fs::CWD,
+          &to,
+          rustix::fs::RenameFlags::NOREPLACE,
+        )?;
         created.push(to);
-        fs::remove_file(from)?;
       }
       let summary = self.local(&next)?.summary;
-      index.persist(self.manifest())?;
+      fs::rename(&index_path, self.manifest())?;
       Ok(summary)
     };
     let result = publish();
     if result.is_err() {
+      let mut leftovers = false;
       for path in created {
-        let _ = fs::remove_file(path);
+        leftovers |= fs::remove_file(path).is_err();
+      }
+      if leftovers {
+        publishing.abandon();
       }
       return result;
     }
@@ -191,9 +254,11 @@ impl ProxyStore {
       .keys()
       .filter(|id| !next.movies.contains_key(id))
     {
-      if self.present(*id).is_some() {
-        fs::remove_file(self.movie(*id))
-          .context("Preview removed from index but failed to reclaim disk space")?;
+      if self.present(*id).is_some()
+        && let Err(e) = fs::remove_file(self.movie(*id))
+      {
+        publishing.abandon();
+        return Err(e).context("Preview removed from index but failed to reclaim disk space");
       }
     }
     File::open(&self.dir)?.sync_all()?;
@@ -202,7 +267,7 @@ impl ProxyStore {
 
   /// This action remains available offline and after a selection has
   /// disappeared from the current version of the project.
-  pub fn clear(&self, generation: Uuid, ids: &[Id]) -> anyhow::Result<ProxySummary> {
+  pub fn clear(&self, generation: Uuid, ids: &[Id]) -> anyhow::Result<ProxyRemoval> {
     ensure!(!ids.is_empty(), "select at least one clip or shot to clear");
     let (_guard, previous) = self.guard(generation)?;
     let ids = ids.iter().collect::<BTreeSet<_>>();
@@ -213,9 +278,28 @@ impl ProxyStore {
       .collect::<BTreeSet<_>>();
     ensure!(ids.is_subset(&owners), "unknown local preview selection");
     let mut next = previous.clone();
-    for record in next.movies.values_mut() {
+    let mut shared_kept = 0;
+    let mut removed_bytes = 0u64;
+    for (movie, record) in &mut next.movies {
+      let before = record.owners.len();
       record.owners.retain(|id| !ids.contains(id));
+      if before != record.owners.len()
+        && let Some(bytes) = self.present(*movie)
+      {
+        if record.owners.is_empty() {
+          removed_bytes = removed_bytes
+            .checked_add(bytes)
+            .context("Preview size overflow")?;
+        } else {
+          shared_kept += 1;
+        }
+      }
     }
-    self.save(next, &previous, &BTreeMap::new())
+    let local = self.save(next, &previous, &BTreeMap::new())?;
+    Ok(ProxyRemoval {
+      local,
+      removed_bytes,
+      shared_kept,
+    })
   }
 }

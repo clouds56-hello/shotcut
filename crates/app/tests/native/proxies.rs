@@ -209,3 +209,224 @@ fn another_client_can_prepare_damage_and_clear_during_review() -> Result<()> {
   assert!(docs() == before);
   app.quit()
 }
+
+#[test]
+fn an_interrupted_process_leaves_only_its_own_unpublished_pictures_to_reclaim() -> Result<()> {
+  use std::fs::File;
+  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("proxy-recovery")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let before = docs();
+  let app = Hidden::open(&dir, &project, 934, 654, &out)?;
+  let base = app.ready()?;
+  let home = dir
+    .join("locations")
+    .join("Previews")
+    .join(base["project_id"].as_str().unwrap());
+  fs::DirBuilder::new()
+    .recursive(true)
+    .mode(0o700)
+    .create(&home)?;
+  let lock = File::options()
+    .write(true)
+    .create_new(true)
+    .mode(0o600)
+    .open(home.join("index.lock"))?;
+  lock.lock()?;
+  // Block just the last step so even a fast machine exits after
+  // encoding but before publishing. Nothing other than this fixture
+  // is connected to the disposable process.
+  app.send(json!({"op":"start_proxies","token":base["token"],"ids":["opening"]}))?;
+  app.wait(|v| {
+    let progress = &v["proxy"]["progress"];
+    progress["frames"].as_u64() > Some(0)
+      && progress["at"] == progress["window"]["end"]
+      && fs::read_dir(&home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .flat_map(|e| fs::read_dir(e.path()).into_iter().flatten().flatten())
+        .any(|f| {
+          f.path().extension().is_some_and(|s| s == "mp4")
+            && f.metadata().is_ok_and(|m| m.len() > 0)
+        })
+  })?;
+  assert_eq!(app.send(json!({"op":"proxies"}))?["interrupted"], json!([]));
+  drop(app);
+  drop(lock);
+  let app = Hidden::open(&dir, &project, 938, 654, &out)?;
+  click(&app, "proxy-menu")?;
+  let view = app.wait(|v| v["proxy"]["interrupted"][0]["movies"] == 1)?;
+  assert_eq!(view["proxy"]["pieces"], 0);
+  assert!(view["proxy"]["interrupted"][0]["bytes"].as_u64() > Some(0));
+  assert_eq!(
+    view["proxy"]["interrupted_bytes"],
+    view["proxy"]["interrupted"][0]["bytes"]
+  );
+  assert_eq!(view["proxy"]["generation"], base["proxy"]["generation"]);
+  app.capture("interrupted")?;
+  // A different process can prepare this same original while the
+  // interrupted job awaits a decision. Only its indexed copy is shared.
+  let published = client(&dir, &project).prepare_proxies(
+    serde_json::from_value(base["token"].clone())?,
+    &["opening".parse().unwrap(), "summit".parse().unwrap()],
+    |_| true,
+  )?;
+  let combined = app.wait(|v| {
+    v["proxy"]["generation"] == json!(published.local.generation)
+      && v["ready"] == true
+      && v["b_inputs"]["proxies"] == 1
+  })?;
+  assert_eq!(combined["proxy"]["bytes"], published.local.bytes);
+  assert_eq!(combined["proxy"]["selections"], 2);
+  assert_eq!(
+    combined["proxy"]["interrupted"],
+    view["proxy"]["interrupted"]
+  );
+  app.capture("both")?;
+  click(&app, "proxy-storage")?;
+  app.capture("shared")?;
+  click(&app, "proxy-storage-back")?;
+  click(&app, "proxy-recover")?;
+  let cleaned =
+    app.wait(|v| v["proxy"]["phase"] == "done" && v["proxy"]["interrupted"] == json!([]))?;
+  assert_eq!(cleaned["proxy"]["interrupted_bytes"], 0);
+  assert_eq!(cleaned["token"], base["token"]);
+  assert_eq!(cleaned["at"], base["at"]);
+  assert_eq!(cleaned["b_inputs"]["proxies"], 1);
+  assert_eq!(cleaned["proxy"]["bytes"], published.local.bytes);
+  assert_eq!(
+    cleaned["proxy"]["generation"],
+    combined["proxy"]["generation"]
+  );
+  assert_eq!(cleaned["presented"], combined["presented"]);
+  assert_eq!(docs(), before);
+  assert_eq!(fs::read_dir(home)?.count(), 3);
+  app.capture("clean")?;
+  app.quit()
+}
+
+#[test]
+fn stored_clips_are_scrollable_and_can_be_cleared_from_an_unrelated_view() -> Result<()> {
+  use review_core::{Edit, Id};
+  use review_store::{Actor, WorkingCopy};
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("proxy-storage")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let work = WorkingCopy::open(project.join("take.changes"))?;
+  let state = work.state()?;
+  let source = state
+    .project
+    .get(&"summit".parse().unwrap())?
+    .object
+    .clone();
+  let ids = (0..12)
+    .map(|i| format!("angle-{i:02}").parse::<Id>().unwrap())
+    .collect::<Vec<_>>();
+  let copies = ids
+    .iter()
+    .enumerate()
+    .map(|(i, id)| Edit::Create {
+      id: id.clone(),
+      name: format!("Sunrise over the valley · View {:02}", i + 1),
+      object: source.clone(),
+    })
+    .collect::<Vec<_>>();
+  let changed = work.apply(state.status.token, Actor::Agent, &copies)?;
+  let session = client(&dir, &project);
+  let prepared = session.prepare_proxies(changed.status.token, &ids, |_| true)?;
+  let bytes = prepared.local.bytes;
+  assert!(bytes > 0);
+  assert_eq!(prepared.local.pieces.len(), 1);
+  for u in prepared.local.selections.values() {
+    assert_eq!(u.exclusive_bytes, 0);
+    assert_eq!(u.shared_bytes, bytes);
+    assert_eq!(u.pieces, 1);
+  }
+  let last = work.apply(
+    changed.status.token,
+    Actor::Agent,
+    &[Edit::Remove { id: ids[0].clone() }],
+  )?;
+  let files = || {
+    ["first-light.review", "take.changes", "ridge.mp4"].map(|f| fs::read(project.join(f)).unwrap())
+  };
+  let before = files();
+  let app = Hidden::open(&dir, &project, 880, 568, &out)?;
+  app.send(json!({"op":"select_source","id":"ridge","at":seek(1,2)["at"]}))?;
+  let original = app.ready()?;
+  let untouched = |v: &Value| {
+    assert_eq!(v["source"], "ridge");
+    assert_eq!(v["at"], original["at"]);
+    assert_eq!(v["sequence_at"], original["sequence_at"]);
+    if v["proxy"]["pieces"] == 1 {
+      assert_eq!(
+        v["presented"], original["presented"],
+        "Changing ownership must not restart the decoder"
+      );
+    }
+    assert_eq!(v["token"], json!(last.status.token));
+    assert_eq!(v["b_inputs"]["originals"], 1);
+  };
+  click(&app, "proxy-menu")?;
+  let opened = click(&app, "proxy-storage")?;
+  untouched(&opened);
+  assert_eq!(opened["proxy"]["browsing"], true);
+  assert_eq!(opened["proxy"]["selections"], 12);
+  app.capture("removed")?;
+  click(&app, "proxy-drop-angle-00")?;
+  let left = app.wait(|v| v["proxy"]["selections"] == 11 && v["proxy"]["busy"] == false)?;
+  untouched(&left);
+  assert_eq!(left["proxy"]["bytes"], bytes);
+  assert_eq!(
+    left["proxy"]["message"],
+    "Selection removed · Shared video kept"
+  );
+  let first = app.wait(|v| v["inspector_rows"]["links"]["proxy-drop-angle-01"].is_array())?;
+  let at = &first["inspector_rows"]["links"]["proxy-drop-angle-01"];
+  app.send(json!({"op":"scroll_test","at":at,"delta":-1200.0}))?;
+  app.wait(|v| v["inspector_rows"]["links"]["proxy-drop-angle-11"].is_array())?;
+  app.capture("scrolled")?;
+  click(&app, "proxy-drop-angle-11")?;
+  let after = app.wait(|v| v["proxy"]["selections"] == 10 && v["proxy"]["busy"] == false)?;
+  untouched(&after);
+  let keep = &ids[1];
+  let current = session.proxy_store(last.status.project);
+  let cleared = current.clear(
+    serde_json::from_value(after["proxy"]["generation"].clone())?,
+    &ids[2..11],
+  )?;
+  assert_eq!(cleared.shared_kept, 1);
+  assert_eq!(cleared.removed_bytes, 0);
+  let cleared = cleared.local;
+  assert_eq!(cleared.selections.len(), 1);
+  assert_eq!(cleared.selections[keep].exclusive_bytes, bytes);
+  assert_eq!(cleared.selections[keep].shared_bytes, 0);
+  let only = app.wait(|v| v["proxy"]["selections"] == 1)?;
+  untouched(&only);
+  app.capture("exclusive")?;
+  click(&app, "proxy-drop-angle-01")?;
+  let empty = app.wait(|v| v["proxy"]["bytes"] == 0 && v["proxy"]["busy"] == false)?;
+  untouched(&empty);
+  assert!(
+    empty["proxy"]["message"]
+      .as_str()
+      .unwrap()
+      .starts_with("Released ")
+  );
+  app.capture("empty")?;
+  click(&app, "proxy-storage-back")?;
+  dismiss(&app)?;
+  assert!(files() == before);
+  app.quit()
+}

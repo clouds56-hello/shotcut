@@ -89,6 +89,21 @@ fn blend_name(blend: review_core::Blend) -> &'static str {
     },
   }
 }
+pub(crate) fn byte_count(bytes: u64) -> String {
+  let mut n = bytes as f64;
+  for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
+    if n < 1024. || unit == "TiB" {
+      return if unit == "B" {
+        format!("{bytes} B")
+      } else {
+        format!("{n:.1} {unit}")
+      };
+    }
+    n /= 1024.;
+  }
+  unreachable!()
+}
+
 fn count_label(count: usize, noun: &str) -> String {
   format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }

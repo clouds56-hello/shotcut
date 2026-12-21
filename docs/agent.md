@@ -532,7 +532,7 @@ JSON
 done
 ```
 
-Call `{"op":"proxies"}` with the working file to read the independent cache generation and total bytes. Each piece includes the media ID, selected owners, time range, frame count, bytes and a basic availability check. Actual playback also verifies the recording and movie against their saved samples. Clear one or more owners with `clear_proxies`. This works while media is disconnected and after old selections disappear from the current working file. Removing the last owner deletes its movie.
+Call `{"op":"proxies"}` with the working file to read the independent cache generation and total bytes. Each piece includes the media ID, selected owners, time range, frame count, bytes and a basic availability check. Actual playback also verifies the recording and movie against their saved samples. Clear one or more owners with `clear_proxies`. This works while media is disconnected and after old selections disappear from the current working file. Removing the last owner deletes its movie. The response includes the refreshed listing, `removed_bytes` for the file sizes actually removed and `shared_kept` for the number of affected files still used by other selections.
 
 ```sh
 generation=$("$agent" --working "$work" '{"op":"proxies"}' | jq -er .data.generation)
@@ -542,6 +542,12 @@ JSON
 ```
 
 The app uses a separate local preview directory per project on this Mac. A custom `--locations` stores the local previews under that private directory as well. A changed project token, folder mapping or cache generation during generation requires a fresh request. No preview action changes project history. The viewer can use a prepared interval anywhere it finds the same original ID, verified recording and time. Audio, direct frame renders, meter readings requested through the editing API and movie exports always use originals.
+
+The `selections` map in `proxies` groups the indexed pieces by the clip or shot that requested them, including IDs no longer in this edit. Each entry reports `pieces`, `missing`, `exclusive_bytes` and `shared_bytes`. Clearing one selection releases only its exclusive bytes. A shared file appears in several entries, so use the top-level `bytes` to get the unique total. Add `interrupted_bytes` to `bytes` to obtain the storage overview total. Active jobs and unrelated files are excluded. Use the generation returned with that listing when removing one or more IDs. No navigation or source scan is needed.
+
+A preparation uses a private work directory with a list of the files the worker expects to create. While the worker holds its lock, no cleanup request can claim that work. If the process exits unexpectedly, `proxies.interrupted` can list the job ID, remaining movie count and reclaimable bytes. Request `reclaim_proxies` with `generation` and `jobs` for those job IDs. Use `discard_interrupted_proxies` to start the same cleanup in the viewer. Inspect `view.proxy` for its progress.
+
+The cleanup rechecks the current index under the publication lock. A movie still in the index survives. Finished movies outside it must match their saved file identity. Unknown files, links, busy directories and unrecognized receipts are not cleanup candidates. A damaged index inhibits cleanup until its contents can be verified. No operation accepts a cache path as a deletion request.
 
 ### Control local previews during review
 

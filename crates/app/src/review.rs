@@ -1032,6 +1032,9 @@ impl Review {
       }
       CancelProxies { job } => self.proxies.cancel(job)?,
       UseProxies { enabled } => self.set_proxies(enabled),
+      DiscardInterruptedProxies { generation, jobs } => {
+        self.discard_interrupted(generation, jobs)?;
+      }
       RemoveProxies { generation, ids } => {
         self.clear_selected(generation, ids)?;
       }

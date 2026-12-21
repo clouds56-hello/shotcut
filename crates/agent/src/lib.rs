@@ -19,8 +19,8 @@ pub use delivery::{
 mod media;
 mod proxies;
 pub use proxies::{
-  LocalProxies, ProxyCoverage, ProxyPiece, ProxyPlan, ProxyProgress, ProxyReport, ProxyStamp,
-  ProxyStore, ProxySummary, ProxyTask,
+  InterruptedJob, LocalProxies, ProxyCoverage, ProxyPiece, ProxyPlan, ProxyProgress, ProxyRemoval,
+  ProxyReport, ProxyStamp, ProxyStore, ProxySummary, ProxyTask, ProxyUsage,
 };
 mod response;
 pub use media::{ImportItem, MediaWrite};
@@ -43,6 +43,10 @@ pub enum Request {
   PrepareProxies {
     token: Uuid,
     ids: Vec<Id>,
+  },
+  ReclaimProxies {
+    generation: Uuid,
+    jobs: Vec<Uuid>,
   },
   ClearProxies {
     generation: Uuid,
@@ -347,6 +351,11 @@ impl Session {
       ),
       PlanProxies { token, ids } => value(self.plan_proxies(token, &ids)?),
       PrepareProxies { token, ids } => value(self.prepare_proxies(token, &ids, |_| true)?),
+      ReclaimProxies { generation, jobs } => value(
+        self
+          .proxy_store(self.work()?.status()?.project)
+          .reclaim(generation, &jobs)?,
+      ),
       ClearProxies { generation, ids } => value(
         self
           .proxy_store(self.work()?.status()?.project)

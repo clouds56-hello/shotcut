@@ -18,7 +18,9 @@ use std::{
 use uuid::Uuid;
 
 mod plan;
+mod recovery;
 mod storage;
+pub use recovery::InterruptedJob;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ProxyPiece {
@@ -32,10 +34,47 @@ pub struct ProxyPiece {
   pub available: bool,
 }
 
+/// Reclaimable storage when just this selection is removed. Shared
+/// figures intentionally overlap. The project total counts each file once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ProxyUsage {
+  pub pieces: usize,
+  pub missing: usize,
+  pub exclusive_bytes: u64,
+  pub shared_bytes: u64,
+}
+
+impl ProxyUsage {
+  fn record(&mut self, bytes: u64, shared: bool, available: bool) {
+    self.pieces += 1;
+    self.missing += usize::from(!available);
+    if shared {
+      self.shared_bytes += bytes;
+    } else {
+      self.exclusive_bytes += bytes;
+    }
+  }
+}
+
+/// Logical bytes unlinked and shared files left in use are independent.
+/// Clearing an unavailable entry can have zero of both.
+#[derive(Clone, Debug, Serialize)]
+pub struct ProxyRemoval {
+  pub removed_bytes: u64,
+  pub shared_kept: usize,
+  #[serde(flatten)]
+  pub local: ProxySummary,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ProxySummary {
   pub generation: Uuid,
   pub pieces: Vec<ProxyPiece>,
+  pub selections: BTreeMap<Id, ProxyUsage>,
+  pub interrupted: Vec<InterruptedJob>,
+  /// Unpublished work listed in interrupted jobs.
+  pub interrupted_bytes: u64,
+  /// Unique indexed movie sizes, independent of their owner count.
   pub bytes: u64,
 }
 
@@ -103,6 +142,15 @@ impl ProxySummary {
 pub struct LocalProxies {
   pub summary: ProxySummary,
   pub files: ProxyFiles,
+  inputs: Vec<(Uuid, Option<storage::MovieStamp>)>,
+}
+
+impl LocalProxies {
+  /// A published movie keeps its ID and sample table for its entire
+  /// lifetime. Its owners can change without touching the decoder.
+  pub fn same_inputs(&self, other: &Self) -> bool {
+    self.inputs == other.inputs
+  }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -218,11 +266,9 @@ impl Session {
     let mut prepared = BTreeMap::new();
     let mut staged = BTreeMap::new();
     store.directory(true)?;
-    let staging = tempfile::Builder::new()
-      .prefix(".prepare-")
-      .tempdir_in(&store.dir)?;
+    let staging = (total > 0).then(|| store.encoding_job(&plan)).transpose()?;
     let mut last = None;
-    if total > 0 {
+    if let Some(staging) = &staging {
       let mut encoder = ProxyEncoder::new()?;
       for (i, task) in plan.tasks.iter().filter(|task| !task.reuse).enumerate() {
         let path = staging.path().join(format!("{}.mp4", task.movie));

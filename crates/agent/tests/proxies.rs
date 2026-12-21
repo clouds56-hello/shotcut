@@ -151,6 +151,10 @@ fn prepare_share_and_remove_only_the_chosen_intervals() -> Result<()> {
   let bytes = first["local"]["bytes"].as_u64().unwrap();
   assert!(bytes > 0);
   assert_eq!(first["local"]["pieces"][0]["frames"], 11);
+  assert_eq!(
+    first["local"]["selections"]["pass"],
+    json!({"exclusive_bytes":bytes,"shared_bytes":0,"pieces":1,"missing":0})
+  );
   assert_eq!(test.movies()?.len(), 1);
   let before = store.stamp().unwrap();
   let repeat = test.prepare(&["pass"])?;
@@ -159,6 +163,10 @@ fn prepare_share_and_remove_only_the_chosen_intervals() -> Result<()> {
   assert_eq!(store.stamp().unwrap(), before);
   let shared = test.prepare(&["short"])?;
   assert_eq!(shared["local"]["bytes"], bytes);
+  for id in ["pass", "short"] {
+    assert_eq!(shared["local"]["selections"][id]["shared_bytes"], bytes);
+    assert_eq!(shared["local"]["selections"][id]["exclusive_bytes"], 0);
+  }
   assert_eq!(
     shared["local"]["pieces"][0]["owners"],
     json!(["pass", "short"])
@@ -180,6 +188,13 @@ fn prepare_share_and_remove_only_the_chosen_intervals() -> Result<()> {
   let clear = json!({"op":"clear_proxies","generation":extension["local"]["generation"],"ids":["pass","long","exit"]});
   let left = run(a, clear.clone())?;
   assert_eq!(left["bytes"], bytes);
+  assert_eq!(
+    left["removed_bytes"],
+    extension["local"]["bytes"].as_u64().unwrap() - bytes
+  );
+  assert_eq!(left["shared_kept"], 1);
+  assert_eq!(left["selections"]["short"]["exclusive_bytes"], bytes);
+  assert_eq!(left["selections"]["short"]["shared_bytes"], 0);
   assert_eq!(left["pieces"][0]["owners"], json!(["short"]));
   rejected(a, clear);
   assert_eq!(test.movies()?.len(), 1);
@@ -190,6 +205,8 @@ fn prepare_share_and_remove_only_the_chosen_intervals() -> Result<()> {
     json!({"op":"clear_proxies","generation":left["generation"],"ids":["short"]}),
   )?;
   assert_eq!(empty["bytes"], 0);
+  assert_eq!(empty["removed_bytes"], bytes);
+  assert_eq!(empty["shared_kept"], 0);
   assert!(test.movies()?.is_empty());
   Ok(())
 }
@@ -294,7 +311,7 @@ fn private_storage_never_follows_links_for_read_or_cleanup() -> Result<()> {
   symlink(test.card.join("001.mp4"), &movie)?;
   let clear =
     json!({"op":"clear_proxies","generation":first["local"]["generation"],"ids":["pass"]});
-  run(a, clear)?;
+  assert_eq!(run(a, clear)?["removed_bytes"], 0);
   assert!(movie.is_symlink());
   fs::remove_file(&local)?;
   symlink(test.card.join("001.mp4"), &local)?;
@@ -341,5 +358,73 @@ fn direct_frame_and_movie_delivery_do_not_use_the_viewer_pool() -> Result<()> {
   assert!(cached.0 == direct.0);
   assert!(cached.1 == direct.1);
   assert!(test.docs()? == before);
+  Ok(())
+}
+
+#[test]
+fn reclaim_an_interrupted_publication_offline_without_unlinking_a_shared_movie() -> Result<()> {
+  use std::io::Write;
+  use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+
+  let test = Test::new()?;
+  let session = &test.session;
+  let docs = test.docs()?;
+  let prepared = test.prepare(&["pass", "short"])?;
+  let current = &prepared["local"];
+  let generation = &current["generation"];
+  let movie = test.movies()?.pop().unwrap();
+  let bytes = fs::read(&movie)?;
+  let orphan = test.storage.join(format!("{}.mp4", Uuid::new_v4()));
+  fs::copy(&movie, &orphan)?;
+  let card = test.card.with_file_name("removed");
+  fs::rename(&test.card, &card)?;
+
+  // A publication can stop immediately after swapping the index. Its
+  // receipt identifies both a new indexed file and a retired one.
+  let job = Uuid::new_v4();
+  let dir = test.storage.join(format!(".preparing-{job}-sample"));
+  fs::DirBuilder::new().mode(0o700).create(&dir)?;
+  let mut moving = serde_json::Map::new();
+  for path in [&movie, &orphan] {
+    let m = path.metadata()?;
+    moving.insert(
+      path.file_stem().unwrap().to_str().unwrap().to_owned(),
+      json!({"dev":m.dev(),"ino":m.ino(),"size":m.len(),"mtime":m.mtime(),"nanos":m.mtime_nsec()}),
+    );
+  }
+  let receipt =
+    json!({"project":test.project,"job":job,"publishing":true,"staging":[],"moving":moving});
+  let mut f = fs::File::options()
+    .write(true)
+    .create_new(true)
+    .mode(0o600)
+    .open(dir.join("job.json"))?;
+  f.write_all(&serde_json::to_vec(&receipt)?)?;
+  drop(f);
+  let found = run(session, json!({"op":"proxies"}))?;
+  assert_eq!(
+    found["interrupted"],
+    json!([{"bytes":bytes.len(),"movies":1,"job":job}])
+  );
+  assert_eq!(found["bytes"], bytes.len());
+  assert_eq!(found["interrupted_bytes"], bytes.len());
+  assert_eq!(found["selections"]["short"]["shared_bytes"], bytes.len());
+  for invalid in [
+    json!({"op":"reclaim_proxies","generation":Uuid::new_v4(),"jobs":[job]}),
+    json!({"op":"reclaim_proxies","generation":generation,"jobs":[]}),
+    json!({"op":"reclaim_proxies","generation":generation,"jobs":[job,Uuid::new_v4()]}),
+    json!({"op":"reclaim_proxies","generation":generation,"jobs":[job],"path":"unknown.mp4"}),
+  ] {
+    rejected(session, invalid);
+    assert!(dir.exists() && orphan.exists());
+  }
+  let clear = json!({"op":"reclaim_proxies","generation":generation,"jobs":[job]});
+  let after = run(session, clear.clone())?;
+  assert_eq!(&after, current);
+  assert!(!orphan.exists() && !dir.exists());
+  assert_eq!(fs::read(&movie)?, bytes);
+  rejected(session, clear);
+  fs::rename(card, &test.card)?;
+  assert_eq!(test.docs()?, docs);
   Ok(())
 }

@@ -5,21 +5,6 @@ use panels::{detail, kind, section};
 use review_core::Media;
 use std::path::Path;
 
-fn byte_count(bytes: u64) -> String {
-  let mut n = bytes as f64;
-  for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
-    if n < 1024. || unit == "TiB" {
-      return if unit == "B" {
-        format!("{bytes} B")
-      } else {
-        format!("{n:.1} {unit}")
-      };
-    }
-    n /= 1024.;
-  }
-  unreachable!()
-}
-
 fn file_icon(path: &str) -> Icon {
   match path
     .rsplit('.')
