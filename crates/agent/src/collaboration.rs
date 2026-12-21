@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 impl Session {
   pub(crate) fn read_version(&self, version: &Origin) -> Result<Version> {
     Ok(match version {
+      Origin::Thread { id } => self.history()?.thread_source(*id)?,
       Origin::Delivery { id } => {
         let value = self.history()?.delivery(*id)?;
         Version {

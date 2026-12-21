@@ -260,3 +260,132 @@ fn a_new_dependency_on_a_removed_input_blocks_the_update_without_a_partial_write
   assert_eq!(before, [&p, &w].map(|path| fs::read(path).unwrap()));
   Ok(())
 }
+
+#[test]
+fn share_a_shot_comment_without_publishing_and_replay_the_unpublished_picture() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let root = dir.path().canonicalize()?;
+  let file = root.join("take.changes");
+  let mut a = Session {
+    project: Some(root.join("main.review")),
+    working: Some(file.clone()),
+    media_root: Some(root.clone()),
+    ..Default::default()
+  };
+  let mut b = Session {
+    working: Some(root.join("alternative.changes")),
+    ..a.clone()
+  };
+  let init = run(&a, json!({"op":"init"}))?;
+  let old = run(
+    &a,
+    json!({"op":"checkout","revision":init["branches"]["main"]}),
+  )?;
+  let size = json!({"width":320,"height":180});
+  let frame = json!({"ticks":1,"scale":24});
+  let at = json!({"ticks":31,"scale":24});
+  let d = json!({"ticks":2,"scale":1});
+  let edit = run(
+    &a,
+    json!({"op":"apply","token":old["token"],"edits":[
+      {"op":"create","id":"sun","name":"A caption","object":{"kind":"title","font_size":44,"text":"East","size":size}},
+      {"op":"create","id":"opening","name":"On the path","object":{"kind":"shot","source":"sun","duration":d,"size":size}},
+      {"op":"create","id":"day","name":"Early","object":{"kind":"sequence","size":size,"frame_duration":frame,
+        "shots":[{"id":"first","shot":"opening"},{"id":"last","shot":"opening"}]}}
+    ]}),
+  )?;
+  let base = run(
+    &a,
+    json!({"op":"publish","token":edit["token"],"branch":"main","message":"First two shots"}),
+  )?;
+  let other = run(&b, json!({"op":"checkout","revision":base["base"]}))?;
+  let changed = run(
+    &a,
+    json!({"op":"apply","token":base["token"],"edits":[
+      {"op":"set_text","id":"sun","text":"West"}
+    ]}),
+  )?;
+  let from = json!({"kind":"working","token":changed["token"]});
+  let target = json!({"sequence":"day","at":at,"placement":"first"});
+  let draw = |session: &mut Session, name: &str, from: &Value| -> Result<image::RgbaImage> {
+    let path = root.join(format!("{name}.png"));
+    session.output = Some(path.clone());
+    run(
+      session,
+      json!({"op":"render_frame","sequence":"day","at":at,"from":from}),
+    )?;
+    Ok(image::open(path)?.into_rgba8())
+  };
+  let image = draw(&mut a, "before", &from)?;
+  let a_file = fs::read(&file)?;
+  let check = run(&a, json!({"op":"review_point","from":from,"target":target}))?;
+  assert_eq!(check["shot"], "opening");
+  assert_eq!(check["local"], at);
+  reject(
+    &a,
+    json!({"op":"comment","from":{"kind":"working","token":base["token"]},"target":target,"text":"Old version"}),
+    "stale_working_copy",
+  )?;
+  let first = run(
+    &a,
+    json!({"op":"comment","from":from,"target":target,"text":"Check the direction."}),
+  )?;
+  assert_eq!(first["point"], check);
+  assert_eq!(first["author"], "agent");
+  assert_eq!(first["changed"], 1);
+  assert_eq!(fs::read(&file)?, a_file);
+  let id = &first["id"];
+  let saved = json!({"kind":"thread","id":id});
+  let inbox = run(
+    &b,
+    json!({"op":"threads","sequence":"day","resolved":false}),
+  )?;
+  assert_eq!(inbox["threads"], json!([first]));
+  let reply = run(
+    &b,
+    json!({"op":"reply","id":id,"version":1,"text":"Moved the opening."}),
+  )?;
+  assert_eq!(reply["version"], 2);
+  reject(
+    &a,
+    json!({"op":"resolve_thread","id":id,"version":1}),
+    "stale_thread",
+  )?;
+  assert_eq!(
+    run(&a, json!({"op":"resolve_thread","id":id,"version":2}))?["resolved"],
+    true
+  );
+  let reopened = run(&b, json!({"op":"reopen_thread","id":id,"version":3}))?;
+  assert_eq!(reopened["resolved"], false);
+  assert_eq!(
+    run(&a, json!({"op":"thread","id":id}))?["messages"][2]["kind"],
+    "resolve"
+  );
+  let shuffled = run(
+    &b,
+    json!({"op":"apply","token":other["token"],"edits":[
+      {"op":"replace","id":"day","object":{"kind":"sequence","size":size,"frame_duration":frame,"shots":[
+        {"id":"last","shot":"opening"},{"id":"first","shot":"opening"}]}}
+    ]}),
+  )?;
+  let live = json!({"kind":"working","token":shuffled["token"]});
+  let b_file = fs::read(root.join("alternative.changes"))?;
+  assert_eq!(
+    run(&b, json!({"op":"locate_thread","id":id,"from":live}))?["at"],
+    json!({"ticks":79,"scale":24})
+  );
+  assert_eq!(fs::read(&file)?, a_file);
+  fs::remove_file(&file)?;
+  let current = draw(&mut b, "published", &live)?;
+  assert!(current != image);
+  let copy = draw(&mut b, "saved", &saved)?;
+  assert!(copy == image);
+  let changes = run(&b, json!({"op":"describe_changes","from":saved,"to":live}))?;
+  assert!(changes.to_string().contains("sun"));
+  assert_eq!(fs::read(root.join("alternative.changes"))?, b_file);
+  assert_eq!(
+    run(&b, json!({"op":"history"}))?["branches"]["main"],
+    base["base"]
+  );
+  Ok(())
+}

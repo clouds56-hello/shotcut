@@ -35,6 +35,43 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+  ReviewPoint {
+    from: Origin,
+    target: review_core::PointRequest,
+  },
+  Comment {
+    from: Origin,
+    target: review_core::PointRequest,
+    text: String,
+  },
+  Threads {
+    sequence: Option<Id>,
+    resolved: Option<bool>,
+    before: Option<i64>,
+    limit: Option<usize>,
+  },
+  Thread {
+    id: Uuid,
+    before: Option<i64>,
+    limit: Option<usize>,
+  },
+  Reply {
+    id: Uuid,
+    version: i64,
+    text: String,
+  },
+  ResolveThread {
+    id: Uuid,
+    version: i64,
+  },
+  ReopenThread {
+    id: Uuid,
+    version: i64,
+  },
+  LocateThread {
+    id: Uuid,
+    from: Origin,
+  },
   Proxies {},
   PlanProxies {
     token: Uuid,
@@ -347,8 +384,60 @@ impl Session {
 
   pub fn execute(&self, request: Request) -> Result<Value> {
     use Request::*;
+    use review_store::ThreadChange;
     let actor = Actor::Agent;
     match request {
+      ReviewPoint { from, target } => {
+        value(self.read_version(&from)?.project.review_point(&target)?)
+      }
+      Comment { from, target, text } => {
+        let source = self.read_version(&from)?;
+        value(
+          self
+            .history()?
+            .comment(&source, &from, &target, actor, &text)?,
+        )
+      }
+      Threads {
+        sequence,
+        resolved,
+        before,
+        limit,
+      } => value(self.history()?.threads(
+        sequence.as_ref(),
+        resolved,
+        before,
+        limit.unwrap_or(50),
+      )?),
+      Thread { id, before, limit } => {
+        value(self.history()?.thread(id, before, limit.unwrap_or(50))?)
+      }
+      Reply { id, version, text } => value(self.history()?.change_thread(
+        id,
+        version,
+        actor,
+        ThreadChange::Reply(text),
+      )?),
+      ResolveThread { id, version } => value(self.history()?.change_thread(
+        id,
+        version,
+        actor,
+        ThreadChange::Resolve,
+      )?),
+      ReopenThread { id, version } => value(self.history()?.change_thread(
+        id,
+        version,
+        actor,
+        ThreadChange::Reopen,
+      )?),
+      LocateThread { id, from } => {
+        let subject = self.history()?.thread(id, None, 1)?.head.subject;
+        let current = self.read_version(&from)?;
+        if current.project_id != subject.project {
+          return Err(review_store::Error::Unrelated.into());
+        }
+        value(subject.point.locate(&current.project)?)
+      }
       FindSources { query, revision } => {
         let (from, project) = self.versioned(revision)?;
         let index = review_core::SourceIndex::new(&project);

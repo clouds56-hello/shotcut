@@ -50,6 +50,12 @@ impl From<Result<Value>> for Response {
           Error::Store(Store::Stale { current }) => {
             json!({"code":"stale_working_copy","current":current})
           }
+          Error::Store(Store::ThreadChanged { id, version }) => {
+            json!({"code":"stale_thread","id":id,"version":version})
+          }
+          Error::Store(Store::Thread(id)) => {
+            json!({"code":"missing_thread","id":id})
+          }
           Error::Store(Store::BranchMoved { branch, base, head }) => {
             json!({"code":"branch_moved","branch":branch,"base":base,"head":head})
           }

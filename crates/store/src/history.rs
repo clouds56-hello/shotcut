@@ -20,6 +20,7 @@ pub struct HistoryInfo {
   pub checkpoints: BTreeMap<Id, Uuid>,
   pub revisions: Vec<Revision>,
   pub deliveries: Vec<crate::Delivery>,
+  pub discussion: crate::ThreadCounts,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -98,6 +99,7 @@ impl History {
       checkpoints,
       revisions,
       deliveries: crate::delivery::list(&tx, project, true)?,
+      discussion: crate::discussion::counts(&tx)?,
     })
   }
 

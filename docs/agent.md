@@ -112,6 +112,34 @@ The native `review_update` command takes the same `target` as `plan_rebase`. The
 
 These viewing operations never update the file. A script applies a reviewed proposal with the normal `rebase` operation, supplying its complete target and resolutions. An agent write has agent attribution even if the monitor is displaying the same proposal. Check `view.changes` for the pending state, selected component, number of destinations, readiness, conflicts, staleness and any waiting generation. During a frozen review `view.token` belongs to the displayed working snapshot. Query `status` for the latest writable token.
 
+## Discuss a specific shot
+
+A discussion belongs to the project file. It leaves the working file, undo stack and branch heads untouched. Starting a thread explicitly shares the selected project state inside that file, including any unpublished edits to other sequences. External media and folder mappings stay separate. A client reading the project can replay the edit without the original working file. Opening a thread or inspecting a potential subject is read-only.
+
+Use `review_point` to check the placement before writing. For the First Light example, select the cabin in the close-up. The optional `layer` refers to a layer inside a scene. Use the shot's sequence time. In an overlap specify the incoming or outgoing `placement`. Omitting it uses the incoming shot.
+
+```json
+{"op":"review_point","from":{"kind":"working","token":"TOKEN"},"target":{"sequence":"film","at":{"ticks":4,"scale":1},"placement":"passengers","layer":{"scene":"crossing","layer":"cabin"}}}
+```
+
+The result includes the shot ID, placement-local time, transition side, scene time and the enclosing layer path. Simultaneous uses of a layer can require an explicit `via` array of outer layer IDs and `post` if under a shot overlay. See `scene_tracks.routes`. Omit `layer` for a shot-wide comment. The time must fall inside both the named shot and the selected layer. A hidden layer can still be discussed.
+
+```json
+{"op":"comment","from":{"kind":"working","token":"TOKEN"},"target":{"sequence":"film","placement":"passengers","at":{"ticks":4,"scale":1}},"text":"Can we keep the cabin in view until it passes the tower?"}
+{"op":"threads","sequence":"film","resolved":false,"limit":20}
+{"op":"thread","id":"THREAD_ID"}
+{"op":"reply","id":"THREAD_ID","version":1,"text":"I changed the pan on this shot."}
+{"op":"resolve_thread","id":"THREAD_ID","version":2}
+{"op":"reopen_thread","id":"THREAD_ID","version":3}
+{"op":"locate_thread","id":"THREAD_ID","from":{"kind":"working","token":"NEW_TOKEN"}}
+```
+
+Use the version from the latest response. `stale_thread` includes the current version. Reread the discussion before choosing whether to resubmit. Reopen a resolved discussion before replying. Comments and replies accept 1–4096 characters. An agent call records the author as `agent`. The first comment and subsequent messages have distinct versions. Resolution and reopening are recorded too.
+
+`threads` returns the most recently updated subjects first. Omit both filters for the whole project. `counts` always describes the whole project. `thread` returns the most recent messages in reading order. Both accept `limit` from 1 to 100, default 50. Pass `next` as `before` for older results, ending at null. A new reply moves a discussion to the top, so refresh from the first page when `counts.latest` changes.
+
+`locate_thread` follows the same placement and shot-local time through a reorder. It fails if the shot was replaced, the time was trimmed away or the selected layer no longer appears there. Use the original point from `thread.head.point` and the selector `{"kind":"thread","id":"THREAD_ID"}` to render the pinned picture. This selector also works with `describe_changes`, `render_source`, measurements and export. Supply the original inputs and `--output` for rendering. Temporary preview switches and the observer's angle do not affect the output.
+
 ## Try a suggested camera on a clip
 
 A clip may carry an optional `suggested_camera`. The following batch attaches an alternative to the opening in First Light. It changes the selection's metadata. All existing shots continue to use their current cameras. Use an explicit `"suggestion":null` to clear it. The note is searchable with `find_sources`. Search for `suggested camera` to find clips that mention or carry a proposal.

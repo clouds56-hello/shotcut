@@ -108,7 +108,7 @@ Prefer an exact input match when moving a prepared reader into the active four-c
 
 | State | Persistence | What changes it |
 | --- | --- | --- |
-| Project | One project file containing the object graph across sequences, immutable revisions, branch heads and named checkpoints | Explicit history operations and publication |
+| Project | One project file containing the object graph across sequences, immutable revisions, branch heads and named checkpoints | Explicit history operations, publication, shared comments and export records |
 | Working copy | A separate portable file based on an exact project revision, with edits, new resources, authors and a durable undo path | Accepted edit transactions, undo, redo and explicit changes of base |
 | Workspace | Local viewer preferences, tabs, playhead, selection, inspection scope, preview visibility and observer pose | Navigation and review |
 | Derived data | Disposable thumbnails, proxies, compiled graphs and GPU resources | Demand, invalidation and eviction |
@@ -118,6 +118,14 @@ A revision fixes the complete dependency state across the project. Live referenc
 A working file may start at any revision. Alternatives can coexist, travel independently of a viewer and survive restarts. Saving edits is separate from publishing a revision. A successful publication records parent, author and operation, advances a checked branch head and leaves a known working base. Prevent partial publication and lost changes if interrupted. Named checkpoints label particular revisions. Keep object history, diffs, non-destructive restore, comments and export lineage addressable. Previewing a previous state or comparing A/B changes no history. Preserve a divergent working file on conflict so the user can decide to branch or reconcile it.
 
 Clients read a state token and submit a typed batch against it. Validate the resulting graph as a unit. A failed or stale batch leaves no changes. Changes identify the affected objects and new token. A disconnected client can resynchronize from a complete snapshot. The agent can edit without navigating the viewer. Changes update affected pictures, usage and inspectors in place. Preserve the user's active project, shot and time when possible. Never seize focus or switch pages for a background edit. Only editing operations require agent parity.
+
+### Shot discussions
+
+A [review point](../crates/core/src/occurrence/point.rs) binds a sequence instant to one occurrence of a shot. Store the original sequence clock, the placement-local clock, the selected side of a transition and, optionally, a particular layer path and scene instant. Following that point through a change requires the same placement, shot and local time. Keeping a pointer to an array index or absolute position alone would silently move a comment after reordering.
+
+An explicit first post [captures the selected project state](../crates/store/src/discussion.rs). Its overlay uses the same [sparse representation](../crates/store/src/source.rs) as a recorded movie. Posts on the same input share it. The project stores no local viewer state, external media or local file mappings in a discussion. The captured edit includes any unpublished graph changes. Opening this input checks the original bytes, reconstructs the graph and resolves its subject again.
+
+Reading old projects needs no schema update. A first comment creates the discussion tables, saves its input and inserts a subject and first message in one transaction. Each later action checks the thread's own version in a write transaction. A reply cannot be silently appended after another writer resolves the discussion. The project exposes counts and an event cursor separately from the working token. Text, author kind and state changes remain available in reading order with bounded pages.
 
 ### Export records
 

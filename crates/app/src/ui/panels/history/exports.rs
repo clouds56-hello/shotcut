@@ -265,6 +265,7 @@ impl Review {
       OriginKind::Base => "Working base",
       OriginKind::Rebase => "Combined edit",
       OriginKind::Delivery => "Earlier export",
+      OriginKind::Thread => "Review thread",
     };
     let filtered = self.versions.movie.filtering();
     let (digest, color, detail) = match (filtered, d.identity.sha256.is_some()) {

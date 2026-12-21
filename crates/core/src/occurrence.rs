@@ -3,6 +3,8 @@
 use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, TimeMap, invalid};
 use serde::Serialize;
 use std::collections::BTreeSet;
+mod point;
+pub use point::*;
 mod tracks;
 pub use tracks::*;
 

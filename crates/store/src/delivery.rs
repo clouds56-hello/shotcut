@@ -1,56 +1,14 @@
 //! Export records share immutable revisions. Keep only the overlay required
 //! to restore a working input. File locations and picker state stay local.
-use crate::{Actor, Error, History, RebaseTarget, Result, WorkingCopy, db};
-use review_core::{Entry, Id, Project, Resolution, Size, SourceIdentity, Time};
+use crate::{
+  Actor, Error, History, Origin, OriginKind, RenderSource, Result, WorkingCopy, db,
+  source::{input_hash, restore, revision_body},
+};
+use review_core::{Id, Project, Size, SourceIdentity, Time};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 use uuid::Uuid;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Origin {
-  Working {
-    token: Uuid,
-  },
-  Revision {
-    revision: Uuid,
-  },
-  Base {
-    token: Uuid,
-  },
-  Rebase {
-    target: RebaseTarget,
-    #[serde(default)]
-    resolutions: Vec<Resolution>,
-  },
-  Delivery {
-    id: Uuid,
-  },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OriginKind {
-  Working,
-  Revision,
-  Base,
-  Rebase,
-  Delivery,
-}
-
-impl Origin {
-  pub fn kind(&self) -> OriginKind {
-    match self {
-      Self::Working { .. } => OriginKind::Working,
-      Self::Revision { .. } => OriginKind::Revision,
-      Self::Base { .. } => OriginKind::Base,
-      Self::Rebase { .. } => OriginKind::Rebase,
-      Self::Delivery { .. } => OriginKind::Delivery,
-    }
-  }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,20 +39,12 @@ pub struct Delivered {
   pub project: Project,
 }
 
-pub struct RenderSource {
-  pub project_id: Uuid,
-  pub base: Uuid,
-  pub project: Project,
-}
-
 pub struct Encoding {
   pub frames: u64,
   pub samples: u64,
   pub hardware_required: bool,
   pub identity: SourceIdentity,
 }
-
-type Overlay = BTreeMap<Id, Option<Entry>>;
 
 fn present(db: &Connection) -> Result<bool> {
   Ok(db.query_row(
@@ -146,23 +96,6 @@ pub struct Capture {
   overlay: String,
   has_audio: bool,
   input_sha256: String,
-}
-
-// Hash the original stored representation. A later reader can add defaults
-// to the schema without invalidating movies made by earlier builds.
-fn input_hash(base: &str, origin: &str, overlay: &str) -> String {
-  let mut digest = Sha256::new();
-  for part in [base, origin, overlay] {
-    digest.update((part.len() as u64).to_le_bytes());
-    digest.update(part.as_bytes());
-  }
-  format!("{:x}", digest.finalize())
-}
-
-fn revision_body(db: &Connection, id: Uuid) -> Result<String> {
-  db.query_row("SELECT body FROM revisions WHERE id=?", [id], |r| r.get(0))
-    .optional()?
-    .ok_or(Error::Revision(id))
 }
 
 fn verify_counts(delivery: &Delivery) -> Result<()> {
@@ -220,46 +153,16 @@ fn stored(db: &Connection, id: Uuid, complete: bool) -> Result<Stored> {
 
 impl History {
   pub fn prepare_delivery(&self, source: &RenderSource, from: &Origin, id: &Id) -> Result<Capture> {
-    // Fail before a long encode when the selected project is unrelated or
-    // read-only. An existing project needs no eager schema write.
-    let db = db::open(&self.path, db::HISTORY, true)?;
-    let project = crate::history::identity(&db)?;
-    if project != source.project_id {
-      return Err(Error::Unrelated);
-    }
-    let original = revision_body(&db, source.base)?;
-    drop(db);
-    let base: Project = serde_json::from_str(&original)?;
     let seq = source.project.sequence(id)?;
     let name = source.project.get(id)?.name.clone();
     let duration = source
       .project
       .duration(id)?
       .ok_or(Error::Invalid("missing sequence duration"))?;
-    let overlay = base
-      .diff(&source.project)
-      .into_iter()
-      .map(|c| (c.id, c.after))
-      .collect::<Overlay>();
-    let consistent = match from {
-      Origin::Revision { revision } => *revision == source.base && overlay.is_empty(),
-      Origin::Base { .. } => overlay.is_empty(),
-      Origin::Delivery { id } => {
-        let saved = self.delivery(*id)?;
-        saved.delivery.base == source.base && saved.project == source.project
-      }
-      Origin::Rebase { target, .. } => target.head == source.base,
-      Origin::Working { .. } => true,
-    };
-    if !consistent {
-      return Err(Error::Invalid("render input disagrees with its origin"));
-    }
-    let changed = overlay.len();
-    let overlay = serde_json::to_string(&overlay)?;
-    let origin = serde_json::to_string(from)?;
+    let input = self.freeze(source, from)?;
     Ok(Capture {
-      input_sha256: input_hash(&original, &origin, &overlay),
-      project,
+      input_sha256: input.digest,
+      project: source.project_id,
       base: source.base,
       from: from.clone(),
       sequence: id.clone(),
@@ -267,8 +170,8 @@ impl History {
       frame_duration: seq.frame_duration,
       size: seq.size,
       duration,
-      changed,
-      overlay,
+      changed: input.changed,
+      overlay: input.overlay,
       has_audio: !seq.audio.is_empty(),
     })
   }
@@ -404,25 +307,10 @@ impl History {
       original,
     } = stored(&tx, id, true)?;
     drop(tx);
-    let from: Origin = serde_json::from_str(&from)?;
-    let overlay: Overlay = serde_json::from_str(&overlay)?;
-    let base: Project = serde_json::from_str(&original)?;
-    if from.kind() != delivery.kind || delivery.changed != overlay.len() {
-      return Err(Error::Invalid("invalid export origin or change count"));
+    let (base, from, project) = restore(&original, &from, &overlay, delivery.changed)?;
+    if from.kind() != delivery.kind {
+      return Err(Error::Invalid("invalid export origin"));
     }
-    let mut edits = vec![];
-    for (key, entry) in overlay {
-      let ops = base.restore(&key, entry.as_ref());
-      if ops.is_empty() {
-        return Err(Error::Invalid("redundant export overlay entry"));
-      }
-      edits.extend(ops);
-    }
-    let project = if edits.is_empty() {
-      base.clone()
-    } else {
-      base.edit(&edits)?
-    };
     let sequence = project.sequence(&delivery.sequence)?;
     if sequence.audio.is_empty() != (delivery.samples == 0)
       || sequence.size != delivery.size
