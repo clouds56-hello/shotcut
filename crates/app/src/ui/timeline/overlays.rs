@@ -1,7 +1,7 @@
 use super::*;
 use crate::timeline::LayerStrip;
 use crate::{
-  preview::Tile,
+  preview::{ModelTile, Tile},
   timeline::{filmstrip, sequence_grid},
 };
 
@@ -84,18 +84,27 @@ impl Review {
       let Ok(duration) = block.end.minus(block.start) else {
         continue;
       };
+      let model = ModelTile::for_layer(project, &block.owner, layer);
+      let scene_sample = |local: Time| {
+        let (tracks, part) = stage?;
+        let at = block.start.sample_plus(local).ok()?;
+        tracks.sample(part, layer, at).ok()?
+      };
       let timing_at = |local: Time| -> Option<review_core::Timing> {
-        if let Some((tracks, part)) = stage {
-          let at = block.start.sample_plus(local).ok()?;
-          Some(tracks.sample(part, layer, at).ok()??.timing)
+        if stage.is_some() {
+          Some(scene_sample(local)?.timing)
         } else {
           layer.timing(local).ok()
         }
       };
       let tile_at = |at: Time| -> Option<Tile> {
+        if let Some(model) = &model {
+          return Some(model.tile(reference, scene_sample(at)?.scene_at));
+        }
         Some(Tile {
           reference,
           id: input.clone(),
+          layer: None,
           time: Some(timing_at(at)?.input),
         })
       };
@@ -107,6 +116,7 @@ impl Review {
           matches!(obj, Object::Media(m) if matches!(m.media, MediaKind::Image { .. })),
         ),
       };
+      let still = model.as_ref().map_or(still, |instance| !instance.animated);
       let active = block.start <= m.at && m.at < block.end && m.source.is_none();
       let (accent, bg) = if !visible {
         (DIM, RAISED)
@@ -171,10 +181,15 @@ impl Review {
           let w = slot.min(if inner < 75. { inner } else { inner * 0.54 });
           // A still has no input clock. Reuse its library image on B
           // and keep A separate even for assets with the same ID.
-          let tile = Tile {
-            reference,
-            id: input.clone(),
-            time: reference.then_some(Time::ZERO),
+          let tile = if let Some(model) = &model {
+            model.tile(reference, layer.span.start)
+          } else {
+            Tile {
+              reference,
+              id: input.clone(),
+              layer: None,
+              time: reference.then_some(Time::ZERO),
+            }
           };
           cell = cell.child(self.overlay_sample(tile, 0., w, height, visible));
           caption.start = w;

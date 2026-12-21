@@ -180,3 +180,174 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   small.capture("cabin")?;
   small.quit()
 }
+
+#[test]
+fn inspect_crossing_glass_under_live_opacity_edits_and_camera_changes() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("glass")?;
+  let app = Hidden::open(&dir, &project, 1400, 860, &out)?;
+  let old = app.ready()?;
+  let d = review_core::Time::seconds(4);
+  let span = json!({"start":review_core::Time::ZERO,"duration":d});
+  let size = json!({"width":640,"height":360});
+  let layer = |name: &str, yaw: f64, rgb: [f32; 3]| {
+    json!({
+      "id":name,"source":"pane","span":span,"opacity":0.5,
+      "material":{"unlit":true,"albedo":rgb},
+      "transform":{"width":484,"height":236,"yaw":yaw}
+    })
+  };
+  let added=app.send(json!({"op":"apply","token":old["token"],"edits":[
+    {"op":"create","id":"pane","name":"Glass","object":{"kind":"geometry","shape":"panel"}},
+    {"op":"create","id":"glass","name":"Red and blue","object":{"kind":"scene_3d","duration":d,"size":size,
+      "layers":[layer("warm",42.,[1.,0.,0.]),layer("cool",-42.,[0.,0.,1.])]}},
+    {"op":"create","id":"glow","name":"Through glass","object":{"kind":"shot","duration":d,"size":size,"source":"glass",
+      "camera":{"projection":{"kind":"perspective","distance":800}}}},
+    {"op":"create","id":"display","name":"Intersection","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},
+      "shots":[{"id":"opening","shot":"glow"}]}}
+  ]}))?;
+  app.wait(|v| v["token"] == added["token"])?;
+  app.send(json!({"op":"select_sequence","id":"display"}))?;
+  app.send(seek(3, 2))?;
+  let at = app.ready()?["at"].clone();
+  let live = app.capture("both")?;
+  let pixel = |image: &image::RgbImage, x| image.get_pixel(x, 321).0;
+  let [red, _, behind] = pixel(&live, 595);
+  let [far, _, blue] = pixel(&live, 785);
+  assert!(
+    red > behind + 20 && blue > far + 20 && far > 60 && behind > 60,
+    "{red} {behind} {far} {blue}"
+  );
+  let invalid = |op: Value| app.send(json!({"op":"apply","token":added["token"],"edits":[op]}));
+  assert!(invalid(json!({"op":"set_opacity","id":"glass","layer":"warm","opacity":-0.2})).is_err());
+  assert!(invalid(json!({"op":"set_mesh","id":"glass","layer":"warm","mesh":{"columns":3,"rows":2,"offsets":[]}})).is_err());
+  let changed = invalid(json!({"op":"set_opacity","id":"glass","layer":"warm","opacity":0.1}))?;
+  app.wait(|v| v["token"] == changed["token"] && v["ready"] == true)?;
+  let faded = app.capture("faded")?;
+  assert!(pixel(&faded, 595)[0] + 40 < red);
+  assert_eq!(app.ready()?["at"], at);
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let before = docs();
+  app.send(json!({"op":"layer_details","scene":"glass","layer":"warm"}))?;
+  app.send(json!({"op":"preview_layer","owner":"glass","layer":"cool","mode":"hidden"}))?;
+  let solo = app.capture("warm")?;
+  assert!(pixel(&solo, 595)[2] < 30);
+  app.send(json!({"op":"reset_preview"}))?;
+  assert!(monitor_distance(&faded, &app.capture("reset")?) < 0.6);
+  app.send(json!({"op":"scene_lanes","scene":"glass"}))?;
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  app.send(json!({"op":"orbit","yaw":16.,"pitch":-10.,"zoom":1.2}))?;
+  let settled = |v: &Value| {
+    let t = &v["scene_lanes"]["thumbnails"];
+    t["visible"] == 2 && t["ready"] == 2 && v["pending"] == 0
+  };
+  let view = app.wait(settled)?;
+  let samples = view["scene_lanes"]["thumbnails"]["samples"]
+    .as_array()
+    .unwrap();
+  for layer in ["warm", "cool"] {
+    assert!(
+      samples
+        .iter()
+        .any(|s| s["id"] == "glass" && s["layer"] == layer)
+    );
+  }
+  let previous = app.capture("orbit")?;
+  assert_eq!(docs(), before);
+  let amended = app.send(json!({"op":"apply","token":changed["token"],"edits":[
+    {"op":"set_opacity","id":"glass","layer":"warm","opacity":0.5},
+    {"op":"set_mesh","id":"glass","layer":"warm","mesh":{"columns":3,"rows":2,"amount":1.,
+      "offsets":[[0,0],[0.02,0.17],[0,0],[0,0],[-0.03,-0.08],[0,0]]}}
+  ]}))?;
+  let last = app.wait(|v| v["token"] == amended["token"] && v["ready"] == true)?;
+  assert_eq!(last["expanded_layer"], json!(["glass", "warm"]));
+  assert_eq!(last["mode"], "scene");
+  assert_eq!(last["at"], at);
+  let shown = app.wait(settled)?;
+  let links = &shown["inspector_rows"]["links"];
+  assert!(links["layer-surface"].is_array(), "{links}");
+  let deformed = app.capture("mesh")?;
+  let preview = |image: &image::RgbImage, key: &str| {
+    let pos = &links[key];
+    let x = if key == "selected-input" {
+      pos[0].as_f64().unwrap() as u32
+    } else {
+      151
+    };
+    let y = pos[1].as_f64().unwrap() as u32;
+    image.get_pixel(x, y).0
+  };
+  let blue = preview(&deformed, "lane-name-0");
+  assert!(blue[2] > blue[0].saturating_add(70), "{blue:?}");
+  assert_eq!(blue, preview(&previous, "lane-name-0"));
+  for key in ["lane-name-1", "selected-input"] {
+    let red = preview(&deformed, key);
+    let faint = preview(&previous, key);
+    assert!(
+      red[0] > red[2].saturating_add(70) && red[0] > faint[0].saturating_add(32),
+      "{key} {faint:?} -> {red:?}"
+    );
+  }
+  let undo = app.send(json!({"op":"undo","token":amended["token"]}))?;
+  app.wait(|v| v["token"] == undo["token"])?;
+  app.send(json!({"op":"mode","mode":"camera"}))?;
+  app.send(json!({"op":"scene_lanes","scene":null}))?;
+  assert!(monitor_distance(&faded, &app.capture("undo")?) < 0.6);
+  // Reuse the same typed edit to hold the movie texture while a
+  // separately bound rotation keeps moving on the scene clock.
+  let turning = app.send(json!({"op":"apply","token":undo["token"],"edits":[
+    {"op":"set_material","id":"glass","layer":"warm","material":{"unlit":true,"texture":"summit"}},
+    {"op":"set_opacity","id":"glass","layer":"warm","opacity":1.0},
+    {"op":"set_time_map","id":"glass","layer":"warm","time_map":[
+      {"at":review_core::Time::ZERO,"input":review_core::Time::ZERO},
+      {"at":d,"input":review_core::Time::ZERO}
+    ]},
+    {"op":"set_rig","id":"glass","rig":{"bindings":[{"id":"turn","mode":"absolute","span":span,
+      "targets":{"card":"warm"},"motion":{"kind":"inline","animation":{"duration":d,"channels":[
+        {"target":"card","property":"yaw","keys":[{"at":review_core::Time::ZERO,"value":0},{"at":d,"value":85}]}
+      ]}}
+    }]}}
+  ]}))?;
+  app.wait(|v| v["token"] == turning["token"])?;
+  app.send(json!({"op":"scene_lanes","scene":"glass"}))?;
+  let moving = app.wait(|v| {
+    let t = &v["scene_lanes"]["thumbnails"];
+    t["visible"].as_u64() > Some(6) && t["ready"] == t["visible"] && v["pending"] == 0
+  })?;
+  let samples = moving["scene_lanes"]["thumbnails"]["samples"]
+    .as_array()
+    .unwrap();
+  assert_eq!(samples.iter().filter(|s| s["layer"] == "cool").count(), 1);
+  assert!(samples.iter().filter(|s| s["layer"] == "warm").count() >= 6);
+  let strip = app.capture("turning")?;
+  let y = moving["inspector_rows"]["links"]["lane-name-1"][1]
+    .as_f64()
+    .unwrap() as u32;
+  let width = |xs: std::ops::Range<u32>| {
+    xs.filter(|x| {
+      let c = strip.get_pixel(*x, y).0;
+      c[0].max(c[1]).max(c[2]) > 110
+    })
+    .count()
+  };
+  assert!(width(126..181) > width(1324..1379) + 12);
+  let docs_before = docs();
+  app.click_control("selected-input")?;
+  assert_eq!(app.ready()?["source"], "pane");
+  app.capture("neutral")?;
+  app.send(json!({"op":"select_source","id":null}))?;
+  assert_eq!(docs_before, docs());
+  let restored = app.send(json!({"op":"undo","token":turning["token"]}))?;
+  app.wait(|v| v["token"] == restored["token"] && settled(v))?;
+  let restored_strip = app.capture("restored")?;
+  assert_eq!(
+    preview(&previous, "lane-name-1"),
+    preview(&restored_strip, "lane-name-1")
+  );
+  app.quit()
+}

@@ -669,3 +669,320 @@ fn the_observer_projects_the_grid_with_the_picture_and_aim_point() -> Result<()>
   }
   Ok(())
 }
+
+fn crossing_panes() -> Picture {
+  let mut p = studio();
+  let wall = Transform {
+    width: 240.,
+    height: 112.,
+    yaw: 42.,
+    ..Default::default()
+  };
+  layers(&mut p).extend([
+    object("red", Geometry::Panel, wall, [1., 0., 0.]),
+    object(
+      "blue",
+      Geometry::Panel,
+      Transform { yaw: -42., ..wall },
+      [0., 0., 1.],
+    ),
+  ]);
+  for pane in layers(&mut p) {
+    pane.opacity = 0.5;
+  }
+  p
+}
+
+#[test]
+fn crossing_translucent_panes_agree_per_pixel_for_each_camera_and_order() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = crossing_panes();
+  for projection in [
+    Projection::Perspective { distance: 400. },
+    Projection::Orthographic,
+  ] {
+    p.camera.projection = projection;
+    let both = show(&mut r, &p)?;
+    // 50% foreground over 50% background gives 3/4 coverage. The
+    // two contributions are 2/3 and 1/3 in straight linear color.
+    near(both.pixel(115, 90), [213, 0, 156, 191]);
+    near(both.pixel(205, 90), [156, 0, 213, 191]);
+    near(both.pixel(1, 1), [0; 4]);
+    layers(&mut p).reverse();
+    let reversed = show(&mut r, &p)?;
+    for y in 72..108 {
+      for x in 116..205 {
+        near(reversed.pixel(x, y), both.pixel(x, y).try_into().unwrap());
+      }
+    }
+    p.camera.yaw = 9.;
+    p.camera.roll = 13.;
+    let angled = show(&mut r, &p)?;
+    layers(&mut p).reverse();
+    let r2 = show(&mut r, &p)?;
+    near(angled.pixel(123, 90), [213, 0, 156, 191]);
+    near(angled.pixel(197, 90), [156, 0, 213, 191]);
+    for x in 120..200 {
+      near(angled.pixel(x, 90), r2.pixel(x, 90).try_into().unwrap());
+    }
+    p.camera.yaw = 0.;
+    p.camera.roll = 0.;
+    let wall = object(
+      "middle",
+      Geometry::Panel,
+      Transform {
+        width: 270.,
+        height: 145.,
+        ..Default::default()
+      },
+      [0., 1., 0.],
+    );
+    layers(&mut p).push(wall);
+    let middle = show(&mut r, &p)?;
+    near(middle.pixel(115, 90), [188, 188, 0, 255]);
+    near(middle.pixel(205, 90), [0, 188, 188, 255]);
+    layers(&mut p)[2].transform.z = 98.;
+    let front = show(&mut r, &p)?;
+    near(front.pixel(115, 90), [0, 255, 0, 255]);
+    near(front.pixel(205, 90), [0, 255, 0, 255]);
+    layers(&mut p).pop();
+    let again = show(&mut r, &p)?;
+    assert!(again.rgba == both.rgba);
+  }
+  Ok(())
+}
+
+#[test]
+fn preserve_holes_coincident_fragments_and_a_translucent_tail() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = crossing_panes();
+  let mut sheet = plane("paper", 0., 0., 290.);
+  sheet.transform.height = 130.;
+  layers(&mut p).push(sheet);
+  let mixed = paint(&mut r, &p, |x, _| match x {
+    0..=99 => [0, 255, 0, 0],
+    100..=150 => [0, 255, 0, 128],
+    _ => [0, 255, 0, 255],
+  })?;
+  near(mixed.pixel(114, 90), [213, 0, 156, 191]);
+  near(mixed.pixel(205, 90), [0, 188, 188, 255]);
+  // 1/2 red, 1/4 green and 1/8 blue. All three contribute.
+  near(mixed.pixel(149, 90), [199, 146, 106, 223]);
+  near(mixed.pixel(171, 90), [106, 146, 199, 223]);
+  layers(&mut p).pop();
+  layers(&mut p)[1].transform.yaw = 42.;
+  let flat = show(&mut r, &p)?;
+  near(flat.pixel(115, 90), [156, 0, 213, 191]);
+  layers(&mut p).reverse();
+  near(show(&mut r, &p)?.pixel(115, 90), [213, 0, 156, 191]);
+  // Many equal-depth surfaces overlap. Preserve the sorted tail too.
+  let mut pane = layers(&mut p)[1].clone();
+  pane.opacity = 0.125;
+  layers(&mut p).clear();
+  for i in 0..12 {
+    let mut next = pane.clone();
+    next.layer = id(&format!("sheet{i}"));
+    layers(&mut p).push(next);
+  }
+  let dense = show(&mut r, &p)?;
+  let alpha = (255. * (1. - 0.875_f64.powi(12))).round() as u8;
+  near(dense.pixel(115, 90), [255, 0, 0, alpha]);
+  near(dense.pixel(185, 90), [255, 0, 0, alpha]);
+  layers(&mut p).truncate(1);
+  let one = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(one.passes, 1);
+  near(r.capture(&one)?.pixel(115, 90), [255, 0, 0, 32]);
+  Ok(())
+}
+
+#[test]
+fn multiband_transparency_has_no_seam_and_keeps_the_single_sample_lens() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = crossing_panes();
+  // At four samples this frame requires two 447-row strips.
+  let size = Size {
+    width: 1536,
+    height: 893,
+  };
+  let original = p.size;
+  // Make the actual camera gate odd too. Fitting a 16:9 gate here
+  // would render 864 rows and letterbox the result in a third pass.
+  p.size = size;
+  for pane in layers(&mut p) {
+    pane.transform.height = 260.;
+  }
+  let out = r.render(&p, size, &mut colors)?;
+  assert_eq!(out.passes, 10);
+  let large = r.capture(&out)?;
+  for y in 0..size.height {
+    near(large.pixel(671, y), [213, 0, 156, 191]);
+    near(large.pixel(865, y), [156, 0, 213, 191]);
+  }
+  near(large.pixel(0, 892), [0; 4]);
+  p.size = original;
+  for pane in layers(&mut p) {
+    pane.transform.height = 112.;
+  }
+  p.camera.lens = Some(Lens {
+    aperture: 3.,
+    focus_distance: 385.,
+  });
+  let lens = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(lens.passes, 16 * 6);
+  let shot = r.capture(&lens)?;
+  near(shot.pixel(119, 90), [213, 0, 156, 191]);
+  near(shot.pixel(201, 90), [156, 0, 213, 191]);
+  // Reusing the engine should not invalidate earlier presented frames.
+  assert!(r.capture(&out)?.rgba == large.rgba);
+  for pane in layers(&mut p) {
+    pane.opacity = 1.;
+  }
+  let solid = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(solid.passes, 32);
+  near(r.capture(&solid)?.pixel(119, 90), [255, 0, 0, 255]);
+  p.camera.lens = None;
+  for pane in layers(&mut p) {
+    pane.opacity = 0.5;
+    pane.transform.yaw = 0.;
+  }
+  layers(&mut p)[0].transform.z = 40.;
+  let sorted = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(sorted.passes, 1);
+  near(r.capture(&sorted)?.pixel(201, 90), [213, 0, 156, 191]);
+  Ok(())
+}
+
+#[test]
+fn a_two_sided_shell_and_crossing_indexed_faces_keep_their_own_coverage() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = studio();
+  let t = Transform {
+    width: 180.,
+    height: 124.,
+    depth: 54.,
+    ..Default::default()
+  };
+  let mut shell = object("shell", Geometry::Box, t, [1., 0., 0.]);
+  shell.opacity = 0.5;
+  let mut mid = object("inside", Geometry::Panel, t, [0., 1., 0.]);
+  mid.opacity = 0.5;
+  layers(&mut p).extend([shell, mid]);
+  // Front and rear surfaces must land on opposite sides of the green card.
+  let color = show(&mut r, &p)?;
+  near(color.pixel(125, 100), [220, 146, 0, 223]);
+  for (face, expected) in [
+    (Faces::Front, [213, 156, 0, 191]),
+    (Faces::Back, [156, 213, 0, 191]),
+  ] {
+    let Content::Geometry { material, .. } = &mut layers(&mut p)[0].content else {
+      unreachable!()
+    };
+    material.faces = face;
+    near(show(&mut r, &p)?.pixel(125, 100), expected);
+  }
+  let faces = Geometry::Indexed {
+    vertices: [
+      [-0.5, -0.5, 0.5],
+      [0.5, -0.5, -0.5],
+      [-0.5, 0.5, 0.5],
+      [0.5, 0.5, -0.5],
+    ]
+    .map(|position| Vertex {
+      position,
+      uv: [0.; 2],
+      normal: Some([0., 0., 1.]),
+    })
+    .into(),
+    triangles: [[0, 1, 2], [2, 1, 3]].into(),
+  };
+  let mut slope = object("slope", faces, t, [0., 0., 1.]);
+  slope.opacity = 0.5;
+  layers(&mut p)[0] = slope;
+  let pic = show(&mut r, &p)?;
+  near(pic.pixel(126, 90), [0, 156, 213, 191]);
+  near(pic.pixel(194, 90), [0, 213, 156, 191]);
+  let (out, guides) = r.observe(
+    &p,
+    p.size,
+    Observer {
+      yaw: 0.,
+      pitch: 0.,
+      include_camera: false,
+      ..Default::default()
+    },
+    &mut colors,
+  )?;
+  let img = r.capture(&out)?;
+  let line = guides
+    .layers
+    .iter()
+    .find(|l| l.layer == id("inside"))
+    .unwrap()
+    .outline;
+  let col = |q: f32| ((line[0][0] * (1. - q) + line[1][0] * q) * 320.) as u32;
+  near(img.pixel(col(0.3), 90), [0, 156, 213, 191]);
+  near(img.pixel(col(0.7), 90), [0, 213, 156, 191]);
+  Ok(())
+}
+
+#[test]
+fn coincident_opaque_and_fractional_panes_follow_the_declaration() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = crossing_panes();
+  for pane in layers(&mut p) {
+    pane.transform.yaw = 0.
+  }
+  layers(&mut p)[1].opacity = 1.;
+  let first = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(first.passes, 1);
+  near(r.capture(&first)?.pixel(125, 90), [0, 0, 255, 255]);
+  layers(&mut p).reverse();
+  let other = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(other.passes, 1);
+  near(r.capture(&other)?.pixel(125, 90), [188, 0, 188, 255]);
+  Ok(())
+}
+
+#[test]
+fn an_ordinary_stretch_uses_one_pass_but_overlapping_cells_keep_all_hits() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = crossing_panes();
+  p.camera.projection = Projection::Orthographic;
+  layers(&mut p).truncate(1);
+  let pane = &mut layers(&mut p)[0];
+  pane.transform.yaw = 0.;
+  pane.mesh = Some(Mesh {
+    amount: 1.,
+    columns: 3,
+    rows: 2,
+    offsets: vec![
+      [0., 0.],
+      [0.1, -0.08],
+      [0., 0.],
+      [0., 0.],
+      [-0.05, 0.05],
+      [0., 0.],
+    ]
+    .into(),
+  });
+  let smooth = r.render(&p, p.size, &mut colors)?;
+  assert_eq!(smooth.passes, 1);
+  near(r.capture(&smooth)?.pixel(125, 90), [255, 0, 0, 128]);
+  let fold = layers(&mut p)[0].mesh.as_mut().unwrap();
+  fold.offsets = vec![
+    [0., 0.],
+    [0.18, 0.],
+    [-0.65, 0.],
+    [0., 0.],
+    [0.18, 0.],
+    [-0.65, 0.],
+  ]
+  .into();
+  let bent = r.render(&p, p.size, &mut colors)?;
+  assert!(bent.passes > 1);
+  let img = r.capture(&bent)?;
+  near(img.pixel(75, 90), [255, 0, 0, 128]);
+  near(img.pixel(161, 90), [255, 0, 0, 191]);
+  near(img.pixel(247, 90), [0; 4]);
+  Ok(())
+}

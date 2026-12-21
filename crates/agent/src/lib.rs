@@ -124,6 +124,7 @@ pub enum Request {
   },
   RenderSource {
     id: Id,
+    layer: Option<Id>,
     at: Time,
     from: Origin,
     #[serde(default)]
@@ -463,12 +464,23 @@ impl Session {
       } => self.measure_audio(&sequence, from, span),
       RenderSource {
         id,
+        layer,
         at,
         from,
         suggested,
         gate,
         preview_edge,
-      } => self.render_source(&id, from, at, suggested, gate, preview_edge),
+      } => self.render_source(
+        &id,
+        from,
+        at,
+        delivery::SourceOptions {
+          layer,
+          suggested,
+          gate,
+          preview_edge,
+        },
+      ),
       RenderFrame { sequence, at, from } => self.still(&sequence, from, at),
       Export {
         sequence,

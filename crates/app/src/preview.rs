@@ -346,6 +346,8 @@ use review_media::preview_size as fit;
 pub struct Tile {
   pub reference: bool,
   pub id: Id,
+  /// Key by the scene that owns the material and rig, not by its asset.
+  pub layer: Option<Id>,
   pub time: Option<Time>,
 }
 
@@ -354,7 +356,56 @@ impl Tile {
     Self {
       reference: false,
       id,
+      layer: None,
       time,
+    }
+  }
+}
+
+/// An isolated model has a scene clock, including when its texture holds.
+/// A constant appearance shares one picture between lanes and inspector.
+pub struct ModelTile<'a> {
+  scene: &'a Id,
+  layer: &'a review_core::Layer,
+  pub animated: bool,
+}
+
+impl<'a> ModelTile<'a> {
+  pub fn for_layer(p: &Project, scene: &'a Id, layer: &'a review_core::Layer) -> Option<Self> {
+    use review_core::Object;
+    let Object::Scene3D(_) = &p.get(scene).ok()?.object else {
+      return None;
+    };
+    if !matches!(p.get(&layer.source).ok()?.object, Object::Geometry(_)) {
+      return None;
+    }
+    let animated = layer.motion.is_some()
+      || p.rig_drives(scene, &layer.id)
+      || layer
+        .material
+        .as_ref()
+        .and_then(|m| m.texture.as_ref())
+        .is_some_and(|id| {
+          let input = p.clip(id).map_or(id, |c| &c.source);
+          p.duration(input).ok().flatten().is_some()
+        });
+    Some(Self {
+      scene,
+      layer,
+      animated,
+    })
+  }
+
+  pub fn tile(&self, reference: bool, scene_at: Time) -> Tile {
+    Tile {
+      reference,
+      id: self.scene.clone(),
+      layer: Some(self.layer.id.clone()),
+      time: Some(if self.animated {
+        scene_at
+      } else {
+        self.layer.span.start
+      }),
     }
   }
 }
@@ -366,7 +417,13 @@ struct Thumbs {
   todo: VecDeque<Tile>,
 }
 
-fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> Result<Still> {
+fn thumbnail(
+  engine: &mut Engine,
+  p: &Project,
+  Tile {
+    id, layer, time, ..
+  }: &Tile,
+) -> Result<Still> {
   let t = p.duration(id)?.unwrap_or_default();
   let at = time.unwrap_or_else(|| t.portion(1, 2).unwrap_or_default());
   if let Ok(seq) = p.sequence(id) {
@@ -382,7 +439,9 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
       overlay: Overlay::None,
     });
   }
-  let picture = if p.shot(id).is_ok() {
+  let picture = if let Some(layer) = layer {
+    p.instance_picture(id, layer, at)?
+  } else if p.shot(id).is_ok() {
     p.picture(id, at)?
   } else {
     p.source_picture(id, at)?
@@ -930,19 +989,18 @@ impl Preview {
     }));
   }
 
-  pub fn nearest(&self, key: &Tile) -> Option<&Image> {
+  pub fn nearest(&self, key: &Tile) -> Option<(&Tile, &Image)> {
     let time = key.time?.as_seconds();
     let before = self.strip.range(..=key).next_back();
     let after = self.strip.range(key..).next();
     [before, after]
       .into_iter()
       .flatten()
-      .filter(|(t, _)| t.reference == key.reference && t.id == key.id)
+      .filter(|(t, _)| t.reference == key.reference && t.id == key.id && t.layer == key.layer)
       .min_by(|a, b| {
         let distance = |t: &Tile| (t.time.unwrap_or_default().as_seconds() - time).abs();
         distance(a.0).total_cmp(&distance(b.0))
       })
-      .map(|(_, image)| image)
   }
 
   pub fn tile(&self, tile: &Tile) -> Option<&Image> {

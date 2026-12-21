@@ -233,3 +233,71 @@ fn reject_cycles_ambiguous_placements_and_invalid_text_without_partial_changes()
 
 #[path = "finishing/color.rs"]
 mod color;
+
+#[test]
+fn a_layer_keeps_its_identity_when_its_opacity_and_grid_change() {
+  let base = edit();
+  let grid = json!({"rows":2,"columns":2,"amount":0.4,"offsets":[[0,0],[0,0],[0,0],[0.25,-0.25]]});
+  let control = |owner: &str, layer: &str, opacity: f64, mesh: Value| {
+    batch(json!([
+      {"op":"set_opacity","id":owner,"layer":layer,"opacity":opacity},
+      {"op":"set_mesh","id":owner,"layer":layer,"mesh":mesh}
+    ]))
+  };
+  for (owner, name) in [("room", "sign"), ("first", "name"), ("film", "line")] {
+    let change = control(owner, name, 0.25, grid.clone());
+    let changed = base.edit(&change).unwrap();
+    let layer = changed
+      .get(&id(owner))
+      .unwrap()
+      .object
+      .layer(&id(name))
+      .unwrap();
+    assert_eq!(layer.opacity, 0.25);
+    assert_eq!(layer.mesh.as_ref().unwrap().amount, 0.4);
+    let restored = changed
+      .edit(&control(owner, name, 1., Value::Null))
+      .unwrap();
+    assert_eq!(restored, base);
+    let bad = control(owner, name, 1.01, grid.clone());
+    assert!(changed.edit(&bad).is_err());
+    assert!(
+      base
+        .edit(&control(owner, "absent", 0.1, grid.clone()))
+        .is_err()
+    );
+    assert!(
+      base
+        .edit(&control(
+          owner,
+          name,
+          0.1,
+          json!({"columns":2,"rows":2,"offsets":[]})
+        ))
+        .is_err()
+    );
+    assert!(
+      serde_json::from_value::<Edit>(json!({"op":"set_mesh","id":owner,"layer":name})).is_err()
+    );
+  }
+  let all = base
+    .edit(
+      &[
+        control("room", "sign", 0.25, grid.clone()),
+        control("first", "name", 0.5, grid.clone()),
+        control("film", "line", 0.75, grid),
+      ]
+      .concat(),
+    )
+    .unwrap();
+  let f = all.frame(&id("film"), Time::millis(1820)).unwrap();
+  let Content::Scene { layers, .. } = &f.picture.content else {
+    panic!()
+  };
+  assert_eq!(layers[0].opacity, 0.25);
+  assert_eq!(effect(&f.picture.post, 1).opacity, 0.5);
+  assert_eq!(effect(&f.post, 0).opacity, 0.75);
+  for item in [&layers[0], effect(&f.picture.post, 1), effect(&f.post, 0)] {
+    assert_eq!(item.mesh.as_ref().unwrap().amount, 0.4);
+  }
+}

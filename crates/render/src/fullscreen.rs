@@ -13,6 +13,25 @@ impl Fullscreen {
     blend: Option<wgpu::BlendState>,
   ) -> Self {
     let shader = gpu.device.create_shader_module(shader);
+    Self::compile(gpu, label, &shader, blend, 1, "fragment")
+  }
+  pub fn sampled(
+    gpu: &Gpu,
+    entry: &str,
+    shader: &wgpu::ShaderModule,
+    blend: Option<wgpu::BlendState>,
+    count: u32,
+  ) -> Self {
+    Self::compile(gpu, entry, shader, blend, count, entry)
+  }
+  fn compile(
+    gpu: &Gpu,
+    label: &str,
+    shader: &wgpu::ShaderModule,
+    blend: Option<wgpu::BlendState>,
+    count: u32,
+    entry: &str,
+  ) -> Self {
     Self(
       gpu
         .device
@@ -20,17 +39,20 @@ impl Fullscreen {
           label: Some(label),
           layout: None,
           vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vertex"),
             compilation_options: Default::default(),
             buffers: &[],
           },
           primitive: Default::default(),
           depth_stencil: None,
-          multisample: Default::default(),
+          multisample: wgpu::MultisampleState {
+            count,
+            ..Default::default()
+          },
           fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fragment"),
+            module: shader,
+            entry_point: Some(entry),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
               format: LINEAR,
@@ -69,10 +91,20 @@ impl Fullscreen {
     load: wgpu::LoadOp<wgpu::Color>,
   ) {
     let view = target.create_view(&Default::default());
+    self.write_view(encoder, &view, group, load, None)
+  }
+  pub fn write_view(
+    &self,
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    group: &wgpu::BindGroup,
+    load: wgpu::LoadOp<wgpu::Color>,
+    strip: Option<(u32, u32, u32)>,
+  ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
       label: Some("fullscreen"),
       color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-        view: &view,
+        view,
         depth_slice: None,
         resolve_target: None,
         ops: wgpu::Operations {
@@ -82,6 +114,9 @@ impl Fullscreen {
       })],
       ..Default::default()
     });
+    if let Some((y, width, height)) = strip {
+      pass.set_viewport(0., y as f32, width as f32, height as f32, 0., 1.);
+    }
     pass.set_pipeline(&self.0);
     pass.set_bind_group(0, group, &[]);
     pass.draw(0..3, 0..1);

@@ -41,6 +41,10 @@ impl Shape {
     }
   }
 
+  pub fn triangles(&self) -> u32 {
+    self.count / 3
+  }
+
   pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, sample: u32) {
     pass.set_vertex_buffer(0, self.buffer.slice(..));
     pass.draw(0..self.count, sample..sample + 1);

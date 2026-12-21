@@ -7,7 +7,7 @@ mod shots;
 mod spatial;
 
 use super::*;
-use crate::preview::Tile;
+use crate::preview::{ModelTile, Tile};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 /// Show the selected layer in long inspectors once, then leave scrolling
@@ -142,7 +142,7 @@ impl VisibleThumbnails {
       .count();
     let samples = visible
       .iter()
-      .map(|tile| serde_json::json!({"id":tile.id, "time":tile.time, "reference":tile.reference}))
+      .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer, "time":tile.time, "reference":tile.reference}))
       .collect::<Vec<_>>();
     serde_json::json!({"visible":visible.len(),"ready":ready,"links":*self.links.borrow(),"samples":samples})
   }
@@ -247,13 +247,32 @@ impl Review {
     let tile = Tile {
       reference,
       id: id.clone(),
+      layer: None,
       time: Some(at),
     };
-    let moving = !reference
+    self.detail_tile(tile, width, height)
+  }
+
+  fn detail_tile(&self, mut tile: Tile, width: f32, height: f32) -> Div {
+    let moving = !tile.reference
       && (self.transport.playing() || self.scrub.is_some())
-      && self.model.project.sequence(id).is_err();
+      && self.model.project.sequence(&tile.id).is_err();
     let still = if moving {
-      self.preview.nearest(&tile)
+      if let Some((key, image)) = self.preview.nearest(&tile) {
+        // Keep this instance in the working set until the exact sample
+        // is requested on pause. Never borrow a neighbouring instance.
+        tile = key.clone();
+        Some(image)
+      } else {
+        if let Some(item) = tile
+          .layer
+          .as_ref()
+          .and_then(|l| self.model.project.get(&tile.id).ok()?.object.layer(l))
+        {
+          tile.time = Some(item.span.start);
+        }
+        self.preview.tile(&tile)
+      }
     } else {
       self.preview.tile(&tile)
     };
@@ -268,10 +287,10 @@ impl Review {
     let content = match still {
       Some(Ok(still)) => base.child(monitor::still(still.clone())),
       Some(Err(_)) => base.child(Icon::Hidden.draw(AMBER, 13.)),
-      None if moving => self.thumbnail(id, width, height),
+      None if moving && tile.layer.is_none() => self.thumbnail(&tile.id, width, height),
       None => base.child(space()),
     };
-    if moving {
+    if moving && tile.layer.is_none() {
       content
     } else {
       self.inspector_thumbnails.observe(tile, content)

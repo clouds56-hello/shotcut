@@ -201,3 +201,106 @@ fn the_same_detail_stays_in_place_through_a_deformed_surface_export() -> Result<
   }
   Ok(())
 }
+
+#[test]
+fn transparent_surfaces_change_order_locally_in_the_movie() -> Result<()> {
+  let duration = Time::seconds(1);
+  let pane = |name: &str, yaw: f64, albedo: [f32; 3]| Layer {
+    id: id(name),
+    source: id("card"),
+    span: Span {
+      start: Time::ZERO,
+      duration,
+    },
+    offset: Time::ZERO,
+    time_map: TimeMap::default(),
+    transform: Transform {
+      width: 245.,
+      height: 140.,
+      yaw,
+      ..Default::default()
+    },
+    material: Some(Material {
+      albedo,
+      unlit: true,
+      ..Default::default()
+    }),
+    opacity: 0.5,
+    visible: true,
+    mesh: None,
+    motion: None,
+  };
+  let mut red = pane("red", 39., [1., 0., 0.]);
+  red.motion = Some(Motion::Inline {
+    animation: Animation {
+      duration,
+      channels: vec![Channel {
+        target: None,
+        property: Property::Z,
+        keys: [(0, -39.), (1, 39.)]
+          .map(|(s, value)| Key {
+            at: Time::seconds(s),
+            value,
+            easing: Easing::Linear,
+          })
+          .into(),
+      }],
+    },
+  });
+  let blue = pane("blue", -39., [0., 0., 1.]);
+  let mut back = pane("back", 0., [0.; 3]);
+  back.opacity = 1.;
+  back.transform.z = -140.;
+  back.transform.width = 540.;
+  back.transform.height = 320.;
+  let take = Shot {
+    size: SIZE,
+    duration,
+    source: id("stage"),
+    offset: Time::ZERO,
+    post: vec![],
+    motion: None,
+    time_map: TimeMap::default(),
+    camera: Camera {
+      projection: Projection::Perspective { distance: 420. },
+      ..Default::default()
+    },
+    tracking: None,
+    focus_target: None,
+  };
+  let film = single(
+    vec![red, back, blue],
+    take,
+    vec![("card", Object::Geometry(Geometry::Panel.into()))],
+  )?;
+  let dir = tempfile::tempdir()?;
+  let root = MediaRoot::new(dir.path())?;
+  let seq = id("film");
+  let file = dir.path().join("through-glass.mp4");
+  assert_eq!(export(root.clone(), &film, &seq, &file, true)?.frames, 25);
+  let mut engine = Engine::new(root)?;
+  let mut movie = Video::open(&file)?;
+  for ms in [0, 320, 520, 800, 960, 40] {
+    let t = Time::millis(ms);
+    let live = engine.pixels(&film, &seq, t)?;
+    let decoded = decode(&mut engine, &mut movie, t)?;
+    for (x, red) in [(114, true), (206, false), (160, ms > 500)] {
+      if x == 160 && (400..620).contains(&ms) {
+        continue;
+      }
+      let expected = if red {
+        [188, 0, 137, 255]
+      } else {
+        [137, 0, 188, 255]
+      };
+      for (picture, tol) in [(&live, 2), (&decoded, 11)] {
+        let got = picture.pixel(x, 90);
+        assert!(
+          got.iter().zip(expected).all(|(c, e)| c.abs_diff(e) <= tol),
+          "{ms}ms at {x}: {got:?} vs {expected:?}"
+        );
+      }
+    }
+  }
+  Ok(())
+}

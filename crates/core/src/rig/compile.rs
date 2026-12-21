@@ -14,6 +14,7 @@ pub(crate) struct Plan {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Node {
+  pub role: bool,
   pub attachment: Option<usize>,
   pub aim: Option<usize>,
   pub arm: Option<usize>,
@@ -65,6 +66,9 @@ impl Plan {
       result
         .bindings
         .push(result.bind(project, id, scene, b, &mut drivers)?);
+    }
+    for &index in result.bindings.iter().flatten() {
+      result.nodes[index].role = true;
     }
     for (&(i, p), spans) in drivers.iter_mut() {
       spans.sort_unstable();

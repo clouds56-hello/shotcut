@@ -29,6 +29,7 @@ pub(crate) struct Surface {
   pub normal: [[f32; 4]; 4],
   pub clip: [[f32; 4]; 4],
   axial: f64,
+  pub depth_range: [f64; 2],
 }
 
 pub(super) fn is_stage(p: &Picture) -> bool {
@@ -320,6 +321,7 @@ impl Visit<'_> {
     // along the observer axis than any corner of the undeformed panel.
     let bounds = layer.model_bounds();
     let mut outside = [true; 5];
+    let mut depth_range = [f64::INFINITY, f64::NEG_INFINITY];
     for v in bounds.corners() {
       let ([x, y, z, w], axial) = self.view.project(point(&model, v));
       ensure!(
@@ -327,6 +329,7 @@ impl Visit<'_> {
         "projection out of range"
       );
       self.extent = self.extent.max(axial.abs());
+      depth_range = [depth_range[0].min(axial), depth_range[1].max(axial)];
       let [kx, ky, f, _] = self.view.lens.map(f64::from);
       let dx = (kx * (w - f)).abs();
       let dy = (ky * (w - f)).abs();
@@ -382,6 +385,7 @@ impl Visit<'_> {
       normal,
       clip,
       axial,
+      depth_range,
     });
     Ok(())
   }

@@ -188,24 +188,6 @@ impl Review {
       .child(numbers("Authored", layer.authored, SOFT))
       .child(numbers("Animated", layer.animated, BLUE))
       .child(numbers("Scene", layer.world, MINT));
-    if let Some(mesh) = &layer.mesh {
-      panel = panel.child(
-        row()
-          .w_full()
-          .child(txt("Grid", SOFT, 11.))
-          .child(space())
-          .child(mono(
-            format!(
-              "{} × {}    {:.1}%",
-              mesh.columns,
-              mesh.rows,
-              mesh.amount * 100.
-            ),
-            0x77d7ff,
-            11.,
-          )),
-      );
-    }
     for cue in &layer.cues {
       panel = panel.child(field(
         format!("{} · {}", cue.binding, cue.target),

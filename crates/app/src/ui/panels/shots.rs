@@ -6,7 +6,18 @@ struct LayerRow<'a> {
   layer: &'a Layer,
   local: Option<Time>,
   z: Option<f64>,
+  opacity: f64,
   focus: Option<String>,
+}
+
+pub(super) fn opacity_field(authored: f64, now: f64) -> Div {
+  let percent = |v: f64| format!("{:.1}%", v * 100.);
+  let value = if percent(authored) == percent(now) {
+    percent(now)
+  } else {
+    format!("{} → {}", percent(authored), percent(now))
+  };
+  field("Opacity", value)
 }
 
 impl Review {
@@ -47,24 +58,16 @@ impl Review {
         .child(space())
         .child(txt("Preview only", SOFT, 10.5)),
     );
-    let mut layers = s.layers.iter().zip(&pose.layers).collect::<Vec<_>>();
-    // Objects can cross repeatedly. Keep controls in place while playing.
-    if illumination.is_none() {
-      layers.sort_by(|a, b| {
-        a.1
-          .world
-          .z
-          .partial_cmp(&b.1.world.z)
-          .unwrap_or(std::cmp::Ordering::Equal)
-      });
-    }
-    for (layer, sample) in layers.into_iter().rev() {
+    // Keep the pinned lane order through crossings. The renderer and
+    // the depth readout use the sampled Z independently of these rows.
+    for (layer, sample) in s.layers.iter().zip(&pose.layers).rev() {
       let line = self.layer_row(
         LayerRow {
           owner: scene,
           layer,
           local: sample.local,
           z: Some(sample.world.z),
+          opacity: sample.opacity,
           focus: picture.filter(|p| p.camera.lens.is_some()).map(|p| {
             let z = p.camera.local(sample.world.position())[2];
             let radius = p.camera.blur_radius(z, s.size, p.size);
@@ -92,11 +95,33 @@ impl Review {
         .as_ref()
         .is_some_and(|(owner, key)| owner == scene && *key == layer.id)
       {
+        let mut readout = column()
+          .flex_none()
+          .child(opacity_field(layer.opacity, sample.opacity));
+        if let Some(mesh) = &sample.mesh {
+          readout = readout.child(
+            row()
+              .w_full()
+              .child(txt("Grid", SOFT, 11.))
+              .child(space())
+              .child(mono(
+                format!(
+                  "{} × {}    {:.1}%",
+                  mesh.columns,
+                  mesh.rows,
+                  mesh.amount * 100.
+                ),
+                0x77d7ff,
+                11.,
+              )),
+          );
+        }
         body = body.child(
           self.detail_scroll().expanded(
             line,
             column()
               .flex_none()
+              .child(self.trace_control("layer-surface", readout))
               .when(illumination.is_some(), |c| {
                 c.child(self.instance_details(layer, sample.local, cx))
               })
@@ -164,6 +189,13 @@ impl Review {
             layer,
             local: layer.span.local(at).ok().flatten(),
             z: None,
+            opacity: layer
+              .span
+              .local(at)
+              .ok()
+              .flatten()
+              .and_then(|local| self.model.project.layer_at(layer, local).ok())
+              .map_or(layer.opacity, |(_, value, _)| value),
             focus: None,
           },
           cx,
@@ -180,6 +212,7 @@ impl Review {
       layer,
       local,
       z,
+      opacity,
       focus,
     } = row_data;
     let key = (owner.clone(), layer.id.clone());
@@ -279,7 +312,14 @@ impl Review {
         .rounded(px(4.))
         .hover(|s| s.bg(rgb(HOVER)))
         .child({
-          let tile = if show_input {
+          let tile = if let Some(model) = ModelTile::for_layer(&m.project, owner, layer) {
+            let at = layer
+              .span
+              .start
+              .sample_plus(local.unwrap_or_default())
+              .unwrap_or(layer.span.start);
+            self.detail_tile(model.tile(false, at), 34., 22.)
+          } else if show_input {
             self.sample_thumbnail(&layer.source, source_time, 34., 22.)
           } else {
             self.inspector_thumbnail(&layer.source, 34., 22.)
@@ -361,32 +401,58 @@ impl Review {
           .size(px(23.)),
         )
         .child(
-          button(
-            cx,
-            element("eye"),
-            if hidden || suppressed {
-              Icon::Hidden
-            } else {
-              Icon::Eye
-            },
-            if hidden || suppressed {
-              "Show in preview"
-            } else {
-              "Hide in preview"
-            },
-            hidden,
-            op(if hidden || suppressed {
-              LayerMode::Shown
-            } else {
-              LayerMode::Hidden
-            }),
-          )
-          .size(px(23.)),
+          self.trace_control(
+            format!("eye-{owner}-{}", layer.id),
+            div().flex_none().child(
+              button(
+                cx,
+                element("eye"),
+                if hidden || suppressed {
+                  Icon::Hidden
+                } else {
+                  Icon::Eye
+                },
+                if hidden || suppressed {
+                  "Show in preview"
+                } else {
+                  "Hide in preview"
+                },
+                hidden,
+                op(if hidden || suppressed {
+                  LayerMode::Shown
+                } else {
+                  LayerMode::Hidden
+                }),
+              )
+              .size(px(23.)),
+            ),
+          ),
         );
     }
+    // Keep a fixed row height as an animated fade crosses full opacity.
+    // An eye switch changes preview visibility alone.
     let line = match annotation {
       None => line,
       Some(note) => column().flex_none().child(line).child(note),
+    };
+    let overlay = z.is_none()
+      && (layer.opacity != 1.
+        || layer
+          .motion
+          .as_ref()
+          .and_then(|motion| m.project.animation(motion).ok())
+          .is_some_and(|a| {
+            a.channels
+              .iter()
+              .any(|c| c.property == review_core::Property::Opacity)
+          }));
+    let line = if overlay {
+      column()
+        .flex_none()
+        .child(line)
+        .child(opacity_field(layer.opacity, opacity))
+    } else {
+      line
     };
     if mapped
       && (opened || z.is_none())

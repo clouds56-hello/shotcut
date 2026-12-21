@@ -11,11 +11,12 @@ struct Params {
   tint:vec4<f32>,
   orientation:vec4<f32>,
   video:vec4<f32>,
-  // Straight alpha, unlit, number of lights, reserved.
+  // Straight alpha, unlit, number of lights, visible faces.
   flags:vec4<f32>,
   lens:vec4<f32>,
   ambient:vec4<f32>,
   lamps:array<Lamp,8>,
+  primitive:vec4<u32>,
 }
 
 @group(0) @binding(3) var chroma:texture_2d<f32>;
@@ -36,6 +37,10 @@ struct Corner {
   @location(2) uv:vec2<f32>,
   @builtin(instance_index) sample_index:u32
 ) -> Corner {
+  return stage_vertex(pos,normal,uv,sample_index);
+}
+
+fn stage_vertex(pos:vec3<f32>,normal:vec3<f32>,uv:vec2<f32>,sample_index:u32)->Corner{
   let model=vec4<f32>(pos,1.);
   var film=p.clip*model;
   // Sixteen stratified pupil positions. Opposite samples cancel residual
@@ -72,10 +77,16 @@ fn light(in:Corner) -> vec3<f32> {
 }
 
 fn shade(in:Corner, opaque:bool, front:bool) -> vec4<f32>{
+  let color=surface(in,front);
+  if((color.a>=1.)!=opaque){discard;}
+  return color;
+}
+
+fn surface(in:Corner, front:bool)->vec4<f32>{
   if (select(p.flags.w>0.,p.flags.w<0.,front)) { discard; }
   let tex=read_input(in.uv,p.flags.x);
   let alpha=tex.a*p.tint.a;
-  if(alpha<=0. || ((alpha>=1.)!=opaque)){discard;}
+  if(alpha<=0.){discard;}
   return vec4<f32>(tex.rgb*light(in)*p.tint.rgb*p.tint.a,alpha);
 }
 

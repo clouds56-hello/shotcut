@@ -142,3 +142,59 @@ fn compare_and_copy_a_recorded_proposal_before_assembly() -> Result<()> {
   );
   Ok(())
 }
+
+#[test]
+fn inspect_a_model_without_needing_its_neighbours_or_changing_the_edit() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let root = temp.path().canonicalize()?;
+  let mut s = Session {
+    media_root: Some(root.clone()),
+    working: Some(root.join("sample.changes")),
+    project: Some(root.join("trial.review")),
+    ..Default::default()
+  };
+  let init = run(&s, json!({"op":"init"}))?;
+  let start = run(
+    &s,
+    json!({"op":"checkout","revision":init["branches"]["main"]}),
+  )?;
+  let at = Time::seconds(1);
+  let span = json!({"start":Time::ZERO,"duration":Time::seconds(2)});
+  let size = json!({"width":620,"height":420});
+  let edits = run(
+    &s,
+    json!({"op":"apply","token":start["token"],"edits":[
+      {"op":"create","id":"panel","name":"Pane","object":{"kind":"geometry","shape":"panel"}},
+      {"op":"create","id":"offline","name":"Sky","object":{"kind":"media","path":"offline.png","media":{"kind":"image","size":size}}},
+      {"op":"create","id":"stage","name":"Glass","object":{"kind":"scene_3d","size":size,"duration":Time::seconds(2),"layers":[
+        {"id":"background","source":"offline","span":span,"transform":size},
+        {"id":"blue","source":"panel","visible":false,"opacity":0.5,"span":span,"material":{"unlit":true,"albedo":[0,0,1]},
+          "transform":{"width":80,"height":43,"x":-400,"yaw":48}}
+      ]}}
+    ]}),
+  )?;
+  let snapshot = || fs::read(root.join("sample.changes"));
+  let before = snapshot()?;
+  let mut op = json!({"op":"render_source","id":"stage","layer":"blue","at":at,"from":{"kind":"working","token":edits["token"]},"preview_edge":160});
+  let out = root.join("isolated.png");
+  s.output = Some(out.clone());
+  let meta = run(&s, op.clone())?;
+  assert_eq!(meta["layer"], "blue");
+  let pixels = image::open(out)?.into_rgba8();
+  assert_eq!(pixels.dimensions(), (160, 90));
+  let [r, g, b, a] = pixels.get_pixel(80, 45).0;
+  assert!(
+    r < 5 && g < 5 && b > 180 && a.abs_diff(128) <= 1,
+    "{r} {g} {b} {a}"
+  );
+  assert_eq!(pixels.get_pixel(10, 45).0[3], 0);
+  s.output = Some(root.join("bad.png"));
+  op["suggested"] = json!(true);
+  assert!(run(&s, op.clone()).is_err());
+  op["suggested"] = json!(false);
+  op["layer"] = json!("background");
+  assert!(run(&s, op).is_err());
+  assert!(!root.join("bad.png").exists());
+  assert_eq!(before, snapshot()?);
+  Ok(())
+}

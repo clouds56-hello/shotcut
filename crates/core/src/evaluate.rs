@@ -319,6 +319,70 @@ impl Project {
     })
   }
 
+  /// Frame a single placed model at a scene instant. Its own lighting,
+  /// rig, material, deformation and alpha still apply. Leave disabled
+  /// instances inspectable without rendering their neighbours.
+  pub fn instance_picture(&self, scene: &Id, layer: &Id, at: Time) -> Result<Picture, Error> {
+    let Object::Scene3D(set) = &self.get(scene)?.object else {
+      return Err(invalid(scene, "expected a 3D scene"));
+    };
+    let stage = &set.stage;
+    let Some(item) = stage.layers.iter().find(|l| l.id == *layer) else {
+      return Err(invalid(scene, format!("unknown layer '{layer}'")));
+    };
+    if !matches!(self.get(&item.source)?.object, Object::Geometry(_)) {
+      return Err(invalid(scene, "expected a geometry layer"));
+    }
+    let mut eval = Evaluator::new(self);
+    let pose = self
+      .rig_drives(scene, layer)
+      .then(|| eval.pose(scene, at))
+      .transpose()?;
+    let sample = pose.as_deref().and_then(|p| p.get(layer));
+    let plane = eval
+      .plane(item, at, sample, PlaneMode::Isolated)?
+      .ok_or_else(|| invalid(scene, "time outside the layer"))?;
+
+    // Frame the placed bounds, including displaced vertices and off-centre
+    // pivots. Do not undo the apparent narrowing of a card as it turns.
+    let bounds = plane.inspection_box();
+    let size = Size {
+      width: 1280,
+      height: 720,
+    };
+    let mut w = bounds.width;
+    let mut h = bounds.height;
+    for point in plane.model_bounds().corners() {
+      let [x, y, _] = plane.transform.point3(point.map(|v| v + 0.5));
+      w = w.max(2. * (x - bounds.x).abs());
+      h = h.max(2. * (y - bounds.y).abs());
+    }
+    let mut camera = Camera {
+      x: bounds.x,
+      y: bounds.y,
+      z: bounds.z,
+      ..Default::default()
+    };
+    let extent = (w / f64::from(size.width)).max(h / f64::from(size.height));
+    camera.zoom = 0.91 / (extent.max(1e-10) * camera.fit(stage.size, size));
+    Ok(Picture {
+      shot: scene.clone(),
+      at,
+      size,
+      camera,
+      target: None,
+      content: Content::Scene {
+        scene: scene.clone(),
+        at,
+        size: stage.size,
+        lighting: Some(set.lighting.clone()),
+        layers: vec![plane],
+        links: vec![],
+      },
+      post: vec![],
+    })
+  }
+
   /// Preview an optional gate without writing a shot or applying its post.
   pub fn suggested_picture(&self, id: &Id, at: Time, gate: Option<Size>) -> Result<Picture, Error> {
     let proposal = self.camera_suggestion_at(id, at, gate)?;
@@ -380,6 +444,12 @@ impl Project {
     // Bound expansion of graphs in which repeated placements share inputs.
     Evaluator::new(self).picture(shot, at)
   }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PlaneMode {
+  Composited,
+  Isolated,
 }
 
 struct Evaluator<'a> {
@@ -452,7 +522,7 @@ impl<'a> Evaluator<'a> {
         Effect::Contrast { amount } => Effect::Contrast { amount },
         Effect::Blur { sigma } => Effect::Blur { sigma },
         Effect::Overlay { ref layer } => {
-          let Some(plane) = self.plane(layer, at, None)? else {
+          let Some(plane) = self.plane(layer, at, None, PlaneMode::Composited)? else {
             continue;
           };
           Effect::Overlay {
@@ -469,8 +539,9 @@ impl<'a> Evaluator<'a> {
     layer: &Layer,
     at: Time,
     pose: Option<&LayerPose>,
+    mode: PlaneMode,
   ) -> Result<Option<Plane>, Error> {
-    if !layer.visible {
+    if !layer.visible && mode == PlaneMode::Composited {
       return Ok(None);
     }
     let Some(local) = layer.span.local(at)? else {
@@ -481,7 +552,7 @@ impl<'a> Evaluator<'a> {
     } else {
       self.project.layer_at(layer, local)?
     };
-    if opacity == 0. {
+    if opacity == 0. && mode == PlaneMode::Composited {
       return Ok(None);
     }
     let time = layer.timing(local)?.input;
@@ -545,7 +616,12 @@ impl<'a> Evaluator<'a> {
         };
         let mut layers = Vec::new();
         for (i, layer) in s.layers.iter().enumerate() {
-          if let Some(plane) = self.plane(layer, at, posed.as_ref().map(|p| &p.layers[i]))? {
+          if let Some(plane) = self.plane(
+            layer,
+            at,
+            posed.as_ref().map(|p| &p.layers[i]),
+            PlaneMode::Composited,
+          )? {
             layers.push(plane);
           }
         }

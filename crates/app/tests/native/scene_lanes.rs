@@ -316,3 +316,55 @@ fn follow_a_library_scene_through_a_held_insert_and_preserve_its_use() -> Result
   assert_eq!(old_tracks["routes"].as_array().unwrap().len(), 2);
   app.quit()
 }
+
+#[test]
+fn eyes_stay_on_their_layer_when_depth_crosses_during_a_shot() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("depth-rows")?;
+  let app = Hidden::open(&dir, &project, 1240, 820, &out)?;
+  let old = app.ready()?;
+  let d = Time::seconds(2);
+  let size = json!({"width":640,"height":360});
+  let span = json!({"start":Time::ZERO,"duration":d});
+  let edit = app.send(json!({"op":"apply","token":old["token"],"edits":[
+    {"op":"create","id":"cards","name":"Depth crossing","object":{"kind":"scene_2d","size":size,"duration":d,"layers":[
+      {"id":"trees","source":"forest","span":span,"transform":size},
+      {"id":"footage","source":"summit","span":span,"transform":size,
+        "motion":{"kind":"inline","animation":{"duration":d,"channels":[
+          {"property":"z","keys":[{"at":Time::ZERO,"value":-50.},{"at":d,"value":50.}]}
+        ]}}}
+    ]}},
+    {"op":"create","id":"over","name":"Crossing","object":{"kind":"shot","source":"cards","size":size,"duration":d}},
+    {"op":"create","id":"stack","name":"Changing depth","object":{"kind":"sequence","frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"depth","shot":"over"}],"size":size}}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  app.send(json!({"op":"select_sequence","id":"stack"}))?;
+  app.send(json!({"op":"scene_lanes","scene":"cards"}))?;
+  app.send(seek(1, 4))?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let before = docs();
+  let eye = "eye-cards-footage";
+  let behind = app.wait(|v| ready(v) && v["inspector_rows"]["links"][eye].is_array())?;
+  let pos = &behind["inspector_rows"]["links"][eye];
+  assert!(pos[1].as_f64() < behind["inspector_rows"]["links"]["eye-cards-trees"][1].as_f64());
+  app.capture("behind")?;
+  assert_eq!(
+    app.click_control(eye)?["hidden"],
+    json!([["cards", "footage"]])
+  );
+  app.send(seek(7, 4))?;
+  let front = app.ready()?;
+  assert_eq!(&front["inspector_rows"]["links"][eye], pos);
+  let hidden = app.capture("hidden")?;
+  app.send(json!({"op":"pointer_test","from":pos}))?;
+  assert_eq!(app.ready()?["hidden"], json!([]));
+  let revealed = app.capture("front")?;
+  assert!(monitor_distance(&hidden, &revealed) > 10.);
+  assert_eq!(before, docs());
+  app.quit()
+}

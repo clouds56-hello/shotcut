@@ -79,6 +79,19 @@ impl ScenePose {
 }
 
 impl Project {
+  /// Local animation can be evaluated independently unless this
+  /// particular layer receives a role or a solved constraint.
+  pub fn rig_drives(&self, scene: &Id, layer: &Id) -> bool {
+    let Some(plan) = self.rigs.get(scene) else {
+      return false;
+    };
+    let Some(&i) = plan.indices.get(layer) else {
+      return false;
+    };
+    let node = &plan.nodes[i];
+    node.role || node.attachment.is_some() || node.aim.is_some() || node.arm.is_some()
+  }
+
   /// Sample a prospective rig or camera point without editing the scene.
   pub fn anchor_point(&self, id: &Id, at: Time, target: &Anchor) -> Result<[f64; 3], Error> {
     let owner = &self.get(id)?.object;

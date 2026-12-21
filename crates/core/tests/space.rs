@@ -228,3 +228,70 @@ fn instance_bounds_follow_local_pivots_and_fresh_geometry_across_edits() {
       .any(|entry| entry.id == &id("space") && entry.kind == SourceKind::Scene3D)
   );
 }
+
+#[test]
+fn single_instance_follows_the_rig_and_correct_texture_clock_in_isolation() {
+  let p = setup();
+  let set = id("space");
+  for second in [0, 1, 2, 3] {
+    let at = Time::seconds(second);
+    let pose = p.scene_pose(&set, at).unwrap();
+    for layer in [id("lamp"), id("base")] {
+      let pic = p.instance_picture(&set, &layer, at).unwrap();
+      let Content::Scene {
+        size,
+        lighting,
+        layers,
+        ..
+      } = &pic.content
+      else {
+        panic!()
+      };
+      assert_eq!(lighting.as_ref(), p.get(&set).unwrap().object.lighting());
+      assert_eq!(layers.len(), 1);
+      let plane = &layers[0];
+      assert_eq!(plane.layer, layer);
+      assert_eq!(plane.transform, pose.get(&layer).unwrap().world);
+      let pivot = plane.inspection_box().position();
+      let [x, y] = pic.camera.project(pivot, *size, pic.size).unwrap();
+      close(x, 0.5);
+      close(y, 0.5);
+      for corner in plane.model_bounds().corners() {
+        let pt = plane.transform.point3(corner.map(|v| v + 0.5));
+        let uv = pic.camera.project(pt, *size, pic.size).unwrap();
+        assert!(uv.iter().all(|v| (0.04..=0.96).contains(v)));
+      }
+      let Content::Geometry {
+        asset,
+        material,
+        texture,
+        ..
+      } = &plane.content
+      else {
+        panic!()
+      };
+      assert_eq!(asset, &id("solid"));
+      assert_eq!(texture.is_some(), layer == id("base"));
+      if let Some(texture) = texture.as_deref() {
+        assert_eq!(material.albedo, [0.6, 0.8, 1.]);
+        let Content::Media { input, .. } = texture else {
+          panic!()
+        };
+        assert_eq!(input.media, id("video"));
+        assert_eq!(input.at, Time::seconds(3 + second));
+      }
+    }
+  }
+  assert!(
+    p.instance_picture(&set, &id("lamp"), Time::seconds(4))
+      .is_err()
+  );
+  assert!(
+    p.instance_picture(&set, &id("missing"), Time::ZERO)
+      .is_err()
+  );
+  assert!(
+    p.instance_picture(&id("take"), &id("base"), Time::ZERO)
+      .is_err()
+  );
+}

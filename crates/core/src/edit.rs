@@ -104,6 +104,17 @@ pub enum Edit {
     layer: Id,
     transform: Transform,
   },
+  SetOpacity {
+    id: Id,
+    layer: Id,
+    opacity: f64,
+  },
+  SetMesh {
+    id: Id,
+    layer: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    mesh: Option<crate::Mesh>,
+  },
   SetVisibility {
     id: Id,
     layer: Id,
@@ -427,7 +438,10 @@ impl Project {
           .ok_or_else(|| invalid(id, format!("unknown grade '{pass}'")))?;
         slot.clone_from(grade);
       }
-      Edit::SetTransform { id, layer, .. } | Edit::SetVisibility { id, layer, .. } => {
+      Edit::SetTransform { id, layer, .. }
+      | Edit::SetOpacity { id, layer, .. }
+      | Edit::SetMesh { id, layer, .. }
+      | Edit::SetVisibility { id, layer, .. } => {
         let item = self
           .mutable(id)?
           .object
@@ -435,6 +449,8 @@ impl Project {
           .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
         match edit {
           Edit::SetTransform { transform, .. } => item.transform = *transform,
+          Edit::SetOpacity { opacity, .. } => item.opacity = *opacity,
+          Edit::SetMesh { mesh, .. } => item.mesh.clone_from(mesh),
           Edit::SetVisibility { visible, .. } => item.visible = *visible,
           _ => unreachable!(),
         }

@@ -247,6 +247,7 @@ impl Layout {
           let incoming = Tile {
             reference,
             id: cut.shot.clone(),
+            layer: None,
             time: Some(offset.sample_plus(at).unwrap_or(offset)),
           };
           let outgoing = previous.map(|prior| {
@@ -254,6 +255,7 @@ impl Layout {
             Tile {
               reference,
               id: prior.shot.clone(),
+              layer: None,
               time: Some(tail.sample_plus(at).unwrap_or(tail)),
             }
           });
