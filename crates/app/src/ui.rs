@@ -11,7 +11,7 @@ mod resolution;
 mod retime;
 mod timeline;
 
-pub use panels::{InspectorScrolls, InspectorThumbnails};
+pub use panels::{InspectorScrolls, VisibleThumbnails};
 
 use crate::{
   control::Action,
@@ -484,6 +484,7 @@ impl Review {
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     self.inspector_thumbnails.begin_frame();
+    self.overlay_thumbnails.begin_frame();
     if self.image_zoom.scale != crate::magnify::Scale::Fit && !self.can_zoom_monitor() {
       self.image_zoom = Default::default();
       self.pan = None;

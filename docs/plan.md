@@ -371,6 +371,10 @@ Keep large recordings in their current directories. On explicit request, make li
 
 Play and seek near both ends of a selection, through retimes, transitions, held frames, a variable-rate source and compared revisions. Check mapped folders, a changed recording, a missing or damaged preview, repeated requests and cache removal. Measure extra space, cold and warm seeks and picture differences. A neighboring sample, an unannounced substitution, a link to the wrong take, stale frames after reconnection, an edit on observation or an export from a reduced copy is a failure.
 
+### Read individual frames at high magnification
+
+When four output frames fill the screen, dense thumbnails can suggest dozens of changes that will never appear in the movie. Derive the detailed ruler and pictures from each sequence's output grid. Only show one thumbnail per visible output frame at high zoom and preserve its aspect ratio. Handle an unaligned trim, a partial last frame, a pan into the middle of a single frame and different rates in a comparison. The input clock still has to go through layer offsets and speed curves. Avoid changing the authored times or the seek policy.
+
 ### How to continue
 
 Develop connected workflows across the stages. Walk through a new project from the first input to the finished movie. Inspect what a person sees and hears at each decision. Check discovery, recovery and the effect on nearby work as carefully as the edited result. Address confusing states and unnecessary work even if a narrower automated check already passes. Keep the project open to concurrent agent changes. Revisit the other stages after each pass.
@@ -529,3 +533,9 @@ Repeat continuous playback with a paired cut and a tagged 4K60 pattern. Each run
 | 4K60, earlier queue | 99 / 3,840 | 201.83 | 461.03 | 0 |
 
 During the slowest interval in the first 4K run, a read took 747 ms before the cut. The first request after it landed 35 slots past the planned entry point. Opening, seeking and reading took a further 1,660 ms. The repeat adopted all 15 planned readers. The variability calls for a reproducible interruption and recovery test. A single smooth run cannot establish a worst-case delay.
+
+### Review the layer strips
+
+A hidden viewer at 1,400 × 890 showed two selections of the same video and a filmed moving detail over a transition. The first selection held at half a second. The second read two seconds at half speed. At 64× zoom the visible interval spanned output frames 94 through 97. The four exact samples from each moving layer and one held input accounted for all nine overlay requests. Scrolling to rows 22 through 24 left only three still images. Clicking the lane moved the main transport. Both documents were unchanged.
+
+Undo restored the title and backing plate. The historical film later used its own thumbnail set after the working edit removed that sequence and reused the title ID with different text. At 860 × 580 the two caption rows, both sides of a wipe, the sound track and transport remained on screen. The first visual pass showed the playhead time under an earlier grid picture. Use the picture's own input time in the frame grid and keep the playhead value in the tooltip.

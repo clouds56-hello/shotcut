@@ -1,3 +1,5 @@
+mod overlays;
+
 use super::*;
 use crate::model::{Alignment, Audition};
 use crate::timeline::{Layout, Viewport, fraction};
@@ -18,12 +20,59 @@ fn at_x(x: Pixels, start: f32, width: f32, duration: Time) -> Time {
   .unwrap_or_default()
 }
 
-fn ruler(layout: Layout, time: Time) -> Div {
+fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
   let width = layout.width;
   let mut surface = div().w_full().h(px(23.)).relative().flex_none();
   let length = time.as_seconds() as f32;
   if length <= 0. {
     return surface;
+  }
+  // At frame-level zoom the ruler names the exact output samples.
+  if let Some(frame) = frame {
+    let slot = layout.scaled() * frame.as_seconds() as f32 / length;
+    if slot >= 18. {
+      let stride = (78. / slot).ceil() as u64;
+      let first =
+        (f64::from(layout.view.start) * time.as_seconds() / frame.as_seconds()).floor() as u64;
+      for i in first..=first.saturating_add((width / slot).ceil() as u64) {
+        let Ok(t) = frame.times(i) else {
+          break;
+        };
+        if t >= time {
+          break;
+        }
+        let x = layout.x((t.as_seconds() / time.as_seconds()) as f32);
+        let major = i.is_multiple_of(stride);
+        if i == first && x < -0.5 && x + slot >= 78. {
+          surface = surface.child(
+            mono(timecode(t, frame), DIM, 10.5)
+              .absolute()
+              .left(px(3.))
+              .top(px(1.)),
+          );
+        }
+        if x >= -0.5 && x < width {
+          surface = surface.child(
+            div()
+              .absolute()
+              .bottom(px(2.))
+              .left(px(x))
+              .w(px(1.))
+              .h(px(if major { 7. } else { 4. }))
+              .bg(rgb(if major { DIM } else { EDGE })),
+          );
+          if major && x + 76. < width {
+            surface = surface.child(
+              mono(timecode(t, frame), SOFT, 10.5)
+                .absolute()
+                .left(px(x + 3.))
+                .top(px(1.)),
+            );
+          }
+        }
+      }
+      return surface;
+    }
   }
   let desired = (length * 76. / layout.scaled()).max(0.01);
   let n = 10f32.powf(desired.log10().floor());
@@ -113,10 +162,14 @@ impl Review {
       .h(px(height))
       .w(px((width - 1.).max(1.)))
       .overflow_hidden()
-      .bg(rgb(DARK))
+      .bg(rgb(if width > height * 2.15 {
+        0x191d23
+      } else {
+        DARK
+      }))
       .justify_center();
     match self.preview.tile(key) {
-      Some(Ok(sample)) => frame.child(monitor::surface(sample.clone(), true)),
+      Some(Ok(sample)) => frame.child(monitor::surface(sample.clone(), width <= height * 2.15)),
       Some(Err(_)) => frame.child(Icon::Hidden.draw(AMBER, 14.)),
       None => frame,
     }
@@ -357,99 +410,6 @@ impl Review {
     rows
   }
 
-  fn overlays(&self, height: f32) -> Stateful<Div> {
-    let m = &self.model;
-    let layout = self.layout;
-    let total = m.total().as_seconds();
-    let left = f64::from(layout.view.start) * total;
-    let mut stack = column()
-      .id("timeline-overlays")
-      .w_full()
-      .h(px(height))
-      .flex_none()
-      .overflow_y_scroll()
-      .gap(px(2.));
-    for (lane, items) in m.overlay_rows.iter().enumerate() {
-      let mut line = div()
-        .relative()
-        .flex_none()
-        .w_full()
-        .h(px(21.))
-        .rounded(px(4.))
-        .bg(rgb(0x24252e))
-        .overflow_hidden();
-      let first = items.partition_point(|block| block.end.as_seconds() <= left);
-      for (i, block) in items.iter().enumerate().skip(first) {
-        let x = layout.x((block.start.as_seconds() / total) as f32).max(0.);
-        if x >= layout.width {
-          break;
-        }
-        let end = layout
-          .x((block.end.as_seconds() / total) as f32)
-          .min(layout.width);
-        let width = (end - x - 1.).max(1.);
-        let Ok(owner) = m.sequence_project().get(&block.owner) else {
-          continue;
-        };
-        let Some(layer) = owner.object.layer(&block.layer) else {
-          continue;
-        };
-        let Ok(entry) = m.sequence_project().get(&layer.source) else {
-          continue;
-        };
-        let original = m.reference_only() && m.delivered_sequence().is_some();
-        let visible = layer.visible && (original || m.visibility.visible(&block.owner, &layer.id));
-        let (glyph, label) = match &entry.object {
-          Object::Title(title) => (Icon::Title, title.text.replace('\n', " · ")),
-          obj => (panels::kind(obj).0, entry.name.clone()),
-        };
-        let active = block.start <= m.at && m.at < block.end && m.source.is_none();
-        let (accent, bg) = if !visible {
-          (DIM, RAISED)
-        } else if m.sequence.as_ref() == Some(&block.owner) {
-          (0xdbc1ff, 0x423654)
-        } else {
-          (0x9acca9, 0x2a403b)
-        };
-        let tip = format!(
-          "{}  ·  {}  ·  {} – {}",
-          owner.name,
-          label,
-          seconds(block.start),
-          seconds(block.end)
-        );
-        let mut cell = row()
-          .id(SharedString::from(format!("overlay-{lane}-{i}")))
-          .absolute()
-          .left(px(x))
-          .h(px(21.))
-          .w(px(width))
-          .overflow_hidden()
-          .rounded(px(4.))
-          .bg(rgb(bg))
-          .border_1()
-          .border_color(rgb(if active || width < 4. { accent } else { bg }))
-          .gap(px(5.))
-          .tooltip(move |_, cx| cx.new(|_| icons::Tip(tip.clone().into())).into());
-        if width >= 22. {
-          cell = cell
-            .px(px(5.))
-            .child((if visible { glyph } else { Icon::Hidden }).draw(accent, 13.));
-        }
-        if width >= 46. {
-          cell = cell.child(txt(
-            label,
-            if active && visible { TEXT } else { accent },
-            11.5,
-          ));
-        }
-        line = line.child(cell);
-      }
-      stack = stack.child(line);
-    }
-    stack
-  }
-
   fn alignment_picker(&self, cx: &mut Context<Self>) -> Div {
     let mut picker = row()
       .rounded(px(6.))
@@ -629,7 +589,8 @@ impl Review {
     } else {
       m.overlay_rows.len().min(if compact { 2 } else { 3 })
     };
-    let overlay_h = (overlays as f32 * 23. - 2.).max(0.);
+    let overlay_lane_h = if compact { 30. } else { 36. };
+    let overlay_h = overlays as f32 * overlay_lane_h;
     let view = self.mix_view();
     let solo = view
       .as_ref()
@@ -713,7 +674,25 @@ impl Review {
         } else {
           "Overlays"
         };
-        col.child(track(Icon::Layers, name, overlay_h, 0xdbc1ff))
+        let total = m.overlay_rows.len();
+        if total > overlays {
+          let offset = f32::from(self.overlay_scroll.0.borrow().base_handle.offset().y);
+          let start = ((-offset / overlay_lane_h).round() as usize).min(total - overlays);
+          col.child(
+            column()
+              .h(px(overlay_h))
+              .justify_center()
+              .gap(px(4.))
+              .child(track(Icon::Layers, name, 16., 0xdbc1ff))
+              .child(mono(
+                format!("{}–{} / {}", start + 1, start + overlays, total),
+                SOFT,
+                10.,
+              )),
+          )
+        } else {
+          col.child(track(Icon::Layers, name, overlay_h, 0xdbc1ff))
+        }
       })
       .children(audio_rows.clone().map(|i| {
         let tint = if selected == Some(i) { TEXT } else { DIM };
@@ -786,13 +765,24 @@ impl Review {
       .flex_none()
       .overflow_hidden()
       .gap(px(5.))
-      .child(ruler(layout, duration))
+      .child(ruler(
+        layout,
+        duration,
+        crate::timeline::sequence_grid(m, m.reference_only()),
+      ))
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
       .when(speed_total > 0., |col| {
         col.child(self.speed_tracks(speed_h))
       })
-      .when(overlays > 0, |col| col.child(self.overlays(overlay_h)))
+      .when(overlays > 0, |col| {
+        let group = div()
+          .w_full()
+          .h(px(overlay_h))
+          .flex_none()
+          .child(self.overlay_tracks(overlay_h, overlay_lane_h, cx));
+        col.child(self.trace_control("timeline-overlays", group))
+      })
       .children(audio_rows.map(|i| self.audio_lane(i, lane_h, cx)))
       .child(
         row()

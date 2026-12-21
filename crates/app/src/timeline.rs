@@ -72,6 +72,87 @@ pub struct CellTile {
   pub incoming: Tile,
   pub outgoing: Option<Tile>,
 }
+/// Keep samples anchored to the authored interval when panning. Only
+/// enumerate the visible slots, even if a single shot fills 256 screens.
+/// A sample represents the middle of its slot. Its time is relative to
+/// this interval, before applying a trim or speed curve.
+pub fn strip_samples(
+  duration: Time,
+  width: f32,
+  target: f32,
+  viewport: std::ops::Range<f32>,
+) -> impl Iterator<Item = (f32, f32, Time)> {
+  let count = (width / target).round().clamp(1., 1_000_000.) as u32;
+  let step = width / count as f32;
+  let first = ((viewport.start / step).floor() as u32).min(count);
+  let end = ((viewport.end / step).ceil() as u32).min(count);
+  (first..end).filter_map(move |i| {
+    let numerator = u64::from(2 * i + 1);
+    let denominator = 2 * count;
+    // A fine source clock can exhaust the rational scale. Round down
+    // on that clock instead of repeatedly showing the beginning.
+    let at = duration
+      .portion(numerator, denominator)
+      .or_else(|_| {
+        let ticks = u128::from(duration.ticks()) * u128::from(numerator) / u128::from(denominator);
+        Time::new(ticks as u64, duration.scale())
+      })
+      .ok()?;
+    Some((i as f32 * step, step, at))
+  })
+}
+
+/// Once individual output frames are wider than the picture slots, use
+/// the sequence grid instead. Keep each sample at the beginning of its
+/// frame even if the viewport only intersects its right edge.
+pub fn filmstrip(
+  origin: Time,
+  duration: Time,
+  frame: Option<Time>,
+  width: f32,
+  target: f32,
+  visible: std::ops::Range<f32>,
+) -> Vec<(f32, f32, Time)> {
+  let pixels = f64::from(width) / duration.as_seconds();
+  let Some(step) = frame.filter(|t| t.as_seconds() * pixels >= f64::from(target)) else {
+    return strip_samples(duration, width, target, visible).collect();
+  };
+  let from = visible.start.max(0.);
+  let until = visible.end.min(width);
+  if until <= from {
+    return vec![];
+  }
+  let index =
+    |px: f32| ((origin.as_seconds() + f64::from(px) / pixels) / step.as_seconds()).floor() as u64;
+  let edge = |i: u64| {
+    step
+      .times(i)
+      .ok()
+      .map(|time| time.max(origin).sample_since(origin).unwrap_or_default())
+  };
+  let mut samples = vec![];
+  for i in index(from)..=index(until) {
+    let (Some(at), Some(next)) = (edge(i), edge(i.saturating_add(1))) else {
+      continue;
+    };
+    let left = ((at.as_seconds() * pixels) as f32).max(from);
+    let right = ((next.as_seconds() * pixels) as f32).min(until);
+    if right > left && at < duration {
+      samples.push((left, right - left, at));
+    }
+  }
+  samples
+}
+
+pub fn sequence_grid(m: &Model, reference: bool) -> Option<Time> {
+  let project = if reference {
+    &m.reference.as_ref()?.project
+  } else {
+    &m.project
+  };
+  Some(project.sequence(m.sequence.as_ref()?).ok()?.frame_duration)
+}
+
 impl Layout {
   pub fn from_window(w: &Window) -> Self {
     let size = w.viewport_size();
@@ -149,33 +230,29 @@ impl Layout {
         if x + width < 0. || x >= self.width {
           continue;
         }
-        let available = (width - 4.).max(1.);
         let tile_height = (self.track_height(m) - 25.) / if overlap { 2. } else { 1. };
-        let count = (available / (tile_height * 16. / 9.))
-          .round()
-          .clamp(1., if overlap { 160. } else { 99. }) as u32;
-        let step = available / count as f32;
         let mut tiles = vec![];
         let previous = overlap.then(|| &cuts[index - 1]);
-        for i in 0..count {
-          let start = i as f32 * step;
-          if x + start + step < 0. || x + start > self.width {
-            continue;
-          }
-          let at = duration
-            .portion(u64::from(2 * i + 1), 2 * count)
-            .unwrap_or_default();
+        let origin = cut.span.start.sample_plus(offset).unwrap_or(cut.span.start);
+        for (start, step, at) in filmstrip(
+          origin,
+          duration,
+          sequence_grid(m, reference),
+          to_x(duration),
+          tile_height * 16. / 9.,
+          -x..(self.width - x).min(width),
+        ) {
           let incoming = Tile {
             reference,
             id: cut.shot.clone(),
-            time: Some(offset.plus(at).unwrap_or(offset)),
+            time: Some(offset.sample_plus(at).unwrap_or(offset)),
           };
           let outgoing = previous.map(|prior| {
             let tail = prior.span.duration.minus(duration).unwrap_or_default();
             Tile {
               reference,
               id: prior.shot.clone(),
-              time: Some(tail.plus(at).unwrap_or(tail)),
+              time: Some(tail.sample_plus(at).unwrap_or(tail)),
             }
           });
           tiles.push(CellTile {
@@ -290,4 +367,69 @@ pub fn speed_rows(project: &review_core::Project, cuts: &[review_core::Cut]) -> 
     }
   }
   rows
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_clipped_strip_preserves_output_frame_boundaries_and_trimmed_ends() {
+    let ms = Time::millis;
+    let film = |step, visible| filmstrip(ms(10), ms(85), Some(ms(step)), 850., 48., visible);
+    let all = film(40, 0. ..850.);
+    assert_eq!(
+      all,
+      vec![
+        (0., 300., ms(0)),
+        (300., 400., ms(30)),
+        (700., 150., ms(70))
+      ]
+    );
+    assert_eq!(
+      film(40, 560. ..799.),
+      vec![(560., 140., ms(30)), (700., 99., ms(70))]
+    );
+    assert_eq!(film(40, 360. ..422.), vec![(360., 62., ms(30))]);
+    assert_eq!(film(20, 0. ..850.).len(), 5);
+    assert!(film(20, 850. ..920.).is_empty());
+    let step = Time::new(1001, 30000).unwrap();
+    let span = step.times(10).unwrap();
+    let a = filmstrip(
+      step.times(51).unwrap(),
+      span,
+      Some(step),
+      2000.,
+      32.,
+      420. ..850.,
+    );
+    assert_eq!(
+      a.iter().map(|t| t.2).collect::<Vec<_>>(),
+      [2, 3, 4].map(|i| step.times(i).unwrap())
+    );
+  }
+
+  #[test]
+  fn deep_zoom_samples_stay_local_and_stable_as_the_strip_scrolls() {
+    let d = Time::seconds(256);
+    let shown = |left| strip_samples(d, 256000., 50., left..left + 1000.).collect::<Vec<_>>();
+    let first = shown(190000.);
+    assert_eq!(first.len(), 20);
+    assert_eq!(first[0].2, Time::millis(190025));
+    assert_eq!(first[19].2, Time::millis(190975));
+    assert_eq!(first[1..], shown(190050.)[0..19]);
+    let edge = shown(255969.);
+    assert_eq!(edge.len(), 1);
+    assert_eq!(edge[0].2, Time::millis(255975));
+    assert!(shown(256000.).is_empty());
+    let fine = Time::new(3_000_000_001, 3_528_000_000).unwrap();
+    let samples = strip_samples(fine, 256000., 50., 255000. ..256000.).collect::<Vec<_>>();
+    assert_eq!(samples.len(), 20);
+    assert!(
+      samples
+        .iter()
+        .all(|s| s.2 > Time::millis(840) && s.2 < fine)
+    );
+    assert!(samples.windows(2).all(|p| p[0].2 < p[1].2));
+  }
 }

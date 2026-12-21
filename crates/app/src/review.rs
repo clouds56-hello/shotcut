@@ -47,7 +47,9 @@ pub struct Review {
   pub files: MediaFiles,
   pub folders: crate::folders::Panel,
   pub find: Option<gpui::Entity<crate::ui::field::Field>>,
-  pub inspector_thumbnails: crate::ui::InspectorThumbnails,
+  pub inspector_thumbnails: crate::ui::VisibleThumbnails,
+  pub overlay_thumbnails: crate::ui::VisibleThumbnails,
+  pub overlay_scroll: gpui::UniformListScrollHandle,
   pub preview: Preview,
   pub transport: Transport,
   pub waveform: Waveform,
@@ -167,6 +169,8 @@ impl Review {
       find: None,
       alternatives,
       inspector_thumbnails: Default::default(),
+      overlay_thumbnails: Default::default(),
+      overlay_scroll: Default::default(),
       model,
       preview,
       transport,
@@ -434,6 +438,7 @@ impl Review {
     let mut samples = vec![];
     self.inspector_thumbnails.schedule(&mut samples);
     samples.extend(self.layout.tiles(&self.model));
+    self.overlay_thumbnails.schedule(&mut samples);
     // Shots are already sampled at their displayed times. Only request
     // a separate midpoint when a library or inspector row needs one.
     let mut ids = Vec::new();
@@ -804,6 +809,7 @@ impl Review {
     layout.view = self.viewport;
     if layout != self.layout
       || self.inspector_thumbnails.changed()
+      || self.overlay_thumbnails.changed()
       || (self.show_library && !self.files.open && self.library.needs_thumbnails(self.model.scope))
     {
       self.layout = layout;
@@ -942,6 +948,8 @@ impl Review {
     #[cfg(feature = "visual-tests")]
     if self.offscreen {
       status["inspector_rows"] = self.inspector_thumbnails.status(p);
+      status["overlay_rows"] = self.overlay_thumbnails.status(p);
+      status["overlay_rows"]["total"] = json!(m.overlay_rows.len());
       status["tile_ids"] = json!(p.thumbs.keys().collect::<Vec<_>>());
     }
     status

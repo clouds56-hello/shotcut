@@ -106,24 +106,24 @@ impl Review {
   }
 }
 
-/// Layer details and project uses have variable heights. Collect actual
-/// visible rows after layout, independently of the library's scroll range.
+/// Observe visible samples after layout. The inspector and timeline have
+/// independent scroll ranges, clipping masks and sets of requested frames.
 #[derive(Default)]
-pub struct InspectorThumbnails {
+pub struct VisibleThumbnails {
   visible: Rc<RefCell<BTreeSet<Tile>>>,
   scheduled: BTreeSet<Tile>,
   #[cfg(feature = "visual-tests")]
   links: Rc<RefCell<std::collections::BTreeMap<String, [f32; 2]>>>,
 }
 
-impl InspectorThumbnails {
+impl VisibleThumbnails {
   pub(super) fn begin_frame(&self) {
     self.visible.borrow_mut().clear();
     #[cfg(feature = "visual-tests")]
     self.links.borrow_mut().clear();
   }
 
-  fn observe(&self, tile: Tile, thumbnail: Div) -> Div {
+  pub(super) fn observe(&self, tile: Tile, thumbnail: Div) -> Div {
     let visible = self.visible.clone();
     thumbnail.on_children_prepainted(move |children, window, _| {
       let clip = window.content_mask().bounds;
@@ -140,7 +140,11 @@ impl InspectorThumbnails {
       .iter()
       .filter(|tile| matches!(preview.tile(tile), Some(Ok(_))))
       .count();
-    serde_json::json!({"visible":visible.len(),"ready":ready,"links":*self.links.borrow()})
+    let samples = visible
+      .iter()
+      .map(|tile| serde_json::json!({"id":tile.id, "time":tile.time, "reference":tile.reference}))
+      .collect::<Vec<_>>();
+    serde_json::json!({"visible":visible.len(),"ready":ready,"links":*self.links.borrow(),"samples":samples})
   }
 
   #[cfg(feature = "visual-tests")]
