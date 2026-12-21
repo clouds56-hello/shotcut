@@ -89,12 +89,31 @@ fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()>
     json!({"op":"inspect_change","at":{"object":"film","part":"placement","item":"pull-back"}}),
   )?;
   app.wait(|v| v["changes"]["reference_destinations"] == 1)?;
+  assert_eq!(
+    app.view()?["changes"]["at_playhead"],
+    json!({"a":false,"b":false})
+  );
+  assert_eq!(app.view()?["at"], returned["at"]);
   app.capture("removed")?;
   click_destination(&app)?;
   let restored = app.ready()?;
   assert_eq!(restored["a_placement"], "pull-back");
   assert_eq!(restored["b_gap"], "end");
   assert_eq!(restored["alignment"], "timeline");
+  assert_eq!(
+    restored["changes"]["at_playhead"],
+    json!({"a":true,"b":false})
+  );
+  app.capture("watching-deletion")?;
+  app.send(seek(3, 1))?;
+  let moved = app.ready()?;
+  assert_eq!(moved["changes"]["focus"], restored["changes"]["focus"]);
+  assert_eq!(
+    moved["changes"]["at_playhead"],
+    json!({"a":false,"b":false})
+  );
+  click_destination(&app)?;
+  app.ready()?;
   app.send(json!({"op":"history_panel","open":false}))?;
   assert!(before == files());
 
@@ -196,5 +215,94 @@ fn a_removed_sequence_plays_from_history_and_restores_the_live_bookmark() -> Res
   assert_ne!(revived["at"], live["at"]);
   assert_eq!(revived["reference_only"], false);
   assert!(after == files());
+  app.quit()
+}
+
+#[test]
+fn a_hard_cut_moved_into_a_dissolve_has_two_distinct_links() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("reorder")?;
+  let project = dir.join("sample");
+  review_demo::create_spatial(&project)?;
+  let files =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let start = app.ready()?;
+  let mut film = app.send(json!({"op":"object","id":"film"}))?["object"].clone();
+  film["shots"].as_array_mut().unwrap().swap(1, 2);
+  film["shots"][1]["transition"] = json!({"from":"wide","duration":seek(1,1)["at"]});
+  film["audio"][0]["span"]["duration"] = seek(8, 1)["at"].clone();
+  let edit=app.send(json!({"op":"apply","token":start["token"],"edits":[{"op":"replace","id":"film","object":film}]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let before = files();
+  let order = json!({"object":"film","part":"shot_order"});
+  let join = json!({"object":"film","part":"transition","item":"pull-back"});
+  let describe = |focus: &Value| {
+    app.send(
+      json!({"op":"describe_changes","from":{"kind":"base","token":edit["token"]},
+    "to":{"kind":"working","token":edit["token"]},"focus":focus}),
+    )
+  };
+  let moved = describe(&order)?;
+  for (side, first) in [("before", "follow"), ("after", "pull-back")] {
+    let uses = moved["uses"][side].as_array().unwrap();
+    assert_eq!(uses.len(), 2);
+    assert_eq!(uses[0]["placement"], first);
+    assert!(!uses.iter().any(|u| u["placement"] == "wide"));
+  }
+  let changed = describe(&join)?;
+  assert_eq!(
+    changed["uses"]["before"][0]["span"],
+    json!({"start":seek(6,1)["at"],"duration":seek(1,24)["at"]})
+  );
+  assert_eq!(
+    changed["uses"]["after"][0]["span"],
+    json!({"start":seek(2,1)["at"],"duration":seek(1,1)["at"]})
+  );
+  app.send(seek(1, 1))?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"history_panel","open":true}))?;
+  app.wait(|v| v["changes"]["count"].as_u64().is_some_and(|n| n > 1))?;
+  let inspect = |at: &Value, n: u32| -> Result<Value> {
+    app.send(json!({"op":"inspect_change","at":at}))?;
+    app.wait(|v| {
+      v["changes"]["focus"] == *at
+        && v["changes"]["destinations"] == n
+        && v["changes"]["pending"] == false
+    })
+  };
+  let parked = inspect(&order, 2)?;
+  assert_eq!(
+    parked["changes"]["at_playhead"],
+    json!({"a":false,"b":false})
+  );
+  assert_eq!(parked["at"], seek(1, 1)["at"]);
+  app.capture("moved")?;
+  inspect(&join, 1)?;
+  app.capture("compare")?;
+  click_destination(&app)?;
+  let blend = app.ready()?;
+  assert_eq!(blend["placement"], "pull-back");
+  assert_eq!(blend["at"], seek(5, 2)["at"]);
+  assert_eq!(blend["a_at"], seek(13, 2)["at"]);
+  assert_eq!(blend["changes"]["at_playhead"], json!({"a":false,"b":true}));
+  app.capture("dissolve")?;
+  let link = app.wait(|v| v["inspector_rows"]["links"]["earlier-destination"].is_array())?;
+  app.send(
+    json!({"op":"pointer_test","from":link["inspector_rows"]["links"]["earlier-destination"]}),
+  )?;
+  let cut = app.ready()?;
+  assert_eq!(cut["alignment"], "timeline");
+  assert_eq!(cut["at"], seek(6, 1)["at"]);
+  assert_eq!(cut["a_placement"], "pull-back");
+  assert_eq!(cut["changes"]["at_playhead"], json!({"a":true,"b":false}));
+  app.capture("cut")?;
+  app.send(json!({"op":"play"}))?;
+  let beyond = app.wait(|v| v["playing"] == true && v["changes"]["at_playhead"]["a"] == false)?;
+  assert_eq!(beyond["changes"]["focus"], join);
+  app.send(json!({"op":"pause"}))?;
+  assert!(files() == before);
   app.quit()
 }

@@ -121,40 +121,57 @@ impl Proposal {
 pub struct Destination {
   pub usage: Occurrence,
   pub reference: bool,
-  pub earlier_start: Option<review_core::Time>,
+  pub earlier: Option<review_core::Span>,
   /// Present only for a layer directly inside the taking shot.
   pub layer: Option<Id>,
 }
 
+impl Destination {
+  /// A visit can target the placement removed from B or the surviving
+  /// version on B. Both ranges matter when comparing a moved placement.
+  pub fn covers(&self, m: &Model, reference: bool, at: Option<review_core::Time>) -> bool {
+    if m.sequence.as_ref() != Some(&self.usage.sequence) {
+      return false;
+    }
+    let Some(at) = at else { return false };
+    let span = if self.reference == reference {
+      self.usage.span
+    } else if let Some(earlier) = self.earlier {
+      earlier
+    } else {
+      return false;
+    };
+    span.local(at).ok().flatten().is_some()
+  }
+}
+
 /// Match uses by placement and route. A moved placement has two start times
 /// but one row. A deleted placement remains a first-class destination on A.
-fn destinations(a: &Project, b: &Project, at: &Address) -> Result<Vec<Destination>> {
+fn destinations(a: &Project, b: &Project, change: &ComponentChange) -> Result<Vec<Destination>> {
   let key = |u: &Occurrence| {
     (
       u.sequence.clone(),
       u.placement.clone(),
       u.shot.is_some(),
       u.post.clone(),
+      u.grade.clone(),
       u.layers.clone(),
       u.binding.clone(),
     )
   };
   let mut previous = a
-    .component_uses(at)?
+    .change_uses(change)?
     .into_iter()
     .map(|u| (key(&u), u))
     .collect::<BTreeMap<_, _>>();
   let mut entries = vec![];
   let mut seen = BTreeSet::new();
-  for usage in b.component_uses(at)? {
+  for usage in b.change_uses(change)? {
     let k = key(&usage);
     if !seen.insert(k.clone()) {
       continue;
     }
-    let earlier_start = previous
-      .remove(&k)
-      .map(|u| u.span.start)
-      .filter(|t| *t != usage.span.start);
+    let earlier = previous.remove(&k).map(|u| u.span);
     let layer = usage.shot.as_ref().and_then(|shot| {
       let source = &b.shot(shot).ok()?.source;
       let object = &b.get(source).ok()?.object;
@@ -166,7 +183,7 @@ fn destinations(a: &Project, b: &Project, at: &Address) -> Result<Vec<Destinatio
       usage,
       layer,
       reference: false,
-      earlier_start,
+      earlier,
     });
   }
   let mut removed = previous.into_values().collect::<Vec<_>>();
@@ -175,7 +192,7 @@ fn destinations(a: &Project, b: &Project, at: &Address) -> Result<Vec<Destinatio
     usage,
     layer: None,
     reference: true,
-    earlier_start: None,
+    earlier: None,
   }));
   Ok(entries)
 }
@@ -321,12 +338,14 @@ impl Versions {
     self.destinations.clear();
     self.links = None;
     self.usage_error = None;
-    if let Some(at) = self.focus.clone() {
+    if let Some(at) = &self.focus
+      && let Some(change) = self.changes().iter().find(|c| c.at == *at).cloned()
+    {
       let b = m.project.clone();
       let Some(a) = m.reference.as_ref().map(|r| r.project.clone()) else {
         return;
       };
-      self.links = Some(Job::start(move || destinations(&a, &b, &at)));
+      self.links = Some(Job::start(move || destinations(&a, &b, &change)));
     }
   }
 
@@ -385,11 +404,27 @@ impl Versions {
     }
     changed
   }
+  pub fn at_playhead(&self, m: &Model) -> Option<[bool; 2]> {
+    if self.focus.is_none()
+      || self.finding()
+      || self.usage_error.is_some()
+      || self.destinations.is_empty()
+      || m.source.is_some()
+    {
+      return None;
+    }
+    Some([true, false].map(|a| {
+      let at = m.position(a).and_then(Result::ok).map(|p| p.at);
+      self.destinations.iter().any(|d| d.covers(m, a, at))
+    }))
+  }
+
   pub fn status(&self, m: &Model) -> Value {
     let plan = self.proposal.as_ref();
     json!({
       "pending":self.busy() || self.comparing() || self.finding(),
       "writing":self.writing.map(Write::label),
+      "at_playhead":self.at_playhead(m).map(|[a,b]|json!({"a":a,"b":b})),
       "reference_destinations":self.destinations.iter().filter(|d|d.reference).count(),
       "count":self.changes().len(),"focus":self.focus,"destinations":self.destinations.len(),
       "error":self.error.as_ref().or(self.usage_error.as_ref()),"notice":self.notice,

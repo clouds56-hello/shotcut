@@ -106,10 +106,27 @@ impl Owner<'_> {
       None
     };
     let (primary, secondary) = if let Some(origin) = origin
-      && self.record(
+      && self.record_with_order(
         T::ORDER,
         origin,
         describe(keys.each_ref().map(Vec::as_slice)),
+        {
+          // A swap affects both participants even if the same shot was
+          // used twice. Add the new IDs when insertion order is disputed.
+          let mut affected = moved[0]
+            .union(&moved[1])
+            .map(|id| (*id).clone())
+            .collect::<BTreeSet<_>>();
+          if origin == ChangeSource::Conflict {
+            affected.extend(
+              items
+                .iter()
+                .filter(|(_, row)| row[0].is_none())
+                .map(|(id, _)| (*id).clone()),
+            );
+          }
+          (!affected.is_empty()).then(|| std::sync::Arc::new(affected))
+        },
       ) == 2
     {
       (&keys[2], &keys[1])

@@ -208,3 +208,60 @@ fn emitter(source: &Emitter) -> String {
     Emitter::Directional { toward: [x, y, z] } => format!("Sun ({x}, {y}, {z})"),
   }
 }
+
+/// Use the source names people see in the browser and timeline. Keep the
+/// identifiers and timing within each summary so equal names are safe.
+/// Look up each side in its own graph, including removed objects.
+pub(super) fn name_inputs(change: &mut ComponentChange, projects: [&Project; 3]) {
+  let at = &change.at;
+  let input = |p: &Project| -> Option<Id> {
+    let owner = &at.object;
+    let item = at.item.as_ref();
+    Some(match at.part {
+      Part::Placement | Part::PlacementSource => p.placement(owner, item?).ok()?.shot.clone(),
+      Part::Transition => {
+        let previous = &p.placement(owner, item?).ok()?.transition.as_ref()?.from;
+        p.placement(owner, previous).ok()?.shot.clone()
+      }
+      Part::Sound | Part::SoundInput => {
+        let row = p.sound_position(owner, item?)?;
+        p.sequence(owner).ok()?.audio.get(row)?.source.clone()
+      }
+      Part::ShotInput => p.shot(owner).ok()?.source.clone(),
+      Part::Selection => {
+        let Object::Clip(c) = &p.get(owner).ok()?.object else {
+          return None;
+        };
+        c.source.clone()
+      }
+      Part::Layer | Part::LayerInput => p.get(owner).ok()?.object.layer(item?)?.source.clone(),
+      _ => return None,
+    })
+  };
+  for (p, field) in
+    projects
+      .into_iter()
+      .zip([&mut change.base, &mut change.working, &mut change.published])
+  {
+    if let Some(text) = field
+      && let Some(id) = input(p)
+      && let Ok(entry) = p.get(&id)
+      && entry.name != id.as_str()
+    {
+      let mut name = entry
+        .name
+        .chars()
+        .take(48)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>();
+      if name.len() < entry.name.len() {
+        name.push('…');
+      }
+      // A summary is bounded. Keep the original delta intact if there
+      // is no room for the extra name.
+      if name.chars().count() + text.chars().count() + 3 <= 160 {
+        *text = format!("{name} · {text}");
+      }
+    }
+  }
+}

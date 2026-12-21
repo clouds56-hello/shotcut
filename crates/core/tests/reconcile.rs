@@ -381,3 +381,111 @@ fn show_the_moved_key_late_word_and_reordered_tail_even_when_counts_match() {
   assert!(c[0].base.as_ref().unwrap().contains("p → q"));
   assert!(c[0].working.as_ref().unwrap().contains("q → p"));
 }
+
+#[test]
+fn order_and_transition_links_only_cover_the_changed_part_of_the_cut() {
+  let p = setup();
+  let film = id("film");
+  let mut long = p.sequence(&film).unwrap().clone();
+  let repeat = long.shots[0].clone();
+  long.shots = (0..512)
+    .map(|i| Placement {
+      id: id(&format!("part-{i}")),
+      ..repeat.clone()
+    })
+    .collect();
+  let replace = |s: Sequence| {
+    p.edit(&[Edit::Replace {
+      id: film.clone(),
+      object: Object::Sequence(s),
+    }])
+    .unwrap()
+  };
+  let before = replace(long.clone());
+  long.shots.swap(509, 510);
+  let after = replace(long);
+  let differences = before.component_changes(&after);
+  assert_eq!(differences.len(), 1);
+  let swap = &differences[0];
+  assert_eq!(swap.at.part, Part::ShotOrder);
+  // The address itself still names the entire order. The particular
+  // comparison has enough information to jump directly to the swap.
+  assert_eq!(before.component_uses(&swap.at).unwrap().len(), 512);
+  let uses = |p: &Project| {
+    p.change_uses(swap)
+      .unwrap()
+      .into_iter()
+      .map(|o| (o.placement, o.span.start))
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(
+    uses(&before),
+    [
+      (id("part-509"), Time::seconds(2545)),
+      (id("part-510"), Time::seconds(2550))
+    ]
+  );
+  assert_eq!(
+    uses(&after),
+    [
+      (id("part-510"), Time::seconds(2545)),
+      (id("part-509"), Time::seconds(2550))
+    ]
+  );
+  let removal = p.component_changes(&order(&p, "ac"));
+  let simple = &removal[0];
+  let mut scene = p.sequence(&film).unwrap().clone();
+  scene.shots[1].transition = Some(Transition {
+    from: id("a"),
+    duration: Time::seconds(1),
+    blend: Blend::Dissolve,
+    easing: Easing::Linear,
+  });
+  let dissolve = replace(scene);
+  for change in [
+    &p.component_changes(&dissolve)[0],
+    &dissolve.component_changes(&p)[0],
+  ] {
+    assert_eq!(change.at.part, Part::Transition);
+    assert_eq!(
+      p.change_uses(change).unwrap()[0].span,
+      Span {
+        start: Time::seconds(5),
+        duration: Time::new(1, 24).unwrap()
+      }
+    );
+    assert_eq!(
+      dissolve.change_uses(change).unwrap()[0].span,
+      Span {
+        start: Time::seconds(4),
+        duration: Time::seconds(1)
+      }
+    );
+  }
+  assert_eq!(simple.base.as_deref(), Some("Ride · take"));
+}
+
+#[test]
+fn three_way_order_resolutions_keep_the_same_set_of_review_locations() {
+  let p = setup();
+  let w = order(&p, "bac");
+  let h = order(&p, "acb");
+  let plan = p.reconcile(&w, &h, &[]).unwrap();
+  assert_eq!(plan.unresolved, 1);
+  let change = &plan.changes[0];
+  for take in [Side::Published, Side::Working] {
+    let result = p
+      .reconcile(
+        &w,
+        &h,
+        &[Resolution {
+          at: change.at.clone(),
+          take,
+        }],
+      )
+      .unwrap();
+    for snapshot in [&p, &w, &h, &result.preview.unwrap()] {
+      assert_eq!(snapshot.change_uses(&result.changes[0]).unwrap().len(), 3);
+    }
+  }
+}

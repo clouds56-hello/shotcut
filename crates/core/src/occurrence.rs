@@ -354,7 +354,23 @@ impl Project {
   /// Find the actual review destinations for one changed component. A
   /// nested layer may only be present for part of an enclosing shot.
   pub fn component_uses(&self, at: &crate::Address) -> Result<Vec<Occurrence>, Error> {
+    self.affected(at, None)
+  }
+
+  /// A named order alone identifies the entire list. The comparison
+  /// additionally knows which IDs participated in this particular move.
+  pub fn change_uses(&self, change: &crate::ComponentChange) -> Result<Vec<Occurrence>, Error> {
+    self.affected(&change.at, change.ordered.as_deref())
+  }
+
+  fn affected(
+    &self,
+    at: &crate::Address,
+    ordered: Option<&BTreeSet<Id>>,
+  ) -> Result<Vec<Occurrence>, Error> {
     use crate::Part;
+    let matches =
+      |id: &Id| at.item.as_ref().is_none_or(|i| i == id) && ordered.is_none_or(|m| m.contains(id));
     let Ok(entry) = self.get(&at.object) else {
       return Ok(vec![]);
     };
@@ -371,7 +387,7 @@ impl Project {
         return Ok(
           s.audio
             .iter()
-            .filter(|sound| at.item.as_ref().is_none_or(|i| i == &sound.id))
+            .filter(|sound| matches(&sound.id))
             .map(|sound| Occurrence {
               sequence: at.object.clone(),
               placement: sound.id.clone(),
@@ -390,14 +406,17 @@ impl Project {
       }
       return Ok(
         self
-          .cuts(&at.object)?
-          .into_iter()
-          .filter(|c| at.part == Part::Grade || at.item.as_ref().is_none_or(|i| i == &c.placement))
+          .cut_list(&at.object)?
+          .iter()
+          .filter(|c| at.part == Part::Grade || matches(&c.placement))
+          .cloned()
           .map(|mut cut| {
-            if at.part == Part::Transition
-              && let Some(t) = cut.transition
-            {
-              cut.span.duration = t.duration;
+            if at.part == Part::Transition {
+              // A hard cut has no overlap. Its first frame is the
+              // counterpart of a dissolve or a wipe on the other side.
+              cut.span.duration = cut
+                .transition
+                .map_or(s.frame_duration.min(cut.span.duration), |t| t.duration);
             }
             Occurrence {
               sequence: at.object.clone(),
@@ -417,20 +436,30 @@ impl Project {
       );
     }
     let uses = self.occurrences(&at.object)?;
-    if let Some(item) = &at.item
-      && at.part != Part::Light
+    if (at.item.is_some() || ordered.is_some())
+      && !matches!(at.part, Part::Light | Part::LightOrder)
       && let Some(stage) = entry.object.stage()
     {
-      let Some(layer) = stage.layers.iter().find(|l| &l.id == item) else {
-        return Ok(vec![]);
-      };
+      let layers = stage
+        .layers
+        .iter()
+        .filter(|l| matches(&l.id))
+        .collect::<Vec<_>>();
+      if layers.len().saturating_mul(uses.len()) > 65_536 {
+        return Err(invalid(
+          &at.object,
+          "too many layer placements to inspect together",
+        ));
+      }
       let mut found = vec![];
       for usage in uses {
-        if let Some(mut destination) = usage.intersect(layer.span)? {
-          destination.layers.push(layer.id.clone());
-          destination.enabled &= layer.visible;
-          destination.map(Time::ZERO, layer.offset, &layer.time_map)?;
-          found.push(destination);
+        for layer in &layers {
+          if let Some(mut destination) = usage.intersect(layer.span)? {
+            destination.layers.push(layer.id.clone());
+            destination.enabled &= layer.visible;
+            destination.map(Time::ZERO, layer.offset, &layer.time_map)?;
+            found.push(destination);
+          }
         }
       }
       return Ok(found);

@@ -1,6 +1,62 @@
 use super::*;
 
 impl Review {
+  /// A read-only caption. It follows playback without changing the
+  /// selected difference or resizing the list of destinations.
+  fn change_monitor(&self, coverage: [bool; 2]) -> Div {
+    let m = &self.model;
+    let label = match coverage {
+      [true, true] => "In range on A and B",
+      [true, false] => "In range on A",
+      [false, true] => "In range on B",
+      [false, false] => "Outside this change",
+    };
+    let mut summary =
+      column()
+        .gap_1()
+        .child(row().gap_1().child(Icon::Monitor.draw(DIM, 14.)).child(txt(
+          label,
+          if coverage.contains(&true) {
+            MINT
+          } else {
+            AMBER
+          },
+          11.,
+        )));
+    for (i, reference) in [true, false].into_iter().enumerate() {
+      let pos = m.position(reference).and_then(Result::ok);
+      let now = pos.as_ref().map(|p| p.at);
+      let name = if let Some(pos) = pos {
+        let project = if reference {
+          m.reference.as_ref().map(|a| &a.project)
+        } else {
+          Some(&m.project)
+        };
+        project
+          .and_then(|p| p.get(&pos.cut.shot).ok())
+          .map(|e| e.name.clone())
+          .unwrap_or_else(|| pos.cut.shot.to_string())
+      } else {
+        match m.gap(reference) {
+          Some(crate::model::Gap::End) => "Past end",
+          Some(crate::model::Gap::NoSequence) => "No sequence",
+          Some(crate::model::Gap::ShortPlacement) => "Shot ended",
+          _ => "No matching shot",
+        }
+        .to_owned()
+      };
+      let accent = if reference { BLUE } else { MINT };
+      summary = summary.child(
+        row()
+          .gap_2()
+          .child(strong(if reference { "A" } else { "B" }, accent, 11.).flex_none())
+          .child(txt(name, if coverage[i] { TEXT } else { SOFT }, 12.).flex_1())
+          .when_some(now, |r, t| r.child(mono(elapsed(t), SOFT, 10.).flex_none())),
+      );
+    }
+    summary
+  }
+
   pub(super) fn change_details(&self, index: usize, cx: &mut Context<Self>) -> Div {
     let state = &self.versions;
     let rows = state.changes();
@@ -194,6 +250,9 @@ impl Review {
       );
     }
     panel = panel.child(values);
+    if let Some(current) = state.at_playhead(&self.model) {
+      panel = panel.child(section().child(self.change_monitor(current)));
+    }
     panel.child(self.destinations(c, cx))
   }
 }

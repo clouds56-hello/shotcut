@@ -73,8 +73,10 @@ impl Session {
     let uses = match focus {
       None => None,
       Some(at) => {
-        check_focus(&changes, at)?;
-        Some(json!({"before":a.project.component_uses(at)?,"after":b.project.component_uses(at)?}))
+        let change = focused(&changes, at)?;
+        Some(
+          json!({"before":a.project.change_uses(change)?,"after":b.project.change_uses(change)?}),
+        )
       }
     };
     let items = changes
@@ -104,10 +106,10 @@ impl Session {
     let uses = match focus {
       None => None,
       Some(at) => {
-        check_focus(&result.changes, at)?;
+        let change = focused(&result.changes, at)?;
         Some(json!({
-          "working":work.component_uses(at)?,"published":head.component_uses(at)?,
-          "combined":result.preview.as_ref().map(|p|p.component_uses(at)).transpose()?
+          "working":work.change_uses(change)?,"published":head.change_uses(change)?,
+          "combined":result.preview.as_ref().map(|p|p.change_uses(change)).transpose()?
         }))
       }
     };
@@ -136,11 +138,8 @@ fn name<'a>(first: &'a Project, other: &'a Project, at: &'a Address) -> &'a str 
     .map_or(at.object.as_str(), |e| &e.name)
 }
 
-fn check_focus(changes: &[ComponentChange], at: &Address) -> Result<()> {
-  if !changes.iter().any(|c| c.at == *at) {
-    return Err(Error::Invalid(
-      "focus must name a change in this comparison",
-    ));
-  }
-  Ok(())
+fn focused<'a>(changes: &'a [ComponentChange], at: &Address) -> Result<&'a ComponentChange> {
+  changes.iter().find(|c| c.at == *at).ok_or(Error::Invalid(
+    "focus must name a change in this comparison",
+  ))
 }

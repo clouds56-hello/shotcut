@@ -101,6 +101,10 @@ pub struct ComponentChange {
   pub base: Option<String>,
   pub working: Option<String>,
   pub published: Option<String>,
+  /// The participants of an order decision come from all versions.
+  /// Summary strings are truncated and cannot be used to recover them.
+  #[serde(skip)]
+  pub(crate) ordered: Option<Arc<BTreeSet<Id>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -202,6 +206,7 @@ impl Review {
       if a == b && a == c {
         continue;
       }
+      let first = self.changes.len();
       let mut owner = Owner {
         review: self,
         object: id,
@@ -216,6 +221,9 @@ impl Review {
           values[index].cloned()
         }
       };
+      for change in &mut self.changes[first..] {
+        summary::name_inputs(change, projects);
+      }
       if let Some(out) = out.as_deref_mut() {
         match entry {
           Some(e) => {
@@ -257,6 +265,16 @@ impl Owner<'_> {
     source: ChangeSource,
     descriptions: [Option<String>; 3],
   ) -> usize {
+    self.record_with_order(part, source, descriptions, None)
+  }
+
+  fn record_with_order(
+    &mut self,
+    part: Part,
+    source: ChangeSource,
+    descriptions: [Option<String>; 3],
+    ordered: Option<Arc<BTreeSet<Id>>>,
+  ) -> usize {
     let [base, working, published] = summary::excerpts(descriptions);
     let at = Address {
       object: self.object.clone(),
@@ -279,6 +297,7 @@ impl Owner<'_> {
       base,
       working,
       published,
+      ordered,
     });
     if source == ChangeSource::Published || choice == Some(Side::Published) {
       2
