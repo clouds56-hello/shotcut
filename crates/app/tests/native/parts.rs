@@ -2,7 +2,7 @@ use super::*;
 
 /// Follow controls by their on-screen bounds. The inspector can be quite
 /// short with scene lanes pinned, and the pose itself varies with time.
-fn find(app: &Hidden, x: u32, key: &str) -> Result<Value> {
+pub(super) fn find(app: &Hidden, x: u32, key: &str) -> Result<Value> {
   let scroll = |delta: f32| app.send(json!({"op":"scroll_test","at":[x,228],"delta":delta}));
   scroll(8000.)?;
   for _ in 0..40 {

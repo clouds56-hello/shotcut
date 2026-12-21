@@ -18,9 +18,11 @@ pub struct SceneLane {
 }
 
 impl Model {
-  pub fn pin_scene(&mut self, id: Option<Id>) -> Result<()> {
+  pub fn pin_scene(&mut self, id: Option<Id>, branch: Option<Id>) -> Result<()> {
     let Some(id) = id else {
+      ensure!(branch.is_none(), "a branch requires a scene");
       self.scene_lanes = None;
+      self.lane_notice = None;
       return Ok(());
     };
     let sequence = self
@@ -31,8 +33,45 @@ impl Model {
       !self.reference_only(),
       "Open a working sequence to inspect scene layers"
     );
-    self.scene_lanes = Some(SceneLanes::projected(&self.project, sequence, &id)?);
+    self.scene_lanes = Some(SceneLanes::projected(
+      &self.project,
+      sequence,
+      &id,
+      branch.as_ref(),
+    )?);
+    self.lane_notice = None;
     Ok(())
+  }
+
+  /// Keep the scene if a new graph no longer contains the pinned group.
+  /// An explicit request with an invalid ID must instead fail atomically.
+  pub(crate) fn restore_lanes(&mut self, scene: Id, branch: Option<Id>) {
+    self.scene_lanes = None;
+    self.lane_notice = None;
+    let Some(sequence) = &self.sequence else {
+      return;
+    };
+    let Ok(parts) = self.project.scene_parts(&scene) else {
+      return;
+    };
+    let branch = branch.filter(|root| parts.get(root).is_some_and(|part| part.descendants > 0));
+    let tracks = self.project.tracks_for(sequence, &scene, branch.as_ref());
+    match tracks.and_then(|tracks| {
+      if tracks.layers.is_empty() || tracks.routes.is_empty() {
+        return Ok(None);
+      }
+      SceneLanes::arrange(tracks).map(Some)
+    }) {
+      Ok(lanes) => self.scene_lanes = lanes,
+      Err(error) => {
+        // Do not reject an incoming edit because a derived view became
+        // too large. Keep the film available and explain the lost rows.
+        self.lane_notice = Some(format!(
+          "Closed {} tracks · {error} · Try a smaller group",
+          self.label(&scene)
+        ));
+      }
+    }
   }
 
   pub(crate) fn update_scene_lanes(&mut self) {
@@ -42,12 +81,26 @@ impl Model {
     {
       // An edit can remove the last route or turn a scene into a
       // different kind of object. Never keep stale geometry.
-      let _ = self.pin_scene(Some(previous.tracks.scene));
+      self.restore_lanes(previous.tracks.scene, previous.tracks.branch);
     }
   }
 }
 
 impl SceneLanes {
+  pub fn selection_outside(&self, m: &Model) -> bool {
+    self.tracks.branch.as_ref().is_some_and(|root| {
+      m.selected_part().is_some_and(|(owner, id)| {
+        owner == &self.tracks.scene
+          && m.project.scene_parts(owner).is_ok_and(|parts| {
+            parts
+              .get(root)
+              .zip(parts.get(id))
+              .is_some_and(|(branch, part)| !branch.branch_range().contains(&part.order))
+          })
+      })
+    })
+  }
+
   /// Match the selected occurrence, including the two simultaneous
   /// placements of a shared scene during a transition.
   pub(crate) fn selected_row(&self, m: &Model) -> Option<usize> {
@@ -78,13 +131,22 @@ impl SceneLanes {
     fallback
   }
 
-  pub fn projected(project: &review_core::Project, sequence: &Id, scene: &Id) -> Result<Self> {
-    let tracks = project.scene_tracks(sequence, scene)?;
+  pub fn projected(
+    project: &review_core::Project,
+    sequence: &Id,
+    scene: &Id,
+    branch: Option<&Id>,
+  ) -> Result<Self> {
+    let tracks = project.tracks_for(sequence, scene, branch)?;
     ensure!(
       !tracks.routes.is_empty(),
       "This scene does not appear in the selected sequence"
     );
     ensure!(!tracks.layers.is_empty(), "This scene has no layers");
+    Ok(Self::arrange(tracks)?)
+  }
+
+  fn arrange(tracks: SceneTracks) -> Result<Self, review_core::Error> {
     let mut rows = vec![];
     for (layer, item) in tracks.layers.iter().enumerate().rev() {
       let first_row = rows.len();

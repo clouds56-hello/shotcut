@@ -132,3 +132,49 @@ fn a_branch_uses_the_solved_pose_and_preserves_equal_depth_order() -> Result<(),
   assert_eq!(picture, p.source_picture(&scene, at)?);
   Ok(())
 }
+
+#[test]
+fn branch_tracks_follow_both_sides_of_a_dissolve_and_a_filmed_insert() -> Result<(), Error> {
+  let p = pair();
+  let film = id("film");
+  let stage = id("stage");
+  let full = p.scene_tracks(&film, &stage)?;
+  for (root, slots) in [("b", [1, 3]), ("a", [0, 2])] {
+    let tracks = p.tracks_for(&film, &stage, Some(&id(root)))?;
+    assert_eq!(tracks.branch, Some(id(root)));
+    assert_eq!(tracks.routes, full.routes);
+    assert_eq!(tracks.layers, slots.map(|i| full.layers[i].clone()));
+    assert_eq!(tracks.layers[0].intervals.len(), 3);
+  }
+  for invalid in ["not-a-layer", "glove"] {
+    assert!(p.tracks_for(&film, &stage, Some(&id(invalid))).is_err());
+  }
+  Ok(())
+}
+
+#[test]
+fn a_single_rider_has_an_independent_motion_key_budget() -> Result<(), Error> {
+  let mut dense = layer("crowd", 0., 0., 5.);
+  let keys = (0..=3000)
+    .map(|n| json!({"at":Time::millis(n),"value":n as f64/100.}))
+    .collect::<Vec<_>>();
+  dense["motion"] = json!({"kind":"inline","animation":{"duration":Time::seconds(6),"channels":[{"property":"x","keys":keys}]}});
+  let base = stage(
+    vec![layer("a", 0., 0., 5.), dense, layer("glove", 2., 0., 3.)],
+    json!({"constraints":[{"kind":"parent","layer":"glove","target":{"layer":"a"}}]}),
+  )?;
+  let shots = (0..48)
+    .map(|n| json!({"id":format!("cut-{n}"),"shot":"wide"}))
+    .collect::<Vec<_>>();
+  let p = base.edit(&batch(
+    json!([{"op":"create","id":"large","name":"Performances","object":{"kind":"sequence",
+    "size":{"width":640,"height":360},"frame_duration":{"ticks":1,"scale":24},"shots":shots}}]),
+  ))?;
+  let large = id("large");
+  let scene = id("stage");
+  assert!(p.scene_tracks(&large, &scene).is_err());
+  let tracks = p.tracks_for(&large, &scene, Some(&id("a")))?;
+  assert_eq!(tracks.layers.len(), 2);
+  assert_eq!(tracks.layers[1].intervals.len(), 48);
+  Ok(())
+}

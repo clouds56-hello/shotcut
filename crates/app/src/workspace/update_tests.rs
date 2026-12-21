@@ -65,7 +65,7 @@ fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Re
   let path = dir.join("current.workspace");
   let mut view = viewer(&dir)?;
   view.model.seek(Time::millis(4175));
-  view.model.pin_scene(Some(id("crossing")))?;
+  view.model.pin_scene(Some(id("crossing")), None)?;
   view.panel = Panel::Color;
   view.library.search("tree line".into());
   view.library.refine(
@@ -441,6 +441,22 @@ fn keep_folded_limbs_and_motion_links_between_review_builds() -> Result<()> {
   m.select_part((scene.clone(), id("lead-sleeve")));
   m.binding_details(scene.clone(), id("echo-turns"), true)?;
   m.layer_branch(scene.clone(), id("lead-coat"), false)?;
+  use crate::model::{LayerMode, LayerScope};
+  m.visibility.preview(
+    &m.project,
+    scene.clone(),
+    id("lead-coat"),
+    LayerScope::Branch,
+    LayerMode::Hidden,
+  )?;
+  m.visibility.preview(
+    &m.project,
+    scene.clone(),
+    id("lead-skis"),
+    LayerScope::Branch,
+    LayerMode::Solo,
+  )?;
+  m.pin_scene(Some(scene.clone()), Some(id("lead-skis")))?;
   let folded = m.part_status().unwrap();
   assert_eq!(folded["root"], "lead-skis");
   assert!(
@@ -453,6 +469,13 @@ fn keep_folded_limbs_and_motion_links_between_review_builds() -> Result<()> {
   save_update(&path, &view, Preferences::default())?;
   let mut resume = reopen(&path)?;
   assert_eq!(resume.model.part_status().unwrap(), folded);
+  let lanes = &resume.model.scene_lanes.as_ref().unwrap().tracks;
+  assert_eq!(lanes.branch, Some(id("lead-skis")));
+  assert_eq!(lanes.layers.len(), 20);
+  assert!(resume.model.visibility == view.model.visibility);
+  let mask = resume.model.visibility.mask(&resume.model.project, &scene);
+  assert!(mask.visible(&id("lead-glove")));
+  assert!(!mask.visible(&id("lead-helmet")) && !mask.visible(&id("echo-glove")));
   resume.model.layer_tree(scene.clone(), false)?;
   assert!(
     resume
@@ -471,5 +494,119 @@ fn keep_folded_limbs_and_motion_links_between_review_builds() -> Result<()> {
   assert_eq!(stack["tree"], false);
   assert_eq!(stack["shown"], stack["total"]);
   ensure!(before == docs());
+  Ok(())
+}
+
+#[test]
+fn solve_a_disabled_root_and_ignore_missing_groups_on_the_other_side() -> Result<()> {
+  use crate::model::{LayerMode, LayerScope};
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?.join("project");
+  review_demo::create_motion(&dir)?;
+  let mut view = viewer(&dir)?;
+  let m = &mut view.model;
+  let scene = id("downhill");
+  let root = id("lead-skis");
+  let at = Time::seconds(2);
+  let p = m.project.edit(&[Edit::SetVisibility {
+    id: scene.clone(),
+    layer: root.clone(),
+    visible: false,
+  }])?;
+  let mask = &mut m.visibility;
+  let solo = |v: &mut crate::model::Visibility, scope| {
+    v.preview(&p, scene.clone(), root.clone(), scope, LayerMode::Solo)
+  };
+  assert!(solo(mask, LayerScope::Layer).is_err());
+  mask.preview(
+    &p,
+    scene.clone(),
+    id("lead-glove"),
+    LayerScope::Branch,
+    LayerMode::Hidden,
+  )?;
+  mask.preview(
+    &p,
+    scene.clone(),
+    id("lead-coat"),
+    LayerScope::Branch,
+    LayerMode::Hidden,
+  )?;
+  solo(mask, LayerScope::Branch)?;
+  let mut picture = p.source_picture(&scene, at)?;
+  let original = picture.clone();
+  mask.picture(&p, &mut picture, Mode::Camera);
+  let review_core::Content::Scene { layers, links, .. } = picture.content else {
+    unreachable!()
+  };
+  assert!(!layers.is_empty() && !links.is_empty());
+  let allowed = |layer: &Id| {
+    let part = p.scene_parts(&scene).unwrap().get(layer).unwrap();
+    part.root == &root
+      && !matches!(
+        layer.as_str(),
+        "lead-glove" | "lead-coat" | "lead-helmet" | "lead-pole"
+      )
+  };
+  assert!(layers.iter().all(|l| allowed(&l.layer) && l.layer != root));
+  assert!(links.iter().all(|l| allowed(&l.layer)));
+  assert_eq!(p.source_picture(&scene, at)?, original);
+  let other = p.edit(&[Edit::SetRig {
+    id: scene.clone(),
+    rig: Default::default(),
+  }])?;
+  let mut other_frame = other.source_picture(&scene, at)?;
+  let clean = other_frame.clone();
+  mask.picture(&other, &mut other_frame, Mode::Camera);
+  assert_eq!(clean, other_frame);
+  assert!(mask.solo.is_some());
+  mask.reconcile(&other);
+  assert!(mask.solo.is_none() && mask.hidden_branches.is_empty());
+  Ok(())
+}
+
+#[test]
+fn keep_the_edit_available_when_an_open_timeline_outgrows_its_key_budget() -> Result<()> {
+  use serde_json::json;
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?.join("project");
+  review_demo::create_motion(&dir)?;
+  let Document {
+    mut model, work, ..
+  } = Document::discover(&dir.join("take.changes"))?;
+  let scene = id("downhill");
+  model.pin_scene(Some(scene.clone()), None)?;
+  let cuts = (0..48)
+    .map(|n| json!({"id":format!("cut-{n}"),"shot":"wide"}))
+    .collect::<Vec<_>>();
+  let keys = (0..=3000)
+    .map(|n| json!({"at":Time::millis(n),"value":n as f64/10.}))
+    .collect::<Vec<_>>();
+  let edits: Vec<Edit> = serde_json::from_value(json!([
+    {"op":"replace","id":"film","object":{"kind":"sequence","size":{"width":1280,"height":720},
+      "frame_duration":{"ticks":1,"scale":24},"shots":cuts}},
+    {"op":"set_motion","id":"downhill","layer":"trail","motion":{"kind":"inline","animation":{
+      "duration":Time::millis(6500),"channels":[{"property":"x","keys":keys}]
+    }}}
+  ]))?;
+  let changed = work.apply(model.status.token, Actor::Agent, &edits)?;
+  let token = changed.status.token;
+  model.refresh(changed)?;
+  assert_eq!(model.status.token, token);
+  assert_eq!(model.cuts.len(), 48);
+  assert!(model.scene_lanes.is_none());
+  assert!(
+    model
+      .lane_notice
+      .as_ref()
+      .is_some_and(|message| message.contains("motion keys"))
+  );
+  model.pin_scene(Some(scene.clone()), Some(id("lead-glove")))?;
+  assert!(model.lane_notice.is_none());
+  assert!(model.pin_scene(Some(scene), None).is_err());
+  let tracks = &model.scene_lanes.as_ref().unwrap().tracks;
+  assert_eq!(tracks.routes.len(), 48);
+  assert_eq!(tracks.layers.len(), 2);
+  assert_eq!(work.status()?.token, token);
   Ok(())
 }

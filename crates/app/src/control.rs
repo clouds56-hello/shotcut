@@ -93,6 +93,7 @@ pub enum Action {
   Visit {
     sequence: Id,
     scene_lanes: Option<Id>,
+    scene_branch: Option<Id>,
     at: Time,
     #[serde(default)]
     placement: Option<Id>,
@@ -115,6 +116,7 @@ pub enum Action {
   },
   SceneLanes {
     scene: Option<Id>,
+    branch: Option<Id>,
   },
   Timeline {
     zoom: f32,
@@ -154,6 +156,8 @@ pub enum Action {
     owner: Id,
     layer: Id,
     mode: LayerMode,
+    #[serde(default)]
+    scope: crate::model::LayerScope,
   },
   Guides {
     visible: bool,

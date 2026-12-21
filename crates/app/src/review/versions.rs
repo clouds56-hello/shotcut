@@ -47,15 +47,22 @@ impl Review {
       && self.active_panel() == Panel::Picture
       && self.model.selected_part().is_some()
       && self.detail_scroll().following_selection();
+    let following_lane = self.following_lane();
     let before_subject = self.model.subject();
     let paired = self.model.audio_pair();
     let was_a = self.audition == model::Audition::A;
     match self.model.refresh(state) {
       Ok(effect) => {
         self.document_error = None;
+        if let Some(notice) = self.model.lane_notice.take() {
+          self.error = Some(notice);
+        }
         if following && !effect.affected.is_empty() && self.model.selected_part().is_some() {
           self.model.reveal_part();
           self.detail_scroll().reveal();
+        }
+        if following_lane && !effect.affected.is_empty() {
+          self.reveal_selected_lane();
         }
         self.folders.refresh(&self.model.project);
         if self.folders.proposal.is_some() || self.folders.forget.is_some() {

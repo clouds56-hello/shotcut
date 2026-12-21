@@ -349,6 +349,25 @@ fn transitions_keep_both_shot_clocks_while_music_stays_in_sequence_time() {
   assert_eq!(start.transition.as_ref().unwrap().progress, 0.);
   assert_eq!(start.sources().len(), 1);
   assert_eq!(start.sources()[0].media, id("video"));
+  let positions = |mut frame: Frame| {
+    let visible = frame
+      .pictures()
+      .map(|(id, _)| id.clone())
+      .collect::<Vec<_>>();
+    assert_eq!(
+      visible,
+      frame
+        .pictures_mut()
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>()
+    );
+    visible
+  };
+  assert_eq!(positions(start), [id("one")]);
+  assert_eq!(positions(at(1400)), [id("one"), id("two")]);
+  let mut edge = at(1600);
+  edge.transition.as_mut().unwrap().progress = 1.;
+  assert_eq!(positions(edge), [id("two")]);
   assert_eq!(at(1400).transition.unwrap().progress, 0.15625);
   let middle = at(1600);
   let outgoing = middle.transition.as_ref().unwrap();

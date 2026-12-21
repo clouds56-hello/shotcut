@@ -104,6 +104,12 @@ Anchors and pivots use normalized coordinates on the layer, with the origin at t
 
 Validation compiles the constraint order independently of draw order. Direct motion samples the first or last local transform outside a layer's span. A disabled or invisible controller can still drive a visible layer. Painter order remains stable at equal Z. Evaluation shares the pose across simultaneous camera and scene samples of the same ID and time. Plain scenes need no compiled rig.
 
+### Preview visibility
+
+The [hierarchy](../crates/core/src/rig/parts.rs) orders positional attachments in contiguous subtrees. The [monitor mask](../crates/app/src/model/visibility.rs) resolves stable owner and layer IDs against each graph. It combines enclosing groups with individual eye settings, then filters the solved layers and their guide links. Targets outside the group keep their influence on constraints and camera positions. The remaining layers keep their compositing order. Overlay solos affect only the named post stack. Canvas and Scene bypass the outer shot's post stack, including those overlays. A filmed input inside the scene keeps its own finishing.
+
+[Frame traversal](../crates/core/src/evaluate.rs) visits only the shots with a nonzero transition weight. The same selection drives source enumeration, grade reporting and preview overrides. Each submitted picture carries its own [solo reading](agent.md#check-a-group-in-the-monitor-and-on-the-timeline). For an active or empty solo, the display pass backs transparency with checks unless the exposure warnings are in use. Scopes sample the picture before the display pass. Delivery has no monitor mask.
+
 ### Framing a target
 
 Tracking belongs to one shot. Use a layer in the shot's immediate scene and an optional `screen` coordinate measured from the top left of the output. Project the selected point with the evaluated roll, zoom, gate fit and layer depth. Solve for the camera center that places the point at the requested coordinate. Authored or animated camera X and Y are additional scene-space offsets. The resolved picture includes the world target and actual camera. A point at or behind the perspective lens reports a sampling error. Film the scene first to carry this framing into a different composition.

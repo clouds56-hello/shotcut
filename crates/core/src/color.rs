@@ -262,13 +262,9 @@ impl crate::Frame {
   /// or overlay. The incoming shot contributes nothing at a zero-weight join.
   pub fn grade_uses(&self) -> Vec<GradeUse> {
     let mut trace = Trace::default();
-    if let Some(older) = &self.transition {
-      trace.placement = Some(&older.placement);
-      trace.picture(&older.picture);
-    }
-    if self.transition.as_ref().is_none_or(|t| t.progress > 0.) {
-      trace.placement = Some(&self.placement);
-      trace.picture(&self.picture);
+    for (placement, picture) in self.pictures() {
+      trace.placement = Some(placement);
+      trace.picture(picture);
     }
     trace.placement = None;
     trace.post(&self.sequence, self.at, &self.post);

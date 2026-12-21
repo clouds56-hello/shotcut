@@ -1,3 +1,4 @@
+use super::switches::LayerButtons;
 use super::*;
 use review_core::{Content, Effect, Layer, Motion, Picture, Projection};
 
@@ -9,6 +10,7 @@ struct LayerRow<'a> {
   opacity: f64,
   focus: Option<String>,
   tree: Option<(Time, usize)>,
+  buttons: LayerButtons<'a>,
 }
 
 pub(super) fn opacity_field(authored: f64, now: f64) -> Div {
@@ -66,12 +68,17 @@ impl Review {
     );
     // Both orders address the same pose slots. Animated depth never
     // reorders controls under the pointer.
+    let mask = m.visibility.mask(&m.project, scene);
     let draw = |i: usize, part: Option<crate::model::PartRow<'_>>, cx: &mut Context<Self>| {
       let layer = &s.layers[i];
       let sample = &pose.layers[i];
+      let members = part
+        .filter(|row| row.part.descendants > 0)
+        .map(|row| row.part.descendants + 1);
       let line = self.layer_row(
         LayerRow {
           owner: scene,
+          buttons: LayerButtons::new(scene, layer, members, &mask),
           layer,
           local: sample.local,
           tree: part.map(|p| (at, p.part.descendants)),
@@ -133,12 +140,15 @@ impl Review {
           line,
           column()
             .flex_none()
+            .when(members.is_some(), |c| {
+              c.child(LayerButtons::new(scene, layer, None, &mask).root(self, cx))
+            })
             .child(self.trace_control("layer-surface", readout))
             .when(illumination.is_some(), |c| {
               c.child(self.instance_details(layer, sample.local, cx))
             })
-            .when_some(part.filter(|r| r.part.parent.is_some()), |c, r| {
-              c.child(self.attachment_reading(scene, r.part, cx))
+            .when_some(list.selected_group(), |c, selected| {
+              c.child(self.attachment_reading(scene, selected, cx))
             })
             .child(self.pose_details(s, sample, &pose, cx)),
         )
@@ -199,6 +209,7 @@ impl Review {
     if self.model.view_mode() != Mode::Camera {
       effects = effects.child(txt("Visible in Camera", BLUE, 11.));
     }
+    let mask = self.model.visibility.mask(&self.model.project, owner);
     for effect in current {
       effects = effects.child(match effect {
         Effect::Grade { id, grade } => self.grade_row(owner, id, grade, cx),
@@ -209,6 +220,7 @@ impl Review {
         Effect::Overlay { layer } => self.layer_row(
           LayerRow {
             owner,
+            buttons: LayerButtons::new(owner, layer, None, &mask),
             layer,
             local: layer.span.local(at).ok().flatten(),
             z: None,
@@ -238,18 +250,12 @@ impl Review {
       z,
       opacity,
       focus,
+      buttons,
       tree,
     } = row_data;
     let branch = tree.filter(|(_, n)| *n > 0);
     let key = (owner.clone(), layer.id.clone());
     let element = |role: &str| SharedString::from(format!("{role}-{owner}-{}", layer.id));
-    let hidden = m.visibility.hidden.contains(&key);
-    let solo = m.visibility.solo.as_ref() == Some(&key);
-    let suppressed = m
-      .visibility
-      .solo
-      .as_ref()
-      .is_some_and(|(group, id)| group == owner && *id != layer.id);
     let mut line = row().flex_none().gap(px(3.)).h(px(if branch.is_some() {
       46.
     } else if focus.is_some() {
@@ -390,7 +396,7 @@ impl Review {
     } else {
       (inspect, tip)
     };
-    let color = if !active || hidden || suppressed {
+    let color = if (!active && branch.is_none()) || !buttons.state.shown() {
       DIM
     } else if opened {
       MINT
@@ -433,67 +439,8 @@ impl Review {
         .size(px(23.)),
       );
     }
-    if layer.visible {
-      let op = |mode| Action::PreviewLayer {
-        owner: owner.clone(),
-        layer: layer.id.clone(),
-        mode,
-      };
-      line = line
-        .child(
-          button(
-            cx,
-            element("solo"),
-            Icon::Solo,
-            if solo {
-              "End solo"
-            } else if branch.is_some() {
-              "Solo this layer without its attached parts"
-            } else if z.is_some() {
-              "Solo in preview"
-            } else {
-              "Solo among these overlays"
-            },
-            solo,
-            op(if solo {
-              LayerMode::ClearSolo
-            } else {
-              LayerMode::Solo
-            }),
-          )
-          .size(px(23.)),
-        )
-        .child(
-          self.trace_control(
-            format!("eye-{owner}-{}", layer.id),
-            div().flex_none().child(
-              button(
-                cx,
-                element("eye"),
-                if hidden || suppressed {
-                  Icon::Hidden
-                } else {
-                  Icon::Eye
-                },
-                match (hidden || suppressed, branch.is_some()) {
-                  (true, true) => {
-                    "Show this layer in preview · attached parts have their own switches"
-                  }
-                  (false, true) => "Hide this layer only · keep attached parts",
-                  (true, false) => "Show in preview",
-                  (false, false) => "Hide in preview",
-                },
-                hidden,
-                op(if hidden || suppressed {
-                  LayerMode::Shown
-                } else {
-                  LayerMode::Hidden
-                }),
-              )
-              .size(px(23.)),
-            ),
-          ),
-        );
+    if layer.visible || branch.is_some() {
+      line = line.child(buttons.controls(self, cx));
     }
     // Keep a fixed row height as an animated fade crosses full opacity.
     // An eye switch changes preview visibility alone.

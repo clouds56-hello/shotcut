@@ -66,6 +66,7 @@ pub enum Overlay {
 #[derive(Clone)]
 pub struct Still {
   pub inputs: PreviewInputs,
+  pub solo: Option<model::SoloFrame>,
   pub grades: Arc<[review_core::GradeUse]>,
   pub color: Option<ColorReading>,
   pub timing: Option<FrameTimes>,
@@ -222,12 +223,14 @@ impl Request {
     };
     let mut picture = match sample {
       ViewSample::Sequence(mut frame) => {
-        visibility.frame(&mut frame);
+        let solo = visibility.frame(project, &mut frame);
         let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
         anyhow::ensure!(current(), "render superseded");
         let present = |gpu: &review_render::Gpu| {
           if self.warnings {
             engine.display.warnings(gpu, &rendered)
+          } else if solo.is_some_and(model::SoloFrame::inspect_alpha) {
+            engine.display.inspect(gpu, &rendered)
           } else {
             engine.display.preview(gpu, &rendered)
           }
@@ -242,6 +245,7 @@ impl Request {
           (present(engine.renderer.gpu())?, None)
         };
         return Ok(Still {
+          solo,
           inputs: engine.preview_inputs(),
           grades: frame.grade_uses().into(),
           color,
@@ -297,7 +301,7 @@ impl Request {
         inspection.frame(&picture, &mut pose);
         trails::Reading::capture(project, &picture, &inspection.query)
       });
-    visibility.picture(&mut picture);
+    let solo = visibility.picture(project, &mut picture, mode);
     let framing = if let Subject::Source(id) = &self.subject
       && self.source_view(project, id, reference) == model::ClipView::Gate
     {
@@ -320,7 +324,6 @@ impl Request {
         // exact gate occupies the same fraction of the expanded picture.
         let ratio = (0.72 / picture.camera.zoom.max(1.)).max(0.05);
         picture.camera.zoom *= ratio;
-        picture.post.clear();
         let target = fit(picture.size, max);
         (
           engine.picture_while(project, &picture, target, current)?,
@@ -371,11 +374,14 @@ impl Request {
       _ => None,
     };
     Ok(Still {
+      solo,
       inputs: engine.preview_inputs(),
       grades: Default::default(),
       color: None,
       timing,
-      surface: if matches!(self.subject, Subject::Source(_)) {
+      surface: if matches!(self.subject, Subject::Source(_))
+        || solo.is_some_and(model::SoloFrame::inspect_alpha)
+      {
         engine.display.inspect(engine.renderer.gpu(), &frame)?
       } else {
         engine.display.preview(engine.renderer.gpu(), &frame)?
@@ -508,6 +514,7 @@ fn thumbnail(
     let size = fit(seq.size, 224);
     let rendered = engine.render(p, &p.frame(id, at)?, size)?;
     return Ok(Still {
+      solo: None,
       inputs: engine.preview_inputs(),
       grades: Default::default(),
       color: None,
@@ -525,6 +532,7 @@ fn thumbnail(
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
   Ok(Still {
+    solo: None,
     inputs: engine.preview_inputs(),
     grades: Default::default(),
     color: None,
@@ -864,6 +872,11 @@ impl Preview {
     self.pending = 0;
     let _ = self.tx.send(Command::Proxies(files));
     self.request(m, false, playing);
+  }
+
+  pub fn solo_frame(&self, reference: bool) -> Option<model::SoloFrame> {
+    self.latest.as_ref().filter(|s| s.epoch == self.epoch)?;
+    self.image(reference)?.as_ref().ok()?.solo
   }
 
   pub fn inputs(&self, reference: bool) -> Option<PreviewInputs> {

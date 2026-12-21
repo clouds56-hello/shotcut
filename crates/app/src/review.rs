@@ -248,6 +248,8 @@ impl Review {
         view.open_mix(true, settings.sound)?;
       }
     }
+    view.error = view.model.lane_notice.take();
+    view.reveal_selected_lane();
     view.preview.request(&view.model, true, false);
     view.thumbnails(None);
     Ok(view)
@@ -1042,8 +1044,9 @@ impl Review {
       "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
-        "scene":lanes.tracks.scene,"routes":lanes.tracks.routes.len(),
+        "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),
         "layers":lanes.tracks.layers.len(),"rows":lanes.rows.len(),
+        "selected_row":self.selected_lane(),"selection_in_view":self.following_lane(),
         "visible":!self.mixing() && m.source.is_none()
       })),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":(!plot).then(|| m.view_mode()),"view_modes":m.viewpoints().modes(),"sequence_mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
@@ -1059,7 +1062,10 @@ impl Review {
       "alternatives_error":self.alternatives.error,
       "motion_trails":self.trails.status(m,p),
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
-      "layer_browser":m.part_status(),"expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
+      "layer_browser":m.part_status(),"expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"hidden_branches":m.visibility.hidden_branches,
+      "solo":m.visibility.solo.as_ref().map(|s|s.key()),
+      "solo_scope":m.visibility.solo.as_ref().map(|s|s.scope()),
+      "solo_frame":{"a":p.solo_frame(true),"b":p.solo_frame(false)},
       "guides":m.guides,"observing":m.observing(),"observer":{"include_camera":m.pose().include_camera,"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
     });
     let playback = json!({
@@ -1120,13 +1126,34 @@ impl Review {
     status
   }
 
+  fn selected_lane(&self) -> Option<usize> {
+    self.model.scene_lanes.as_ref()?.selected_row(&self.model)
+  }
+
+  /// Read the last actual list viewport, independent of overscan used
+  /// for thumbnails. Explicit scrolling takes precedence over selection.
+  fn following_lane(&self) -> bool {
+    let Some(lanes) = self.model.scene_lanes.as_ref().filter(|_| !self.mixing()) else {
+      return false;
+    };
+    let Some(row) = lanes.selected_row(&self.model) else {
+      return false;
+    };
+    let state = self.scene_scroll.0.borrow();
+    if let Some(request) = state.deferred_scroll_to_item {
+      return request.item_index == row;
+    }
+    let Some(size) = state.last_item_size else {
+      return false;
+    };
+    // GPUI reports the viewport in item and the complete list in contents.
+    let height = size.contents.height / lanes.rows.len() as f32;
+    let y = state.base_handle.offset().y + height * (row as f32 + 0.5);
+    y >= gpui::px(0.) && y < size.item.height
+  }
+
   fn reveal_selected_lane(&self) {
-    if let Some(index) = self
-      .model
-      .scene_lanes
-      .as_ref()
-      .and_then(|lanes| lanes.selected_row(&self.model))
-    {
+    if let Some(index) = self.selected_lane() {
       self
         .scene_scroll
         .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
@@ -1245,6 +1272,7 @@ impl Review {
       Visit {
         sequence: id,
         scene_lanes,
+        scene_branch,
         at,
         placement,
         layer,
@@ -1263,8 +1291,17 @@ impl Review {
         );
         // Verify the exact usage before leaving the source. A concurrent
         // edit can change the active scene without removing the shot.
+        ensure!(
+          scene_lanes.is_some() || scene_branch.is_none(),
+          "a branch requires scene lanes"
+        );
         let pin = if let Some(scene) = scene_lanes {
-          let lanes = crate::timeline::SceneLanes::projected(&self.model.project, &id, &scene)?;
+          let lanes = crate::timeline::SceneLanes::projected(
+            &self.model.project,
+            &id,
+            &scene,
+            scene_branch.as_ref(),
+          )?;
           ensure!(
             lanes
               .tracks
@@ -1384,8 +1421,8 @@ impl Review {
         sources = true;
         reposition = true;
       }
-      SceneLanes { scene } => {
-        self.model.pin_scene(scene)?;
+      SceneLanes { scene, branch } => {
+        self.model.pin_scene(scene, branch)?;
         self.scene_scroll = Default::default();
         self.reveal_selected_lane();
       }
@@ -1555,8 +1592,16 @@ impl Review {
         }
         reframe = true;
       }
-      PreviewLayer { owner, layer, mode } => {
-        self.model.preview_layer(owner, layer, mode)?;
+      PreviewLayer {
+        owner,
+        layer,
+        scope,
+        mode,
+      } => {
+        self
+          .model
+          .visibility
+          .preview(&self.model.project, owner, layer, scope, mode)?;
         reframe = true;
       }
       Guides { visible } => self.model.guides = visible,

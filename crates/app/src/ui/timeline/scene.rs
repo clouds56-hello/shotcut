@@ -156,6 +156,7 @@ impl Review {
       }
       return Action::Visit {
         scene_lanes: None,
+        scene_branch: None,
         sequence: path.sequence.clone(),
         at: time,
         placement: Some(path.placement.clone()),
@@ -200,7 +201,7 @@ impl Review {
           m.inspected_cut()
             .is_some_and(|c| r.placement == c.placement)
         }));
-    let visible = m.visibility.visible(scene, &item.layer);
+    let visible = m.visibility.mask(&m.project, scene).visible(&item.layer);
     let accent = if !item.visible || !visible {
       DIM
     } else if selected {
@@ -222,6 +223,7 @@ impl Review {
         ),
         !visible,
         Action::PreviewLayer {
+          scope: LayerScope::Layer,
           owner: scene.clone(),
           layer: item.layer.clone(),
           mode: if visible {
@@ -388,10 +390,46 @@ impl Review {
       pinned,
       Action::SceneLanes {
         scene: (!pinned).then(|| scene.clone()),
+        branch: None,
       },
     )
     .size(px(if inspector { 22. } else { 24. }));
     self.trace_control(key, div().flex_none().child(toggle))
+  }
+
+  /// Restrict only the pinned timing rows. A view-only solo of the same
+  /// subject belongs to the monitor and has its own exit.
+  pub(in crate::ui) fn branch_button(
+    &self,
+    key: &'static str,
+    scene: &Id,
+    root: &Id,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let m = &self.model;
+    let active = m
+      .scene_lanes
+      .as_ref()
+      .is_some_and(|l| l.tracks.scene == *scene && l.tracks.branch.as_ref() == Some(root));
+    let name = crate::model::part_name(&m.project, scene, root);
+    let label = if active {
+      format!("Show all layers of {} on the timeline", m.label(scene))
+    } else {
+      format!("Show only the parts of {name} on the timeline    Keep the picture unchanged")
+    };
+    let control = button(
+      cx,
+      key,
+      Icon::Filter,
+      label,
+      active,
+      Action::SceneLanes {
+        scene: Some(scene.clone()),
+        branch: (!active).then(|| root.clone()),
+      },
+    )
+    .size(px(23.));
+    self.trace_control(key, div().flex_none().child(control))
   }
 
   pub(super) fn scene_header(&self, compact: bool, short: bool, cx: &mut Context<Self>) -> Div {
@@ -405,10 +443,47 @@ impl Review {
         .get(scene)
         .map(|e| e.name.clone())
         .unwrap_or_else(|_| scene.to_string());
-      group = group
-        .child(Icon::Layers.draw(BLUE, 14.))
-        .child(strong(title, BLUE, 11.).max_w(px(if compact { 88. } else { 155. })))
-        .child(self.scene_button("scene-unpin", scene, false, cx));
+      if let Some(root) = &lanes.tracks.branch {
+        let name = crate::model::part_name(&m.project, scene, root);
+        let outside = lanes.selection_outside(m);
+        let title = if compact {
+          name
+        } else {
+          format!("{title} / {name}")
+        };
+        group = group
+          .child(self.branch_button("scene-unfilter", scene, root, cx))
+          .child(
+            strong(title, if outside { AMBER } else { MINT }, 11.).max_w(px(if compact {
+              95.
+            } else {
+              172.
+            })),
+          )
+          .when(outside, |b| {
+            b.child(
+              txt(
+                if compact {
+                  "Outside"
+                } else {
+                  "Selection outside"
+                },
+                AMBER,
+                10.5,
+              )
+              .id("outside-tracks")
+              .tooltip(|_, cx| {
+                cx.new(|_| icons::Tip("The selected layer is outside this group".into()))
+                  .into()
+              }),
+            )
+          });
+      } else {
+        group = group
+          .child(Icon::Layers.draw(BLUE, 14.))
+          .child(strong(title, BLUE, 11.).max_w(px(if compact { 88. } else { 155. })));
+      }
+      group = group.child(self.scene_button("scene-unpin", scene, false, cx));
       let count = lanes.rows.len();
       let (height, shown) = lane_dimensions(short);
       if count > shown {

@@ -275,6 +275,7 @@ pub enum Request {
   },
   SceneTracks {
     scene: Id,
+    branch: Option<Id>,
     sequence: Id,
     revision: Option<Uuid>,
   },
@@ -754,8 +755,13 @@ impl Session {
       SceneTracks {
         scene,
         sequence,
+        branch,
         revision,
-      } => value(self.snapshot(revision)?.scene_tracks(&sequence, &scene)?),
+      } => value(
+        self
+          .snapshot(revision)?
+          .tracks_for(&sequence, &scene, branch.as_ref())?,
+      ),
       Occurrences { id, revision } => value(self.snapshot(revision)?.occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
       ColorAt {

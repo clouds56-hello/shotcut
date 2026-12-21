@@ -178,6 +178,11 @@ fn inspect_motion_and_camera_history_without_loading_a_media_file() {
   assert_eq!(lookup["parts"][1]["parent"], "sled");
   assert_eq!(lookup["bindings"][0]["targets"]["root"], "sled");
   assert_eq!(lookup["bindings"][0]["animation"], "move");
+  let member_tracks =
+    run(json!({"op":"scene_tracks","scene":"stage","sequence":"cut","branch":"sled"}));
+  assert_eq!(member_tracks["branch"], "sled");
+  assert_eq!(member_tracks["layers"].as_array().unwrap().len(), 2);
+  assert_eq!(member_tracks["routes"][0]["placement"], "slide");
   let plain = run(json!({"op":"scene_parts","scene":"stage","revision":first["base"]}));
   assert_eq!(plain["from"]["revision"], first["base"]);
   assert_eq!(plain["parts"][0]["layer"], "flag");

@@ -16,7 +16,7 @@ pub use panels::{InspectorScrolls, VisibleThumbnails};
 
 use crate::{
   control::Action,
-  model::{LayerMode, Mode, ReferenceSource, Scope},
+  model::{LayerMode, LayerScope, Mode, ReferenceSource, Scope},
   preview::{Overlay, Still},
   review::Review,
 };

@@ -21,6 +21,7 @@ struct Plan {
   root: MediaRoot,
   proxies: review_media::ProxyFiles,
   visibility: Visibility,
+  mode: Mode,
   shot: Id,
   local: Time,
   previous: Option<(Id, Time)>,
@@ -70,13 +71,17 @@ impl Plan {
     let Ok(mut picture) = self.project.picture(&self.shot, self.local) else {
       return;
     };
-    self.visibility.picture(&mut picture);
+    self
+      .visibility
+      .picture(&self.project, &mut picture, self.mode);
     // Splitting an advancing recording into shots often needs no seek.
     let mut last = BTreeMap::new();
     if let Some((previous, at)) = &self.previous
       && let Ok(mut before) = self.project.picture(previous, *at)
     {
-      self.visibility.picture(&mut before);
+      self
+        .visibility
+        .picture(&self.project, &mut before, self.mode);
       for sample in before.sources() {
         last.insert(sample.media.clone(), sample.at);
       }
@@ -255,6 +260,7 @@ impl Incoming {
       root: root.clone(),
       proxies: proxies.clone(),
       visibility: job.visibility.clone(),
+      mode: job.mode,
       shot: cut.shot.clone(),
       local,
       previous,

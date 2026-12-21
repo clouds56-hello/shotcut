@@ -74,7 +74,7 @@ impl Review {
       });
       let visible = stage.is_none_or(|(_, part)| part.enabled)
         && layer.visible
-        && (original || m.visibility.visible(&block.owner, &layer.id));
+        && (original || m.visibility.mask(project, &block.owner).visible(&layer.id));
       let selected = stage.is_some_and(|(tracks, part)| {
         m.inspected_cut()
           .is_some_and(|cut| cut.placement == tracks.routes[part.route].placement)

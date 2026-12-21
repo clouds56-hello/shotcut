@@ -722,6 +722,8 @@ mod transitions;
 #[path = "native/finishing.rs"]
 mod finishing;
 
+#[path = "native/isolation.rs"]
+mod isolation;
 #[path = "native/parts.rs"]
 mod parts;
 #[path = "native/rig.rs"]

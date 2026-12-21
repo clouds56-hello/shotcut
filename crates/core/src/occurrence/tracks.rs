@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 pub struct SceneTracks {
   pub sequence: Id,
   pub scene: Id,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub branch: Option<Id>,
   /// Paths from the sequence to this scene, including repeated and
   /// simultaneous uses. Each layer interval refers to one path.
   pub routes: Vec<Occurrence>,
@@ -147,12 +149,34 @@ impl Project {
   /// All uses of a scene in this sequence, expressed in sequence time.
   /// Hidden scene inputs and off-screen portions remain inspectable.
   pub fn scene_tracks(&self, sequence: &Id, scene: &Id) -> Result<SceneTracks, Error> {
+    self.tracks_for(sequence, scene, None)
+  }
+
+  /// Resolve a connected set before expanding clocks and keys. Unrelated
+  /// layers cannot exhaust the inspection budget of a single subject.
+  pub fn tracks_for(
+    &self,
+    sequence: &Id,
+    scene: &Id,
+    branch: Option<&Id>,
+  ) -> Result<SceneTracks, Error> {
     self.sequence(sequence)?;
     let stage = self
       .get(scene)?
       .object
       .stage()
       .ok_or_else(|| invalid(scene, "expected a scene"))?;
+    let indices = if let Some(root) = branch {
+      Some(
+        self
+          .scene_parts(scene)?
+          .stack(root)
+          .filter(|indices| indices.len() > 1)
+          .ok_or_else(|| invalid(scene, format!("layer '{root}' has no attached parts")))?,
+      )
+    } else {
+      None
+    };
     let routes = self.trace_occurrences(scene, Some(sequence))?;
     let mut budget = Budget(131_072);
     let mut bound = BTreeMap::<&Id, Vec<_>>::new();
@@ -172,8 +196,10 @@ impl Project {
           .push((binding, role, channel));
       }
     }
-    let mut layers = Vec::with_capacity(stage.layers.len());
-    for layer in &stage.layers {
+    let count = indices.as_ref().map_or(stage.layers.len(), Vec::len);
+    let mut layers = Vec::with_capacity(count);
+    for slot in 0..count {
+      let layer = &stage.layers[indices.as_ref().map_or(slot, |rows| rows[slot])];
       let mut intervals = vec![];
       for (route, owner) in routes.iter().enumerate() {
         budget.take(scene)?;
@@ -268,6 +294,7 @@ impl Project {
     }
     Ok(SceneTracks {
       scene: scene.clone(),
+      branch: branch.cloned(),
       sequence: sequence.clone(),
       routes,
       layers,

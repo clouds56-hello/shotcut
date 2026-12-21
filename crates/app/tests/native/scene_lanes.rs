@@ -368,3 +368,98 @@ fn eyes_stay_on_their_layer_when_depth_crosses_during_a_shot() -> Result<()> {
   assert_eq!(before, docs());
   app.quit()
 }
+
+#[test]
+fn focus_a_skier_in_both_cameras_without_hiding_the_other_rider() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_motion(&project)?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let before = docs();
+  let out = capture_directory("actor-lanes")?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  app.send(seek(6, 1))?;
+  let initial = app.ready()?;
+  let select =
+    |layer: &str| app.send(json!({"op":"layer_details","scene":"downhill","layer":layer}));
+  let tracks = app
+    .send(json!({"op":"scene_tracks","scene":"downhill","branch":"lead-skis","sequence":"film"}))?;
+  let layers = tracks["layers"].as_array().unwrap();
+  assert_eq!(layers.len(), 20);
+  assert!(
+    layers
+      .iter()
+      .all(|row| row["intervals"].as_array().unwrap().len() == 2)
+  );
+  let base = layers
+    .iter()
+    .rev()
+    .position(|row| row["layer"] == "lead-helmet")
+    .unwrap()
+    * 2;
+  select("lead-helmet")?;
+  app.click_control("part-tracks")?;
+  let pinned = app.wait(|v| ready(v) && sampled(v, "helmet"))?;
+  assert_eq!(pinned["at"], initial["at"]);
+  assert_eq!(pinned["scene_lanes"]["branch"], "lead-skis");
+  assert_eq!(pinned["scene_lanes"]["layers"], 20);
+  assert_eq!(pinned["scene_lanes"]["rows"], 40);
+  assert_eq!(pinned["scene_lanes"]["selection_outside"], false);
+  assert!(pinned["solo"].is_null() && pinned["hidden"].as_array().unwrap().is_empty());
+  app.capture("both")?;
+  for (index, placement) in [(base, "valley"), (base + 1, "pursuit")] {
+    let active = app.click_control(&format!("lane-name-{index}"))?;
+    assert_eq!(active["expanded_layer"][1], "lead-helmet");
+    assert_eq!(active["transition"]["inspecting"], placement);
+    assert_eq!(active["at"], initial["at"]);
+  }
+  for bad in [
+    json!({"op":"scene_lanes","branch":"lead-skis","scene":null}),
+    json!({"op":"scene_lanes","branch":"lead-helmet","scene":"downhill"}),
+    json!({"op":"visit","sequence":"film","scene_branch":"lead-skis","at":seek(1,1)["at"]}),
+  ] {
+    assert!(app.send(bad).is_err());
+    assert_eq!(app.view()?["scene_lanes"]["branch"], "lead-skis");
+  }
+  let artwork = app.click_control("selected-input")?;
+  assert_eq!(artwork["source"], "helmet");
+  assert_eq!(artwork["scene_lanes"]["visible"], false);
+  app.send(json!({"op":"source_back"}))?;
+  app.wait(|v| ready(v) && sampled(v, "helmet"))?;
+  select("echo-helmet")?;
+  let outside = app.wait(|v| {
+    v["scene_lanes"]["selection_outside"] == true
+      && v["inspector_rows"]["links"]["part-tracks"].is_array()
+  })?;
+  assert_eq!(outside["scene_lanes"]["branch"], "lead-skis");
+  app.capture("outside")?;
+  app.click_control("part-tracks")?;
+  let switched =
+    app.wait(|v| ready(v) && v["scene_lanes"]["branch"] == "echo-skis" && sampled(v, "helmet"))?;
+  assert_eq!(switched["expanded_layer"][1], "echo-helmet");
+  app.send(json!({"op":"preview_layer","scope":"branch","owner":"downhill","layer":"lead-skis","mode":"solo"}))?;
+  let all = app.click_control("scene-unfilter")?;
+  assert!(all["scene_lanes"]["branch"].is_null());
+  assert_eq!(all["scene_lanes"]["layers"], 45);
+  assert_eq!(all["solo"][1], "lead-skis");
+  app.click_control("end-layer-solo")?;
+  app.click_control("scene-unpin")?;
+  app.send(
+    json!({"op":"select_source","id":"downhill","at":seek(7,2)["at"],"layer":"echo-glove"}),
+  )?;
+  super::parts::find(&app, 1294, "jump-uses")?;
+  app.wait(|v| v["inspector_rows"]["links"]["group-use-0"].is_array())?;
+  app.capture("uses")?;
+  app.click_control("group-use-0")?;
+  let placed = app.wait(ready)?;
+  assert_eq!(placed["scene_lanes"]["branch"], "echo-skis");
+  assert_eq!(placed["expanded_layer"][1], "echo-glove");
+  assert_eq!(placed["at"], initial["at"]);
+  assert_eq!(placed["token"], initial["token"]);
+  app.capture("placed")?;
+  assert_eq!(before, docs());
+  app.quit()
+}

@@ -315,6 +315,39 @@ The native viewer can open the same hierarchy on an inspected scene. These reque
 
 `layer_details` opens the path to the part even through folded branches. Set `layer_tree.enabled` to false to see the entire stack. `view.layer_browser` reports the open branches and bindings, row counts and the selected root. A scene with no groups or bindings has no browser state.
 
+### Check a group in the monitor and on the timeline
+
+For the two-skier example, `scene_tracks` is a headless read. Its optional `branch` restricts the returned layers and timing budget to one attached group in the requested project state. The same scene routes remain available. A single layer with no children cannot be a branch. Use `scene_parts` first to find the group or an intermediate part.
+
+```json
+{"op":"scene_tracks","sequence":"film","scene":"downhill","branch":"lead-skis"}
+```
+
+These native requests control the picture and timeline independently. The first opens both appearances at the join, with the second camera selected. Switch to the outgoing camera with `layer_details`. Pin a smaller group without seeking. The last request keeps the whole skier visible in the scene while showing the glove and pole rows on the timeline.
+
+```json
+{"op":"visit","sequence":"film","at":{"ticks":6,"scale":1},"placement":"pursuit","layer":"lead-glove","scene_lanes":"downhill","scene_branch":"lead-skis"}
+{"op":"layer_details","scene":"downhill","layer":"lead-glove","placement":"valley"}
+{"op":"scene_lanes","scene":"downhill","branch":"lead-glove"}
+{"op":"preview_layer","owner":"downhill","layer":"lead-skis","scope":"branch","mode":"solo"}
+```
+
+Read `view.scene_lanes.branch` for the current filter. `selection_outside` indicates a selected part in the same scene but outside this group. `selected_row` is the zero-based drawing row for the selected occurrence, or null. `selection_in_view` indicates whether that row is in the visible list. Overlaps can produce multiple rows for the same layer. Omit `branch` to show the whole scene. Closing the rows with `scene:null` keeps the solo.
+
+For `preview_layer`, `scope` defaults to `layer`. Only a scene can have `scope:"branch"`. Use `hidden` or `shown` to change a group eye. `view.hidden` and `view.hidden_branches` preserve the separate switches. `view.solo` is the owner and layer pair, with its scope in `view.solo_scope`. To end the solo without changing the eyes, send `clear_solo` with the same owner, layer and scope.
+
+Read `view.solo_frame.a` and `.b` for the submitted pictures. Each side evaluates its own hierarchy after solving the rig.
+
+| Value | Meaning |
+| --- | --- |
+| `applied` | One or more active planes passed the filter. Their pixels may still be occluded or outside the camera. |
+| `empty` | The owner is present but no active planes passed. |
+| `outside` | The target exists elsewhere in this project state. It contributes to no active stack in this view. |
+| `missing` | This side lacks the matching layer or group. Its picture stays available. |
+| null | No solo reading for this side, including a pending frame or an archived comparison. |
+
+A solo limits just the named scene or overlay stack. Cameras, other inputs in the composition and edit history remain unchanged. Use `set_visibility` to make an authored change to one layer.
+
 ### Follow a moving detail on a deformed layer
 
 An anchor accepts a layer ID, normalized `uv` and an optional `space`. On a rigid target, omitting `space` follows the rectangle defined by its world transform. The optional depth is 0.5 by default. Set `space` to `surface` to follow the same point in the texture as the grid moves. This requires a mesh on the target and a point on the panel, with depth 0.5. Both flat artwork and the panel shape in a 3D scene can carry a grid. Lighting and texture remain properties of the material on the panel.
@@ -830,7 +863,7 @@ Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --noc
 
 While paused, background callbacks still need a layout pass. The hidden viewer observes changes to the Review entity and combines outstanding notifications with its next draw. A test can wait for a visible control without forcing a capture or sending unrelated input. Keep the viewer idle after the control appears and verify that repeated status reads do not run a draw loop.
 
-The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. A direct selection starts a fresh path at zero or the optional `at`. `inspect_input` follows an input `id` at local `at`. Read `source_path` in the view and call `source_back` to return one level. The `visit` request can include a direct scene `layer` to reveal at the chosen placement. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. Only the explicit authored edit `set_visibility` persists. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
+The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. A direct selection starts a fresh path at zero or the optional `at`. `inspect_input` follows an input `id` at local `at`. Read `source_path` in the view and call `source_back` to return one level. The `visit` request can include a direct scene `layer` to reveal at the chosen placement. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. See [group inspection](#check-a-group-in-the-monitor-and-on-the-timeline) for the optional scope and per-picture readings. Only the explicit authored edit `set_visibility` affects the project. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 
 For a filmed clip, a shot or a bare scene, `view.mode` follows the current input. `view.sequence_mode` is the parked timeline view. `view.view_modes` lists the available viewpoints. Plots such as sound and motion have an empty list and a null `view.mode`. Bare scenes allow `canvas` and `scene`. A shot or clip of a shot also has `camera`. Each input has its own observer. Use `select_source` with an optional `layer` belonging to the exposed scene. Follow an inner scene explicitly to inspect a nested filming.
 

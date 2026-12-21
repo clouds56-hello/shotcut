@@ -111,8 +111,27 @@ impl Review {
     part: review_core::ScenePart<'_>,
     cx: &mut Context<Self>,
   ) -> Div {
+    let timing = self.model.source.is_none() && !self.model.reference_only();
+    let tracks = |key, cx: &mut Context<Self>| {
+      row()
+        .w_full()
+        .flex_none()
+        .gap_1()
+        .child(Icon::Hierarchy.draw(BLUE, 12.))
+        .child(txt(
+          format!("This group · {}", count_label(part.descendants + 1, "part")),
+          SOFT,
+          11.,
+        ))
+        .child(space())
+        .child(self.branch_button(key, scene, part.layer, cx))
+    };
     let Some(link) = part.via else {
-      return div();
+      return if timing {
+        tracks("part-tracks", cx)
+      } else {
+        div()
+      };
     };
     let label = match link {
       Attachment::Parent => "Parented",
@@ -140,11 +159,21 @@ impl Review {
     .child(txt(name, BLUE, 11.))
     .child(Icon::Arrow.draw(BLUE, 11.))
     .on_click(cx.listener(move |v, _, w, c| v.apply(jump.clone(), w, c)));
-    row()
+    let affiliation = row()
       .w_full()
       .flex_none()
       .gap_1()
       .child(self.trace_control("root-pose", div().flex_1().min_w_0().child(root)))
       .child(txt(label, SOFT, 11.).flex_none())
+      .when(timing, |line| {
+        line.child(self.branch_button("part-tracks", scene, part.root, cx))
+      });
+    column()
+      .w_full()
+      .flex_none()
+      .child(affiliation)
+      .when(timing && part.descendants > 0, |c| {
+        c.child(tracks("subtree-tracks", cx))
+      })
   }
 }

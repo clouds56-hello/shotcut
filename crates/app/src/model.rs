@@ -3,6 +3,7 @@
 mod comparison;
 mod navigation;
 mod parts;
+mod visibility;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
@@ -21,6 +22,7 @@ use std::{
   time::Duration,
 };
 use uuid::Uuid;
+pub use visibility::{LayerScope, Mask as VisibilityMask, SoloFrame, Switches, Visibility};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,88 +42,6 @@ pub enum Audition {
 }
 
 pub use review_core::SourceScope as Scope;
-
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Visibility {
-  pub hidden: BTreeSet<(Id, Id)>,
-  pub bypassed: BTreeSet<(Id, Id)>,
-  pub unlit: BTreeSet<(Id, Id)>,
-  pub solo: Option<(Id, Id)>,
-}
-
-impl Visibility {
-  pub fn visible(&self, owner: &Id, layer: &Id) -> bool {
-    match &self.solo {
-      Some((group, solo)) if group == owner => solo == layer,
-      _ => !self.hidden.contains(&(owner.clone(), layer.clone())),
-    }
-  }
-  fn post(&self, owner: &Id, post: &mut Vec<ResolvedEffect>) {
-    post.retain_mut(|effect| {
-      if let Effect::Grade { id, grade } = effect {
-        if !self.bypassed.is_empty() && self.bypassed.contains(&(owner.clone(), id.clone())) {
-          // Keep the route in the monitor's list. A neutral grade incurs no
-          // draw and no table read, including when that drive is offline.
-          grade.amount = 0.;
-        }
-        return true;
-      }
-      let Effect::Overlay { layer } = effect else {
-        return true;
-      };
-      if !self.visible(owner, &layer.layer) {
-        return false;
-      }
-      self.apply(&mut layer.content);
-      true
-    });
-  }
-  pub fn picture(&self, picture: &mut Picture) {
-    self.apply(&mut picture.content);
-    self.post(&picture.shot, &mut picture.post);
-  }
-  pub fn frame(&self, frame: &mut Frame) {
-    self.picture(&mut frame.picture);
-    if let Some(join) = &mut frame.transition {
-      self.picture(&mut join.picture);
-    }
-    self.post(&frame.sequence, &mut frame.post);
-  }
-
-  fn apply(&self, content: &mut Content) {
-    match content {
-      Content::Scene {
-        scene,
-        layers,
-        lighting,
-        ..
-      } => {
-        if let Some(lights) = lighting
-          && !self.unlit.is_empty()
-        {
-          lights
-            .lights
-            .retain(|l| !self.unlit.contains(&(scene.clone(), l.id.clone())));
-        }
-        layers.retain_mut(|layer| {
-          let visible = self.visible(scene, &layer.layer);
-          if visible {
-            self.apply(&mut layer.content)
-          }
-          visible
-        });
-      }
-      Content::Geometry { texture, .. } => {
-        if let Some(t) = texture {
-          self.apply(t)
-        }
-      }
-      Content::Filmed { picture, .. } => self.picture(picture),
-      Content::Media { .. } | Content::Chart { .. } => {}
-    }
-  }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,6 +128,7 @@ pub struct Model {
   pub speed_rows: Vec<Vec<usize>>,
   pub overlay_rows: Vec<Vec<crate::timeline::LayerStrip>>,
   pub scene_lanes: Option<crate::timeline::SceneLanes>,
+  pub lane_notice: Option<String>,
   pub at: Time,
   pub source: Option<Id>,
   pub occurrences: Result<Vec<review_core::Occurrence>, String>,
@@ -266,6 +187,7 @@ impl Model {
       project,
       overlay_rows,
       scene_lanes: None,
+      lane_notice: None,
       status: state.status,
       history,
       info,
@@ -661,32 +583,7 @@ impl Model {
     if self.source.is_some() && self.current() >= self.duration() {
       self.source_at = self.last_frame();
     }
-    let exists = |(owner, layer): &(Id, Id)| {
-      self
-        .project
-        .get(owner)
-        .ok()
-        .and_then(|e| e.object.layer(layer))
-        .is_some_and(|l| l.visible)
-    };
-    self.visibility.hidden.retain(exists);
-    self.visibility.bypassed.retain(|(owner, pass)| {
-      self
-        .project
-        .get(owner)
-        .is_ok_and(|e| e.object.grade(pass).is_some())
-    });
-    self.visibility.unlit.retain(|(scene, id)| {
-      self
-        .project
-        .get(scene)
-        .ok()
-        .and_then(|e| e.object.lighting())
-        .is_some_and(|light| light.lights.iter().any(|l| l.id == *id))
-    });
-    if self.visibility.solo.as_ref().is_some_and(|s| !exists(s)) {
-      self.visibility.solo = None;
-    }
+    self.visibility.reconcile(&self.project);
     let affected = self
       .project
       .affected_by(old.diff(&self.project).into_iter().filter_map(|c| {
@@ -874,38 +771,6 @@ impl Model {
     }
     at.to_string()[..8].to_owned()
   }
-  pub fn preview_layer(&mut self, owner: Id, layer: Id, mode: LayerMode) -> Result<()> {
-    ensure!(
-      self
-        .project
-        .get(&owner)?
-        .object
-        .layer(&layer)
-        .is_some_and(|l| l.visible),
-      "expected a visible authored layer"
-    );
-    let item = (owner, layer);
-    match mode {
-      LayerMode::Hidden => {
-        if self.visibility.solo.as_ref() == Some(&item) {
-          self.visibility.solo = None;
-        }
-        self.visibility.hidden.insert(item);
-      }
-      LayerMode::Shown => {
-        self.visibility.hidden.remove(&item);
-        if self.visibility.solo.as_ref().is_some_and(|s| s.0 == item.0) {
-          self.visibility.solo = None;
-        }
-      }
-      LayerMode::Solo => {
-        self.visibility.hidden.remove(&item);
-        self.visibility.solo = Some(item);
-      }
-      LayerMode::ClearSolo => self.visibility.solo = None,
-    }
-    Ok(())
-  }
   pub fn selected_part(&self) -> Option<&(Id, Id)> {
     self
       .expanded_layer
@@ -952,10 +817,9 @@ impl Model {
       ids: BTreeSet::new(),
     };
     let mut collect_picture = |mut picture: Picture| {
-      self.visibility.picture(&mut picture);
-      if self.view_mode() != Mode::Camera {
-        picture.post.clear();
-      }
+      self
+        .visibility
+        .picture(&self.project, &mut picture, self.view_mode());
       inputs.picture(&picture);
     };
     if let Some(id) = &self.source {
@@ -971,12 +835,9 @@ impl Model {
       if let Some(id) = &self.sequence
         && let Ok(mut frame) = self.project.frame(id, self.at)
       {
-        self.visibility.frame(&mut frame);
-        if let Some(t) = &frame.transition {
-          inputs.picture(&t.picture);
-        }
-        if frame.transition.as_ref().is_none_or(|t| t.progress > 0.) {
-          inputs.picture(&frame.picture);
+        self.visibility.frame(&self.project, &mut frame);
+        for (_, picture) in frame.pictures() {
+          inputs.picture(picture);
         }
         inputs.overlays(id, &frame.post);
         for s in &frame.audio {

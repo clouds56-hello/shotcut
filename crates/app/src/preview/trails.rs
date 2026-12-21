@@ -316,7 +316,11 @@ impl Trails {
     }
     let data = pane.data.as_ref()?.as_ref().ok()?.clone();
     let show_part = data.target.as_ref().is_some_and(|a| {
-      reference && m.archived_sequence().is_some() || m.visibility.visible(&data.source, &a.layer)
+      reference && m.archived_sequence().is_some()
+        || m
+          .visibility
+          .mask(desired.graph, &data.source)
+          .visible(&a.layer)
     });
     Some(Trail {
       data,

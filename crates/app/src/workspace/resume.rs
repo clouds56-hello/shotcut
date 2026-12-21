@@ -148,6 +148,7 @@ impl Resume {
     m.at = self.sequence_at;
     m.constrain_comparison()?;
     m.visibility = self.visibility;
+    m.visibility.reconcile(&m.project);
     m.clip_view = self.clip_view;
     m.table_space = self.table_space;
     doc.resumed = Some((
@@ -179,8 +180,14 @@ impl Resume {
       && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()
       && r.clip_view == self.clip_view
       && r.visibility == self.visibility
-      && r.scene_lanes.as_ref().map(|l| &l.tracks.scene)
-        == m.scene_lanes.as_ref().map(|l| &l.tracks.scene)
+      && r
+        .scene_lanes
+        .as_ref()
+        .map(|l| (&l.tracks.scene, &l.tracks.branch))
+        == m
+          .scene_lanes
+          .as_ref()
+          .map(|l| (&l.tracks.scene, &l.tracks.branch))
       && restored
         .resumed
         .as_ref()

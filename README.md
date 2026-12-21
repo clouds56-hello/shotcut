@@ -88,7 +88,7 @@ Open `take.changes`. At three seconds the lower-left window uses the same camera
 cargo run -p review-demo -- --motion local/twin-tracks
 ```
 
-Open `take.changes` in the new directory. At seven seconds, choose Scene, expand a body part in Layers and press F to follow it. Press G to hide the guides. Inspect either motion cue to compare two performances of the same movement. The `assembly` checkpoint uses a fixed camera and shallower knee bends. The `follow` checkpoint changes both riders and tracks the leader through a shot transition. See [motion editing](docs/agent.md#animate-a-subject-and-track-a-point) and [pose inspection](docs/review.md#inspect-a-moving-subject).
+Open `take.changes` in the new directory. At seven seconds, choose Scene, expand a body part in Layers and press F to follow it. Press G to hide the guides. At six seconds, select the leader's glove. Use the [filter beside its root](docs/review.md#follow-a-scene-across-several-shots) to see the same part through both cameras. Solo the skier to inspect the connected drawings in motion. Inspect either motion cue to compare two performances of the same movement. The `assembly` checkpoint uses a fixed camera and shallower knee bends. The `follow` checkpoint changes both riders and tracks the leader through a shot transition. See [motion editing](docs/agent.md#animate-a-subject-and-track-a-point) and [pose inspection](docs/review.md#inspect-a-moving-subject).
 
 ## Inspect a miniature from three cameras
 

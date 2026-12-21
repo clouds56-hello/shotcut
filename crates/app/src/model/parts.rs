@@ -36,6 +36,12 @@ pub struct PartRow<'a> {
 }
 
 impl<'a> PartList<'a> {
+  pub fn selected_group(self) -> Option<ScenePart<'a>> {
+    self
+      .selected
+      .filter(|part| part.parent.is_some() || part.descendants > 0)
+  }
+
   pub fn binding_open(self, id: &Id) -> bool {
     self.state.is_some_and(|s| s.bindings.contains(id))
   }
@@ -51,7 +57,7 @@ impl<'a> PartList<'a> {
         skip = part.descendants;
         folded = self
           .selected
-          .filter(|s| part.order < s.order && s.order <= part.order + skip)
+          .filter(|s| part.order != s.order && part.branch_range().contains(&s.order))
           .map(|s| s.layer);
       }
       Some(PartRow { part, open, folded })

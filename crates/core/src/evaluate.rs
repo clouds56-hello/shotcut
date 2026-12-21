@@ -194,14 +194,43 @@ pub struct Outgoing {
   pub progress: f64,
 }
 
+// Read and preview traversals must agree with the compositor at both
+// exact endpoints, even though the incoming cut already owns the cursor.
+fn contributing<T>(outgoing: Option<(f64, T)>, incoming: T) -> impl Iterator<Item = T> {
+  let progress = outgoing.as_ref().map_or(1., |(v, _)| *v);
+  let previous = outgoing.filter(|(v, _)| *v < 1.).map(|(_, t)| t);
+  previous
+    .into_iter()
+    .chain((progress > 0.).then_some(incoming))
+}
+
 impl Frame {
+  /// Visible shots in compositing order, before the sequence post stack.
+  pub fn pictures(&self) -> impl Iterator<Item = (&Id, &Picture)> {
+    contributing(
+      self
+        .transition
+        .as_ref()
+        .map(|t| (t.progress, (&t.placement, &t.picture))),
+      (&self.placement, &self.picture),
+    )
+  }
+
+  /// Apply monitor overrides to the same contributing shots as pictures().
+  pub fn pictures_mut(&mut self) -> impl Iterator<Item = (&Id, &mut Picture)> {
+    contributing(
+      self
+        .transition
+        .as_mut()
+        .map(|t| (t.progress, (&t.placement, &mut t.picture))),
+      (&self.placement, &mut self.picture),
+    )
+  }
+
   pub fn sources(&self) -> Vec<&Sample> {
     let mut sources = vec![];
-    if let Some(transition) = &self.transition {
-      transition.picture.collect(&mut sources);
-    }
-    if self.transition.as_ref().is_none_or(|t| t.progress > 0.) {
-      self.picture.collect(&mut sources);
+    for (_, picture) in self.pictures() {
+      picture.collect(&mut sources);
     }
     collect_post(&self.post, &mut sources);
     sources
@@ -380,14 +409,10 @@ impl Project {
     if at >= stage.duration {
       return Err(invalid(scene, "time outside the scene"));
     }
-    let mut indices = self
+    let indices = self
       .scene_parts(scene)?
-      .branch(layer)
-      .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?
-      .map(|item| item.index)
-      .collect::<Vec<_>>();
-    // Sibling order in the inspector is independent of equal-depth paint order.
-    indices.sort_unstable();
+      .stack(layer)
+      .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?;
     let content =
       Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false)?;
     let size = Size {

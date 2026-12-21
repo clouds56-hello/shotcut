@@ -161,15 +161,11 @@ fn draw_overlay(
       }
       // Keep a deep hierarchy readable. Selection changes only the
       // GPUI overlay, without rerendering any frame or resetting audio.
-      let selected = active.filter(|(scene, layer)| {
-        guides
-          .layers
-          .iter()
-          .any(|l| l.scene == *scene && l.layer == *layer)
-          || guides
-            .links
-            .iter()
-            .any(|l| l.scene == *scene && l.layer == *layer)
+      // A selected but hidden part must not turn every other subject's
+      // rig back on. Another scene on A has no corresponding selection.
+      let selected = active.filter(|(scene, _)| {
+        guides.layers.iter().any(|l| l.scene == *scene)
+          || guides.links.iter().any(|l| l.scene == *scene)
       });
       if selected.is_none() {
         for light in &guides.lights {
@@ -357,6 +353,20 @@ impl Review {
       tabs = tabs.child(target);
     }
     tabs
+  }
+
+  fn solo_notice(&self, reference: bool) -> Option<&'static str> {
+    use crate::model::SoloFrame;
+    let scope = self.model.visibility.solo.as_ref()?.scope();
+    Some(match self.preview.solo_frame(reference)? {
+      SoloFrame::Applied => return None,
+      SoloFrame::Outside if self.model.source.is_some() => "Other input",
+      SoloFrame::Outside => "Other shot",
+      SoloFrame::Missing if scope == LayerScope::Branch => "Group absent",
+      SoloFrame::Missing => "Layer absent",
+      SoloFrame::Empty if scope == LayerScope::Branch => "No active parts",
+      SoloFrame::Empty => "Layer inactive",
+    })
   }
 
   fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
@@ -561,13 +571,79 @@ impl Review {
         Action::Guides { visible: !m.guides },
       ));
     }
-    let overrides = self.preview.warnings
-      || !m.visibility.bypassed.is_empty()
-      || !m.visibility.hidden.is_empty()
-      || !m.visibility.unlit.is_empty()
-      || m.visibility.solo.is_some();
+    if let Some(solo) = &m.visibility.solo {
+      let (owner, layer) = solo.key();
+      let scope = solo.scope();
+      let name = crate::model::part_name(&m.project, owner, layer);
+      let context = if scope == LayerScope::Branch {
+        let count = m
+          .project
+          .scene_parts(owner)
+          .ok()
+          .and_then(|p| p.branch(layer))
+          .map_or(0, |b| b.len());
+        count_label(count, "part")
+      } else {
+        "Layer".to_owned()
+      };
+      let notice = self.solo_notice(false);
+      let color = if notice.is_some() { AMBER } else { MINT };
+      let label = format!(
+        "End solo · {name} · {context} in {}    {}",
+        m.label(owner),
+        notice.unwrap_or("Keep other preview settings")
+      );
+      let action = Action::PreviewLayer {
+        owner: owner.clone(),
+        layer: layer.clone(),
+        scope,
+        mode: LayerMode::ClearSolo,
+      };
+      let show_name = width
+        > if m.source.is_some() {
+          1020.
+        } else if m.observing() {
+          900.
+        } else {
+          700.
+        };
+      let exit = clickable("end-layer-solo", label)
+        .h(px(27.))
+        .px(px(6.))
+        .gap_1()
+        .flex_none()
+        .rounded(px(5.))
+        .bg(rgb(SELECTED))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(Icon::Solo.draw(color, 15.))
+        .when(show_name && m.overlap().is_none(), |b| {
+          b.child(txt(name, color, 11.).max_w(px(101.)))
+            .when(notice.is_none(), |b| b.child(txt(context, SOFT, 10.)))
+        })
+        .when_some(
+          notice.filter(|_| {
+            m.reference.is_none()
+              && width
+                > if m.observing() || m.source.is_some() {
+                  620.
+                } else {
+                  400.
+                }
+          }),
+          |b, notice| b.child(strong(notice, AMBER, 10.5)),
+        )
+        .child(Icon::Close.draw(color, 12.))
+        .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+      bar = bar.child(self.trace_control("end-layer-solo", div().flex_none().child(exit)));
+    }
+    let overrides = self.preview.warnings || m.visibility != crate::model::Visibility::default();
     if overrides || m.observing() {
-      if overrides && width > 730. && m.overlap().is_none() && m.source.is_none() {
+      if overrides
+        && m.visibility.solo.is_none()
+        && width > 730.
+        && m.overlap().is_none()
+        && m.source.is_none()
+      {
         bar = bar.child(txt("Preview only", AMBER, 11.));
       }
       bar = bar.child(button(
@@ -729,6 +805,16 @@ impl Review {
       } else {
         choice
       };
+      let notice = self.solo_notice(reference);
+      let title = if let Some(reason) = notice {
+        if width < 585. {
+          reason.to_owned()
+        } else {
+          format!("{reason} · {choice}")
+        }
+      } else {
+        choice.clone()
+      };
       pane = pane.child(
         row()
           .flex_none()
@@ -741,7 +827,25 @@ impl Review {
             if reference { BLUE } else { MINT },
             if reference { 0x2c3a55 } else { SELECTED },
           ))
-          .child(strong(choice, TEXT, 12.))
+          .child(
+            strong(
+              title,
+              if notice.is_some() { AMBER } else { TEXT },
+              if width < 585. { 11. } else { 12. },
+            )
+            .id(if reference {
+              "pane-title-a"
+            } else {
+              "pane-title-b"
+            })
+            .tooltip(move |_, cx| {
+              let label = match notice {
+                Some(reason) => format!("{choice}  ·  {reason}"),
+                None => choice.clone(),
+              };
+              cx.new(|_| icons::Tip(label.into())).into()
+            }),
+          )
           .when_some(self.proxy_label(reference), |row, label| row.child(label))
           .when_some(self.preview.shown_time(m, reference), |row, at| {
             let label = if let Some((_, local)) = self.preview.shown_filming(m, reference) {

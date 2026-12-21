@@ -367,6 +367,25 @@ impl Review {
       Ok(uses) => uses,
       Err(err) => return body.child(references.child(detail(err.clone()))),
     };
+    let group = m.part_list(id).and_then(|list| list.selected_group());
+    if !uses.is_empty()
+      && let Some(part) = group
+      && let Some(root) = m
+        .project
+        .scene_parts(id)
+        .ok()
+        .and_then(|p| p.get(part.root))
+    {
+      let name = crate::model::part_name(&m.project, id, part.root);
+      references = references.child(
+        row()
+          .gap_1()
+          .flex_none()
+          .child(Icon::Filter.draw(MINT, 13.))
+          .child(strong(name, MINT, 11.))
+          .child(txt(count_label(root.branch_range().len(), "part"), SOFT, 10.5).flex_none()),
+      );
+    }
     for (i, usage) in uses.iter().enumerate() {
       let sequence = usage.sequence.clone();
       let destination = m.label(&sequence);
@@ -476,6 +495,7 @@ impl Review {
         layer: layer.clone(),
         grade,
         scene_lanes: None,
+        scene_branch: None,
       };
       let link = clickable(
         ("use", i),
@@ -520,22 +540,48 @@ impl Review {
           entry.name,
           seconds(at)
         );
-        let pin = button(
-          cx,
-          ("pin-use", i),
-          Icon::Layers,
-          title,
-          false,
+        let pin = |branch: Option<&Id>| {
+          let direct = usage
+            .shot
+            .as_ref()
+            .and_then(|shot| m.project.shot(shot).ok())
+            .is_some_and(|shot| shot.source == *id);
           Action::Visit {
-            sequence,
+            sequence: sequence.clone(),
             at,
-            placement,
-            layer,
+            placement: placement.clone(),
+            layer: if direct && branch.is_some() {
+              group.map(|part| part.layer.clone())
+            } else {
+              layer.clone()
+            },
             grade: None,
             scene_lanes: Some(id.clone()),
-          },
-        );
-        line = line.child(self.trace_control(format!("pin-use-{i}"), div().flex_none().child(pin)));
+            scene_branch: branch.cloned(),
+          }
+        };
+        let scene = button(cx, ("pin-use", i), Icon::Layers, title, false, pin(None));
+        let mut pins = column()
+          .flex_none()
+          .child(self.trace_control(format!("pin-use-{i}"), div().flex_none().child(scene)));
+        if let Some(part) = group {
+          let name = crate::model::part_name(&m.project, id, part.root);
+          let tip = format!(
+            "Show only the parts of {name} in {destination} · {}",
+            seconds(at)
+          );
+          let group = button(
+            cx,
+            ("group-use", i),
+            Icon::Filter,
+            tip,
+            false,
+            pin(Some(part.root)),
+          );
+          pins = pins
+            .child(self.trace_control(format!("group-use-{i}"), div().flex_none().child(group)));
+        }
+        line = line.child(pins);
       }
       references = references.child(line);
     }

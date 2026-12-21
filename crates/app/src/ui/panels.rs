@@ -7,6 +7,7 @@ mod parts;
 mod rig;
 mod shots;
 mod spatial;
+mod switches;
 
 use super::*;
 use crate::preview::{ModelTile, Tile, TileLayer};

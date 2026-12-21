@@ -78,6 +78,14 @@ pub struct ScenePart<'a> {
   pub look_at: Option<&'a Id>,
 }
 
+impl ScenePart<'_> {
+  /// The part and its attached descendants in the complete hierarchy.
+  /// Only compare these positions within the same scene snapshot.
+  pub fn branch_range(self) -> std::ops::Range<usize> {
+    self.order..self.order + 1 + self.descendants
+  }
+}
+
 #[derive(Clone, Copy)]
 pub struct SceneParts<'a> {
   stage: &'a Stage,
@@ -117,8 +125,19 @@ impl<'a> SceneParts<'a> {
 
   /// The requested part and every layer attached through its position.
   pub fn branch(self, layer: &Id) -> Option<impl ExactSizeIterator<Item = ScenePart<'a>>> {
-    let part = self.get(layer)?;
-    Some(self.rows().skip(part.order).take(1 + part.descendants))
+    let range = self.get(layer)?.branch_range();
+    Some(self.rows().skip(range.start).take(range.len()))
+  }
+
+  /// Return this branch in authored stack order, independent of its
+  /// disclosure order and the animated depths of the current pose.
+  pub(crate) fn stack(self, layer: &Id) -> Option<Vec<usize>> {
+    let mut indices = self
+      .branch(layer)?
+      .map(|part| part.index)
+      .collect::<Vec<_>>();
+    indices.sort_unstable();
+    Some(indices)
   }
 
   /// Parents precede their descendants. Siblings follow the front to back

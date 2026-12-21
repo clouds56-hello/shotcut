@@ -27,6 +27,24 @@ fn follow_type_from_a_shot_to_an_animated_scene_and_an_overlay_across_the_join()
   ensure!(monitor_distance(&before, &app.capture("hidden")?) > 3.);
   preview("opening", "letters", "shown")?;
   ensure!(monitor_distance(&before, &app.capture("back")?) < 0.4);
+  preview("opening", "letters", "solo")?;
+  assert_eq!(app.ready()?["solo_frame"]["b"], "applied");
+  for mode in ["2", "3"] {
+    key(mode)?;
+    assert_eq!(app.ready()?["solo_frame"]["b"], "outside");
+  }
+  key("1")?;
+  assert_eq!(app.ready()?["solo_frame"]["b"], "applied");
+  preview("opening", "letters", "clear_solo")?;
+  preview("windows", "nw", "solo")?;
+  app.send(seek(2, 1))?;
+  let first = app.ready()?;
+  assert_eq!(first["transition"]["progress"], 0.);
+  assert_eq!(first["solo_frame"]["b"], "outside");
+  app.send(seek(9, 4))?;
+  assert_eq!(app.ready()?["solo_frame"]["b"], "applied");
+  preview("windows", "nw", "clear_solo")?;
+  app.send(seek(1, 1))?;
   let found = app.send(json!({"op":"find_sources","query":"First Light"}))?;
   assert!(
     found["items"]
