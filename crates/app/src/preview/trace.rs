@@ -253,7 +253,16 @@ struct Frame {
   timing: Option<Timings>,
 }
 
+/// Loading captions drawn since the start of a trace, independent of
+/// the bounded histories of completed pictures and render requests.
+#[derive(Default, Serialize)]
+struct LoadingPaints {
+  primary: u64,
+  reference: u64,
+}
+
 struct Capture {
+  loading_paints: LoadingPaints,
   start: Instant,
   last_tick: Option<(Instant, Instant)>,
   pending: [Dispatch; 2],
@@ -278,6 +287,7 @@ impl Report {
     let log = self.log;
     json!({"duration_us":self.duration_us,"capacity":log.capacity,
       "discarded":log.discarded,"paints":log.frames,
+      "loading_paints":log.loading_paints,
       "issued":log.issued,"renders":log.renders,"discarded_renders":log.discarded_renders})
   }
 }
@@ -431,6 +441,7 @@ impl Preview {
       "trace capacity must be between 1 and {MAX_PAINTS}"
     );
     self.trace = Trace(Rc::new(RefCell::new(Some(Capture {
+      loading_paints: LoadingPaints::default(),
       start: Instant::now(),
       last_tick: None,
       pending: Default::default(),
@@ -468,8 +479,27 @@ impl Preview {
     let log = slot.as_ref()?;
     Some(json!({
       "capacity":log.capacity,"paints":log.frames.len(),"discarded":log.discarded,
+      "loading_paints":log.loading_paints,
       "issued":log.issued,"renders":log.renders.len(),"discarded_renders":log.discarded_renders
     }))
+  }
+
+  /// Count a caption at paint time. Constructing an element or reading
+  /// the current state does not mean it was submitted to the window.
+  pub fn loading_paint(&self, reference: bool) -> Option<impl FnOnce() + use<>> {
+    if !self.tracing() {
+      return None;
+    }
+    let recorder = self.trace.0.clone();
+    Some(move || {
+      if let Some(log) = recorder.borrow_mut().as_mut() {
+        if reference {
+          log.loading_paints.reference += 1;
+        } else {
+          log.loading_paints.primary += 1;
+        }
+      }
+    })
   }
 
   pub fn monitor_paint(&self, m: &Model, t: &Transport, reference: bool) -> Option<Paint> {

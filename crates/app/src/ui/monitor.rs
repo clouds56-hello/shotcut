@@ -1042,17 +1042,32 @@ impl Review {
               s
             }
           }),
-        None => surface.child(txt(
-          self.preview.error.clone().unwrap_or_else(|| {
-            if m.cuts.is_empty() && m.source.is_none() {
-              "Choose a source or add a shot".into()
-            } else {
-              "Loading frame…".into()
-            }
-          }),
-          SOFT,
-          13.,
-        )),
+        None => {
+          let caption = if let Some(error) = &self.preview.error {
+            txt(error.clone(), SOFT, 13.)
+          } else if m.cuts.is_empty() && m.source.is_none() {
+            txt("Choose a source or add a shot", SOFT, 13.)
+          } else {
+            txt("Loading frame…", SOFT, 13.).when_some(
+              self.preview.loading_paint(reference),
+              |label, record| {
+                label.relative().child(
+                  canvas(
+                    |_, _, _| (),
+                    move |bounds, _, _, _| {
+                      if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                        record();
+                      }
+                    },
+                  )
+                  .absolute()
+                  .inset_0(),
+                )
+              },
+            )
+          };
+          surface.child(caption)
+        }
       };
     }
     pane

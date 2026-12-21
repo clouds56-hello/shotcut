@@ -14,6 +14,7 @@ mod images;
 mod prepare;
 mod proxies;
 mod reads;
+mod replay;
 pub use prepare::{Preparation, PreparedVideo};
 
 /// The requested time and selected PTS on the original recording clock.
@@ -35,6 +36,8 @@ pub struct SourceCost {
   pub proxy_inputs: u32,
   pub proxy_fallbacks: u32,
   pub planar_inputs: u32,
+  pub reused_inputs: u32,
+  pub projection_bytes: u64,
   pub cold_cursors: u32,
   pub opened: u32,
   pub source_us: u64,
@@ -265,6 +268,9 @@ pub fn supported_file(path: &Path) -> bool {
 struct Cached<T> {
   stamp: Stamp,
   media: Media,
+  // Each lookup has a unique clock tick. An insertion tick identifies
+  // a live reader even when several cursors point into one file.
+  inserted: u64,
   used: u64,
   source: T,
 }
@@ -301,12 +307,13 @@ pub struct Sources {
   /// recency and compare complete text and style before reusing a texture.
   titles: BTreeMap<u64, (Title, Input)>,
   videos: VecDeque<Cached<Video>>,
+  window: replay::Window,
   /// Use counters for the last complete monitor sample. Between
   /// monitor draws, only thumbnails and file previews use this pool.
   monitor: Option<(u64, u64)>,
   prepared: Vec<PreparedVideo>,
   pub(crate) cost: Option<SourceCost>,
-  last_video: Option<Id>,
+  last_video: Option<(Id, review_core::Time)>,
   render_timing: Option<(Id, crate::FrameTimes)>,
   pub(crate) proxies: proxies::LocalPreviews,
   clock: u64,
@@ -320,6 +327,7 @@ impl Sources {
       images: BTreeMap::new(),
       titles: BTreeMap::new(),
       videos: VecDeque::new(),
+      window: Default::default(),
       monitor: None,
       prepared: Vec::new(),
       cost: None,
@@ -338,6 +346,7 @@ impl Sources {
     };
     self.images.retain(|_, entry| same(&entry.media));
     self.videos.retain(|entry| same(&entry.media));
+    self.window = Default::default();
     self.last_video = None;
     self.render_timing = None;
     self.prepared.clear();
@@ -398,6 +407,7 @@ impl Sources {
 
   pub(crate) fn end_monitor(&mut self, marker: u64) {
     self.monitor = Some((marker, self.clock));
+    self.window.finish(marker);
   }
 
   pub(crate) fn marker(&self) -> u64 {
@@ -414,6 +424,7 @@ impl Sources {
   pub(crate) fn finish_cost(&mut self, gpu: &Gpu) -> Option<SourceCost> {
     let mut cost = self.cost.take()?;
     cost.cursors = self.videos.len();
+    cost.projection_bytes = self.window.bytes;
     cost.video_bytes = self.videos.iter().map(|v| v.source.retained_bytes()).sum();
     cost.image_bytes = self.image_bytes();
     self.frame_storage(&mut cost.frames);
@@ -479,29 +490,23 @@ impl Sources {
         if let (Some(start), Some(cost), Some(reader)) = (start, &mut self.cost, stats) {
           cost.reader = reader;
           cost.video_inputs += 1;
-          cost.video_sample = if cost.video_inputs == 1 && result.is_ok() {
-            // resolve_input clears proxy timing for each input. A local
-            // preview returns the original PTS, never a proxy ordinal.
-            self
-              .proxies
-              .timing
-              .map(|t| t.current)
-              .or_else(|| self.videos.back()?.source.selected_time())
-              .map(|selected| VideoSample {
-                requested: sample.at,
-                selected,
-              })
+          cost.video_sample = if cost.video_inputs == 1 {
+            result.as_ref().ok().map(|(_, selected)| VideoSample {
+              requested: sample.at,
+              selected: *selected,
+            })
           } else {
             None
           };
           cost.proxy_inputs += self.proxies.counts.proxies - before.proxies;
           cost.proxy_fallbacks += self.proxies.counts.fallbacks - before.fallbacks;
-          cost.planar_inputs += u32::from(result.as_ref().is_ok_and(Input::is_planar));
+          cost.planar_inputs +=
+            u32::from(result.as_ref().is_ok_and(|(input, _)| input.is_planar()));
           cost.video_us += start.elapsed().as_micros() as u64;
         }
-        let result = result?;
-        self.last_video = Some(sample.media.clone());
-        Ok(result)
+        let (input, selected) = result?;
+        self.last_video = Some((sample.media.clone(), selected));
+        Ok(input)
       }
       MediaKind::Audio { .. } => bail!("an audio asset has no picture"),
       MediaKind::Frames(_) => unreachable!("numbered render resolved as a still"),
@@ -517,7 +522,7 @@ impl Sources {
     stamp: Stamp,
     media: &Media,
     at: review_core::Time,
-  ) -> Result<&mut Video> {
+  ) -> Result<&mut Cached<Video>> {
     let monitor = self.monitor;
     let protected = |item: &Cached<Video>| {
       monitor.is_some_and(|(before, after)| item.used > before && item.used <= after)
@@ -541,7 +546,8 @@ impl Sources {
     let borrowed = nearest.is_some_and(|i| protected(&self.videos[i]));
     let old = if let Some(i) = nearest {
       self.videos.remove(i)
-    } else if let Some(ready) = self.prepared_reader(path, stamp, media, at) {
+    } else if let Some(mut ready) = self.prepared_reader(path, stamp, media, at) {
+      ready.inserted = self.clock;
       if let Some(i) = retire {
         self.videos.remove(i);
       }
@@ -566,6 +572,7 @@ impl Sources {
         Cached {
           stamp,
           media: media.clone(),
+          inserted: self.clock,
           used: self.clock,
           source: Video::open(path)?,
         }
@@ -575,7 +582,7 @@ impl Sources {
       item.used = self.clock;
     }
     self.videos.push_back(item);
-    Ok(&mut self.videos.back_mut().expect("selected cursor").source)
+    Ok(self.videos.back_mut().expect("selected cursor"))
   }
 
   pub(crate) fn frame_times(&self, id: &Id) -> Option<crate::FrameTimes> {
@@ -584,13 +591,14 @@ impl Sources {
     {
       return Some(*timing);
     }
-    if self.last_video.as_ref() != Some(id) {
+    let (media, selected) = self.last_video.as_ref()?;
+    if media != id {
       return None;
     }
     self
       .proxies
       .timing
-      .or_else(|| self.videos.back()?.source.frame_times())
+      .or_else(|| self.videos.back()?.source.frame_times_at(*selected))
   }
 }
 

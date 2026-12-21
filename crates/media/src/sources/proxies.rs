@@ -1,6 +1,6 @@
 //! Choose a verified input for this exact camera-original sample.
 //! A proxy failure may only fall back to normal original resolution.
-use super::*;
+use super::{replay::MovieTime, *};
 use crate::{FrameTimes, PreviewInputs, ProxyFile, ProxyFiles, ReaderCost};
 use review_core::Time;
 
@@ -20,6 +20,7 @@ impl Sources {
       ..Default::default()
     };
     self.videos.clear();
+    self.window = Default::default();
     self.prepared.clear();
     self.last_video = None;
   }
@@ -32,7 +33,7 @@ impl Sources {
     stamp: Stamp,
     at: Time,
     stats: &mut Option<ReaderCost>,
-  ) -> Result<Input> {
+  ) -> Result<(Input, Time)> {
     let index = &file.index;
     ensure!(
       self.proxies.broken.get(&file.path) != Some(&stamp),
@@ -54,20 +55,17 @@ impl Sources {
     let metadata = file.path.symlink_metadata()?;
     ensure!(metadata.is_file(), "expected ordinary preview movie");
     let media = index.movie_media()?;
-    let cursor = crate::reader::timed(stats.as_mut().map(|s| &mut s.cursor_us), || {
-      self.video(&file.path, Stamp::from(metadata), &media, slot)
-    })?;
-    ensure!(
-      cursor.kind()? == media.media,
-      "inconsistent preview duration"
-    );
-    let result = cursor.measured_frame(gpu, slot, stats)?;
-    ensure!(
-      cursor.selected_time() == Some(slot),
-      "preview sample missing"
-    );
+    let (input, selected) = self.movie_input(
+      gpu,
+      &file.path,
+      Stamp::from(metadata),
+      &media,
+      MovieTime::Proxy(slot),
+      stats,
+    )?;
+    ensure!(selected == slot, "preview sample missing");
     self.proxies.timing = Some(timing);
-    Ok(result)
+    Ok((input, timing.current))
   }
 
   pub(super) fn recorded_input(
@@ -78,7 +76,7 @@ impl Sources {
     stamp: Stamp,
     media: &Media,
     stats: &mut Option<ReaderCost>,
-  ) -> Result<Input> {
+  ) -> Result<(Input, Time)> {
     if let Some(file) = self
       .proxies
       .files
@@ -99,9 +97,13 @@ impl Sources {
       }
     }
     self.proxies.counts.originals += 1;
-    crate::reader::timed(stats.as_mut().map(|s| &mut s.cursor_us), || {
-      self.video(path, stamp, media, sample.at)
-    })
-    .and_then(|v| v.measured_frame(gpu, sample.at, stats))
+    self.movie_input(
+      gpu,
+      path,
+      stamp,
+      media,
+      MovieTime::Original(sample.at),
+      stats,
+    )
   }
 }

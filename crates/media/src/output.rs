@@ -147,8 +147,10 @@ impl Engine {
     current: &dyn Fn() -> bool,
   ) -> Result<(Rendered, review_render::Guides)> {
     self.sources.proxies.counts = Default::default();
-    let mut inputs = self.sources.inputs(project, &picture.sources(), current);
-    self.renderer.observe(picture, size, observer, &mut inputs)
+    self.sources.observing(|sources| {
+      let mut inputs = sources.inputs(project, &picture.sources(), current);
+      self.renderer.observe(picture, size, observer, &mut inputs)
+    })
   }
 
   pub fn picture(&mut self, project: &Project, picture: &Picture, size: Size) -> Result<Rendered> {

@@ -5,6 +5,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 fn report(label: &str, trace: &Value, paired: bool) -> Result<()> {
+  check_no_loading(trace);
   assert_eq!(trace["discarded"], 0);
   assert_eq!(trace["discarded_renders"], 0);
   let mut first = BTreeMap::new();

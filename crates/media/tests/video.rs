@@ -751,3 +751,122 @@ fn thumbnail_borrows_a_known_hold_beyond_the_forward_seek_threshold() -> Result<
   assert_eq!(engine.finish_measurement().unwrap().inputs.cursors, 2);
   Ok(())
 }
+
+#[test]
+fn a_turn_reuses_source_pixels_and_leaves_the_advancing_reader_ahead() -> Result<()> {
+  use review_core::SampleWindow;
+  use review_media::{Engine, MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles};
+  use review_render::Observer;
+  let temp = tempfile::tempdir()?;
+  recording(&temp.path().join("turn.mp4"), "320x180")?;
+  let root = MediaRoot::new(temp.path())?;
+  let (project, id) = proxy_fixture(&root, "turn.mp4")?;
+  let path = temp.path().join("local.mp4");
+  let index = ProxyEncoder::new()?.encode(
+    &root,
+    &project,
+    &id,
+    SampleWindow {
+      start: Time::ZERO,
+      end: Time::seconds(1),
+      includes_end: false,
+    },
+    &path,
+    |_, _| Ok(()),
+  )?;
+  let local = ProxyFiles::new([ProxyFile {
+    path,
+    index: index.into(),
+  }])?;
+  let mut e = Engine::new(root.clone())?;
+  let mut baseline = Engine::new(root.clone())?;
+  let draw = |e: &mut Engine, ms, yaw| -> Result<_> {
+    let at = Time::millis(ms);
+    let picture = project.source_picture(&id, at)?;
+    let view = Observer {
+      yaw,
+      ..Default::default()
+    };
+    e.start_measurement();
+    let (rendered, guides) =
+      e.playback_frame([], |e| e.observe(&project, &picture, picture.size, view))?;
+    let stats = e.finish_measurement().unwrap().inputs;
+    let selected = Time::millis(ms / 100 * 100);
+    let timing = e.frame_times(&id).unwrap();
+    assert_eq!(stats.video_inputs, 1);
+    assert_eq!(stats.video_sample.unwrap().selected, selected);
+    assert_eq!(stats.video_sample.unwrap().requested, at);
+    assert_eq!(timing.current, selected);
+    if ms < 900 {
+      assert_eq!(timing.next, Some(selected.plus(Time::millis(100))?));
+    }
+    assert_eq!(stats.cursors, 1);
+    assert!((1..=48 * 1024 * 1024).contains(&stats.projection_bytes));
+    Ok((stats, e.renderer.capture(&rendered)?.rgba, guides.gate))
+  };
+  for proxy in [false, true, false] {
+    let files = if proxy {
+      local.clone()
+    } else {
+      ProxyFiles::default()
+    };
+    e.use_proxies(files.clone());
+    baseline.use_proxies(files);
+    let (first, red, before) = draw(&mut e, 399, -24.)?;
+    assert_eq!(first.reused_inputs, 0);
+    assert_eq!(first.proxy_inputs, u32::from(proxy));
+    let (_, blue, _) = draw(&mut e, 600, -24.)?;
+    assert!(red != blue);
+    let (_, expected, gate) = draw(&mut baseline, 350, 19.)?;
+    let (back, pixels, after) = draw(&mut e, 350, 19.)?;
+    assert_eq!(back.reused_inputs, 1);
+    assert_eq!(back.proxy_inputs, u32::from(proxy));
+    assert_eq!(
+      (back.opened, back.reader.seeks, back.reader.decoded),
+      (0, 0, 0)
+    );
+    assert!(pixels == expected && pixels != red);
+    assert_eq!(after, gate);
+    assert_ne!(before, after);
+    let (next, _, _) = draw(&mut e, 700, 24.)?;
+    assert_eq!(
+      (next.opened, next.reader.seeks, next.reader.decoded),
+      (0, 0, 1)
+    );
+    e.start_measurement();
+    let picture = project.source_picture(&id, Time::millis(700))?;
+    e.monitor_frame(|e| e.picture(&project, &picture, picture.size))?;
+    assert_eq!(e.finish_measurement().unwrap().inputs.projection_bytes, 0);
+  }
+  Ok(())
+}
+
+#[test]
+fn turning_a_split_with_two_offsets_keeps_both_cursors() -> Result<()> {
+  use review_media::{Engine, MediaRoot};
+  let temp = tempfile::tempdir()?;
+  recording(&temp.path().join("trims.mp4"), "320x180")?;
+  let root = MediaRoot::new(temp.path())?;
+  let (project, id) = proxy_fixture(&root, "trims.mp4")?;
+  let mut e = Engine::new(root)?;
+  for (offset, hits) in [(0, 0), (100, 0), (0, 2), (200, 0)] {
+    e.start_measurement();
+    e.playback_frame([], |e| -> Result<()> {
+      for ms in [offset, offset + 500] {
+        let t = Time::millis(ms);
+        let picture = project.source_picture(&id, t)?;
+        e.observe(&project, &picture, picture.size, Default::default())?;
+        assert_eq!(e.frame_times(&id).unwrap().current, t);
+      }
+      Ok(())
+    })?;
+    let cost = e.finish_measurement().unwrap().inputs;
+    assert_eq!(cost.cursors, 2, "at {offset} ms with {hits} reused");
+    assert_eq!(cost.reused_inputs, hits);
+    if offset > 0 || hits > 0 {
+      assert_eq!((cost.opened, cost.reader.seeks), (0, 0));
+      assert_eq!(cost.reader.decoded, 2 - hits);
+    }
+  }
+  Ok(())
+}

@@ -903,6 +903,8 @@ Compare the held picture with its guides and [motion reading](../crates/app/test
 
 After a turn, publish the pair before signaling the window. One pending notification suffices because the next tick collects all completed work and requests the latest pose. Only a projection changed by the observer needs this signal. Ordinary playback still uses the transport clock. A delayed turn must stay with its own working file when switching documents in the same window.
 
+A previously presented slot can fall behind a reader that is already preparing the next cut. One delayed paired turn spent 773 ms reading the recording again. V1 cached complete paused comparisons. A different observer angle needs a fresh projection. [Video checks](../crates/media/tests/video.rs) compare the turned pixels and guides with a fresh render, retain both reading positions for a split using two offsets of one recording and check the next decode on original and proxy movies. [Monitor traces](agent.md#test-the-native-workflow) count loading captions separately on each side. A projection change deliberately clears both panes to exercise the counter. No such captions should appear while turning an already visible Scene.
+
 The [turn measurement](../crates/app/tests/native/orbit/performance.rs) separates worker time, the interval until the window receives a finished pair, and elapsed time from enqueue to first GPUI submission. It exercises 180 pointer moves per case in a generated project. Run separately from builds and other performance tests.
 
 ```sh

@@ -5,6 +5,13 @@ use super::*;
 #[path = "orbit/performance.rs"]
 mod performance;
 
+fn check_no_loading(report: &Value) {
+  assert_eq!(
+    report["loading_paints"],
+    json!({"primary":0, "reference":0})
+  );
+}
+
 fn check_pose(v: &Value) {
   assert_eq!(v["ready"], true);
   assert_eq!(v["shown_at"], v["at"]);
@@ -43,6 +50,7 @@ fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Resul
     assert_ne!(moving["observer"], start["observer"]);
     assert_eq!(moving["ready"], false);
     assert_eq!(moving["trace"]["issued"], 1);
+    check_no_loading(&moving["trace"]);
   }
   let blocked = app.readback("held")?;
   ensure!(
@@ -69,6 +77,7 @@ fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Resul
   );
   pointer("up", 870, 270)?;
   let report = app.send(json!({"op":"finish_trace"}))?;
+  check_no_loading(&report);
   assert_eq!(report["issued"], 3);
   assert_eq!(report["renders"].as_array().unwrap().len(), 3);
   assert!(
@@ -105,6 +114,7 @@ fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Resul
 
   // A wheel event must preserve the previous image too. Changing mode
   // must immediately invalidate any unfinished observation.
+  app.send(json!({"op":"start_trace","capacity":256}))?;
   hold(true)?;
   app.send(json!({"op":"scroll_test","at":[720,270],"delta":44}))?;
   let zooming = app.view()?;
@@ -116,6 +126,7 @@ fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Resul
     monitor_distance(&held, &after) < 0.1,
     "wheel input cleared the picture"
   );
+  check_no_loading(&app.send(json!({"op":"finish_trace"}))?);
   app.send(json!({"op":"mode","mode":"camera"}))?;
   hold(false)?;
   let camera = app.ready()?;
@@ -167,8 +178,31 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
   let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
   app.send(json!({"op":"compare_base"}))?;
   app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  app.ready()?;
+  // Changing projection invalidates both panes. Confirm that the
+  // recorder observes these loading captions before testing a turn.
+  app.send(json!({"op":"start_trace","capacity":1}))?;
   app.send(json!({"op":"mode","mode":"scene"}))?;
+  app.ready()?;
+  let opening = app.send(json!({"op":"finish_trace"}))?;
+  for side in ["primary", "reference"] {
+    assert!(opening["loading_paints"][side].as_u64().unwrap() > 0);
+  }
   let pose = |i: i32| json!({"op":"orbit","yaw":-50+i*4,"pitch":17-i,"zoom":1.1});
+  // Both panes need the same recorded moment under a new angle.
+  // Reproject the decoded sample without moving the video cursor.
+  app.send(seek(45, 24))?;
+  app.ready()?;
+  app.send(json!({"op":"start_trace","capacity":32}))?;
+  app.send(pose(-1))?;
+  check_pose(&app.ready()?);
+  let redraw = app.send(json!({"op":"finish_trace"}))?;
+  check_no_loading(&redraw);
+  let inputs = &redraw["renders"][0]["inputs"];
+  assert_eq!(inputs["reused_inputs"], 2, "{inputs}");
+  assert_eq!(inputs["reader"]["decoded"], 0);
+  assert_eq!(inputs["reader"]["seeks"], 0);
+  assert!(inputs["projection_bytes"].as_u64().unwrap() > 0);
   for muted in [true, false] {
     app.send(seek(45, 24))?;
     app.send(json!({"op":"mute","muted":muted}))?;
@@ -205,6 +239,7 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
     assert_eq!(end["token"], parked["token"]);
     assert_eq!(end["shown_a_at"], end["shown_b_at"]);
     let report = app.send(json!({"op":"finish_trace"}))?;
+    check_no_loading(&report);
     let pairs = report["renders"]
       .as_array()
       .unwrap()
@@ -277,6 +312,7 @@ fn a_delayed_turn_does_not_follow_the_viewer_into_another_working_file() -> Resu
       "returned"
     })?;
     let trace = app.send(json!({"op":"finish_trace"}))?;
+    check_no_loading(&trace);
     let paints = trace["paints"].as_array().unwrap();
     assert!(paints.iter().all(|p| p["observer"]["yaw"] != 103.));
     assert!(

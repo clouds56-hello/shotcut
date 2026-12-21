@@ -129,6 +129,7 @@ impl MediaRoot {
         source,
         stamp,
         media: media.clone(),
+        inserted: 0,
         used: 0,
       },
     })

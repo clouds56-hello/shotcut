@@ -297,6 +297,10 @@ impl Video {
     Ok(())
   }
 
+  pub(crate) fn selected_bytes(&self) -> u64 {
+    self.current.as_ref().map_or(0, |f| f.pixels.bytes())
+  }
+
   pub(crate) fn retained_bytes(&self) -> u64 {
     self
       .current
@@ -330,7 +334,10 @@ impl Video {
   }
 
   pub fn frame_times(&self) -> Option<FrameTimes> {
-    let current = self.selected_time()?;
+    self.frame_times_at(self.selected_time()?)
+  }
+
+  pub(crate) fn frame_times_at(&self, current: Time) -> Option<FrameTimes> {
     let mut previous = Stamp::default();
     let mut next = Stamp::default();
     let mut step = Stamp::default();

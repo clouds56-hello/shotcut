@@ -37,7 +37,10 @@ fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()>
   let added = app.ready()?;
   assert_eq!(added["a_gap"], "no_placement");
   assert!(added["comparison_error"].is_null());
+  app.send(json!({"op":"start_trace","capacity":4}))?;
   app.capture("new-placement")?;
+  let gap = app.send(json!({"op":"finish_trace"}))?;
+  assert_eq!(gap["loading_paints"], json!({"primary":0,"reference":0}));
   app.send(json!({"op":"pointer_test","from":[475,385]}))?;
   let timed = app.ready()?;
   assert_eq!(timed["a_at"], timed["sequence_at"]);

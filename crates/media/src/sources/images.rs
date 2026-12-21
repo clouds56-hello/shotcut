@@ -96,6 +96,7 @@ impl Sources {
       Cached {
         stamp,
         media: media.clone(),
+        inserted: self.clock,
         used: self.clock,
         source: Texture {
           input: input.clone(),
