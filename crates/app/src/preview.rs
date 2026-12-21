@@ -632,6 +632,7 @@ fn run(
   let mut thumbs: Option<Thumbs> = None;
   let mut pictures = VecDeque::<Request>::new();
   let mut settle = Instant::now();
+  let mut playhead = Time::ZERO;
   loop {
     let first = if !pictures.is_empty() {
       None
@@ -670,6 +671,7 @@ fn run(
           until,
           pictures: jobs,
         } => {
+          playhead = from;
           incoming.revise(epoch, advancing);
           // An orbit changes all projected pictures, including the one
           // at the same time. Preserve decoded inputs and the sound clock.
@@ -717,7 +719,12 @@ fn run(
         )
       };
       let (image, reference) = if job.advancing {
-        engine.playback_frame(incoming.take(job.epoch, job.at), render)
+        let prepared = incoming.take(job.epoch, job.at);
+        if job.mode == Mode::Scene {
+          engine.scene_playback_frame(playhead, job.at, prepared, render)
+        } else {
+          engine.playback_frame(prepared, render)
+        }
       } else {
         engine.monitor_frame(render)
       };

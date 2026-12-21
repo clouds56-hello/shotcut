@@ -13,6 +13,9 @@ const MAX_INPUTS: usize = 32;
 
 struct Sample {
   reader: u64,
+  // The latest timeline slot using this decoded sample. Source time
+  // may run backwards or hold while the timeline keeps advancing.
+  slot: Option<Time>,
   selected: Time,
   through: Time,
   input: Input,
@@ -25,9 +28,31 @@ pub(super) struct Window {
   pub bytes: u64,
   observing: bool,
   last_use: u64,
+  drawing: Option<Time>,
+  playhead: Option<Time>,
 }
 
 impl Window {
+  pub(super) fn advance(&mut self, playhead: Time, at: Time) {
+    if self.playhead.is_some_and(|previous| playhead < previous) {
+      *self = Self::default();
+    }
+    self.playhead = Some(playhead);
+    self.drawing = Some(at);
+    self.entries.retain_mut(|sample| {
+      // Paused pictures can seed the first rolling window.
+      if *sample.slot.get_or_insert(playhead) < playhead {
+        self.bytes -= sample.bytes;
+        return false;
+      }
+      true
+    });
+  }
+
+  pub(super) fn needs(&self, reader: u64) -> bool {
+    self.drawing.is_some() && self.entries.iter().any(|f| f.reader == reader)
+  }
+
   fn recall(
     &mut self,
     readers: &mut VecDeque<Cached<Video>>,
@@ -57,14 +82,16 @@ impl Window {
     let mut reader = readers.remove(owner)?;
     reader.used = clock;
     readers.push_back(reader);
-    let entry = self.entries.remove(slot)?;
+    let mut entry = self.entries.remove(slot)?;
+    entry.slot = entry.slot.max(self.drawing);
     self.last_use = clock;
     let result = (entry.input.clone(), entry.selected);
     self.entries.push_back(entry);
     Some(result)
   }
 
-  fn remember(&mut self, sample: Sample, clock: u64) {
+  fn remember(&mut self, mut sample: Sample, clock: u64) {
+    sample.slot = self.drawing;
     let bytes = sample.bytes;
     if bytes == 0 || bytes > MAX_BYTES {
       return;
@@ -75,7 +102,9 @@ impl Window {
       .iter()
       .rposition(|f| f.reader == sample.reader && f.selected == sample.selected)
     {
-      self.bytes -= self.entries.remove(index).unwrap().bytes;
+      let previous = self.entries.remove(index).unwrap();
+      sample.slot = sample.slot.max(previous.slot);
+      self.bytes -= previous.bytes;
     }
     while self.bytes + bytes > MAX_BYTES || self.entries.len() >= MAX_INPUTS {
       self.bytes -= self.entries.pop_front().unwrap().bytes;
@@ -86,6 +115,14 @@ impl Window {
   }
 
   pub fn finish(&mut self, marker: u64) {
+    if self.drawing.is_some() {
+      return;
+    }
+    if self.playhead.take().is_some() {
+      for sample in &mut self.entries {
+        sample.slot = None;
+      }
+    }
     if self.bytes != 0 && self.last_use <= marker {
       *self = Self::default();
     }
@@ -98,6 +135,14 @@ pub(super) enum MovieTime {
 }
 
 impl Sources {
+  pub(crate) fn project_slot(&mut self, playhead: Time, at: Time) {
+    self.window.advance(playhead, at);
+  }
+
+  pub(super) fn finish_slot(&mut self) {
+    self.window.drawing = None;
+  }
+
   pub(crate) fn observing<T>(&mut self, draw: impl FnOnce(&mut Self) -> T) -> T {
     // Only the paired monitor owns a rolling window. Standalone
     // calls to observe use the same renderer without retaining video.
@@ -151,6 +196,7 @@ impl Sources {
       self.window.remember(
         Sample {
           reader: owner,
+          slot: None,
           selected,
           through: at,
           input: input.clone(),
@@ -181,6 +227,7 @@ mod tests {
     )?;
     let sample = |i, bytes| Sample {
       reader: 1,
+      slot: None,
       selected: Time::millis(i),
       through: Time::millis(i),
       input: input.clone(),

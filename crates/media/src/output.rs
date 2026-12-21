@@ -70,6 +70,20 @@ impl Engine {
     result
   }
 
+  /// A future Scene can cross the cut before the monitor does. Keep
+  /// readers for retained projections until their last slot passes the
+  /// playhead. The same input and cursor budgets apply to both panes.
+  pub fn scene_playback_frame<R>(
+    &mut self,
+    playhead: Time,
+    at: Time,
+    prepared: impl IntoIterator<Item = crate::PreparedVideo>,
+    draw: impl FnOnce(&mut Self) -> R,
+  ) -> R {
+    self.sources.project_slot(playhead, at);
+    self.playback_frame(prepared, draw)
+  }
+
   /// Collect timing for an explicitly requested measurement. Regular
   /// rendering has no source or presentation timers or memory queries.
   pub fn start_measurement(&mut self) {

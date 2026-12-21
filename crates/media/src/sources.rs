@@ -415,7 +415,10 @@ impl Sources {
   }
   pub(crate) fn retire_unused(&mut self, marker: u64) {
     self.prepared.clear();
-    self.videos.retain(|reader| reader.used > marker);
+    self
+      .videos
+      .retain(|reader| reader.used > marker || self.window.needs(reader.inserted));
+    self.finish_slot();
     if self.videos.is_empty() {
       self.last_video = None;
     }

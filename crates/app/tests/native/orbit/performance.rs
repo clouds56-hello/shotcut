@@ -79,7 +79,7 @@ fn measure_observer_turns() -> Result<()> {
   app.send(seek(163, 24))?;
   app.send(json!({"op":"mode","mode":"scene"}))?;
   app.ready()?;
-  for (i, quality) in ["standard", "uhd", "full_hd", "standard"]
+  for (i, quality) in ["standard", "uhd", "full_hd", "standard", "standard"]
     .into_iter()
     .enumerate()
   {
@@ -88,8 +88,9 @@ fn measure_observer_turns() -> Result<()> {
       app.send(json!({"op":"compare_by","mode":"timeline"}))?;
     }
     app.send(json!({"op":"preview_quality","quality":quality}))?;
-    if i == 3 {
-      app.send(seek(65, 24))?;
+    if i >= 3 {
+      // The final run starts on the compressed opening shot.
+      app.send(seek(if i == 3 { 65 } else { 8 }, 24))?;
       app.send(json!({"op":"loop","enabled":true}))?;
       app.send(json!({"op":"play"}))?;
       app.wait(|v| v["playing"] == true && v["shown_observer"].is_object())?;
@@ -114,7 +115,7 @@ fn measure_observer_turns() -> Result<()> {
       assert!(held["reference_size"].is_object());
     }
     pointer("up", at)?;
-    if i == 3 {
+    if i >= 3 {
       app.send(json!({"op":"pause"}))?;
     }
     let end = app.ready()?;
@@ -127,6 +128,26 @@ fn measure_observer_turns() -> Result<()> {
       serde_json::to_vec(&trace)?,
     )?;
     report(&label, &trace, i >= 2)?;
+    if i == 4 {
+      let rows = trace["renders"].as_array().unwrap();
+      let count = |key: &str| {
+        rows
+          .iter()
+          .filter_map(|r| r["inputs"][key].as_u64())
+          .sum::<u64>()
+      };
+      let reused = count("reused_inputs");
+      let inputs = count("video_inputs");
+      let seeks = rows
+        .iter()
+        .filter_map(|r| r["inputs"]["reader"]["seeks"].as_u64())
+        .sum::<u64>();
+      ensure!(
+        reused > 0 && reused <= inputs,
+        "missing recorded Scene samples"
+      );
+      eprintln!("Reused {reused} of {inputs} video inputs with {seeks} seeks");
+    }
     assert!(files() == before);
   }
   app.quit()

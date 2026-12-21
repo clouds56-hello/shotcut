@@ -870,3 +870,45 @@ fn turning_a_split_with_two_offsets_keeps_both_cursors() -> Result<()> {
   }
   Ok(())
 }
+
+#[test]
+fn projecting_the_next_cut_keeps_the_last_visible_video_for_a_turn() -> Result<()> {
+  use review_media::{Engine, MediaRoot};
+  let temp = tempfile::tempdir()?;
+  recording(&temp.path().join("before.mp4"), "320x180")?;
+  let root = MediaRoot::new(temp.path())?;
+  let (project, id) = proxy_fixture(&root, "before.mp4")?;
+  let mut engine = Engine::new(root)?;
+  let slot = |n| Time::new(n, 24).unwrap();
+  let picture = project.source_picture(&id, Time::millis(600))?;
+  let mut render = |head, frame, video| -> Result<_> {
+    engine.start_measurement();
+    engine.scene_playback_frame(slot(head), slot(frame), [], |e| -> Result<()> {
+      if video {
+        for _ in 0..2 {
+          e.observe(&project, &picture, picture.size, Default::default())?;
+          assert_eq!(e.frame_times(&id).unwrap().current, Time::millis(600));
+        }
+      }
+      Ok(())
+    })?;
+    Ok(engine.finish_measurement().unwrap().inputs)
+  };
+  let last = render(59, 59, true)?;
+  assert_eq!(last.reader.decoded, 1);
+  assert!(last.projection_bytes > 0);
+  let ahead = render(59, 60, false)?;
+  assert_eq!(ahead.cursors, 1);
+  assert_eq!(ahead.projection_bytes, last.projection_bytes);
+  let turn = render(59, 59, true)?;
+  assert_eq!(
+    (turn.reused_inputs, turn.reader.seeks, turn.opened),
+    (2, 0, 0)
+  );
+  let across = render(60, 61, false)?;
+  assert_eq!((across.cursors, across.projection_bytes), (0, 0));
+  render(71, 72, true)?;
+  let jumped = render(5, 6, false)?;
+  assert_eq!((jumped.cursors, jumped.projection_bytes), (0, 0));
+  Ok(())
+}
