@@ -187,6 +187,9 @@ impl Owner<'_> {
       moments: self.field(P::Moments, v.map(|c| &c.moments), |m| {
         show::moments(v.map(|c| c.moments.as_slice()), m)
       }),
+      suggested_camera: self.field(P::SuggestedCamera, v.map(|c| &c.suggested_camera), |path| {
+        show::suggestion(v.map(|c| c.suggested_camera.as_ref()), path.as_ref())
+      }),
       image_quality: self.field(P::ImageQuality, v.map(|c| &c.image_quality), |q| {
         q.map_or_else(|| "Unrated".to_owned(), |v| v.to_string())
       }),

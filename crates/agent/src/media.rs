@@ -7,6 +7,21 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub(crate) fn inspection_size(
+  size: review_core::Size,
+  edge: Option<u32>,
+) -> Result<review_core::Size> {
+  match edge {
+    Some(limit) if (2..=8192).contains(&limit) && limit % 2 == 0 => {
+      Ok(review_media::preview_size(size, limit))
+    }
+    Some(_) => Err(Error::Invalid(
+      "preview edge must be even between 2 and 8192",
+    )),
+    None => Ok(size),
+  }
+}
+
 /// A user or agent can tie the selection to a particular local folder map.
 /// The working token continues to protect the authored project separately.
 #[derive(Clone, Copy, Debug)]
@@ -231,17 +246,7 @@ impl Session {
       }])?;
     }
     let sample = project.frame(sequence, at)?;
-    let size = match preview_edge {
-      Some(limit) if (2..=8192).contains(&limit) && limit % 2 == 0 => {
-        review_media::preview_size(sample.size, limit)
-      }
-      Some(_) => {
-        return Err(Error::Invalid(
-          "preview edge must be even between 2 and 8192",
-        ));
-      }
-      None => sample.size,
-    };
+    let size = inspection_size(sample.size, preview_edge)?;
     let root = self
       .folder_store(version.project_id)
       .load()?

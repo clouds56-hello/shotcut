@@ -1,9 +1,10 @@
+mod framing;
 mod scopes;
 use crate::magnify::{Frame, Pan, Scale, Zoom};
 use std::{cell::Cell, rc::Rc};
 type PointerFrame = Rc<Cell<Option<Frame>>>;
 use super::*;
-use crate::model::{Alignment, Audition, Gap};
+use crate::model::{Alignment, Audition, ClipView, Gap};
 use review_render::{Observer, Outline, Point};
 
 pub(super) type Rect = Bounds<Pixels>;
@@ -80,6 +81,7 @@ fn lamp(window: &mut Window, rect: Rect, l: &review_render::GuideLight) {
 fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Option<&(Id, Id)>) {
   match overlay {
     Overlay::None => (),
+    Overlay::Framing(frame) => framing::draw(window, rect, frame),
     Overlay::Gate { ratio: k, target } => {
       let a = (1. - k) * 0.5;
       let b = 1. - a;
@@ -272,6 +274,61 @@ fn selected_surface(
 }
 
 impl Review {
+  fn clip_tabs(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    let mut tabs = row()
+      .bg(rgb(BG))
+      .rounded(px(7.))
+      .p(px(3.))
+      .gap(px(2.))
+      .flex_none();
+    for (mode, glyph, label, id, help) in [
+      (
+        ClipView::Original,
+        Icon::Image,
+        "Original",
+        "clip-view-original",
+        "Show the original image    1",
+      ),
+      (
+        ClipView::Gate,
+        Icon::Guides,
+        "Gate",
+        "clip-gate",
+        "Show the camera gate and subject on the original    2",
+      ),
+      (
+        ClipView::Framed,
+        Icon::Camera,
+        "Framed",
+        "clip-framed",
+        "Preview the suggested camera    3",
+      ),
+    ] {
+      let active = self.model.clip_view == mode;
+      let target = clickable(id, help)
+        .h(px(25.))
+        .gap(px(6.))
+        .px(px(if width > 550. { 9. } else { 7. }))
+        .rounded(px(5.))
+        .when(active, |b| b.bg(rgb(HOVER)))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(
+          self.trace_control(
+            id,
+            div()
+              .size(px(15.))
+              .child(glyph.draw(if active { MINT } else { DIM }, 15.)),
+          ),
+        )
+        .when(width > 550., |b| {
+          b.child(strong(label, if active { TEXT } else { SOFT }, 12.))
+        })
+        .on_click(cx.listener(move |v, _, w, c| v.apply(Action::ClipView { mode }, w, c)));
+      tabs = tabs.child(target);
+    }
+    tabs
+  }
+
   fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let mut bar = row()
@@ -294,11 +351,19 @@ impl Review {
           false,
           Action::SourceBack {},
         ))
-        .when(width > 460., |b| {
-          b.child(txt(parent.unwrap_or_else(|| "Source".into()), SOFT, 12.).max_w(px(width * 0.26)))
+        .when(
+          width > if m.suggestion().is_some() { 900. } else { 460. },
+          |b| {
+            b.child(
+              txt(parent.unwrap_or_else(|| "Source".into()), SOFT, 12.).max_w(px(width * 0.26)),
+            )
             .child(Icon::Arrow.draw(DIM, 12.))
-        })
+          },
+        )
         .child(strong(m.label(id), TEXT, 13.));
+      if m.suggestion().is_some() {
+        bar = bar.child(self.clip_tabs(width, cx));
+      }
     } else {
       let mut tabs = row()
         .bg(rgb(BG))
@@ -406,7 +471,19 @@ impl Review {
       return bar;
     }
     let comparing = m.reference.is_some();
-    if comparing || m.comparison_choice().is_some() {
+    if m.offer_original() {
+      bar = bar.child(self.trace_control(
+        "compare-framing",
+        div().flex_none().child(button(
+          cx,
+          "compare-framing",
+          Icon::Compare,
+          "Compare the suggested camera with the original    B",
+          false,
+          Action::CompareFraming {},
+        )),
+      ));
+    } else if comparing || m.comparison_choice().is_some() {
       let target = if comparing {
         None
       } else {
@@ -437,6 +514,18 @@ impl Review {
       .items_center();
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
+        (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {
+          "Original · Gate"
+        } else {
+          "Original"
+        }
+        .into(),
+        (ReferenceSource::ClipFraming { .. }, false) => if m.clip_view == ClipView::Framed {
+          "Framed"
+        } else {
+          "Gate"
+        }
+        .into(),
         (ReferenceSource::BeforeGrade { owner, pass }, side) => self.grade_label(owner, pass, side),
         (ReferenceSource::Candidate { path, .. }, true) => format!("Candidate  ·  {path}"),
         (ReferenceSource::Candidate { id, .. }, false) => self
@@ -482,6 +571,19 @@ impl Review {
         (_, false) if m.status.dirty => self.alternatives.active_name(),
         (_, false) => m.revision_name(m.status.base),
       };
+      let choice = if reference
+        && !m.framing_pair()
+        && m.clip_view != ClipView::Original
+        && let Some(id) = &m.source
+        && other
+          .project
+          .clip(id)
+          .is_ok_and(|c| c.suggested_camera.is_none())
+      {
+        format!("{choice} · Original")
+      } else {
+        choice
+      };
       pane = pane.child(
         row()
           .flex_none()
@@ -495,8 +597,8 @@ impl Review {
             if reference { 0x2c3a55 } else { SELECTED },
           ))
           .child(strong(choice, TEXT, 12.))
-          .when_some(m.position(reference).and_then(Result::ok), |row, p| {
-            row.child(mono(elapsed(p.at), SOFT, 10.5).flex_none())
+          .when_some(m.monitor_time(reference), |row, at| {
+            row.child(mono(elapsed(at), SOFT, 10.5).flex_none())
           })
           .when(m.audio_pair(), |row| {
             let side = if reference { Audition::A } else { Audition::B };
@@ -578,7 +680,7 @@ impl Review {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => {
           let mut image = frame.clone();
-          if !m.guides {
+          if !m.guides && !matches!(&image.overlay, Overlay::Framing(_)) {
             image.overlay = Overlay::None;
           }
           let hit: Option<PointerFrame> = self.can_zoom_monitor().then(Default::default);
@@ -849,6 +951,26 @@ impl Review {
     if let Some(id) = &m.source
       && let Ok(Object::Clip(clip)) = m.project.get(id).map(|e| &e.object)
     {
+      if let Some(path) = &clip.suggested_camera {
+        // Coalesce dense paths to at most one tick per four pixels.
+        let mut previous = -4.;
+        for key in &path.keys {
+          let x = (key.at.as_seconds() / duration) as f32 * extent;
+          if x - previous < 4. {
+            continue;
+          }
+          previous = x;
+          track = track.child(
+            div()
+              .absolute()
+              .left(px(x - 1.))
+              .top(px(-5.))
+              .w(px(2.))
+              .h(px(5.))
+              .bg(rgb(BLUE)),
+          );
+        }
+      }
       for moment in &clip.moments {
         let x = (moment.at.as_seconds() / duration) as f32 * extent;
         track = track.child(

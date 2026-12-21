@@ -126,9 +126,21 @@ impl Visibility {
   }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipView {
+  #[default]
+  Original,
+  Gate,
+  Framed,
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReferenceSource {
+  ClipFraming {
+    clip: Id,
+  },
   Delivery {
     id: Uuid,
     sequence: Id,
@@ -200,6 +212,7 @@ pub struct Model {
   source_at: Time,
   pub cadence: Option<Time>,
   pub mode: Mode,
+  pub clip_view: ClipView,
   pub inspect_outgoing: Option<Id>,
   pub observer: Observer,
   pub navigation: Navigation,
@@ -263,6 +276,7 @@ impl Model {
       source_at: Time::ZERO,
       cadence: None,
       mode: Mode::Camera,
+      clip_view: ClipView::Original,
       inspect_outgoing: None,
       observer: Observer::default(),
       navigation: Navigation::default(),
@@ -298,6 +312,28 @@ impl Model {
       .source
       .as_ref()
       .filter(|id| !is_picture(&self.project, id))
+  }
+
+  pub fn suggestion(&self) -> Option<&review_core::CameraSuggestion> {
+    self
+      .project
+      .clip(self.source.as_ref()?)
+      .ok()?
+      .suggested_camera
+      .as_ref()
+  }
+
+  pub fn framing_pair(&self) -> bool {
+    matches!(
+      self.reference.as_ref().map(|r| &r.source),
+      Some(ReferenceSource::ClipFraming { .. })
+    )
+  }
+
+  /// The clip's original is the relevant comparison while inspecting its
+  /// suggested camera. The revision picker remains available in History.
+  pub fn offer_original(&self) -> bool {
+    self.reference.is_none() && self.clip_view != ClipView::Original && self.suggestion().is_some()
   }
 
   pub fn delivered_sequence(&self) -> Option<&Id> {
@@ -509,7 +545,8 @@ impl Model {
     let anchor = self.anchor();
     // A live edit may remove the film while its earlier cut is playing.
     // Keep A and its time. Park the next available live sequence for exit.
-    let immutable = self.candidate().is_none() && self.grade_comparison().is_none();
+    let immutable =
+      self.candidate().is_none() && self.grade_comparison().is_none() && !self.framing_pair();
     let inspecting_reference = (self.reference_only()
       || (shared && immutable && self.source.is_none()))
       && self.reference_cuts().is_some()
@@ -546,6 +583,28 @@ impl Model {
       }
     }
     self.project = Arc::new(state.project);
+    // Metadata cannot reframe a shot, reset its waveform or restart the
+    // sound clock. A live proposal only invalidates its own inspection.
+    let proposal_changed = self.clip_view != ClipView::Original
+      && self.source.as_ref().is_some_and(|id| {
+        old.clip(id).ok().and_then(|c| c.suggested_camera.as_ref()) != self.suggestion()
+      });
+    let has_path = self.suggestion().is_some();
+    if !has_path {
+      self.clip_view = ClipView::Original;
+    }
+    if let Some(Reference {
+      source: ReferenceSource::ClipFraming { clip },
+      project,
+    }) = &mut self.reference
+    {
+      if has_path && Some(&*clip) == self.source.as_ref() {
+        *project = self.project.clone();
+      } else {
+        self.reference = None;
+        candidate_closed = true;
+      }
+    }
     if let Some(Reference {
       source: ReferenceSource::BeforeGrade { owner, pass },
       project,
@@ -625,7 +684,7 @@ impl Model {
           c.before.as_ref().map(|e| &e.object),
           c.after.as_ref().map(|e| &e.object),
         ) {
-          // Clip annotations and quality scores carry no timing or pixels.
+          // Only clip identity and span contribute to the edit.
           (Some(Object::Clip(a)), Some(Object::Clip(b))) => {
             a.source == b.source && a.span == b.span
           }
@@ -675,6 +734,7 @@ impl Model {
     };
     Ok(Refresh {
       picture: candidate_closed
+        || proposal_changed
         || remapped
         || if self.source.is_some() {
           source_changed
@@ -883,7 +943,7 @@ impl Model {
       inputs.picture(&picture);
     };
     if let Some(id) = &self.source {
-      if let Ok(picture) = source_picture(&self.project, id, self.source_at) {
+      if let Ok(picture) = self.project.source_picture(id, self.source_at) {
         collect_picture(picture);
       }
     } else if self.mode == Mode::Camera {
@@ -1002,27 +1062,6 @@ fn first_sequence(p: &Project) -> Option<Id> {
   p.entries()
     .find(|(_, e)| matches!(&e.object, Object::Sequence(_)))
     .map(|(k, _)| k.clone())
-}
-
-pub fn source_picture(p: &Project, id: &Id, at: Time) -> Result<Picture> {
-  if matches!(p.get(id)?.object, Object::Shot(_)) {
-    return Ok(p.picture(id, at)?);
-  }
-  let content = p.source_at(id, at)?;
-  let mut camera = review_core::Camera::default();
-  if matches!(p.get(id)?.object, Object::Geometry(_)) {
-    camera.pitch = 18.;
-    camera.yaw = 28.;
-  }
-  Ok(Picture {
-    shot: id.clone(),
-    target: None,
-    at,
-    size: content.size(),
-    camera,
-    content,
-    post: vec![],
-  })
 }
 
 pub fn is_picture(p: &Project, id: &Id) -> bool {

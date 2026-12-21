@@ -100,6 +100,15 @@ pub enum Request {
     from: Origin,
     span: Option<review_core::Span>,
   },
+  RenderSource {
+    id: Id,
+    at: Time,
+    from: Origin,
+    #[serde(default)]
+    suggested: bool,
+    gate: Option<review_core::Size>,
+    preview_edge: Option<u32>,
+  },
   RenderFrame {
     sequence: Id,
     at: Time,
@@ -171,6 +180,12 @@ pub enum Request {
     id: Id,
     layer: Option<Id>,
     at: Time,
+    revision: Option<Uuid>,
+  },
+  CameraSuggestionAt {
+    id: Id,
+    at: Time,
+    gate: Option<review_core::Size>,
     revision: Option<Uuid>,
   },
   LocateSource {
@@ -395,6 +410,14 @@ impl Session {
         from,
         span,
       } => self.measure_audio(&sequence, from, span),
+      RenderSource {
+        id,
+        at,
+        from,
+        suggested,
+        gate,
+        preview_edge,
+      } => self.render_source(&id, from, at, suggested, gate, preview_edge),
       RenderFrame { sequence, at, from } => self.still(&sequence, from, at),
       Export {
         sequence,
@@ -472,6 +495,16 @@ impl Session {
         self
           .snapshot(revision)?
           .input_timing(&id, layer.as_ref(), at)?,
+      ),
+      CameraSuggestionAt {
+        id,
+        at,
+        gate,
+        revision,
+      } => value(
+        self
+          .snapshot(revision)?
+          .camera_suggestion_at(&id, at, gate)?,
       ),
       LocateSource { id, at, revision } => {
         let project = self.snapshot(revision)?;

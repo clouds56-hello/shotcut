@@ -44,6 +44,51 @@ fn samples<T: PartialEq>(
     .join(" / ")
 }
 
+pub(in crate::reconcile) fn suggestion(
+  all: [Option<&CameraSuggestion>; 3],
+  current: Option<&CameraSuggestion>,
+) -> String {
+  let Some(path) = current else {
+    return "No suggestion".into();
+  };
+  let gate = path.gate.map_or_else(
+    || "Source size".into(),
+    |g| format!("{} × {}", g.width, g.height),
+  );
+  let mut text = vec![gate, format!("{} keys", path.keys.len())];
+  let key = samples(
+    all.map(|s| s.map_or(&[][..], |p| p.keys.as_slice())),
+    &path.keys,
+    "Key",
+    |_, k| {
+      format!(
+        "{} · {}, {} · {}× · {}° · {:?}",
+        time(&k.at),
+        k.center[0],
+        k.center[1],
+        k.zoom,
+        k.roll,
+        k.easing
+      )
+    },
+  );
+  let guide = samples(
+    all.map(|s| s.map_or(&[][..], |p| p.guides.as_slice())),
+    &path.guides,
+    "Guide",
+    |_, g| {
+      let value = g.bounds.map_or_else(|| "Gap".into(), |b| format!("{b:?}"));
+      format!("{} · {value}", time(&g.at))
+    },
+  );
+  for s in [key, guide, path.note.clone()] {
+    if !s.is_empty() {
+      text.push(s);
+    }
+  }
+  text.join(" · ")
+}
+
 pub(in crate::reconcile) fn moments(all: [&[Moment]; 3], value: &[Moment]) -> String {
   samples(all, value, "Note", |_, v| {
     format!("{} · {}", time(&v.at), v.text)
@@ -83,9 +128,14 @@ pub(in crate::reconcile) fn motion(all: [Option<&Motion>; 3], m: Option<&Motion>
   match m {
     None => "Static".to_owned(),
     Some(Motion::Asset { id }) => id.to_string(),
-    Some(Motion::Inline { animation: a }) => {
+    Some(Motion::Inline { animation: a } | Motion::Input { animation: a }) => {
+      let clock = if matches!(m, Some(Motion::Input { .. })) {
+        "Clip time"
+      } else {
+        "Inline"
+      };
       let peers = all.map(|m| {
-        if let Some(Motion::Inline { animation }) = m {
+        if let Some(Motion::Inline { animation } | Motion::Input { animation }) = m {
           animation
         } else {
           a
@@ -94,12 +144,12 @@ pub(in crate::reconcile) fn motion(all: [Option<&Motion>; 3], m: Option<&Motion>
       let summary = animation(peers, a);
       if summary.is_empty() {
         format!(
-          "Inline · {} · {} channels",
+          "{clock} · {} · {} channels",
           time(&a.duration),
           a.channels.len()
         )
       } else {
-        summary
+        format!("{clock} · {summary}")
       }
     }
   }

@@ -15,7 +15,7 @@ fn item_label(at: &Address) -> String {
 
 fn change_icon(part: Part) -> Icon {
   match part {
-    Part::Camera | Part::Lens | Part::Tracking => Icon::Camera,
+    Part::Camera | Part::SuggestedCamera | Part::Lens | Part::Tracking => Icon::Camera,
     Part::Sound
     | Part::SoundInput
     | Part::AudioOrder

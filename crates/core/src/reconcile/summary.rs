@@ -19,6 +19,7 @@ impl Part {
       Self::Description => "Description",
       Self::Moments => "Time notes",
       Self::ImageQuality => "Image quality",
+      Self::SuggestedCamera => "Suggested camera",
       Self::Canvas => "Frame size",
       Self::Duration => "Duration",
       Self::Rig => "Bindings & constraints",

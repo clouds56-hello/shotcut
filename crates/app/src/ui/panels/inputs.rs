@@ -1,6 +1,140 @@
 use super::*;
 use review_core::Alignment;
 impl Review {
+  fn suggested_camera(
+    &self,
+    path: &review_core::CameraSuggestion,
+    frame: &review_core::SuggestedFrame,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let m = &self.model;
+    let c = frame.camera;
+    let center = [
+      c.x / f64::from(frame.size.width) + 0.5,
+      c.y / f64::from(frame.size.height) + 0.5,
+    ];
+    let gate = format!("{} × {}", frame.gate.width, frame.gate.height);
+    let mut info = section()
+      .child(
+        row()
+          .child(heading(Icon::Camera, "Suggested camera"))
+          .child(space())
+          .child(card("Preview", SOFT, HOVER)),
+      )
+      .when(!path.note.is_empty(), |b| {
+        b.child(detail(path.note.clone()))
+      })
+      .child(field("Gate", gate))
+      .child(field(
+        "Center",
+        format!("{:.1}%   {:.1}%", 100. * center[0], 100. * center[1]),
+      ))
+      .child(field(
+        "Zoom · Roll",
+        format!("{:.2}×   {:+.1}°", c.zoom, c.roll),
+      ));
+    if !path.guides.is_empty() {
+      let (label, color) = match frame.projected_subject {
+        None => ("No measurement", DIM),
+        Some(points)
+          if points
+            .iter()
+            .flatten()
+            .any(|x| !(-1e-9..=1.000000001).contains(x)) =>
+        {
+          ("Beyond gate", AMBER)
+        }
+        Some(_) => ("Inside gate", MINT),
+      };
+      info = info.child(
+        row()
+          .gap_1()
+          .py(px(3.))
+          .child(txt("Subject", SOFT, 12.))
+          .child(space())
+          .child(txt(label, color, 12.)),
+      );
+    }
+    if frame.outside {
+      info = info.child(strong("Gate extends outside the image", RED, 11.));
+    }
+
+    // Keep nearby keys reachable without building thousands of UI elements.
+    let keys = &path.keys;
+    let index = keys.partition_point(|k| k.at <= frame.at);
+    let first = index.saturating_sub(3).min(keys.len().saturating_sub(5));
+    let last = (first + 5).min(keys.len());
+    let count = if keys.len() <= 5 {
+      format!(
+        "{} {}",
+        keys.len(),
+        if keys.len() == 1 { "key" } else { "keys" }
+      )
+    } else {
+      format!("{}–{} of {} keys", first + 1, last, keys.len())
+    };
+    info = info.child(
+      row()
+        .pt_1()
+        .gap_1()
+        .child(Icon::Animation.draw(BLUE, 14.))
+        .child(strong(count, SOFT, 11.))
+        .child(space())
+        .child(txt("Clip time", DIM, 11.)),
+    );
+    for (i, k) in keys.iter().enumerate().take(last).skip(first) {
+      let end = k.at == m.duration();
+      let at = if end { m.last_frame() } else { k.at };
+      let current = frame.at == at;
+      let active = if end { current } else { index == i + 1 };
+      let label = if end {
+        "End".to_string()
+      } else {
+        seconds(k.at)
+      };
+      let to = if end {
+        "last playable frame".to_string()
+      } else {
+        label.clone()
+      };
+      let tip = format!(
+        "Go to {to} · center {:.1}% {:.1}% · {:.2}× · {:+.1}° · {:?}",
+        k.center[0] * 100.,
+        k.center[1] * 100.,
+        k.zoom,
+        k.roll,
+        k.easing
+      );
+      info = info.child(
+        clickable(("framing-key", i), tip)
+          .px_1()
+          .h(px(23.))
+          .rounded(px(4.))
+          .gap_1()
+          .when(current, |b| b.bg(rgb(SELECTED)))
+          .hover(|b| b.bg(rgb(HOVER)))
+          .child(self.trace_control(
+            format!("framing-key-{i}"),
+            mono(
+              label,
+              if current {
+                MINT
+              } else if active {
+                BLUE
+              } else {
+                SOFT
+              },
+              11.,
+            ),
+          ))
+          .child(space())
+          .child(mono(format!("{:.2}×  {:+.1}°", k.zoom, k.roll), TEXT, 11.))
+          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c))),
+      );
+    }
+    info
+  }
+
   pub(super) fn source_details(&self, id: &Id, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let Ok(entry) = m.project.get(id) else {
@@ -96,23 +230,16 @@ impl Review {
             "clip-original",
             cx,
           ))
-          .child(field("In", seconds(clip.span.start)))
-          .child(field("Out", seconds(clip.span.end().unwrap_or_default())));
+          .child(field(
+            "In – Out",
+            format!(
+              "{} – {}",
+              seconds(clip.span.start),
+              seconds(clip.span.end().unwrap_or_default())
+            ),
+          ));
         if let Some(q) = clip.image_quality {
           info = info.child(field("Image quality", format!("{q} / 100")));
-        }
-        info = info.child(detail(clip.description.clone()));
-        for (i, moment) in clip.moments.iter().enumerate() {
-          let at = moment.at;
-          info = info.child(
-            clickable(("moment", i), moment.text.clone())
-              .gap(px(6.))
-              .py_1()
-              .hover(|s| s.bg(rgb(HOVER)))
-              .child(mono(seconds(at), MINT, 11.).flex_none())
-              .child(txt(moment.text.clone(), TEXT, 12.))
-              .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c))),
-          );
         }
       }
       Object::Animation(a) => {
@@ -143,6 +270,31 @@ impl Review {
     } else {
       column().flex_none().child(info)
     };
+    if let Some(path) = m.suggestion()
+      && let Ok(frame) = m.project.camera_suggestion_at(id, m.current(), None)
+    {
+      body = body.child(self.suggested_camera(path, &frame, cx));
+    }
+    if let Object::Clip(clip) = &entry.object
+      && (!clip.description.is_empty() || !clip.moments.is_empty())
+    {
+      let mut notes = section().child(heading(Icon::Shot, "Selection notes"));
+      notes = notes.child(detail(clip.description.clone()));
+      for (i, moment) in clip.moments.iter().enumerate() {
+        let at = moment.at;
+        notes = notes.child(
+          clickable(("moment", i), moment.text.clone())
+            .gap(px(6.))
+            .py_1()
+            .hover(|s| s.bg(rgb(HOVER)))
+            .child(mono(seconds(at), MINT, 11.).flex_none())
+            .child(txt(moment.text.clone(), TEXT, 12.))
+            .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c))),
+        );
+      }
+
+      body = body.child(notes);
+    }
     if entry.object.stage().is_some() {
       body = body.child(self.scene_details(id, m.current(), None, cx));
     }

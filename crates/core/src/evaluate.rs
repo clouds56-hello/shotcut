@@ -295,6 +295,40 @@ impl Project {
     Evaluator::new(self).content(id, at)
   }
 
+  /// Inspect any visual source at its own local time. Both thumbnail and
+  /// full-size renders use this view, independent of any containing shot.
+  pub fn source_picture(&self, id: &Id, at: Time) -> Result<Picture, Error> {
+    let entry = self.get(id)?;
+    if matches!(entry.object, Object::Shot(_)) {
+      return self.picture(id, at);
+    }
+    let content = self.source_at(id, at)?;
+    let mut camera = Camera::default();
+    if matches!(entry.object, Object::Geometry(_)) {
+      camera.pitch = 18.;
+      camera.yaw = 28.;
+    }
+    Ok(Picture {
+      shot: id.clone(),
+      target: None,
+      at,
+      size: content.size(),
+      camera,
+      content,
+      post: vec![],
+    })
+  }
+
+  /// Preview an optional gate without writing a shot or applying its post.
+  pub fn suggested_picture(&self, id: &Id, at: Time, gate: Option<Size>) -> Result<Picture, Error> {
+    let proposal = self.camera_suggestion_at(id, at, gate)?;
+    Ok(Picture {
+      camera: proposal.camera,
+      size: proposal.gate,
+      ..self.source_picture(id, at)?
+    })
+  }
+
   /// Select the sound in a single recording or saved selection.
   pub fn source_sound(&self, id: &Id) -> Result<Option<SoundRegion>, Error> {
     let input = self.sample(id, Time::ZERO)?;

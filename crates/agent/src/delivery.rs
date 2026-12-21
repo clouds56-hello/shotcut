@@ -158,11 +158,44 @@ impl Session {
       .and_then(|v| v.to_str())
       .is_some_and(|s| s.eq_ignore_ascii_case(extension))
     {
-      return Err(Error::Invalid(
-        "use .png for render_frame or .mp4 for export",
-      ));
+      return Err(Error::Invalid("use .png for a still or .mp4 for a movie"));
     }
     Ok(target)
+  }
+
+  pub(crate) fn render_source(
+    &self,
+    id: &Id,
+    from: Origin,
+    at: Time,
+    suggested: bool,
+    gate: Option<review_core::Size>,
+    preview_edge: Option<u32>,
+  ) -> Result<Value> {
+    let target = self.destination("png")?;
+    let version = self.read_version(&from)?;
+    let project = &version.project;
+    let picture = if suggested {
+      project.suggested_picture(id, at, gate)?
+    } else {
+      if gate.is_some() {
+        return Err(Error::Invalid("gate requires a suggested camera"));
+      }
+      project.source_picture(id, at)?
+    };
+    let size = crate::media::inspection_size(picture.size, preview_edge)?;
+    let root = self
+      .folder_store(version.project_id)
+      .load()?
+      .bind(self.primary_root()?);
+    let mut engine = Engine::new(root)?;
+    let image = engine.picture(project, &picture, size)?;
+    let pixels = engine.renderer.capture(&image)?;
+    save_png(&pixels, target)?;
+    Ok(
+      json!({"from":from,"base":version.base,"id":id,"suggested":suggested,
+      "gate":picture.size,"camera":picture.camera,"output":{"at":at,"size":pixels.size}}),
+    )
   }
 
   pub(crate) fn still(&self, sequence: &Id, from: Origin, at: Time) -> Result<Value> {

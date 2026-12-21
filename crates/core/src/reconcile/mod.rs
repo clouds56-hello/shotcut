@@ -23,6 +23,7 @@ pub enum Part {
   Description,
   Moments,
   ImageQuality,
+  SuggestedCamera,
   Canvas,
   Duration,
   Rig,

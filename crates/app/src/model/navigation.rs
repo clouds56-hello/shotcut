@@ -50,6 +50,7 @@ impl Model {
 struct Detail {
   layer: Option<(Id, Id)>,
   framed: bool,
+  clip_view: ClipView,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -148,9 +149,15 @@ impl Model {
     Detail {
       layer: self.expanded_layer.clone(),
       framed: self.frame_layer,
+      clip_view: self.clip_view,
     }
   }
   fn restore_detail(&mut self, detail: Detail) {
+    self.clip_view = if self.suggestion().is_some() {
+      detail.clip_view
+    } else {
+      ClipView::Original
+    };
     self.expanded_layer = detail.layer.filter(|(s, l)| {
       self
         .project

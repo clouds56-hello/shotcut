@@ -48,6 +48,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `object`, `uses` | `id` | Read a named object or the IDs that refer to it directly |
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
+| `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
@@ -70,7 +71,7 @@ Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Set transform and set visibility accept a scene layer or a screen overlay identified by its shot or sequence and local layer ID. Temporary preview visibility belongs to the viewer alone.
 
 Every successful working edit rotates the working token. Export records change only project history. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -97,7 +98,7 @@ For example, if both editors changed the same shot camera, use the address retur
 
 The choices are `working` and `published`. Supply the complete set of choices so far at each step. Duplicate or unrelated choices fail. A proposal is ready only when `unresolved` is zero and `problem` is null. Independent changes can produce an invalid graph, for example a new shot pointing to a deleted input. Repair that dependency in a normal edit before replanning or publish the alternative on a separate branch.
 
-Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `render_frame` and `export` accept the same `working`, `base`, `revision`, `rebase` and [saved delivery](#find-the-edit-behind-a-movie) selectors. The base stored with a working token is available without the project file. Previewing and inspecting never write to the working file. A successful `rebase` changes the working base and records one undoable step. Its event lists the IDs whose working content actually changed, so a base-only update may have an empty list. Undo and redo work on the detached file. `publish` remains a separate transaction.
+Use `--output` and `--media-root` for a rendered preview. `describe_changes`, `render_source`, `render_frame` and `export` accept the same `working`, `base`, `revision`, `rebase` and [saved delivery](#find-the-edit-behind-a-movie) selectors. The base stored with a working token is available without the project file. Previewing and inspecting never write to the working file. A successful `rebase` changes the working base and records one undoable step. Its event lists the IDs whose working content actually changed, so a base-only update may have an empty list. Undo and redo work on the detached file. `publish` remains a separate transaction.
 
 The selected branch must descend from the working base in the same project. `diverged_history` and `already_current` leave the working file alone. `stale_working_copy` and `branch_moved` require a new comparison. Never retry an old set of choices against different inputs without review. See the [two-author example](../crates/agent/tests/collaboration.rs).
 
@@ -110,6 +111,48 @@ When `describe_changes` or `plan_rebase` includes a `focus`, the returned uses f
 The native `review_update` command takes the same `target` as `plan_rebase`. The monitor freezes the exact working snapshot on B, with the published or combined version on A. `resolve_update` takes a conflict `at` and a `take` value. Use null to clear a decision. `show_combined` takes `enabled`. `reload_update` reads the branch and working file again, discarding the previous choices. `compare` with a null `revision` leaves the update. For ordinary comparison with a detached working base use `compare_base`. `inspect_change` takes a change address `at` or null to return to the list.
 
 These viewing operations never update the file. A script applies a reviewed proposal with the normal `rebase` operation, supplying its complete target and resolutions. An agent write has agent attribution even if the monitor is displaying the same proposal. Check `view.changes` for the pending state, selected component, number of destinations, readiness, conflicts, staleness and any waiting generation. During a frozen review `view.token` belongs to the displayed working snapshot. Query `status` for the latest writable token.
+
+## Try a suggested camera on a clip
+
+A clip may carry an optional `suggested_camera`. The following batch attaches an alternative to the opening in First Light. It changes the selection's metadata. All existing shots continue to use their current cameras. Use an explicit `"suggestion":null` to clear it. The note is searchable with `find_sources`. Search for `suggested camera` to find clips that mention or carry a proposal.
+
+```json
+{"op":"apply","token":"TOKEN","edits":[
+  {"op":"set_suggested_camera","id":"summit","suggestion":{
+    "note":"Start at the peak and pull back to the valley.",
+    "gate":{"width":1280,"height":720},
+    "keys":[
+      {"at":{"ticks":0,"scale":1},"center":[0.35,0.35],"zoom":1.7,"roll":-1.6,"easing":"smooth"},
+      {"at":{"ticks":5,"scale":2},"center":[0.486,0.478],"zoom":1.08}
+    ],
+    "guides":[
+      {"at":{"ticks":0,"scale":1},"bounds":[0.216,0.079,0.369,0.352]},
+      {"at":{"ticks":1,"scale":1},"bounds":null},
+      {"at":{"ticks":2,"scale":1},"bounds":[0.195,0.07,0.34,0.31]}
+    ]
+  }}
+]}
+```
+
+Times start at the selection's first frame. A final key can sit on the exclusive end. Use strictly increasing times for both arrays. The image runs from `[0,0]` at the upper left to `[1,1]` at the lower right. Zoom is relative to fitting the entire source inside the gate. Roll is in degrees. Outgoing easing defaults to `linear`, with `smooth` and `hold` available. The first and last values hold beyond their keys. An optional subject guide uses left, top, right and bottom. Consecutive measurements interpolate linearly. Each holds up to the next gap or the end of the clip. Before the first measurement and inside a gap the subject is unknown. The camera continues along its own keys.
+
+```json
+{"op":"camera_suggestion_at","id":"summit","at":{"ticks":3,"scale":4}}
+{"op":"render_source","id":"summit","at":{"ticks":3,"scale":4},"from":{"kind":"working","token":"NEW_TOKEN"},"suggested":true,"preview_edge":640}
+{"op":"apply","token":"NEW_TOKEN","edits":[{"op":"apply_suggested_camera","id":"opening","clip":"summit"}]}
+```
+
+The first request returns the source and local times, original size, gate, camera, four input corners in clockwise gate order, `outside`, `subject` and `projected_subject`. Optionally specify `revision`. The second writes one PNG through `--output`. Omit `suggested` for the original or to inspect a visual asset, scene or filmed shot. Use an even `preview_edge` between 2 and 8192 to limit the longer side. Both queries accept a `gate` override for a proposal to preview a different shot size. An unscaled still uses the full frame dimensions. No evaluation enters History.
+
+The last request copies the path to a shot filming the named clip directly. The shot keeps its own gate, base camera, projection, optics and post. Existing framing or camera animation requires `"replace":true`. This replaces the entire motion, including any animated lens channels. Check `object` first. Inspect or edit the copy with `set_motion` using `{"kind":"input","animation":…}`. These keys run on the clip's clock through the shot offset, speed changes and holds. Clearing this motion reveals the base camera. Ordinary `inline` and `asset` camera motions continue to use shot-local time.
+
+In a connected window, inspect the selection and choose a view independently of edits. `compare_framing` opens the original with the gate beside the suggested view. A new read of `view` reports `clip_view`, `suggested_frame` and the source times under `at` and `a_at`. Select `original` or send `{"op":"compare","revision":null}` to leave the pair. These actions do not adopt a path.
+
+```json
+{"op":"select_source","id":"summit","at":{"ticks":3,"scale":4}}
+{"op":"clip_view","mode":"gate"}
+{"op":"compare_framing"}
+```
 
 ## Animate a subject and track a point
 
@@ -425,6 +468,7 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
 | `measure_color` | `from`, `sequence`, `at` | [Measure a frame](#grade-a-shot-and-measure-the-output) with optional `without` and `preview_edge` |
+| `render_source` | `from`, `id`, `at`, optional `suggested`, `gate` and `preview_edge` | Render an input or [proposed camera](#try-a-suggested-camera-on-a-clip) to one PNG |
 | `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
 | `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to require hardware encoding. See [recording options](#find-the-edit-behind-a-movie) |
 | `deliveries` | optional `sequence`, `pending` | List recorded exports newest first or inspect only interrupted ones |
@@ -525,7 +569,7 @@ JSON
 
 `--movie` and `--output` are mutually exclusive and direct-only. Matching ignores titles, extensions and filenames. The quick check reads up to 2 MiB plus metadata. A sample match can miss changes. Full verification reads the complete movie once when the sample agrees with a record containing a full digest. Re-encoding can change the bytes even for the same input graph.
 
-Use `{"kind":"delivery","id":"…"}` for `from` in `render_frame`, `measure_color`, `measure_audio` and `export`, or for either side of `describe_changes`. The project and its current local media mapping are sufficient for replay. A recorded working state survives deletion of the original working file. A recorded update preserves the resolved result even when the branch or working token advances. A new checkout starts at the recorded base with one undoable step if there were changes. It does not overwrite another working file.
+Use `{"kind":"delivery","id":"…"}` for `from` in `render_source`, `render_frame`, `measure_color`, `measure_audio` and `export`, or for either side of `describe_changes`. The project and its current local media mapping are sufficient for replay. A recorded working state survives deletion of the original working file. A recorded update preserves the resolved result even when the branch or working token advances. A new checkout starts at the recorded base with one undoable step if there were changes. It does not overwrite another working file.
 
 After an interrupted publication, `{"op":"deliveries","pending":true}` lists unfinished records. Match the existing file with `--movie`. If a matching entry has `complete: false`, `{"op":"recover_movie","id":"…"}` with the same file and project rechecks its bytes and finishes that record. A missing or changed movie leaves the pending entry untouched. If two writers already selected the same pending row, they may both finish after rechecking it. History records it once. A fresh recovery command still requires a pending row. A `delivery_pending` reply means that the movie was published but the last project transaction failed. Keep the file and inspect the returned ID before retrying. [Review can do the same check](review.md#find-a-movie-in-history).
 

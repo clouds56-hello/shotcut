@@ -43,6 +43,12 @@ Use space to play or pause, left and right to step, and 1, 2 and 3 for the camer
 
 Each shot's filmstrip samples different points of its own time range. Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+## Compare a proposed composition
+
+In a new First Light project open Clips and select Dawn over the ridge. A camera glyph marks a selection with a suggestion. The source opens on Original. Press 2 for Gate, 3 for Framed or 1 for Original. The green gate indicates the region that will fill the proposed output. Amber marks a subject measurement. Measurements may disappear during a gap. The gate turns red where framing reveals transparent pixels outside the original. The inspector reports the center, zoom, roll and subject position relative to the gate. Blue marks above the scrubber are camera keys. Amber marks are timed notes. Select a key or note to jump. An End key takes you to the last playable frame.
+
+Press B from Gate or Framed for a synchronized pair. The left side shows the original with guides and the right side shows the framed picture. Use 2 in a pair to put the clean original beside the gate. Press B again to return to a single monitor. The ordinary version comparison remains available through History. Following the source link ends the framing comparison and preserves your place. Escape returns to the clip and its selected view. These controls are for review. Only a [camera edit](agent.md#try-a-suggested-camera-on-a-clip) changes a shot. An adopted path shows Clip time in the shot inspector.
+
 ## Inspect a speed change
 
 In [the timed example](../README.md#hold-one-window-while-the-others-play), pause at three seconds. The orange lane shows the filmed shots' input speed on a common scale. When two retimed shots overlap, both curves are visible. The horizontal rule marks normal speed. A flat bottom interval holds a frame. The vertical red line is the current output time.

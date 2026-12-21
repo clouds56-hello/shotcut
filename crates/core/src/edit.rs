@@ -61,6 +61,17 @@ pub enum Edit {
     id: Id,
     lighting: crate::Lighting,
   },
+  SetSuggestedCamera {
+    id: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    suggestion: Option<crate::CameraSuggestion>,
+  },
+  ApplySuggestedCamera {
+    id: Id,
+    clip: Id,
+    #[serde(default)]
+    replace: bool,
+  },
   SetCamera {
     id: Id,
     camera: Camera,
@@ -362,6 +373,19 @@ impl Project {
           return Err(invalid(id, "lighting requires a 3D scene"));
         };
         scene.lighting.clone_from(lighting);
+      }
+      Edit::SetSuggestedCamera { id, suggestion } => {
+        let Object::Clip(clip) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "a suggested camera belongs to a clip"));
+        };
+        clip.suggested_camera.clone_from(suggestion);
+      }
+      Edit::ApplySuggestedCamera { id, clip, replace } => {
+        let motion = self.copy_camera(id, clip, *replace)?;
+        let Object::Shot(shot) = &mut self.mutable(id)?.object else {
+          return Err(invalid(id, "expected a shot"));
+        };
+        shot.motion = Some(motion);
       }
       Edit::SetCamera { id, camera } => {
         let Object::Shot(shot) = &mut self.mutable(id)?.object else {

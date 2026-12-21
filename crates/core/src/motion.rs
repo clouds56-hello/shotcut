@@ -5,8 +5,16 @@ use std::{collections::BTreeSet, sync::Arc};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Motion {
-  Asset { id: Id },
-  Inline { animation: Animation },
+  Asset {
+    id: Id,
+  },
+  Inline {
+    animation: Animation,
+  },
+  /// Embedded camera keys in clip-local time, including trims and holds.
+  Input {
+    animation: Animation,
+  },
 }
 
 impl Motion {
@@ -185,7 +193,7 @@ impl Project {
         Object::Animation(a) => Ok(a),
         _ => Err(invalid(id, "expected an animation asset")),
       },
-      Motion::Inline { animation } => Ok(animation),
+      Motion::Inline { animation } | Motion::Input { animation } => Ok(animation),
     }
   }
 
@@ -196,6 +204,12 @@ impl Project {
     layer: Option<&Layer>,
   ) -> Result<(), Error> {
     let Some(motion) = motion else { return Ok(()) };
+    if matches!(motion, Motion::Input { .. }) {
+      if layer.is_some() {
+        return Err(invalid(id, "input-time animation needs a shot camera"));
+      }
+      self.clip(&self.shot(id)?.source)?;
+    }
     let a = self.animation(motion)?;
     if motion.reference().is_none() {
       a.validate(id)?
@@ -226,6 +240,11 @@ impl Project {
   pub(crate) fn local_camera(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
     let mut camera = shot.camera;
     if let Some(motion) = &shot.motion {
+      let at = if matches!(motion, Motion::Input { .. }) {
+        shot.timing(at)?.input
+      } else {
+        at
+      };
       for channel in &self.animation(motion)?.channels {
         let Some(value) = channel.sample(at) else {
           continue;

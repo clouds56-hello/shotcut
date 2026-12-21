@@ -429,6 +429,16 @@ impl Review {
           visible: !self.model.guides,
         }
       }
+      (false, "1" | "2" | "3") if self.model.suggestion().is_some() => {
+        use crate::model::ClipView;
+        Action::ClipView {
+          mode: match key {
+            "1" => ClipView::Original,
+            "2" => ClipView::Gate,
+            _ => ClipView::Framed,
+          },
+        }
+      }
       (false, "1" | "2" | "3") if self.model.source.is_none() => Action::Mode {
         mode: match key {
           "1" => Mode::Camera,
@@ -457,6 +467,7 @@ impl Review {
       }
       (false, "escape") if self.model.source.is_some() => Action::SourceBack {},
       (false, "escape") => Action::ResetPreview {},
+      (false, "b") if self.model.offer_original() => Action::CompareFraming {},
       (false, "b") => Action::Compare {
         revision: if self.model.reference.is_some() {
           None

@@ -110,6 +110,9 @@ impl Plan {
     if binding.span.duration == Time::ZERO || end > scene.duration {
       return Err(issue("cue must fit the scene"));
     }
+    if matches!(binding.motion, crate::Motion::Input { .. }) {
+      return Err(issue("input-time animation needs a shot camera"));
+    }
     let a = project.animation(&binding.motion)?;
     a.validate(id)?;
     if binding.offset >= a.duration {

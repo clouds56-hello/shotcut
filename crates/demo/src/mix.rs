@@ -179,6 +179,7 @@ pub(super) fn build(dir: &Path, root: &MediaRoot) -> Result<Vec<Edit>> {
           at: Time::millis(825),
           text: "First contact".into(),
         }],
+        suggested_camera: None,
         image_quality: None,
       }),
     ),

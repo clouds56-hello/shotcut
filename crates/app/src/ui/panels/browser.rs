@@ -248,6 +248,10 @@ impl Review {
                 row()
                   .gap_1()
                   .child(glyph.draw(if showing { MINT } else { DIM }, 12.))
+                  .when(
+                    matches!(obj,Object::Clip(c) if c.suggested_camera.is_some()),
+                    |b| b.child(Icon::Camera.draw(MINT, 12.)),
+                  )
                   .child(txt(
                     meta,
                     if error {

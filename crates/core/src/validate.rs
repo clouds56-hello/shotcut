@@ -306,6 +306,10 @@ impl Project {
           "a color table is a grade input",
         )?;
         input_range(id, c.span.start, c.span.duration, self.duration(&c.source)?)?;
+        if let Some(path) = &c.suggested_camera {
+          self.clip_image(id, c)?;
+          path.validate(id, c.span.duration)?;
+        }
         ensure(
           id,
           c.image_quality.is_none_or(|v| v <= 100),

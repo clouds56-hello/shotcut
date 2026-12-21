@@ -558,7 +558,12 @@ impl Review {
           .child(heading(Icon::Camera, "Camera"))
           .child(space())
           .when(shot.motion.is_some(), |el| {
-            el.child(card("Animated", MINT, SELECTED))
+            let label = if matches!(shot.motion, Some(Motion::Input { .. })) {
+              "Clip time"
+            } else {
+              "Animated"
+            };
+            el.child(card(label, MINT, SELECTED))
           }),
       )
       .child(field("Projection", lens))

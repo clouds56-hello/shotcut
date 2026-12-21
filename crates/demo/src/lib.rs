@@ -205,6 +205,36 @@ fn recording(dir: &Path, root: &MediaRoot, assets: &[Edit]) -> Result<()> {
   Ok(())
 }
 
+fn summit_camera() -> CameraSuggestion {
+  // The summit drifts to the left while the original camera pulls back.
+  // Leave some sky at the top and bring the forest into the lower third.
+  let key = |ms, center, zoom, roll| FramingKey {
+    at: Time::millis(ms),
+    center,
+    zoom,
+    roll,
+    easing: Easing::Smooth,
+  };
+  let peak = |ms, bounds| SubjectGuide {
+    at: Time::millis(ms),
+    bounds: Some(bounds),
+  };
+  CameraSuggestion {
+    gate: None,
+    keys: vec![
+      key(0, [0.348, 0.345], 1.72, -1.6),
+      key(950, [0.379, 0.393], 1.46, -0.5),
+      key(2500, [0.486, 0.478], 1.08, 0.),
+    ],
+    guides: vec![
+      peak(0, [0.216, 0.079, 0.369, 0.352]),
+      peak(1150, [0.202, 0.072, 0.348, 0.322]),
+      peak(2500, [0.192, 0.068, 0.337, 0.303]),
+    ],
+    note: "Start near the peak. Ease back to reveal the trees.".into(),
+  }
+}
+
 fn crossing(batch: &mut Vec<Edit>) {
   let mut layers = landscape();
   let mut cabin = plane("cabin", 0., 320., 0.);
@@ -342,6 +372,7 @@ fn build(dir: &Path, edition: Edition) -> Result<()> {
         text: "The tree line comes into view".into(),
       },
     ],
+    suggested_camera: Some(summit_camera()),
     image_quality: Some(94),
   };
   batch.push(object(

@@ -183,6 +183,10 @@ impl SourceIndex {
           text.push(clip.source.as_str());
           text.push(&parent.name);
           text.push(&clip.description);
+          if let Some(path) = &clip.suggested_camera {
+            text.push("suggested camera");
+            text.push(&path.note);
+          }
           for note in &clip.moments {
             notes.push((note.at, SearchText::new(&note.text)));
           }

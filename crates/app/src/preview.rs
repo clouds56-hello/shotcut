@@ -40,6 +40,7 @@ pub enum Overlay {
     target: Option<review_render::Point>,
   },
   Scene(Arc<Guides>),
+  Framing(Arc<review_core::SuggestedFrame>),
 }
 #[derive(Clone)]
 pub struct Still {
@@ -62,6 +63,8 @@ struct Request {
   project: Arc<Project>,
   reference: Option<Arc<Project>>,
   mode: Mode,
+  clip_view: model::ClipView,
+  original_on_a: bool,
   alignment: model::Alignment,
   inspect_outgoing: Option<Id>,
   pose: Observer,
@@ -80,10 +83,30 @@ enum ViewSample {
 }
 
 impl Request {
+  fn source_view(&self, project: &Project, id: &Id, reference: bool) -> model::ClipView {
+    use model::ClipView;
+    if self.clip_view == ClipView::Original
+      || !project.clip(id).is_ok_and(|c| c.suggested_camera.is_some())
+    {
+      ClipView::Original
+    } else if reference && self.original_on_a {
+      if self.clip_view == ClipView::Framed {
+        ClipView::Gate
+      } else {
+        ClipView::Original
+      }
+    } else {
+      self.clip_view
+    }
+  }
   fn resolve(&self, p: &Project, reference: bool) -> Result<Option<ViewSample>> {
     match &self.subject {
       Subject::Source(id) => {
-        let mut picture = model::source_picture(p, id, self.at)?;
+        let mut picture = if self.source_view(p, id, reference) == model::ClipView::Framed {
+          p.suggested_picture(id, self.at, None)?
+        } else {
+          p.source_picture(id, self.at)?
+        };
         if let review_core::Content::Chart { space, .. } = &mut picture.content {
           *space = self.table_space;
         }
@@ -212,10 +235,18 @@ impl Request {
         });
     }
     visibility.picture(&mut picture);
+    let framing = if let Subject::Source(id) = &self.subject
+      && self.source_view(project, id, reference) == model::ClipView::Gate
+    {
+      let proposal = project.camera_suggestion_at(id, self.at, None)?;
+      Overlay::Framing(Arc::new(proposal))
+    } else {
+      Overlay::None
+    };
     let (frame, overlay) = match self.mode {
       Mode::Camera => (
         engine.picture(project, &picture, fit(picture.size, max))?,
-        Overlay::None,
+        framing,
       ),
       Mode::Canvas => {
         // Preserve the taking camera's projection and principal point. Its
@@ -332,7 +363,7 @@ fn thumbnail(engine: &mut Engine, p: &Project, Tile { id, time, .. }: &Tile) -> 
   let picture = if p.shot(id).is_ok() {
     p.picture(id, at)?
   } else {
-    model::source_picture(p, id, at)?
+    p.source_picture(id, at)?
   };
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
@@ -650,6 +681,8 @@ impl Preview {
           project: m.project.clone(),
           reference: m.reference.as_ref().map(|r| r.project.clone()),
           alignment: m.alignment,
+          clip_view: m.clip_view,
+          original_on_a: m.framing_pair(),
           mode: if m.spatial_source() {
             Mode::Scene
           } else if m.source.is_some() {

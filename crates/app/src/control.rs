@@ -21,6 +21,10 @@ pub use review_core::GradeTarget;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
+  ClipView {
+    mode: crate::model::ClipView,
+  },
+  CompareFraming {},
   MonitorZoom {
     scale: crate::magnify::Scale,
     center: Option<[f32; 2]>,

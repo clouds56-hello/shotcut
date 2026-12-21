@@ -1,0 +1,280 @@
+use review_core::*;
+use serde_json::{Value, json};
+
+fn id(s: &str) -> Id {
+  s.parse().unwrap()
+}
+fn t(sec: u64) -> Time {
+  Time::seconds(sec)
+}
+fn ms(ms: u64) -> Time {
+  Time::millis(ms)
+}
+fn edit(p: &Project, commands: Value) -> Result<Project, Error> {
+  p.edit(&serde_json::from_value::<Vec<Edit>>(commands).unwrap())
+}
+
+fn fixture() -> Project {
+  let size = json!({"width":640,"height":360});
+  let ramp = json!([{"at":t(0),"input":t(0)},{"at":t(1),"input":t(2)},
+    {"at":t(2),"input":t(2),"speed":0.},{"at":t(4),"input":t(4),"speed":2.}]);
+  let span = json!({"start":t(0),"duration":t(4)});
+  edit(&Project::default(),json!([
+    {"op":"create","id":"video","name":"Slope","object":{"kind":"media","path":"slope.mp4","media":{"kind":"video","size":size,"duration":t(12),"has_audio":true}}},
+    {"op":"create","id":"selection","name":"Two turns","object":{"kind":"clip","source":"video","span":{"start":t(2),"duration":t(8)}}},
+    {"op":"create","id":"tracked","name":"Follow","object":{"kind":"shot","source":"selection","size":size,"duration":t(4),"time_map":ramp,"offset":t(1)}},
+    {"op":"create","id":"wide","name":"Wide","object":{"kind":"shot","source":"selection","size":size,"duration":t(4)}},
+    {"op":"create","id":"film","name":"Both views","object":{"kind":"sequence","size":size,"frame_duration":ms(40),
+      "shots":[{"id":"one","shot":"tracked"},{"id":"two","shot":"wide"}]}},
+    {"op":"create","id":"repeat","name":"Again","object":{"kind":"clip","source":"tracked","span":span}},
+    {"op":"create","id":"photo","name":"Ridge","object":{"kind":"media","path":"ridge.png","media":{"kind":"image","size":size}}},
+    {"op":"create","id":"still","name":"Detail","object":{"kind":"clip","source":"photo","span":span}},
+    {"op":"create","id":"song","name":"Song","object":{"kind":"media","path":"song.wav","media":{"kind":"audio","duration":t(8)}}},
+    {"op":"create","id":"sound","name":"Beat","object":{"kind":"clip","source":"song","span":span}}
+  ])).unwrap()
+}
+
+fn proposal() -> Value {
+  json!({
+    "note":"Allow space for the second turn.",
+    "keys":[
+      {"at":t(1),"center":[0.3,0.4],"zoom":1.1,"roll":-4.,"easing":"smooth"},
+      {"at":t(3),"center":[0.5,0.5],"zoom":1.5,"roll":6.,"easing":"hold"},
+      {"at":t(4),"center":[0.6,0.55],"zoom":1.7}
+    ],
+    "guides":[
+      {"at":t(1),"bounds":[0.1,0.2,0.3,0.5]},
+      {"at":t(2),"bounds":[0.2,0.3,0.4,0.6]},
+      {"at":t(3),"bounds":null},
+      {"at":t(4),"bounds":[0.5,0.4,0.6,0.6]}
+    ]
+  })
+}
+fn attach(p: &Project, clip: &str, path: Value) -> Result<Project, Error> {
+  edit(
+    p,
+    json!([{"op":"set_suggested_camera","id":clip,"suggestion":path}]),
+  )
+}
+fn apply(p: &Project, shot: &str, clip: &str, replace: bool) -> Result<Project, Error> {
+  edit(
+    p,
+    json!([{"op":"apply_suggested_camera","id":shot,"clip":clip,"replace":replace}]),
+  )
+}
+fn near(a: f64, b: f64) {
+  assert!((a - b).abs() < 1e-9, "{a} != {b}");
+}
+
+#[test]
+fn gates_round_trip_and_measurements_can_disappear() {
+  let p = attach(&fixture(), "selection", proposal()).unwrap();
+  let sample = |at| p.camera_suggestion_at(&id("selection"), at, None).unwrap();
+  let leading = sample(t(0));
+  assert_eq!(leading.subject, None);
+  assert_eq!(leading.camera, sample(t(1)).camera);
+  assert!(leading.outside);
+  let focus = sample(ms(1500));
+  assert_eq!(focus.source_at, ms(3500));
+  assert_eq!(focus.size, focus.gate);
+  let bounds = focus.subject.unwrap();
+  for (v, target) in bounds.into_iter().zip([0.15, 0.25, 0.35, 0.55]) {
+    near(v, target)
+  }
+  near(
+    focus.projected_subject.unwrap()[0][0],
+    focus
+      .camera
+      .project(
+        [(bounds[0] - 0.5) * 640., (bounds[1] - 0.5) * 360., 0.],
+        focus.size,
+        focus.gate,
+      )
+      .unwrap()[0],
+  );
+  assert_eq!(sample(ms(2999)).subject, sample(t(2)).subject);
+  assert_eq!(sample(t(3)).subject, None);
+  assert_eq!(sample(ms(3999)).projected_subject, None);
+  assert!(sample(t(4)).subject.is_some());
+  assert_eq!(sample(t(3)).camera, sample(ms(3999)).camera);
+  assert_eq!(sample(t(4)).camera, sample(t(7)).camera);
+  assert!(!sample(t(3)).outside);
+  let square = Size {
+    width: 720,
+    height: 720,
+  };
+  let square_frame = p
+    .camera_suggestion_at(&id("selection"), t(3), Some(square))
+    .unwrap();
+  assert!(square_frame.outside);
+  for frame in [focus, sample(t(3)), square_frame] {
+    for ([u, v], [x, y]) in frame
+      .corners
+      .into_iter()
+      .zip([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+    {
+      let [actual_x, actual_y] = frame
+        .camera
+        .project(
+          [(u - 0.5) * 640., (v - 0.5) * 360., 0.],
+          frame.size,
+          frame.gate,
+        )
+        .unwrap();
+      near(actual_x, x);
+      near(actual_y, y);
+    }
+  }
+  assert!(
+    p.camera_suggestion_at(&id("selection"), t(8), None)
+      .is_err()
+  );
+  assert!(
+    p.camera_suggestion_at(
+      &id("selection"),
+      t(0),
+      Some(Size {
+        width: 0,
+        height: 480
+      })
+    )
+    .is_err()
+  );
+}
+
+#[test]
+fn copied_motion_uses_clip_time_and_stays_independent() {
+  let p = fixture();
+  let q = attach(&p, "selection", proposal()).unwrap();
+  let r = apply(&q, "tracked", "selection", false).unwrap();
+  let cleared = attach(&r, "selection", Value::Null).unwrap();
+  let path_only = attach(&q, "selection", Value::Null).unwrap();
+  assert_eq!(p, path_only);
+  let film = id("film");
+  for at in [
+    t(0),
+    ms(375),
+    t(1),
+    ms(1999),
+    t(2),
+    ms(2650),
+    ms(3750),
+    ms(3999),
+  ] {
+    let source = r.shot(&id("tracked")).unwrap().timing(at).unwrap().input;
+    let suggestion = q
+      .camera_suggestion_at(&id("selection"), source, None)
+      .unwrap();
+    let copied = r.frame(&film, at).unwrap();
+    assert_eq!(copied.picture.camera, suggestion.camera);
+    assert_eq!(copied.sources()[0].at, suggestion.source_at);
+    assert_eq!(
+      cleared.frame(&film, at).unwrap().picture.camera,
+      suggestion.camera
+    );
+    assert_eq!(
+      p.frame(&film, at).unwrap().picture.camera,
+      q.frame(&film, at).unwrap().picture.camera
+    );
+    assert_eq!(
+      r.frame(&film, at.plus(t(4)).unwrap())
+        .unwrap()
+        .picture
+        .camera,
+      Camera::default()
+    );
+  }
+  let before = serde_json::to_value(&r).unwrap();
+  let roundtrip: Project = serde_json::from_value(before).unwrap();
+  assert_eq!(roundtrip, r);
+  assert!(matches!(
+    r.shot(&id("tracked")).unwrap().motion,
+    Some(Motion::Input { .. })
+  ));
+  assert!(apply(&r, "tracked", "selection", false).is_err());
+  assert!(apply(&q, "tracked", "repeat", true).is_err());
+  assert!(apply(&cleared, "tracked", "selection", true).is_err());
+  let tilted=edit(&q,json!([{"op":"set_camera","id":"wide","camera":{"roll":2.,"projection":{"kind":"perspective","distance":640.}}}])).unwrap();
+  assert!(apply(&tilted, "wide", "selection", false).is_err());
+  let chosen = apply(&tilted, "wide", "selection", true).unwrap();
+  let camera = chosen.frame(&film, t(7)).unwrap().picture.camera;
+  near(camera.roll, 6.);
+  assert_eq!(
+    camera.projection,
+    Projection::Perspective { distance: 640. }
+  );
+}
+
+#[test]
+fn an_image_is_required_and_a_bad_path_never_changes_the_project() {
+  let p = fixture();
+  for target in ["video", "tracked", "sound", "song"] {
+    assert!(attach(&p, target, proposal()).is_err());
+  }
+  for target in ["repeat", "still"] {
+    let mut v = proposal();
+    v["gate"] = json!({"width":720,"height":720});
+    let q = attach(&p, target, v).unwrap();
+    let frame = q.camera_suggestion_at(&id(target), t(1), None).unwrap();
+    assert_eq!(frame.gate.width, 720);
+    assert_eq!(frame.size.width, 640);
+  }
+  assert!(
+    serde_json::from_value::<Edit>(json!({"op":"set_suggested_camera","id":"selection"})).is_err()
+  );
+  for (key, val) in [
+    ("/keys", json!([])),
+    ("/keys/0/at", json!(t(3))),
+    ("/keys/1/at", json!(t(0))),
+    ("/keys/2/at", json!(t(9))),
+    ("/keys/0/zoom", json!(0)),
+    ("/keys/0/center", json!([-0.5, 0.])),
+    ("/guides/0/at", json!(t(2))),
+    ("/guides/1/bounds", json!([0., 0.2, 0.5, 0.1])),
+    ("/guides/1/bounds", json!([0., 0.2, 1.2, 0.6])),
+    ("/guides/3/at", json!(t(9))),
+  ] {
+    let mut invalid = proposal();
+    *invalid.pointer_mut(key).unwrap() = val;
+    assert!(attach(&p, "selection", invalid).is_err(), "accepted {key}");
+  }
+  let mut invalid: CameraSuggestion = serde_json::from_value(proposal()).unwrap();
+  invalid.keys[0].roll = f64::NAN;
+  assert!(
+    p.edit(&[Edit::SetSuggestedCamera {
+      id: id("selection"),
+      suggestion: Some(invalid)
+    }])
+    .is_err()
+  );
+  assert_eq!(p.clip(&id("selection")).unwrap().suggested_camera, None);
+}
+
+#[test]
+fn merge_keeps_clip_notes_and_surfaces_the_disagreeing_key() {
+  let p = fixture();
+  let mut selection = p.clip(&id("selection")).unwrap().clone();
+  selection.description = "Watch the second turn".into();
+  let notes = p
+    .edit(&[Edit::Replace {
+      id: id("selection"),
+      object: Object::Clip(selection.clone()),
+    }])
+    .unwrap();
+  let a = attach(&p, "selection", proposal()).unwrap();
+  let merged = p.reconcile(&a, &notes, &[]).unwrap().preview.unwrap();
+  let result = merged.clip(&id("selection")).unwrap();
+  assert_eq!(result.description, selection.description);
+  assert!(result.suggested_camera.is_some());
+  let revise = |zoom| {
+    let mut v = proposal();
+    v["keys"][2]["zoom"] = json!(zoom);
+    attach(&a, "selection", v).unwrap()
+  };
+  let plan = a.reconcile(&revise(1.63), &revise(1.82), &[]).unwrap();
+  assert_eq!(plan.unresolved, 1);
+  let change = &plan.changes[0];
+  assert_eq!(change.at.part, Part::SuggestedCamera);
+  assert!(change.working.as_ref().unwrap().contains("1.63"));
+  assert!(change.published.as_ref().unwrap().contains("1.82"));
+}

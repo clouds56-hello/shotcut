@@ -728,3 +728,6 @@ mod trace;
 
 #[path = "native/detail.rs"]
 mod detail;
+
+#[path = "native/framing.rs"]
+mod framing;

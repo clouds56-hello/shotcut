@@ -53,6 +53,7 @@ fn filmed(key: &str, label: &str, source: &str, start: u64) -> Edit {
       },
       description: "A filmed view in the four-way split.".into(),
       moments: Vec::new(),
+      suggested_camera: None,
       image_quality: None,
     }),
   )

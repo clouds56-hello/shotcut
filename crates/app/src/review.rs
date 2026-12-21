@@ -895,9 +895,9 @@ impl Review {
       "reference":m.reference.as_ref().map(|r|&r.source),
       "reference_only":m.reference_only(),
       "alignment":m.reference.as_ref().filter(|_|m.source.is_none()).map(|_|m.alignment),
-      "a_at":reference.as_ref().map(|p|p.at),"a_placement":reference.as_ref().map(|p|&p.cut.placement),
+      "a_at":m.monitor_time(true),"a_placement":reference.as_ref().map(|p|&p.cut.placement),
       "a_shot":reference.as_ref().map(|p|&p.cut.shot),"a_local":reference.as_ref().map(|p|p.local),
-      "a_duration":m.reference_total(),"b_duration":m.live_total(),"a_gap":a_gap,"b_gap":b_gap,
+      "a_duration":m.monitor_duration(true),"b_duration":m.monitor_duration(false),"a_gap":a_gap,"b_gap":b_gap,
       "changes":self.versions.status(m),
       "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
       "alternatives_error":self.alternatives.error,
@@ -919,6 +919,8 @@ impl Review {
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,
       "audio_buffering":t.buffering,"audio_rebuffers":t.rebuffers,"muted":t.muted,"audio_peak":t.peak,
       "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
+      "clip_view":m.suggestion().map(|_|m.clip_view),
+      "suggested_frame":m.source.as_ref().and_then(|id|m.project.camera_suggestion_at(id,m.current(),None).ok()),
       "color_warnings":p.warnings,
       "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
       "color_panel":self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),"grade_uses":self.shown_grades(),
@@ -1165,6 +1167,39 @@ impl Review {
           .preview
           .set_quality(&self.model, quality, self.transport.playing());
       }
+      ClipView { mode } => {
+        ensure!(
+          self.model.suggestion().is_some(),
+          "Select a clip with a suggested camera"
+        );
+        if mode == model::ClipView::Original && self.model.framing_pair() {
+          self.model.clip_view = mode;
+          self.compare_version(None)?;
+        } else if self.model.clip_view != mode {
+          self.model.clip_view = mode;
+          reframe = true;
+        }
+      }
+      CompareFraming {} => {
+        ensure!(
+          self.model.suggestion().is_some(),
+          "Select a clip with a suggested camera"
+        );
+        ensure!(
+          self.model.reference.is_none(),
+          "Finish the current comparison first"
+        );
+        ensure!(!self.versions.busy(), "Wait for History to finish");
+        let clip = self.model.source.clone().context("Select a clip")?;
+        self.alternatives.cancel();
+        self.versions.reset_pair();
+        self.model.clip_view = model::ClipView::Framed;
+        self.model.reference = Some(model::Reference {
+          source: model::ReferenceSource::ClipFraming { clip },
+          project: self.model.project.clone(),
+        });
+        self.comparison_changed();
+      }
       Mode { mode } => {
         ensure!(
           self.model.source.is_none(),
@@ -1298,6 +1333,10 @@ impl Review {
         }
       }
       ResetPreview {} => {
+        self.model.clip_view = model::ClipView::Original;
+        if self.model.framing_pair() {
+          self.compare_version(None)?;
+        }
         self.show_warnings = false;
         self.model.guides = true;
         self.model.frame_layer = false;
@@ -1584,6 +1623,9 @@ impl Review {
         }
         cx.quit();
       }
+    }
+    if self.model.framing_pair() && prior_subject != self.model.subject() {
+      self.compare_version(None)?;
     }
     if prior_subject != self.model.subject() || prior_mode != self.model.mode {
       self.image_zoom = Default::default();

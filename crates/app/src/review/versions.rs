@@ -366,7 +366,9 @@ impl Review {
           self.model.reference.take().filter(|r| {
             !matches!(
               r.source,
-              ReferenceSource::Candidate { .. } | ReferenceSource::BeforeGrade { .. }
+              ReferenceSource::Candidate { .. }
+                | ReferenceSource::BeforeGrade { .. }
+                | ReferenceSource::ClipFraming { .. }
             )
           })
         };

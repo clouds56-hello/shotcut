@@ -207,6 +207,36 @@ impl Model {
       .filter(|_| self.mode != Mode::Camera);
     Some(alignment.locate(project, &self.project, id, self.at, outgoing))
   }
+  /// Source inspections have their own clock. The sequence stays parked
+  /// behind the source and cannot supply the monitor time or duration.
+  pub fn monitor_time(&self, reference: bool) -> Option<Time> {
+    if let Some(id) = &self.source {
+      let project = if reference {
+        &self.reference.as_ref()?.project
+      } else {
+        &self.project
+      };
+      let end = project.duration(id).ok()?;
+      let at = self.current();
+      return end.is_none_or(|d| at < d).then_some(at);
+    }
+    self.position(reference)?.ok().map(|p| p.at)
+  }
+  pub fn monitor_duration(&self, reference: bool) -> Option<Time> {
+    if let Some(id) = &self.source {
+      let project = if reference {
+        &self.reference.as_ref()?.project
+      } else {
+        &self.project
+      };
+      return project.duration(id).ok().flatten();
+    }
+    if reference {
+      self.reference_total()
+    } else {
+      Some(self.live_total())
+    }
+  }
   pub fn gap(&self, reference: bool) -> Option<Gap> {
     self.reference.as_ref()?;
     self.position(reference)?.err()

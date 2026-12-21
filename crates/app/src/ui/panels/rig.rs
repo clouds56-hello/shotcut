@@ -55,7 +55,7 @@ impl Review {
         .sample_plus(local.unwrap_or_default())
         .unwrap_or(b.offset);
       let (name, asset) = match &b.motion {
-        Motion::Inline { .. } => ("Embedded".to_owned(), None),
+        Motion::Inline { .. } | Motion::Input { .. } => ("Embedded".to_owned(), None),
         Motion::Asset { id } => (self.model.label(id), Some(id)),
       };
       let style = if b.mode == BindingMode::Relative {

@@ -201,6 +201,8 @@ pub struct Clip {
   pub moments: Vec<Moment>,
   #[serde(default)]
   pub image_quality: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub suggested_camera: Option<crate::CameraSuggestion>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
