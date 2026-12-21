@@ -222,7 +222,7 @@ Render an animation as a numbered series of individual PNGs, including transpare
 
 Check the first and last numbers, duration and frame rate. The initial rate follows the selected sequence, or 24 fps if there is no sequence. Use minus and plus to change the input rate or click the rate to return to the sequence setting. Trimming from either end retains the rate. Turn off **One render** to select nonconsecutive stills. If the files change during a refresh, confirm the new selection before importing.
 
-Choose **Import**. Review checks every PNG. You can stop the check until the write begins. Once added, find the asset by name, by a frame such as `#1013` or by its filename. Open the match and step in either direction. The inspector follows the displayed file, even inside a clip starting between two frames. A missing frame appears under **Issues**. A matching first image alone cannot establish a recovery candidate.
+Choose **Import**. Review checks every PNG. Progress counts individual files, even when they form a single asset. An import can continue while you play the cut or open another working file. Return to the original file to see the result. If the working file or the selected folder mapping changed during the check, review the selection again before retrying. You can stop the check until the write begins. Once added, find the asset by name, by a frame such as `#1013` or by its filename. Open the match and step in either direction. The inspector follows the displayed file, even inside a clip starting between two frames. A missing frame appears under **Issues**. A matching first image alone cannot establish a recovery candidate.
 
 ### Acceptance checks
 

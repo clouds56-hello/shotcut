@@ -144,7 +144,7 @@ impl Review {
     let generation = locations.generation;
     let root = locations.bind(root);
     let folders = crate::folders::Panel::new(locations, &model.project);
-    let files = MediaFiles::new(&session);
+    let files = MediaFiles::new(&session, model.status.id);
     let sessions = std::sync::Arc::new(std::sync::RwLock::new(session));
     let (server, commands) = control::listen(socket.as_deref(), sessions.clone())?;
     let watcher = model::watch(
@@ -327,7 +327,11 @@ impl Review {
               let _ = command.reply.send(Err(anyhow::anyhow!("request expired")));
               continue;
             }
-            draw_hidden |= hidden && !matches!(command.action, Action::View {} | Action::Focus {});
+            draw_hidden |= hidden
+              && !matches!(
+                command.action,
+                Action::View {} | Action::ImportStatus { .. } | Action::Focus {}
+              );
             #[cfg(feature = "visual-tests")]
             if hidden && matches!(command.action, Action::WindowFrame {} | Action::QuitTest {}) {
               draw_hidden = false;
@@ -449,6 +453,7 @@ impl Review {
       .sessions
       .write()
       .map_err(|_| anyhow::anyhow!("session unavailable"))? = session;
+    next.files.continue_imports(&mut self.files);
     next.sessions = self.sessions.clone();
     next.server = self.server.take();
     next.focus = self.focus.take();
@@ -1215,6 +1220,35 @@ impl Review {
         return self
           .handoff(process_id, &build, &replacement, token)
           .map(payload);
+      }
+      StartImport {
+        job,
+        token,
+        folder_generation,
+        full,
+        items,
+      } => {
+        self.files.poll_imports(self.model.status.generation);
+        let options = review_agent::MediaWrite {
+          actor: review_store::Actor::Agent,
+          token,
+          folder_generation: folder_generation.or(Some(self.folders.locations.generation)),
+          full,
+        };
+        let report = self.files.start_import(
+          self.active_session()?,
+          job.unwrap_or_else(uuid::Uuid::new_v4),
+          options,
+          items,
+        )?;
+        cx.notify();
+        return Ok(payload(json!(report)));
+      }
+      ImportStatus { job } => return Ok(payload(json!(self.files.import_status(job)?))),
+      CancelImport { job } => {
+        let response = self.files.stop_import(job)?;
+        cx.notify();
+        return Ok(payload(response));
       }
       StartProxies { token, ids } => {
         self.prepare_selected(token, ids)?;

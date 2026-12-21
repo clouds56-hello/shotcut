@@ -40,7 +40,7 @@ pub enum ImportStep {
   Commit,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportItem {
   pub id: Id,

@@ -183,3 +183,51 @@ fn the_last_request_cannot_interrupt_an_edit_or_lose_its_reply() -> anyhow::Resu
   assert!(!socket.exists());
   Ok(())
 }
+
+#[test]
+fn synchronous_import_uses_one_submission_and_waits_across_connections() -> anyhow::Result<()> {
+  use review_agent::transport::run;
+  use std::sync::{Arc, Mutex};
+  let dir = tempfile::tempdir()?;
+  fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
+  let path = dir.path().canonicalize()?.join("import");
+  let operations = Arc::new(Mutex::new(Vec::new()));
+  let seen = operations.clone();
+  let token = uuid::Uuid::new_v4();
+  let result = review_store::Status {
+    id: uuid::Uuid::new_v4(),
+    project: uuid::Uuid::new_v4(),
+    base: uuid::Uuid::new_v4(),
+    token: uuid::Uuid::new_v4(),
+    generation: 3,
+    dirty: true,
+    can_undo: true,
+    can_redo: false,
+  };
+  let done = result.clone();
+  let _server = Server::bind(&path, move |bytes| {
+    let req: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let mut ops = seen.lock().unwrap();
+    ops.push(req.clone());
+    let started = req["op"] == "start_import";
+    let state = json!({
+      "token":token,"job":req["job"],"items":1,"actor":"agent","total":48,
+      "checked":if started{4}else{48},
+      "phase":if started{"checking"}else{"completed"},
+      "result":(!started).then_some(&done)
+    });
+    review_agent::Response::from(Ok(state))
+  })?;
+  let batch = json!({"op":"import","token":token,"items":[{"id":"day","name":"Day","path":"day_0000.png","frames":{"count":48,"frame_duration":{"ticks":1,"scale":24}}}]});
+  let response = run(&path, &serde_json::to_vec(&batch)?)?;
+  assert!(response.ok);
+  assert_eq!(response.data.unwrap(), json!(result));
+  let calls = operations.lock().unwrap();
+  assert_eq!(calls.len(), 2);
+  assert_eq!(calls[0]["op"], "start_import");
+  assert_eq!(calls[0]["token"], batch["token"]);
+  assert_eq!(calls[0]["items"][0]["frames"], batch["items"][0]["frames"]);
+  assert_eq!(calls[1]["op"], "import_status");
+  assert_eq!(calls[0]["job"], calls[1]["job"]);
+  Ok(())
+}

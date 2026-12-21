@@ -70,6 +70,7 @@ impl Review {
         && !self.comments.busy()
         && !self.proxies.busy()
         && !self.files.editing()
+        && !self.files.has_imports()
         && self.folders.progress().is_none()
         && !self.versions.movie.busy()
         && self.scrub.is_none()

@@ -52,7 +52,7 @@ fn main() -> ExitCode {
   let respond = |request: &[u8]| {
     #[cfg(target_os = "macos")]
     if let Some(path) = &args.socket {
-      return review_agent::transport::call(path, request)
+      return review_agent::transport::run(path, request)
         .unwrap_or_else(|e| Response::from(Err(Error::Io(e))));
     }
     session.respond(request)

@@ -665,6 +665,19 @@ Inspection, import, verification and single-file relinking accept `full: true` t
 
 `media_report` returns the selected `from` state and a read-only `report`. Each `sources[id]` gives the saved path, identity and current state (`missing`, `different`, `unreadable`, `unverified`, `sample` or `full`). For a missing or changed file, look up `candidates` by its saved `sample_sha256`. For a 3D color table, use `sha256:` followed by its saved full digest instead. Check `occurrences` and the list of alternatives before choosing one. A match never changes a project by itself. Pass the returned working token when importing or relinking. Unclaimed files are listed in `available`. File names alone do not guarantee that the decoder can read them.
 
+### Follow a long import in a running viewer
+
+The `review-agent --socket` command waits for `import` through short requests and returns the usual result. A custom socket client can send `start_import` with the same fields as `import` and an optional unique `job` UUID. Keep the returned `job` to check progress even after switching working files.
+
+```json
+{"op":"import_status","job":"<job-id>"}
+{"op":"cancel_import","job":"<job-id>"}
+```
+
+The report gives the original `token`, `actor`, `items`, files `checked`, file `total` and `phase`. During `checking` a stop request returns `accepted: true` and the latest report in `import`. Wait for `stopping` to reach `cancelled`. Once `writing` begins a stop is too late. A successful `completed` report has the new working status in `result`. A `failed` report includes the transaction `error`. A batch can write at most one edit.
+
+Each working file can have one active import. This viewer keeps the last 32 finished reports in memory. If the CLI returns `import_status_unknown`, check the supplied job ID in the same viewer before retrying. If it has closed, inspect the working file and its token first.
+
 ### Import a numbered PNG render
 
 Open `media_report` first. Each entry in `report.frame_runs` has `path`, `last` and `count` for a contiguous group in `available`. Discovery uses names. The import checks each file. You can choose a shorter interval by changing the first path and count. Omit `frames` to add a single image.

@@ -20,7 +20,7 @@ use std::{
 use uuid::Uuid;
 mod progress;
 mod renders;
-use progress::ImportWatch;
+use progress::Imports;
 pub use progress::{Phase, Progress};
 pub use renders::RenderChoice;
 
@@ -195,7 +195,6 @@ struct Job {
   result: Receiver<Result<Outcome>>,
   _alive: Sender<()>,
   scanning: bool,
-  import: Option<ImportWatch>,
 }
 
 #[derive(Default)]
@@ -217,11 +216,13 @@ pub struct MediaFiles {
   checked: bool,
   choose_group: bool,
   job: Option<Job>,
+  working: Uuid,
+  imports: Imports,
   waiting: Option<i64>,
 }
 
 impl MediaFiles {
-  pub fn new(session: &Session) -> Self {
+  pub fn new(session: &Session, working: Uuid) -> Self {
     let folder = session
       .media_root
       .as_deref()
@@ -231,12 +232,13 @@ impl MediaFiles {
       .into_owned();
     Self {
       folder,
+      working,
       ..Default::default()
     }
   }
 
   pub fn editing(&self) -> bool {
-    self.waiting.is_some() || self.job.as_ref().is_some_and(|j| !j.scanning)
+    self.human_import() || self.waiting.is_some() || self.job.as_ref().is_some_and(|j| !j.scanning)
   }
 
   pub fn progress(&self) -> Option<&'static str> {
@@ -244,17 +246,8 @@ impl MediaFiles {
       .job
       .as_ref()
       .map(|j| j.label)
+      .or_else(|| self.human_import().then_some("Importing files…"))
       .or(self.waiting.map(|_| "Updating library…"))
-  }
-
-  pub fn import_progress(&self) -> Option<Progress> {
-    Some(self.job.as_ref()?.import.as_ref()?.status())
-  }
-
-  pub fn stop_import(&self) {
-    if let Some(meter) = self.job.as_ref().and_then(|job| job.import.as_ref()) {
-      meter.cancel();
-    }
   }
 
   pub fn link(&self, id: &Id) -> Option<&Link> {
@@ -426,7 +419,6 @@ impl MediaFiles {
       result,
       _alive: alive,
       scanning,
-      import: None,
     });
     self.error = None;
     Ok(())
@@ -480,32 +472,23 @@ impl MediaFiles {
         });
       }
     }
-    let full = self.full;
+    ensure!(
+      self.progress().is_none(),
+      "A media operation is in progress"
+    );
+    self.start_import(
+      session,
+      Uuid::new_v4(),
+      MediaWrite {
+        actor: Actor::Human,
+        token,
+        folder_generation: Some(generation),
+        full: self.full,
+      },
+      items,
+    )?;
     self.notice = None;
-    let progress = ImportWatch::new(ImportItem::file_count(&items)?);
-    let watch = progress.clone();
-    self.launch("Importing files…", false, move |closed| {
-      let status = session.import_media_while(
-        MediaWrite {
-          actor: Actor::Human,
-          token,
-          folder_generation: Some(generation),
-          full,
-        },
-        &items,
-        |event| matches!(closed.try_recv(), Err(TryRecvError::Empty)) && watch.accept(event),
-      )?;
-      let count = items.len();
-      let msg = if let Some(range) = items.first().and_then(|item| item.frames) {
-        format!("Imported one render · {} frames", range.count)
-      } else if count == 1 {
-        "Imported one file".to_owned()
-      } else {
-        format!("Imported {count} files")
-      };
-      Ok(Outcome::Applied(status, msg))
-    })?;
-    self.job.as_mut().expect("launched import").import = Some(progress);
+    self.error = None;
     Ok(())
   }
 
@@ -569,23 +552,13 @@ impl MediaFiles {
     generation: i64,
     root: &MediaRoot,
   ) -> Option<Update> {
-    let mut redraw = false;
+    let mut redraw = self.poll_imports(generation);
     if let Some(job) = self.job.as_mut() {
       let result = match job.result.try_recv() {
-        Err(TryRecvError::Empty) => {
-          return job
-            .import
-            .as_mut()
-            .is_some_and(ImportWatch::changed)
-            .then_some(Update::Panel);
-        }
+        Err(TryRecvError::Empty) => return redraw.then_some(Update::Panel),
         Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("Media operation interrupted")),
         Ok(result) => result,
       };
-      let stopped = job
-        .import
-        .as_ref()
-        .is_some_and(|watch| watch.status().phase == Phase::Stopping);
       self.job = None;
       redraw = true;
       match result {
@@ -623,7 +596,6 @@ impl MediaFiles {
           self.notice = (generation <= status.generation).then_some(notice);
           self.checked = false;
         }
-        Err(_) if stopped => self.notice = Some("Import cancelled. Selection kept.".into()),
         Err(e) => self.error = Some(e.to_string()),
       }
     }

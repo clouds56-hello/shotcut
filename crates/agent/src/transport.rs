@@ -1,8 +1,10 @@
 //! One JSON request per private local connection. All editing work runs
 //! outside the UI thread. A new client only needs a path and the protocol.
+mod imports;
 #[allow(unsafe_code)]
 mod socket;
 mod wire;
+pub use imports::run;
 pub use socket::InstalledEndpoint;
 
 use crate::{Error, MAX_REQUEST, Response};

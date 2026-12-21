@@ -780,6 +780,8 @@ V1 `src/scene/assets.rs` validated every PNG and matched sizes. Its `src/render/
 
 The [composition check](../crates/demo/tests/composition/renders.rs) decodes the exported movie and checks visible pixels across holds, cuts and transparent layers. A separate local exercise used 156 transparent 960 × 912 Blender frames across two shots of First Light. In one pass the original cache held 511.7 MiB of image textures and the monitor showed 154 of 156 positions. With a separate moving-image allowance it showed all 156 with an 88.3 MiB peak for image textures. Three layers playing different clocks initially showed only 110 positions. Sharing reads and parallelizing cold decodes restored 156 positions in this example. Six inspected frames matched the serial output byte for byte. This measures internal presentation on one machine. It does not establish physical display cadence or throughput for larger renders.
 
+The [live import test](../crates/app/tests/native/imports.rs) follows a batch across document switches, cancellation and competing edits. The [socket client](agent.md#follow-a-long-import-in-a-running-viewer) can follow one job beyond the timeout of a single request. Recheck interruption and retry with long runs. A disconnected caller must be able to look up a previous result without starting a duplicate edit.
+
 Keep checking sustained playback on slow media, interrupted imports, very large passes and mixed assets. The native viewer supports external numbered PNGs. Other multilayer interchange formats and editing a Blender project directly remain outside this path.
 
 ### How to continue

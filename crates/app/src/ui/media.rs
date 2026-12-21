@@ -380,26 +380,43 @@ impl Review {
     self.trace_control(format!("media-row-{index}"), row)
   }
 
-  fn import_progress(&self, progress: crate::media_files::Progress, cx: &mut Context<Self>) -> Div {
+  fn import_progress(
+    &self,
+    progress: &crate::media_files::Progress,
+    cx: &mut Context<Self>,
+  ) -> Div {
     use crate::media_files::Phase;
+    let job = progress.job;
+    let agent = progress.actor == review_store::Actor::Agent;
     let label = match progress.phase {
       Phase::Checking if progress.checked == progress.total => "Checking for changes…".into(),
       Phase::Checking => format!("Checking {} / {}", progress.checked, progress.total),
       Phase::Writing => "Adding to library…".into(),
       Phase::Stopping => "Stopping import…".into(),
+      Phase::Completed => "Added to library".into(),
+      Phase::Cancelled => "Import cancelled".into(),
+      Phase::Failed => "Import failed".into(),
     };
     let cancel = icon(
       "cancel-import",
       Icon::Close,
-      "Cancel import and keep the selection",
+      if agent {
+        "Cancel the agent import"
+      } else {
+        "Cancel import and keep the selection"
+      },
       false,
     )
     .size(px(24.))
-    .on_click(cx.listener(|v, _, _, c| {
-      v.files.stop_import();
+    .on_click(cx.listener(move |v, _, _, c| {
+      if let Err(e) = v.files.stop_import(job) {
+        v.files.error = Some(e.to_string());
+      }
       c.notify();
     }));
     let row = row()
+      .gap_1()
+      .when(agent, |r| r.child(Icon::Agent.draw(BLUE, 15.)))
       .child(txt(label, BLUE, 12.))
       .child(space())
       .when(progress.phase == Phase::Checking, |r| {
@@ -424,6 +441,7 @@ impl Review {
     let render = files.render.as_ref();
     let grouped = render.and_then(|choice| choice.step.map(|step| (choice, step)));
     let ready = enabled
+      && files.import_progress().is_none()
       && count > 0
       && grouped.is_none_or(|(choice, step)| step.times(choice.run.count as u64).is_ok());
     let token = self.model.status.token;

@@ -27,6 +27,20 @@ pub enum Action {
     replacement: String,
     token: Uuid,
   },
+  StartImport {
+    job: Option<Uuid>,
+    token: Uuid,
+    folder_generation: Option<Uuid>,
+    #[serde(default)]
+    full: bool,
+    items: Vec<review_agent::ImportItem>,
+  },
+  ImportStatus {
+    job: Uuid,
+  },
+  CancelImport {
+    job: Uuid,
+  },
   StartProxies {
     token: Uuid,
     ids: Vec<Id>,
@@ -403,7 +417,11 @@ pub fn listen(
     }
     match answer.recv_timeout(Duration::from_secs(7)) {
       Ok(reply) => result(reply.map(Reply::value)),
-      Err(_) => error("window timeout"),
+      Err(_) => Response {
+        ok: false,
+        data: None,
+        error: Some(json!({"code":"viewer_timeout","message":"Window did not answer in time"})),
+      },
     }
   })?;
   Ok((Some(server), rx))

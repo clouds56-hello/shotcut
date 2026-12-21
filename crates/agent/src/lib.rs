@@ -18,6 +18,8 @@ pub use delivery::{
   ExportedMovie, MatchStrength, MatchedMovie, MovieMatch, MovieOptions, identify_movie,
   recover_delivery,
 };
+mod imports;
+pub use imports::{ImportPhase, ImportReport, ImportTask};
 mod media;
 mod proxies;
 pub use proxies::{

@@ -218,6 +218,20 @@ impl Review {
       bar = bar.child(txt(sequences::format_label(seq), SOFT, 12.).flex_none());
     }
     let agent = if self.server.is_some() { MINT } else { DIM };
+    let agent_label = if let Some(import) = self
+      .files
+      .import_progress()
+      .filter(|p| p.actor == review_store::Actor::Agent)
+    {
+      format!(
+        "Import {}%",
+        import.checked.saturating_mul(100) / import.total.max(1)
+      )
+    } else if self.server.is_some() {
+      "Agent ready".to_owned()
+    } else {
+      "Local".to_owned()
+    };
     let saved = !m.status.dirty && m.info.is_some();
     let state = if saved {
       "Published"
@@ -229,11 +243,7 @@ impl Review {
     bar
       .when(width > 1080., |b| {
         b.child(row().gap_1().child(Icon::Agent.draw(agent, 16.)).child(txt(
-          if self.server.is_some() {
-            "Agent ready"
-          } else {
-            "Local"
-          },
+          agent_label,
           SOFT,
           11.,
         )))
