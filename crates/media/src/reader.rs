@@ -196,13 +196,23 @@ impl Video {
     Ok(())
   }
 
+  /// True only when sampling this time needs no movement, including
+  /// several off-grid requests inside one already decoded hold.
+  pub(crate) fn selected_contains(&self, at: Time) -> bool {
+    self.current.as_ref().is_some_and(|f| f.at <= at)
+      && self
+        .last
+        .is_some_and(|t| at <= t || self.ended || self.next.as_ref().is_some_and(|f| at < f.at))
+  }
+
   /// A nearby forward request can keep the existing presentation cursor.
   /// A request inside an already decoded hold is also a cache hit.
   pub(crate) fn can_continue(&self, at: Time) -> bool {
-    self.current.as_ref().is_some_and(|c| c.at <= at)
-      && self
-        .last
-        .is_some_and(|last| at <= last || at.as_seconds() - last.as_seconds() <= 0.5)
+    self.selected_contains(at)
+      || self.current.as_ref().is_some_and(|c| c.at <= at)
+        && self
+          .last
+          .is_some_and(|last| at.as_seconds() - last.as_seconds() <= 0.5)
   }
 
   pub(crate) fn prime(&mut self, at: Time) -> Result<()> {

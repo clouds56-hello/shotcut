@@ -45,6 +45,15 @@ impl Engine {
     })
   }
 
+  /// Keep the monitor cursor in place when the same worker later
+  /// samples other times for an inspector, filmstrip or file tile.
+  pub fn monitor_frame<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+    let marker = self.sources.begin_monitor();
+    let result = draw(self);
+    self.sources.end_monitor(marker);
+    result
+  }
+
   /// Keep the readers used in this advancing frame, including both
   /// monitors and every layer of a transition. A superseded 4K cursor
   /// can otherwise hold two large surfaces and its own decoder queue
@@ -56,7 +65,7 @@ impl Engine {
   ) -> R {
     self.sources.prepare_frame(prepared);
     let marker = self.sources.marker();
-    let result = draw(self);
+    let result = self.monitor_frame(draw);
     self.sources.retire_unused(marker);
     result
   }

@@ -249,6 +249,9 @@ pub struct Sources {
   /// recency and compare complete text and style before reusing a texture.
   titles: BTreeMap<u64, (Title, Input)>,
   videos: VecDeque<Cached<Video>>,
+  /// Use counters for the last complete monitor sample. Between
+  /// monitor draws, only thumbnails and file previews use this pool.
+  monitor: Option<(u64, u64)>,
   prepared: Vec<PreparedVideo>,
   pub(crate) cost: Option<SourceCost>,
   last_video: Option<Id>,
@@ -263,6 +266,7 @@ impl Sources {
       images: BTreeMap::new(),
       titles: BTreeMap::new(),
       videos: VecDeque::new(),
+      monitor: None,
       prepared: Vec::new(),
       cost: None,
       last_video: None,
@@ -315,6 +319,17 @@ impl Sources {
       cost.source_us += start.elapsed().as_micros() as u64;
     }
     result
+  }
+
+  pub(crate) fn begin_monitor(&mut self) -> u64 {
+    // While drawing, protect the first use from other offsets in the
+    // same composite. At the end, freeze the range for auxiliary work.
+    self.monitor = Some((self.clock, u64::MAX));
+    self.clock
+  }
+
+  pub(crate) fn end_monitor(&mut self, marker: u64) {
+    self.monitor = Some((marker, self.clock));
   }
 
   pub(crate) fn marker(&self) -> u64 {
@@ -434,27 +449,40 @@ impl Sources {
     media: &Media,
     at: review_core::Time,
   ) -> Result<&mut Video> {
+    let monitor = self.monitor;
+    let protected = |item: &Cached<Video>| {
+      monitor.is_some_and(|(before, after)| item.used > before && item.used <= after)
+    };
+    // A repeated layer or thumbnail can borrow a known sample without
+    // moving the cursor. Other times need another slot until the shared
+    // pool fills, then recycle the oldest unreserved reader first.
     let nearest = self
       .videos
       .iter()
       .enumerate()
-      .filter(|(_, item)| item.matches(media, stamp) && item.source.can_continue(at))
+      .filter(|(_, item)| {
+        item.matches(media, stamp)
+          && item.source.can_continue(at)
+          && (!protected(item) || item.source.selected_contains(at))
+      })
       .max_by_key(|(_, item)| item.source.selected_time())
       .map(|(i, _)| i);
+    let retire = (nearest.is_none() && self.videos.len() == VIDEO_LIMIT)
+      .then(|| self.videos.iter().position(|v| !protected(v)).unwrap_or(0));
+    let borrowed = nearest.is_some_and(|i| protected(&self.videos[i]));
     let old = if let Some(i) = nearest {
       self.videos.remove(i)
     } else if let Some(ready) = self.prepared_reader(path, stamp, media, at) {
-      if self.videos.len() == VIDEO_LIMIT {
-        self.videos.pop_front();
+      if let Some(i) = retire {
+        self.videos.remove(i);
       }
       Some(ready)
     } else {
       if let Some(cost) = &mut self.cost {
         cost.cold_cursors += 1;
       }
-      (self.videos.len() == VIDEO_LIMIT)
-        .then(|| self.videos.pop_front())
-        .flatten()
+      retire
+        .and_then(|i| self.videos.remove(i))
         .filter(|c| c.matches(media, stamp))
     };
     let mut item = match old {
@@ -474,7 +502,9 @@ impl Sources {
         }
       }
     };
-    item.used = self.clock;
+    if !borrowed {
+      item.used = self.clock;
+    }
     self.videos.push_back(item);
     Ok(&mut self.videos.back_mut().expect("selected cursor").source)
   }

@@ -544,7 +544,7 @@ fn run(
       let (image, reference) = if job.advancing {
         engine.playback_frame(incoming.take(job.epoch, job.at), render)
       } else {
-        render(&mut engine)
+        engine.monitor_frame(render)
       };
       let stopped = cancelled.get();
       let (image, reference) = if stopped {

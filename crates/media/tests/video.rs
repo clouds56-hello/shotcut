@@ -598,3 +598,146 @@ fn prime_a_local_movie_and_reject_an_original_changed_after_priming() -> Result<
   assert!(missing.is_err());
   Ok(())
 }
+
+#[test]
+fn filmstrips_leave_both_parked_cameras_ready_for_the_next_frame() -> Result<()> {
+  use review_core::SampleWindow;
+  use review_media::{Engine, MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles};
+  let temp = tempfile::tempdir()?;
+  recording(&temp.path().join("pair.mp4"), "320x180")?;
+  let root = MediaRoot::new(temp.path())?;
+  let (project, id) = proxy_fixture(&root, "pair.mp4")?;
+  let path = temp.path().join("local.mp4");
+  let index = ProxyEncoder::new()?.encode(
+    &root,
+    &project,
+    &id,
+    SampleWindow {
+      start: Time::ZERO,
+      end: Time::seconds(1),
+      includes_end: false,
+    },
+    &path,
+    |_, _| Ok(()),
+  )?;
+  let local = ProxyFiles::new([ProxyFile {
+    path,
+    index: index.into(),
+  }])?;
+  for proxy in [false, true] {
+    let mut e = Engine::new(root.clone())?;
+    if proxy {
+      e.use_proxies(local.clone());
+    }
+    let draw = |e: &mut Engine, ms: u64| -> Result<()> {
+      let at = Time::millis(ms);
+      let picture = project.source_picture(&id, at)?;
+      let frame = e.picture(&project, &picture, picture.size)?;
+      assert_eq!(e.frame_times(&id).unwrap().current, at);
+      assert_eq!(e.preview_inputs().proxies, u32::from(proxy));
+      let image = e.renderer.capture(&frame)?;
+      let dot = image.pixel(140, 90);
+      if ms >= 500 {
+        assert!(dot[2] > 200);
+      } else {
+        assert!(dot[0] > 200);
+      }
+      Ok(())
+    };
+    let pair = |e: &mut Engine, offset: u64| -> Result<()> {
+      draw(e, 600 + offset)?;
+      draw(e, 100 + offset)
+    };
+    e.monitor_frame(|e| pair(e, 0))?;
+    e.start_measurement();
+    // An exact lookup can borrow either parked image. Sampling a
+    // different part of the same file must not move those two cursors.
+    pair(&mut e, 0)?;
+    let hits = e.finish_measurement().unwrap().inputs;
+    assert_eq!(hits.reader.decoded, 0);
+    assert_eq!(hits.cursors, 2);
+    for n in 0..2 {
+      e.start_measurement();
+      for t in [400, 900, 800, 300, 800, 300, 400, 900] {
+        draw(&mut e, t)?;
+      }
+      assert!(e.finish_measurement().unwrap().inputs.cursors <= 4);
+      e.start_measurement();
+      e.playback_frame(None, |e| pair(e, (n + 1) * 100))?;
+      let cost = e.finish_measurement().unwrap().inputs;
+      assert_eq!(cost.cursors, 2);
+      assert_eq!(cost.opened, 0);
+      assert_eq!(cost.reader.seeks, 0);
+      assert_eq!(cost.reader.decoded, 2);
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn nearby_offsets_in_a_split_keep_their_own_decoders_and_share_identical_requests() -> Result<()> {
+  use review_media::{Engine, MediaRoot};
+  let dir = tempfile::tempdir()?;
+  recording(&dir.path().join("split.mp4"), "320x180")?;
+  let root = MediaRoot::new(dir.path())?;
+  let (project, id) = proxy_fixture(&root, "split.mp4")?;
+  let mut engine = Engine::new(root)?;
+  for n in 0..5 {
+    let start = Time::millis(n * 100 + 10);
+    let end = Time::millis(300 + n * 100 + 10);
+    engine.start_measurement();
+    engine.playback_frame([], |e| -> Result<()> {
+      for at in [start, start, end, end] {
+        let p = project.source_picture(&id, at)?;
+        let frame = e.picture(&project, &p, p.size)?;
+        let pixels = e.renderer.capture(&frame)?;
+        let dot = pixels.pixel(160, 90);
+        assert_eq!(dot[0] > 200, at < Time::millis(500));
+        assert_eq!(dot[2] > 200, at >= Time::millis(500));
+      }
+      Ok(())
+    })?;
+    let cost = engine.finish_measurement().unwrap().inputs;
+    assert_eq!(cost.cursors, 2, "step {n}");
+    if n > 0 {
+      assert_eq!(cost.opened, 0, "step {n}");
+      assert_eq!(cost.reader.seeks, 0, "step {n}");
+      assert_eq!(cost.reader.decoded, 2, "step {n}");
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn thumbnail_borrows_a_known_hold_beyond_the_forward_seek_threshold() -> Result<()> {
+  use review_media::{Engine, MediaRoot};
+  let dir = tempfile::tempdir()?;
+  variable_recording(&dir.path().join("holds.mp4"))?;
+  let root = MediaRoot::new(dir.path())?;
+  let (project, id) = proxy_fixture(&root, "holds.mp4")?;
+  let mut engine = Engine::new(root)?;
+  let draw = |engine: &mut Engine, ms, expected| -> Result<()> {
+    let picture = project.source_picture(&id, Time::millis(ms))?;
+    let _frame = engine.picture(&project, &picture, picture.size)?;
+    assert_eq!(
+      engine.frame_times(&id).unwrap().current,
+      Time::millis(expected)
+    );
+    Ok(())
+  };
+  // Off-grid decoding has already seen the next timestamp at 1.44 s.
+  engine.monitor_frame(|engine| draw(engine, 161, 160))?;
+  engine.start_measurement();
+  draw(&mut engine, 1439, 160)?;
+  draw(&mut engine, 170, 160)?;
+  let cost = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(cost.cursors, 1);
+  assert_eq!(cost.opened, 0);
+  assert_eq!(cost.reader.seeks, 0);
+  assert_eq!(cost.reader.decoded, 0);
+  // A request on the boundary needs a separate cursor.
+  engine.start_measurement();
+  draw(&mut engine, 1440, 1440)?;
+  assert_eq!(engine.finish_measurement().unwrap().inputs.cursors, 2);
+  Ok(())
+}
