@@ -12,14 +12,6 @@ impl Transform {
     [self.x + dx, self.y + dy, self.z]
   }
 
-  fn anchor(self, a: &Anchor) -> [f64; 3] {
-    if a.depth == 0.5 {
-      self.point(a.uv)
-    } else {
-      self.point3([a.uv[0], a.uv[1], a.depth])
-    }
-  }
-
   fn vector(self, [u, v]: [f64; 2]) -> [f64; 2] {
     rotate(
       [(u - 0.5) * self.width, (v - 0.5) * self.height],
@@ -81,12 +73,27 @@ impl ScenePose {
   pub fn point(&self, target: &Anchor) -> Result<[f64; 3], Error> {
     self
       .get(&target.layer)
-      .map(|l| l.world.anchor(target))
-      .ok_or_else(|| invalid(&self.scene, format!("missing pose for '{}'", target.layer)))
+      .ok_or_else(|| invalid(&self.scene, format!("missing pose for '{}'", target.layer)))?
+      .anchor(target)
   }
 }
 
 impl Project {
+  /// Sample a prospective rig or camera point without editing the scene.
+  pub fn anchor_point(&self, id: &Id, at: Time, target: &Anchor) -> Result<[f64; 3], Error> {
+    let owner = &self.get(id)?.object;
+    let stage = owner
+      .stage()
+      .ok_or_else(|| invalid(id, "expected a scene"))?;
+    let layer = stage
+      .layers
+      .iter()
+      .find(|l| l.id == target.layer)
+      .ok_or_else(|| invalid(id, format!("missing anchor target '{}'", target.layer)))?;
+    target.check_position(id, owner.lighting().is_some(), layer)?;
+    self.scene_pose(id, at)?.point(target)
+  }
+
   /// Includes disabled layers and held transforms outside visible spans.
   /// Controllers remain usable even when no artwork is drawn for them.
   pub fn scene_pose(&self, id: &Id, at: Time) -> Result<ScenePose, Error> {
@@ -264,7 +271,8 @@ impl Plan {
 
   fn solve(&self, scene: &Stage, pose: &mut ScenePose, spatial: bool) -> Result<(), Error> {
     let world = |pose: &ScenePose, id: &Id| pose.layers[self.indices[id]].world;
-    let point = |pose: &ScenePose, anchor: &Anchor| world(pose, &anchor.layer).anchor(anchor);
+    let point =
+      |pose: &ScenePose, anchor: &Anchor| pose.layers[self.indices[&anchor.layer]].anchor(anchor);
     let links = &scene.rig.constraints;
     for &i in &self.order {
       let node = &self.nodes[i];
@@ -281,8 +289,8 @@ impl Plan {
         };
         if &pose.layers[i].layer == upper {
           let to = self.indices[lower];
-          let start = point(pose, root);
-          let target = point(pose, goal);
+          let start = point(pose, root)?;
+          let target = point(pose, goal)?;
           solve_arm(pose, i, to, start, target, *bend);
         }
         continue;
@@ -296,7 +304,7 @@ impl Plan {
           Constraint::Follow { target, pivot, .. } => (target, *pivot, LinkKind::Follow),
           _ => unreachable!(),
         };
-        let at = point(pose, target);
+        let at = point(pose, target)?;
         let delta = if kind == LinkKind::Parent {
           let parent = world(pose, &target.layer);
           t.inherit(parent);
@@ -325,7 +333,7 @@ impl Plan {
         let Constraint::LookAt { target, offset, .. } = &links[k] else {
           unreachable!()
         };
-        let at = point(pose, target);
+        let at = point(pose, target)?;
         let dx = at[0] - base[0];
         let dy = at[1] - base[1];
         if spatial && (dx.hypot(dy) > 1e-9 || (at[2] - base[2]).abs() > 1e-9) {

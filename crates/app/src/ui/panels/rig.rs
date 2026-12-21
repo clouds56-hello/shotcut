@@ -5,6 +5,20 @@ use review_core::{
   BindingMode, Constraint, LayerPose, LinkKind, Motion, ScenePose, Stage, Transform,
 };
 
+pub(super) fn point_label(target: &review_core::Anchor) -> Div {
+  let name = match target.space {
+    review_core::AnchorSpace::Surface => "Surface UV",
+    review_core::AnchorSpace::Rigid if target.depth == 0.5 => "Rigid UV",
+    review_core::AnchorSpace::Rigid => "Rigid UVW",
+  };
+  let [u, v] = target.uv.map(|x| x * 100.);
+  let mut coords = format!("{u:.1}%  {v:.1}%");
+  if target.depth != 0.5 {
+    coords.push_str(&format!("  {:.1}%", target.depth * 100.));
+  }
+  field(name, coords)
+}
+
 impl Review {
   pub(super) fn related_layer(
     &self,
@@ -13,10 +27,10 @@ impl Review {
     scene: &Id,
     layer: &Id,
     cx: &mut Context<Self>,
-  ) -> Stateful<Div> {
+  ) -> Div {
     let target = layer.clone();
     let scene = scene.clone();
-    clickable(id, format!("Inspect {role} · {layer}"))
+    let link = clickable(id, format!("Inspect {role} · {layer}"))
       .h(px(23.))
       .w_full()
       .gap_1()
@@ -36,7 +50,11 @@ impl Review {
           w,
           c,
         )
-      }))
+      }));
+    self.trace_control(
+      format!("related-{role}-{layer}"),
+      div().w_full().flex_none().child(link),
+    )
   }
 
   pub(super) fn rig_details(&self, s: &Stage, pose: &ScenePose, cx: &mut Context<Self>) -> Div {
@@ -82,17 +100,17 @@ impl Review {
         )
         .child(mono(label, if local.is_some() { MINT } else { DIM }, 10.5));
       if let Some(id) = asset {
-        line = line.child(
-          button(
-            cx,
-            ("cue", i),
-            Icon::Animation,
-            format!("Inspect curves for {} at {}", b.id, elapsed(at)),
-            false,
-            Action::InspectInput { id: id.clone(), at },
-          )
-          .size(px(23.)),
-        );
+        let cue = button(
+          cx,
+          ("cue", i),
+          Icon::Animation,
+          format!("Inspect curves for {} at {}", b.id, elapsed(at)),
+          false,
+          Action::InspectInput { id: id.clone(), at },
+        )
+        .size(px(23.));
+        line =
+          line.child(self.trace_control(format!("cue-{}", b.id), div().flex_none().child(cue)));
       }
       panel = panel.child(line);
     }
@@ -170,6 +188,24 @@ impl Review {
       .child(numbers("Authored", layer.authored, SOFT))
       .child(numbers("Animated", layer.animated, BLUE))
       .child(numbers("Scene", layer.world, MINT));
+    if let Some(mesh) = &layer.mesh {
+      panel = panel.child(
+        row()
+          .w_full()
+          .child(txt("Grid", SOFT, 11.))
+          .child(space())
+          .child(mono(
+            format!(
+              "{} × {}    {:.1}%",
+              mesh.columns,
+              mesh.rows,
+              mesh.amount * 100.
+            ),
+            0x77d7ff,
+            11.,
+          )),
+      );
+    }
     for cue in &layer.cues {
       panel = panel.child(field(
         format!("{} · {}", cue.binding, cue.target),
@@ -181,17 +217,26 @@ impl Review {
       count += 1;
       el.child(self.related_layer(("related", count), role, &pose.scene, to, cx))
     };
+    let at = |mut panel: Div, target: &review_core::Anchor| {
+      panel = panel.child(point_label(target));
+      if target.space == review_core::AnchorSpace::Surface
+        && let Ok(p) = pose.point(target)
+      {
+        panel = panel.child(field("World", spatial::xyz(p)));
+      }
+      panel
+    };
     let id = &layer.layer;
     for c in &s.rig.constraints {
       panel = match c {
         Constraint::Parent { layer, target, .. } if layer == id => {
-          linked(panel, "Parent", &target.layer)
+          at(linked(panel, "Parent", &target.layer), target)
         }
         Constraint::Follow { layer, target, .. } if layer == id => {
-          linked(panel, "Follows", &target.layer)
+          at(linked(panel, "Follows", &target.layer), target)
         }
         Constraint::LookAt { layer, target, .. } if layer == id => {
-          linked(panel, "Aims at", &target.layer)
+          at(linked(panel, "Aims at", &target.layer), target)
         }
         Constraint::TwoBoneIk {
           upper,
@@ -200,8 +245,8 @@ impl Review {
           goal,
           bend,
         } if upper == id || lower == id => {
-          let mut result = linked(panel, "IK root", &root.layer);
-          result = linked(result, "Goal", &goal.layer);
+          let mut result = at(linked(panel, "IK root", &root.layer), root);
+          result = at(linked(result, "Goal", &goal.layer), goal);
           result = if upper == id {
             linked(result, "Lower", lower)
           } else {

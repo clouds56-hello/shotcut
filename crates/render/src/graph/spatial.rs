@@ -266,20 +266,20 @@ impl Visit<'_> {
         self.graph.layers.push(GuideLayer {
           scene: scene.clone(),
           layer: layer.layer.clone(),
-          outline: face(1.),
+          outline: if layer.mesh.is_some() {
+            [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+              .map(|uv| orbit.point(layer.transform.point(uv)))
+          } else {
+            face(1.)
+          },
+          mesh: layer.mesh.clone(),
           back: (volume.depth > 1e-8).then(|| face(0.)),
         });
       }
       if nested {
         self.room(&layer.content, model, alpha, Some(&lighting))?;
       } else {
-        self.surface(
-          &layer.content,
-          model,
-          alpha,
-          layer.mesh.as_ref(),
-          lighting.clone(),
-        )?;
+        self.surface(layer, model, alpha, lighting.clone())?;
       }
     }
     Ok(())
@@ -287,12 +287,13 @@ impl Visit<'_> {
 
   fn surface(
     &mut self,
-    content: &Content,
+    layer: &review_core::Plane,
     model: Matrix,
     opacity: f64,
-    grid: Option<&Mesh>,
     lighting: Arc<Lighting>,
   ) -> Result<()> {
+    let content = &layer.content;
+    let grid = layer.mesh.as_ref();
     let (geometry, texture, color, unlit, faces) = match content {
       Content::Geometry {
         geometry,
@@ -315,10 +316,9 @@ impl Visit<'_> {
       ),
     };
     ensure!(grid.is_none_or(Mesh::valid), "invalid deformation grid");
-    let bounds = match content {
-      Content::Geometry { bounds, .. } => *bounds,
-      _ => geometry.bounds(),
-    };
+    // Bounds include the posed grid. A displaced vertex can be farther
+    // along the observer axis than any corner of the undeformed panel.
+    let bounds = layer.model_bounds();
     let mut outside = [true; 5];
     for v in bounds.corners() {
       let ([x, y, z, w], axial) = self.view.project(point(&model, v));
@@ -341,7 +341,7 @@ impl Visit<'_> {
         *a &= b;
       }
     }
-    if grid.is_none() && outside.into_iter().any(|x| x) {
+    if outside.into_iter().any(|x| x) {
       return Ok(());
     }
     let (origin, axial) = self.view.project(point(&model, [0.; 3]));

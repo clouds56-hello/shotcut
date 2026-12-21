@@ -24,6 +24,7 @@ fn view(start: u64, length: u64, distance: f64, moves: &[(Property, f64, f64)]) 
 
 fn hanger() -> Anchor {
   Anchor {
+    space: Default::default(),
     layer: id("lift"),
     uv: [0.5, 0.59],
     depth: 0.5,

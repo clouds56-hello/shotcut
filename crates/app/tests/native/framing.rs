@@ -1,12 +1,5 @@
 use super::*;
 
-fn click(app: &Hidden, key: &str) -> Result<Value> {
-  let view = app
-    .wait(|v| v["inspector_rows"]["links"][key].is_array())
-    .with_context(|| format!("missing {key}"))?;
-  app.send(json!({"op":"pointer_test","from":view["inspector_rows"]["links"][key]}))?;
-  app.ready()
-}
 fn key(app: &Hidden, key: &str) -> Result<Value> {
   app.send(json!({"op":"key_test","key":key}))?;
   app.ready()
@@ -39,16 +32,16 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
     json!({"ticks":1,"scale":4})
   );
   let original = app.capture("original")?;
-  let gate = click(&app, "clip-gate")?;
+  let gate = app.click_control("clip-gate")?;
   assert_eq!(gate["clip_view"], "gate");
   assert_eq!(gate["at"], selected["at"]);
   let overlay = app.capture("gate")?;
   ensure!(monitor_distance(&original, &overlay) > 8.);
-  let framed = click(&app, "clip-framed")?;
+  let framed = app.click_control("clip-framed")?;
   assert_eq!(framed["clip_view"], "framed");
   let moved = app.capture("proposed")?;
   ensure!(monitor_distance(&original, &moved) > 16.);
-  let pair = click(&app, "compare-framing")?;
+  let pair = app.click_control("compare-framing")?;
   assert_eq!(pair["sides"], 2);
   assert_eq!(
     pair["reference"],
@@ -59,7 +52,7 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   assert_eq!(pair["b_duration"], pair["duration"]);
   assert_ne!(pair["a_duration"], start["duration"]);
   app.capture("pair")?;
-  let middle = click(&app, "framing-key-1")?;
+  let middle = app.click_control("framing-key-1")?;
   assert_eq!(middle["at"], json!({"ticks":19,"scale":20}));
   assert_eq!(middle["a_at"], middle["at"]);
   assert_eq!(middle["suggested_frame"]["camera"]["zoom"], 1.46);
@@ -146,11 +139,11 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   let small = Hidden::open(&dir, &project, 930, 630, &out)?;
   let current = docs()?;
   small.send(select)?;
-  click(&small, "clip-gate")?;
-  let comparing = click(&small, "compare-framing")?;
+  small.click_control("clip-gate")?;
+  let comparing = small.click_control("compare-framing")?;
   assert_eq!(comparing["sides"], 2);
   small.capture("small")?;
-  click(&small, "clip-view-original")?;
+  small.click_control("clip-view-original")?;
   small.capture("single")?;
   ensure!(docs()? == current);
   small.quit()

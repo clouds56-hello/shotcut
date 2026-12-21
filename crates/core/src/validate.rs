@@ -467,8 +467,9 @@ impl Project {
       ensure(id, mesh.valid(), "invalid deformation grid")?;
       ensure(
         id,
-        !geometry && object.stage().is_none(),
-        "film a scene before deforming its image",
+        (!geometry || matches!(object,Object::Geometry(g) if matches!(g.as_ref(),Geometry::Panel)))
+          && object.stage().is_none(),
+        "a grid can deform a flat image or a panel. Film a scene or a solid before deforming its image",
       )?;
     }
     self.check_motion(id, layer.motion.as_ref(), Some(layer))?;

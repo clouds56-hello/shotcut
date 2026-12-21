@@ -59,6 +59,65 @@ pub struct GuideLayer {
   pub layer: Id,
   pub outline: Outline,
   pub back: Option<Outline>,
+  pub mesh: Option<review_core::Mesh>,
+}
+
+/// The projection in Scene view is parallel, so each panel has one
+/// affine map even when it is tilted relative to the observing camera.
+/// Keep the shared offsets until the user selects this particular layer.
+impl GuideLayer {
+  pub fn surface_point(&self, uv: [f64; 2]) -> Option<Point> {
+    self.mesh.as_ref()?.surface_uv(uv).map(|p| self.uv(p))
+  }
+
+  fn uv(&self, [u, v]: [f64; 2]) -> Point {
+    let [origin, right, _, down] = self.outline;
+    std::array::from_fn(|i| {
+      origin[i] + (right[i] - origin[i]) * u as f32 + (down[i] - origin[i]) * v as f32
+    })
+  }
+
+  /// Retain every bend on a displayed line. Only thin out the inner
+  /// lines themselves, since a dense grid would obscure the artwork.
+  pub fn grid_lines(&self) -> Option<GridLines> {
+    let grid = self.mesh.as_ref().filter(|m| m.valid())?;
+    let mut result = GridLines::default();
+    let [columns, rows] = [grid.columns, grid.rows].map(usize::from);
+    for vertical in [false, true] {
+      let (lines, points) = if vertical {
+        (columns, rows)
+      } else {
+        (rows, columns)
+      };
+      let step = (lines - 1).div_ceil(12);
+      for i in 0..lines {
+        let edges = if i == 0 || i == lines - 1 {
+          &mut result.boundary
+        } else if i % step == 0 {
+          &mut result.interior
+        } else {
+          continue;
+        };
+        let at = |j| {
+          let (x, y) = if vertical { (i, j) } else { (j, i) };
+          grid.vertex(y * columns + x).map(|p| self.uv(p))
+        };
+        let mut start = at(0)?;
+        for j in 1..points {
+          let end = at(j)?;
+          edges.push((start, end));
+          start = end;
+        }
+      }
+    }
+    Some(result)
+  }
+}
+
+#[derive(Default)]
+pub struct GridLines {
+  pub boundary: Vec<(Point, Point)>,
+  pub interior: Vec<(Point, Point)>,
 }
 
 #[derive(Clone, Debug)]

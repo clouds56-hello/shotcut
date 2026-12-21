@@ -38,8 +38,22 @@ impl Camera {
 }
 
 impl Anchor {
-  pub(crate) fn check_position(&self, id: &Id, spatial: bool) -> Result<(), Error> {
+  pub(crate) fn check_position(
+    &self,
+    id: &Id,
+    spatial: bool,
+    layer: &crate::Layer,
+  ) -> Result<(), Error> {
     crate::rig::unit_square(id, self.uv)?;
+    if self.space == crate::AnchorSpace::Surface && (layer.mesh.is_none() || self.depth != 0.5) {
+      return Err(invalid(
+        id,
+        format!(
+          "surface point on '{}' needs a mesh and depth 0.5",
+          self.layer
+        ),
+      ));
+    }
     if !(0.0..=1.0).contains(&self.depth) || (!spatial && self.depth != 0.5) {
       return Err(invalid(id, "invalid anchor depth for this scene"));
     }
@@ -62,7 +76,7 @@ impl Anchor {
         ),
       ));
     };
-    if !s.layers.iter().any(|l| l.id == self.layer) {
+    let Some(layer) = s.layers.iter().find(|l| l.id == self.layer) else {
       return Err(invalid(
         id,
         format!(
@@ -70,8 +84,8 @@ impl Anchor {
           self.layer, shot.source
         ),
       ));
-    }
-    self.check_position(id, object.lighting().is_some())
+    };
+    self.check_position(id, object.lighting().is_some(), layer)
   }
 }
 

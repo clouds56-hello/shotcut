@@ -236,6 +236,21 @@ To follow a specific appearance, supply the scene in `visit.scene_lanes`. Read t
 
 During a transition pass the active `placement` to `layer_details` to inspect the layer on that side without seeking. It must be one of the two cameras filming the requested scene. Omit `placement` and pass `layer:null` to close the details. These operations change only the viewer.
 
+### Follow a moving detail on a deformed layer
+
+An anchor accepts a layer ID, normalized `uv` and an optional `space`. On a rigid target, omitting `space` follows the rectangle defined by its world transform. The optional depth is 0.5 by default. Set `space` to `surface` to follow the same point in the texture as the grid moves. This requires a mesh on the target and a point on the panel, with depth 0.5. Both flat artwork and the panel shape in a 3D scene can carry a grid. Lighting and texture remain properties of the material on the panel.
+
+The same coordinates work for parent, follow, aim, either end of a two-bone chain, camera framing and lens focus. A surface target changes the position of the attachment. A parent still passes on its own orientation. A tracking shot translates parallel to the gate. A focus target changes distance along the optical axis.
+
+These examples refer to the moving clouds on the first sample project. Probe a point without editing, then use it in a shot.
+
+```json
+{"op":"anchor_point","scene":"crossing","at":{"ticks":3,"scale":1},"target":{"layer":"clouds","space":"surface","uv":[0.42,0.55]}}
+{"op":"apply","token":"$token","edits":[{"op":"set_tracking","id":"wide","tracking":{"target":{"layer":"clouds","space":"surface","uv":[0.42,0.55]},"screen":[0.44,0.35]}}]}
+```
+
+`anchor_point` takes scene time and an optional `revision`. Its `world` position includes binding, deformation and the solved parent transform. To relate this sample to the displayed picture, first resolve the shot's trim and time map. Preview visibility and guide switches do not enter this calculation.
+
 ## Focus the taking camera
 
 A lens belongs to a perspective shot. Use `set_lens` to change its entrance pupil diameter and focal plane while preserving the existing pan, projection, zoom and roll. Both inputs use scene units. The distance starts at the eye and increases away from the camera. Aperture zero disables softening. A shot with no lens keeps its original sharp rendering.

@@ -606,13 +606,15 @@ impl Review {
       camera = camera.child(field("Roll", format!("{:.1}°", cam.roll)));
     }
     if let Some(tracking) = &shot.tracking {
-      camera = camera.child(self.related_layer(
-        "framing-target",
-        "Following",
-        &shot.source,
-        &tracking.target.layer,
-        cx,
-      ));
+      camera = camera
+        .child(self.related_layer(
+          "framing-target",
+          "Following",
+          &shot.source,
+          &tracking.target.layer,
+          cx,
+        ))
+        .child(rig::point_label(&tracking.target));
       if let Some(actual) = pic
         .target
         .and_then(|p| cam.project(p, pic.content.size(), pic.size))
@@ -632,13 +634,15 @@ impl Review {
         ))
         .child(field("Aperture", format!("{:.1}", lens.aperture)));
       if let Some(target) = &shot.focus_target {
-        camera = camera.child(self.related_layer(
-          "focus-target",
-          "Focus target",
-          &shot.source,
-          &target.layer,
-          cx,
-        ));
+        camera = camera
+          .child(self.related_layer(
+            "focus-target",
+            "Focus target",
+            &shot.source,
+            &target.layer,
+            cx,
+          ))
+          .child(rig::point_label(target));
       }
     }
     if let Some(Motion::Asset { id }) = &shot.motion {

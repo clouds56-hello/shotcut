@@ -239,7 +239,7 @@ impl Request {
         .iter()
         .find(|l| l.layer == *selected)
         .map(|l| {
-          if lighting.is_some() {
+          if lighting.is_some() || l.mesh.is_some() {
             l.inspection_box()
           } else {
             l.transform

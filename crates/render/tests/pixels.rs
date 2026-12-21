@@ -501,6 +501,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     object,
   };
   let point = |layer: &str| Anchor {
+    space: Default::default(),
     depth: 0.5,
     layer: id(layer),
     uv: [0.5; 2],

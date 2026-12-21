@@ -2,12 +2,6 @@
 //! not become an output resize, a camera edit or a transport restart.
 use super::*;
 
-fn click(app: &Hidden, key: &str) -> Result<Value> {
-  let view = app.wait(|v| v["inspector_rows"]["links"][key].is_array())?;
-  app.send(json!({"op":"pointer_test","from":view["inspector_rows"]["links"][key]}))?;
-  app.ready()
-}
-
 fn size(width: u32, height: u32) -> Value {
   json!({"width":width,"height":height})
 }
@@ -43,10 +37,10 @@ fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result
       .send(json!({"op":"preview_quality","quality":"unbounded"}))
       .is_err()
   );
-  let menu = click(&app, "quality")?;
+  let menu = app.click_control("quality")?;
   assert_eq!(menu["quality_menu"], true);
   app.capture("choices")?;
-  let compact = click(&app, "quality-0")?;
+  let compact = app.click_control("quality-0")?;
   assert_eq!(compact["monitor_size"], size(640, 360));
   assert_eq!(compact["preview_quality"], "compact");
   assert_eq!(compact["quality_menu"], false);
@@ -54,8 +48,8 @@ fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result
   app.capture("compact")?;
   app.send(json!({"op":"compare","revision":old["base"]}))?;
   app.wait(|v| v["sides"] == 2 && v["ready"] == true)?;
-  click(&app, "quality")?;
-  let hd = click(&app, "quality-2")?;
+  app.click_control("quality")?;
+  let hd = app.click_control("quality-2")?;
   assert_eq!(hd["monitor_size"], size(1920, 1080));
   assert_eq!(hd["reference_size"], size(1280, 720));
   assert_eq!(hd["preview_edge"], 1920);
@@ -114,7 +108,7 @@ fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result
   for key in ["presented", "at", "token", "clock_generation", "sides"] {
     assert_eq!(reset[key], hd[key], "{key}");
   }
-  click(&app, "quality")?;
+  app.click_control("quality")?;
   app.capture("paired-dimensions")?;
   app.send(json!({"op":"key_test","key":"escape"}))?;
   let dismissed = app.ready()?;
@@ -137,8 +131,8 @@ fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result
     }
   }
   let plotted = app.capture("paired-scopes")?;
-  click(&app, "quality")?;
-  let detail = click(&app, "display-2")?;
+  app.click_control("quality")?;
+  let detail = app.click_control("display-2")?;
   assert_eq!(detail["monitor_zoom"]["scale"], "double");
   assert_eq!(detail["color_scopes"], measured["color_scopes"]);
   let zoomed = app.capture("zoom-scopes")?;
@@ -188,15 +182,15 @@ fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result
   app.send(json!({"op":"select_source","id":"ridge","at":{"ticks":1,"scale":2}}))?;
   let input = app.ready()?;
   assert_eq!(input["monitor_size"], size(640, 360));
-  click(&app, "quality")?;
-  let unchanged = click(&app, "quality-3")?;
+  app.click_control("quality")?;
+  let unchanged = app.click_control("quality-3")?;
   assert_eq!(unchanged["at"], input["at"]);
   assert_eq!(unchanged["monitor_size"], size(1280, 720));
   assert_eq!(unchanged["sequence_at"], end["at"]);
   app.capture("original")?;
   app.send(json!({"op":"monitor_zoom","scale":"quad"}))?;
   app.capture("original-detail")?;
-  click(&app, "quality")?;
+  app.click_control("quality")?;
   app.send(json!({"op":"select_source","id":"bells"}))?;
   let sound = app.ready()?;
   assert_eq!(sound["quality_menu"], false);
@@ -217,7 +211,7 @@ fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result
   narrow.send(json!({"op":"mode","mode":"scene"}))?;
   narrow.send(seek(4, 1))?;
   narrow.capture("narrow")?;
-  click(&narrow, "quality")?;
+  narrow.click_control("quality")?;
   narrow.capture("narrow-open")?;
   narrow.send(json!({"op":"pointer_test","from":[270.,280.]}))?;
   assert_eq!(narrow.ready()?["quality_menu"], false);

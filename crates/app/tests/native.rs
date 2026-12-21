@@ -103,6 +103,13 @@ impl Hidden {
     );
     Ok(v)
   }
+  fn click_control(&self, key: &str) -> Result<Value> {
+    let v = self
+      .wait(|v| v["inspector_rows"]["links"][key].is_array())
+      .with_context(|| format!("Missing visible control {key}"))?;
+    self.send(json!({"op":"pointer_test","from":v["inspector_rows"]["links"][key]}))?;
+    self.ready()
+  }
   fn capture(&self, label: &str) -> Result<image::RgbImage> {
     self.ready()?;
     self.readback(label)

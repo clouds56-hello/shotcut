@@ -71,7 +71,7 @@ fn follow_type_from_a_shot_to_an_animated_scene_and_an_overlay_across_the_join()
   app.send(json!({"op":"select_source","id":"stamp"}))?;
   assert_eq!(app.ready()?["occurrences"], 1);
   app.capture("uses")?;
-  app.send(json!({"op":"pointer_test","from":[1235,475]}))?;
+  app.click_control("first-use")?;
   let linked = app.ready()?;
   assert!(linked["source"].is_null());
   assert_eq!(linked["at"], json!({"ticks":4,"scale":1}));

@@ -1,12 +1,6 @@
 use super::*;
 use review_core::Time;
 
-fn click(app: &Hidden, key: &str) -> Result<Value> {
-  let view = app.wait(|v| v["inspector_rows"]["links"][key].is_array())?;
-  app.send(json!({"op":"pointer_test","from":view["inspector_rows"]["links"][key]}))?;
-  app.ready()
-}
-
 #[test]
 fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
@@ -44,7 +38,7 @@ fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> 
   assert_eq!(report["report"]["before_clamp"]["over"], json!([0, 0]));
   assert_eq!(report["report"]["output"]["samples"], 432000);
   app.capture("picture")?;
-  let opened = click(&app, "timeline-mix")?;
+  let opened = app.click_control("timeline-mix")?;
   assert_eq!(opened["mixer"]["open"], true);
   assert_eq!(opened["mixer"]["selection"], "music");
   assert_eq!(opened["mixer"]["active"].as_array().unwrap().len(), 3);
@@ -55,18 +49,18 @@ fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> 
     report["report"]["placements"]["tower"]["peak"]
   );
   app.capture("tower")?;
-  let left = click(&app, "prev-sound-key")?;
+  let left = app.click_control("prev-sound-key")?;
   assert_eq!(left["at"], json!(ms(2425)));
-  let right = click(&app, "next-sound-key")?;
+  let right = app.click_control("next-sound-key")?;
   assert_eq!(right["at"], json!(ms(3500)));
-  let solo = click(&app, "solo-selected")?;
+  let solo = app.click_control("solo-selected")?;
   assert_eq!(solo["mixer"]["solo"], "tower");
   app.capture("solo")?;
-  let clip = click(&app, "inspect-sound")?;
+  let clip = app.click_control("inspect-sound")?;
   assert_eq!(clip["at"], json!(ms(1750)));
   assert_eq!(clip["source"], "pass");
   assert!(clip["mixer"]["solo"].is_null());
-  let original = click(&app, "clip-original")?;
+  let original = app.click_control("clip-original")?;
   assert_eq!(original["at"], json!(ms(2000)));
   assert_eq!(original["source"], "rollers");
   app.capture("original")?;
@@ -76,15 +70,15 @@ fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> 
   assert_eq!(restored["at"], right["at"]);
   assert_eq!(restored["mixer"]["selection"], "tower");
   assert!(restored["mixer"]["solo"].is_null());
-  let direct = click(&app, "inspect-recording")?;
+  let direct = app.click_control("inspect-recording")?;
   assert_eq!(direct["at"], original["at"]);
   assert_eq!(direct["source"], original["source"]);
   app.send(json!({"op":"source_back"}))?;
   mix("music")?;
   seek_ms(8100)?;
-  let end = click(&app, "next-sound-key")?;
+  let end = app.click_control("next-sound-key")?;
   assert_eq!(end["at"], json!(Time::new(431999, 48000)?));
-  let previous = click(&app, "prev-sound-key")?;
+  let previous = app.click_control("prev-sound-key")?;
   assert_eq!(previous["at"], json!(ms(7170)));
   seek_ms(1000)?;
   app.send(json!({"op":"compare","revision":first["base"]}))?;

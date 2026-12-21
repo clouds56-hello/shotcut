@@ -549,6 +549,7 @@ impl Graph {
             layer: layer.layer.clone(),
             outline,
             back: None,
+            mesh: layer.mesh.clone(),
           });
         }
         self.walk(&layer.content, layer.mesh.as_ref(), child, view, draws)?;

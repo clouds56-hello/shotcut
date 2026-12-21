@@ -185,13 +185,16 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
         path(window, rect, line, color, weight);
         marker(window, rect, link.to, color, 3.5);
       }
-      if let Some(p) = guides.target {
-        path(window, rect, [(guides.eye, p)], 0xffcb80c4, 1.5);
-        marker(window, rect, p, 0xffcb80ff, 7.);
-      }
       if let Some((scene, layer)) = selected {
         for item in &guides.layers {
           if item.scene == *scene && item.layer == *layer {
+            if let Some(grid) = item.grid_lines() {
+              path(window, rect, grid.interior.iter().copied(), 0x111929b4, 2.9);
+              path(window, rect, grid.interior, 0x75d8fff8, 1.5);
+              path(window, rect, grid.boundary.iter().copied(), 0x121a28ed, 4.);
+              path(window, rect, grid.boundary, 0xf4f9ffff, 1.65);
+              continue;
+            }
             if let Some(back) = item.back {
               let sides = ring(back).chain(back.into_iter().zip(item.outline));
               let sides: Vec<_> = sides.collect();
@@ -202,6 +205,10 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
             path(window, rect, ring(item.outline), 0xf4f9ffff, 1.6);
           }
         }
+      }
+      if let Some(p) = guides.target {
+        path(window, rect, [(guides.eye, p)], 0xffcb80c4, 1.5);
+        marker(window, rect, p, 0xffcb80ff, 7.);
       }
       if !guides.include_camera {
         return;

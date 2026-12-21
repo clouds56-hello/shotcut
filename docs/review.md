@@ -220,6 +220,8 @@ Use the diamond beside a motion cue to open its curves at the binding's local ti
 
 The native socket accepts `{"op":"layer_details","scene":"downhill","layer":"lead-arm"}` when inspecting that scene, `{"op":"frame_layer","enabled":true}` in Scene and `{"op":"guides","visible":false}`. Pass a null layer to collapse details. The viewer keeps guide visibility in its local workspace. Motion edits and historical queries use the [headless interface](agent.md#animate-a-subject-and-track-a-point).
 
+A camera or rig can point to **Rigid UV** or **Surface UV**. Both start from a normalized point on a layer, measured from the upper left. A rigid point follows the whole rectangle. A surface point moves with the deformed artwork. Select the named target to inspect its own layer. In **Scene**, expanding a layer shows its grid dimensions and current deformation amount. The light outline follows the displaced outer edge. Blue lines follow interior rows and columns. Very dense grids show a subset of the lines. Press G to toggle guides and F to frame the selected layer. The amber diamond marks a tracked point. Compare the attachment position with the artwork during playback. An eye switch hides its artwork for review but keeps the target available to the rig.
+
 ## Review a focus pull
 
 Open the [layered cut](../README.md#inspect-a-layered-cut). Compare the `four-views` checkpoint with the published `focus` version. At three seconds the two cameras also appear in opposite corners. At seven seconds the dissolve has finished. Advance through the following second to see the mountain soften while the passengers come into focus. The screen caption stays sharp.

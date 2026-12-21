@@ -194,8 +194,9 @@ impl Plan {
     };
     for (k, link) in scene.rig.constraints.iter().enumerate() {
       let resolve = |a: &Anchor| -> Result<usize, Error> {
-        a.check_position(id, spatial)?;
-        self.index(id, &a.layer)
+        let index = self.index(id, &a.layer)?;
+        a.check_position(id, spatial, &scene.layers[index])?;
+        Ok(index)
       };
       match link {
         Constraint::Parent {

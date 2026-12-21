@@ -1008,6 +1008,19 @@ impl Review {
     status
   }
 
+  fn reveal_selected_lane(&self) {
+    if let Some(index) = self
+      .model
+      .scene_lanes
+      .as_ref()
+      .and_then(|lanes| lanes.selected_row(&self.model))
+    {
+      self
+        .scene_scroll
+        .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+    }
+  }
+
   pub fn apply(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
     if let Err(e) = self.handle(action, window, cx) {
       self.error = Some(format!("{e:#}"));
@@ -1180,6 +1193,7 @@ impl Review {
         if let Some(selection) = selection {
           self.model.expanded_layer = Some(selection);
           self.detail_scroll().reveal();
+          self.reveal_selected_lane();
         }
         sources = true;
         sequence = true;
@@ -1243,6 +1257,7 @@ impl Review {
       SceneLanes { scene } => {
         self.model.pin_scene(scene)?;
         self.scene_scroll = Default::default();
+        self.reveal_selected_lane();
       }
       Timeline { zoom, start } => {
         self.viewport = crate::timeline::Viewport::new(zoom, start)?;
@@ -1453,6 +1468,7 @@ impl Review {
             );
           }
           self.model.expanded_layer = Some((scene, layer));
+          self.reveal_selected_lane();
           self.detail_scroll().reveal();
           self.panel = Panel::Picture;
           self.show_inspector = true;

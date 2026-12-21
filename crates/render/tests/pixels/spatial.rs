@@ -402,3 +402,270 @@ fn a_back_facing_dome_surrounds_the_set_without_occluding_the_subject() -> Resul
   }
   Ok(())
 }
+
+fn tracked_fabric(spatial: bool, uv: [f64; 2]) -> Result<Project> {
+  let size = Size {
+    width: 320,
+    height: 180,
+  };
+  let duration = Time::seconds(2);
+  let anchor = Anchor {
+    layer: id("cloth"),
+    uv,
+    space: AnchorSpace::Surface,
+    depth: 0.5,
+  };
+  let mut edits = vec![];
+  let mut create = |name: &str, object| {
+    edits.push(Edit::Create {
+      id: id(name),
+      name: name.into(),
+      object,
+    })
+  };
+  create(
+    "fabric",
+    Object::Media(Media {
+      folder: None,
+      path: "texture.png".into(),
+      identity: None,
+      media: MediaKind::Image {
+        size: Size {
+          width: 256,
+          height: 192,
+        },
+      },
+    }),
+  );
+  create("panel", Object::Geometry(Geometry::Panel.into()));
+  let cloth = Layer {
+    time_map: Default::default(),
+    material: spatial.then(|| Material {
+      texture: Some(id("fabric")),
+      ..Default::default()
+    }),
+    id: id("cloth"),
+    source: id(if spatial { "panel" } else { "fabric" }),
+    span: Span {
+      start: Time::ZERO,
+      duration,
+    },
+    offset: Time::ZERO,
+    transform: Transform {
+      width: 256.,
+      height: 192.,
+      z: 15.,
+      rotation: 11.,
+      pitch: if spatial { 15. } else { 0. },
+      yaw: if spatial { -31. } else { 0. },
+      ..Default::default()
+    },
+    opacity: 1.,
+    visible: true,
+    mesh: Some(Mesh {
+      columns: 2,
+      rows: 2,
+      offsets: vec![[0.16, 0.03], [0., 0.], [-0.04, 0.], [0.41, -0.08]].into(),
+      amount: 0.,
+    }),
+    motion: Some(Motion::Inline {
+      animation: Animation {
+        duration,
+        channels: vec![Channel {
+          target: None,
+          property: Property::Deformation,
+          keys: [(0, 0.), (2, 1.)]
+            .map(|(s, value)| Key {
+              at: Time::seconds(s),
+              value,
+              easing: Easing::Linear,
+            })
+            .into(),
+        }],
+      },
+    }),
+  };
+  let stage = Stage {
+    size,
+    duration,
+    layers: vec![cloth],
+    rig: Default::default(),
+  };
+  let scene = if spatial {
+    Object::Scene3D(Scene3D {
+      stage,
+      lighting: Lighting {
+        use_parent: false,
+        ambient: [0.02; 3],
+        lights: vec![Light {
+          id: id("key"),
+          source: Emitter::Directional {
+            toward: [0., 0., 1.],
+          },
+          color: [1.; 3],
+          intensity: 1.,
+        }],
+      },
+    })
+  } else {
+    Object::Scene2D(stage)
+  };
+  create("stage", scene);
+  create(
+    "take",
+    Object::from(Shot {
+      duration,
+      source: id("stage"),
+      size,
+      offset: Time::ZERO,
+      time_map: Default::default(),
+      motion: None,
+      post: vec![],
+      camera: Camera {
+        projection: Projection::Perspective { distance: 490. },
+        roll: -13.,
+        lens: Some(Lens {
+          aperture: 0.3,
+          focus_distance: 420.,
+        }),
+        ..Default::default()
+      },
+      tracking: Some(Tracking {
+        target: anchor.clone(),
+        screen: [187.5 / 320., 105.5 / 180.],
+      }),
+      focus_target: Some(anchor),
+    }),
+  );
+  Ok(Project::default().edit(&edits)?)
+}
+
+#[test]
+fn a_deforming_texel_stays_under_the_lens_on_flat_and_lit_tilted_layers() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  for spatial in [false, true] {
+    for uv in [[0.18, 0.24], [0.68, 0.72]] {
+      let project = tracked_fabric(spatial, uv)?;
+      let mut first = None;
+      let marker = |x: u32, y: u32| {
+        let a = (f64::from(x) + 0.5) - uv[0] * 256.;
+        let b = (f64::from(y) + 0.5) - uv[1] * 192.;
+        if a.hypot(b) < 4. {
+          [255, 0, 0, 255]
+        } else {
+          [0, 0, 255, 255]
+        }
+      };
+      for ms in [0, 470, 1320, 1930, 0] {
+        let pic = project.picture(&id("take"), Time::millis(ms))?;
+        let world = pic.target.unwrap();
+        let axial = pic.camera.local(world)[2];
+        assert!((pic.camera.lens.unwrap().focus_distance - (490. - axial)).abs() < 1e-7);
+        let image = paint(&mut renderer, &pic, marker)?;
+        let dot = image.pixel(187, 105);
+        assert!(
+          dot[0] > 205 && dot[2] < 12 && dot[3] == 255,
+          "{spatial} {uv:?} at {ms} -> {dot:?}"
+        );
+        assert!(image.pixel(199, 105)[2] > 190);
+        if let Some(start) = first {
+          if ms == 0 {
+            assert_eq!(world, start);
+          } else {
+            assert_ne!(world, start);
+          }
+        } else {
+          first = Some(world);
+        }
+        if spatial && ms == 1930 {
+          let mut dim = pic.clone();
+          let Content::Scene {
+            lighting: Some(light),
+            ..
+          } = &mut dim.content
+          else {
+            panic!()
+          };
+          light.lights.clear();
+          let dimmed = paint(&mut renderer, &dim, marker)?;
+          assert!(dimmed.pixel(187, 105)[0] < 55);
+          let distance = dim.camera.lens.unwrap().focus_distance;
+          let start = project
+            .picture(&id("take"), Time::ZERO)?
+            .camera
+            .lens
+            .unwrap()
+            .focus_distance;
+          assert!((distance - start).abs() > 0.5);
+        }
+      }
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn the_observer_projects_the_grid_with_the_picture_and_aim_point() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let size = Size {
+    width: 960,
+    height: 640,
+  };
+  let uv = [0.68, 0.72];
+  for spatial in [false, true] {
+    let film = tracked_fabric(spatial, uv)?;
+    let mut p = film.picture(&id("take"), Time::millis(1370))?;
+    for (yaw, pitch) in [(0., 0.), (28., -34.), (-21., 35.)] {
+      let pose = Observer {
+        yaw,
+        pitch,
+        zoom: 1.2,
+        focus: Some(layers(&mut p)[0].inspection_box()),
+        include_camera: false,
+      };
+      let (image, guide) = r.observe(&p, size, pose, &mut colors)?;
+      let layer = &guide.layers[0];
+      let mesh = layer.grid_lines().unwrap();
+      assert_eq!(mesh.boundary.len(), 4);
+      assert!(mesh.interior.is_empty());
+      let at = layer.surface_point(uv).unwrap();
+      assert!(layer.surface_point([1., 1.1]).is_none());
+      for (projected, world) in at.into_iter().zip(guide.target.unwrap()) {
+        assert!((projected - world).abs() < 1e-5, "{projected} vs {world}");
+      }
+      // Read enough distance in from a visible corner to avoid partial
+      // coverage. Colors are supplied by the same 8×4 texture in both cases.
+      let pixel = r.capture(&image)?;
+      let alpha = |[u, v]: [f32; 2]| pixel.pixel((u * 960.) as u32, (v * 640.) as u32)[3];
+      for q in [[0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95], uv] {
+        let [x, y] = layer.surface_point(q).unwrap();
+        assert!(
+          (0.0..1.).contains(&x) && (0.0..1.).contains(&y),
+          "{q:?} -> {x} {y}"
+        );
+        assert!(alpha([x, y]) > 248, "{spatial} {yaw} {q:?} -> {x} {y}");
+      }
+    }
+    // A fine grid can contain local bends between displayed inner
+    // lines. The outside vertices must all remain on the outline.
+    let mut offsets = vec![[0., 0.]; 64 * 64];
+    offsets[1] = [0., 0.25];
+    layers(&mut p)[0].mesh = Some(Mesh {
+      amount: 1.,
+      columns: 64,
+      rows: 64,
+      offsets: offsets.into(),
+    });
+    let (_, guide) = r.observe(&p, size, Observer::default(), &mut colors)?;
+    let layer = &guide.layers[0];
+    let mesh = layer.grid_lines().unwrap();
+    assert_eq!(mesh.boundary.len(), 4 * 63);
+    assert!(mesh.interior.len() <= 2 * 12 * 63);
+    assert_eq!(
+      mesh.boundary[0].1,
+      layer.surface_point([1. / 63., 0.]).unwrap()
+    );
+    assert_eq!(mesh.boundary[0].1, mesh.boundary[1].0);
+  }
+  Ok(())
+}

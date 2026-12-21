@@ -361,6 +361,7 @@ pub(super) fn change_focus(project: &Project) -> Result<Vec<Edit>> {
         focus_distance: 3600.,
       }),
       target: Some(Anchor {
+        space: Default::default(),
         depth: 0.5,
         layer: id("cabin"),
         uv: [0.5, 0.5],

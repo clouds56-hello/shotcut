@@ -1,12 +1,6 @@
 use super::*;
 use review_core::Time;
 
-fn click(app: &Hidden, key: &str) -> Result<Value> {
-  let v = app.wait(|v| v["inspector_rows"]["links"][key].is_array())?;
-  app.send(json!({"op":"pointer_test","from":v["inspector_rows"]["links"][key]}))?;
-  app.ready()
-}
-
 fn ready(v: &Value) -> bool {
   let t = &v["scene_lanes"]["thumbnails"];
   v["scene_lanes"]["visible"] == true
@@ -55,7 +49,7 @@ fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
         .any(|k| k["at"] == json!(t(when)) && k["kind"] == "motion")
     );
   }
-  click(&app, "scene-pin")?;
+  app.click_control("scene-pin")?;
   let start = app.wait(|v| ready(v) && sampled(v, "cabin"))?;
   assert_eq!(start["scene_lanes"]["scene"], "crossing");
   assert_eq!(start["scene_lanes"]["rows"], 6);
@@ -64,13 +58,13 @@ fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
   assert!(!sampled(&start, "sky"));
   assert_eq!(start["at"], original["at"]);
   app.capture("top")?;
-  let selected = click(&app, "lane-name-1")?;
+  let selected = app.click_control("lane-name-1")?;
   assert_eq!(selected["expanded_layer"], json!(["crossing", "cabin"]));
   assert_eq!(selected["at"], original["at"]);
-  let hidden = click(&app, "lane-eye-1")?;
+  let hidden = app.click_control("lane-eye-1")?;
   assert_eq!(hidden["hidden"], json!([["crossing", "cabin"]]));
   app.capture("hidden")?;
-  assert_eq!(click(&app, "lane-eye-1")?["hidden"], json!([]));
+  assert_eq!(app.click_control("lane-eye-1")?["hidden"], json!([]));
   let point = &start["inspector_rows"]["links"]["timeline-scene"];
   assert!(point.is_array());
   let scroll = |delta: f32| app.send(json!({"op":"scroll_test","at":point,"delta":delta}));
@@ -96,17 +90,17 @@ fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
   app.send(json!({"op":"mixer_panel","open":false}))?;
   let resumed = app.wait(ready)?;
   assert_eq!(resumed["zoom"], 2.);
-  let unpinned = click(&app, "scene-unpin")?;
+  let unpinned = app.click_control("scene-unpin")?;
   assert!(unpinned["scene_lanes"].is_null());
   assert_eq!(unpinned["at"], resumed["at"]);
   assert_eq!(unpinned["timeline_start"], resumed["timeline_start"]);
-  click(&app, "scene-track-toggle")?;
+  app.click_control("scene-track-toggle")?;
   app.send(json!({"op":"timeline","zoom":1.,"start":0.}))?;
   app.send(seek(1, 1))?;
   let away = app.wait(ready)?;
   assert_eq!(away["scene_lanes"]["scene"], "crossing");
   assert_eq!(away["shot"], "opening");
-  let back = click(&app, "lane-name-1")?;
+  let back = app.click_control("lane-name-1")?;
   assert_eq!(back["at"], json!(t(2500)));
   assert_eq!(back["expanded_layer"], json!(["crossing", "cabin"]));
   app.send(json!({"op":"compare","revision":original["base"]}))?;
@@ -129,13 +123,13 @@ fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
       .is_err()
   );
   assert_eq!(app.ready()?["transition"], joint["transition"]);
-  let outgoing = click(&app, "lane-name-0")?;
+  let outgoing = app.click_control("lane-name-0")?;
   assert_eq!(outgoing["transition"]["inspecting"], "valley");
   assert_eq!(outgoing["at"], joint["at"]);
   assert_eq!(outgoing["presented"], joint["presented"]);
   assert_eq!(outgoing["clock_generation"], joint["clock_generation"]);
   app.capture("overlap")?;
-  let incoming = click(&app, "lane-name-1")?;
+  let incoming = app.click_control("lane-name-1")?;
   assert_eq!(incoming["transition"]["inspecting"], "passengers");
   assert_eq!(incoming["at"], joint["at"]);
   assert_eq!(incoming["presented"], joint["presented"]);
@@ -196,7 +190,7 @@ fn read_a_held_clip_and_its_separate_motion_in_a_small_timeline() -> Result<()> 
   ]}))?;
   app.wait(|v| v["token"] == changed["token"])?;
   let before = fs::read(project.join("take.changes"))?;
-  click(&app, "scene-pin")?;
+  app.click_control("scene-pin")?;
   app.wait(|v| ready(v) && sampled(v, "summit"))?;
   app.capture("overview")?;
   app.send(json!({"op":"timeline","zoom":64.,"start":0.436}))?;
@@ -211,8 +205,8 @@ fn read_a_held_clip_and_its_separate_motion_in_a_small_timeline() -> Result<()> 
     assert!(samples.iter().any(|s| s["time"] == json!(expected)));
   }
   app.capture("grid")?;
-  click(&app, "lane-eye-0")?;
-  click(&app, "lane-name-0")?;
+  app.click_control("lane-eye-0")?;
+  app.click_control("lane-name-0")?;
   assert_eq!(before, fs::read(project.join("take.changes"))?);
   let undo = app.send(json!({"op":"undo","token":changed["token"]}))?;
   let gone = app.wait(|v| {
@@ -282,10 +276,10 @@ fn follow_a_library_scene_through_a_held_insert_and_preserve_its_use() -> Result
     );
   }
   app.capture("source")?;
-  click(&app, "jump-uses")?;
+  app.click_control("jump-uses")?;
   app.wait(|v| v["inspector_rows"]["links"]["pin-use-2"].is_array())?;
   app.capture("locations")?;
-  click(&app, "pin-use-2")?;
+  app.click_control("pin-use-2")?;
   let pinned = app.wait(ready)?;
   assert_eq!(pinned["scene_lanes"]["scene"], "crossing");
   assert_eq!(pinned["scene_lanes"]["routes"], 1);
@@ -293,7 +287,7 @@ fn follow_a_library_scene_through_a_held_insert_and_preserve_its_use() -> Result
   assert_eq!(pinned["at"], use_at["at"]);
   assert_eq!(pinned["sequence"], "nested");
   app.capture("pinned")?;
-  let inner = click(&app, "lane-name-1")?;
+  let inner = app.click_control("lane-name-1")?;
   assert_eq!(inner["source"], "crossing");
   assert_eq!(inner["at"], json!(t(750)));
   assert_eq!(inner["expanded_layer"], json!(["crossing", "cabin"]));

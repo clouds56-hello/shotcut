@@ -122,7 +122,12 @@ pub(super) fn anchor(a: &Anchor) -> String {
   } else {
     format!(" · Depth {}", a.depth)
   };
-  format!("{} ({u}, {v}){depth}", a.layer)
+  let mode = if a.space == crate::AnchorSpace::Surface {
+    " · Surface"
+  } else {
+    ""
+  };
+  format!("{} ({u}, {v}){depth}{mode}", a.layer)
 }
 
 pub(in crate::reconcile) fn tracking(value: Option<&Tracking>) -> String {

@@ -3,10 +3,12 @@
 //! painter order, occlusion and temporary review visibility are irrelevant.
 mod compile;
 mod solve;
+mod surface;
 use crate::{Error, Id, Mesh, Motion, Span, Time, Transform, invalid};
 pub(crate) use compile::Plan;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use surface::AnchorSpace;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -59,6 +61,10 @@ fn center() -> [f64; 2] {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Anchor {
+  /// A surface point follows the posed mesh. The rigid rectangle
+  /// remains available on the very same layer.
+  #[serde(default, skip_serializing_if = "AnchorSpace::rigid")]
+  pub space: AnchorSpace,
   /// Depth within a solid. The middle plane is halfway between the back and front faces.
   #[serde(default = "middle", skip_serializing_if = "at_middle")]
   pub depth: f64,

@@ -1,11 +1,5 @@
 use super::*;
 
-fn click(app: &Hidden, key: &str) -> Result<Value> {
-  let view = app.wait(|v| v["inspector_rows"]["links"][key].is_array())?;
-  app.send(json!({"op":"pointer_test","from":view["inspector_rows"]["links"][key]}))?;
-  app.ready()
-}
-
 fn monitor_patch_delta(a: &image::RgbImage, b: &image::RgbImage, x: f32) -> f64 {
   let mut total = 0.;
   let mut count = 0;
@@ -42,17 +36,19 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   let view = app.ready()?;
   assert_eq!(view["shot"], "wide");
   let still = app.capture("print")?;
-  let bypassed = click(&app, "bypass-shot")?;
+  let bypassed = app.click_control("bypass-shot")?;
   assert_eq!(bypassed["bypassed_grades"], json!([["wide", "valley-air"]]));
   ensure!(monitor_distance(&still, &app.capture("off")?) > 1.);
   app.send(json!({"op":"reset_preview"}))?;
   ensure!(monitor_distance(&still, &app.capture("on")?) < 0.4);
-  let chart = click(&app, "shot-table").context("follow the table in the shot inspector")?;
+  let chart = app
+    .click_control("shot-table")
+    .context("follow the table in the shot inspector")?;
   assert_eq!(chart["source"], "sunrise");
   assert_eq!(chart["occurrences"], 3);
   assert_eq!(chart["table_space"], "srgb");
   let srgb = app.capture("chart")?;
-  let changed = click(&app, "table-linear")?;
+  let changed = app.click_control("table-linear")?;
   assert_eq!(changed["table_space"], "linear");
   let linear = app.capture("linear")?;
   ensure!(monitor_patch_delta(&srgb, &linear, 0.365) < 0.1);
@@ -61,13 +57,13 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   app.send(json!({"op":"source_back"}))?;
   let back = app.ready()?;
   assert_eq!(back["at"], view["at"]);
-  click(&app, "shot-table")?;
-  let use_at = click(&app, "first-use")?;
+  app.click_control("shot-table")?;
+  let use_at = app.click_control("first-use")?;
   assert!(use_at["source"].is_null());
   assert_eq!(use_at["at"], view["at"]);
   assert_eq!(use_at["color_panel"], true);
   app.capture("color")?;
-  let pair = click(&app, "compare-wide-valley-air")?;
+  let pair = app.click_control("compare-wide-valley-air")?;
   assert_eq!(
     pair["reference"],
     json!({"kind":"before_grade","owner":"wide","pass":"valley-air"})
@@ -101,12 +97,12 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   app.send(seek(5, 1))?;
   app.ready()?;
   app.send(json!({"op":"color_panel","open":true,"focus":{"owner":"film","pass":"print"}}))?;
-  let print = click(&app, "compare-film-print")?;
+  let print = app.click_control("compare-film-print")?;
   assert_eq!(print["reference"]["pass"], "print");
   let two = app.capture("compare")?;
   assert_eq!(print["color_scopes"]["enabled"], false);
   assert!(print["color_scopes"]["b"].is_null());
-  let measured = click(&app, "scopes")?;
+  let measured = app.click_control("scopes")?;
   assert_eq!(measured["color_scopes"]["enabled"], true);
   for side in ["a", "b"] {
     let mut request = json!({
@@ -133,7 +129,7 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
     );
   }
   let clean = app.capture("paired-scopes")?;
-  let warned = click(&app, "zebra")?;
+  let warned = app.click_control("zebra")?;
   assert_eq!(warned["color_warnings"], true);
   assert_eq!(warned["color_scopes"], measured["color_scopes"]);
   let striped = app.capture("stripes")?;
@@ -155,7 +151,7 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   app.send(seek(5, 1))?;
   let dimmed = app.ready()?;
   assert_eq!(dimmed["color_scopes"]["b"]["above"]["pixels"], 0);
-  let closed = click(&app, "scopes")?;
+  let closed = app.click_control("scopes")?;
   assert!(closed["color_scopes"]["a"].is_null());
   assert!(closed["color_scopes"]["b"].is_null());
   let dark = app.capture("dark")?;
@@ -190,18 +186,18 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   let small = Hidden::open(&dir, &project, 990, 670, &out)?;
   small.send(seek(3, 1))?;
   small.ready()?;
-  let opened = click(&small, "color-panel")?;
+  let opened = small.click_control("color-panel")?;
   assert_eq!(opened["color_panel"], true);
   small.capture("small")?;
-  let expanded = click(&small, "expand-wide-valley-air")?;
+  let expanded = small.click_control("expand-wide-valley-air")?;
   assert_eq!(expanded["expanded_grade"], json!(["wide", "valley-air"]));
   small.capture("small-expanded")?;
-  let linked = click(&small, "shot-table")?;
+  let linked = small.click_control("shot-table")?;
   assert_eq!(linked["source"], "sunrise");
   assert_eq!(linked["table_space"], "linear");
   small.send(json!({"op":"source_back"}))?;
   small.ready()?;
-  let compared = click(&small, "compare-wide-valley-air")?;
+  let compared = small.click_control("compare-wide-valley-air")?;
   assert_eq!(compared["reference"]["pass"], "valley-air");
   assert_eq!(compared["sides"], 2);
   small.capture("small-pair")?;

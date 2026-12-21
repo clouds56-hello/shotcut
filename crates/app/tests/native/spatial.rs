@@ -129,7 +129,7 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   assert_eq!(app.ready()?["source"], "house");
   source("gable")?;
   app.capture("uses")?;
-  app.send(json!({"op":"pointer_test","from":[1287,366]}))?;
+  app.click_control("first-use")?;
   let visit = app.ready()?;
   assert_eq!(visit["source"], Value::Null);
   assert_eq!(visit["placement"], "wide");

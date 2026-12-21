@@ -48,6 +48,36 @@ impl Model {
 }
 
 impl SceneLanes {
+  /// Match the selected occurrence, including the two simultaneous
+  /// placements of a shared scene during a transition.
+  pub(crate) fn selected_row(&self, m: &Model) -> Option<usize> {
+    let (owner, id) = m.selected_part()?;
+    if owner != &self.tracks.scene || m.source.is_some() {
+      return None;
+    }
+    let mut fallback = None;
+    for (i, row) in self.rows.iter().enumerate() {
+      let layer = &self.tracks.layers[row.layer];
+      if &layer.layer != id {
+        continue;
+      }
+      if !row.repeated {
+        return Some(i);
+      }
+      fallback.get_or_insert(i);
+      if let Some(placement) = m.inspected_cut().map(|cut| &cut.placement)
+        && row
+          .intervals
+          .iter()
+          .filter_map(|strip| strip.interval)
+          .any(|(_, k)| &self.tracks.routes[layer.intervals[k].route].placement == placement)
+      {
+        return Some(i);
+      }
+    }
+    fallback
+  }
+
   pub fn projected(project: &review_core::Project, sequence: &Id, scene: &Id) -> Result<Self> {
     let tracks = project.scene_tracks(sequence, scene)?;
     ensure!(

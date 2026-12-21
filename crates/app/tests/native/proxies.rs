@@ -2,12 +2,6 @@
 //! Each input, socket, preview file and working file belongs to the fixture.
 use super::*;
 
-fn click(app: &Hidden, key: &str) -> Result<Value> {
-  let view = app.wait(|v| v["inspector_rows"]["links"][key].is_array())?;
-  app.send(json!({"op":"pointer_test","from":view["inspector_rows"]["links"][key]}))?;
-  app.ready()
-}
-
 fn dismiss(app: &Hidden) -> Result<()> {
   app.send(json!({"op":"key_test","key":"escape"}))?;
   app.wait(|v| v["proxy"]["open"] == false)?;
@@ -44,14 +38,14 @@ fn local_previews_follow_the_painted_frame_and_keep_the_selection_intact() -> Re
   assert_eq!(prior["proxy"]["bytes"], 0);
   assert_eq!(prior["b_inputs"]["originals"], 1);
   let full = app.capture("original")?;
-  let menu = click(&app, "proxy-menu")?;
+  let menu = app.click_control("proxy-menu")?;
   assert_eq!(menu["proxy"]["target"], "opening");
   assert_eq!(menu["proxy"]["coverage"], "empty");
   app.capture("prepare")?;
   // The target remains the named selection if the playhead moves.
   app.send(seek(4, 1))?;
   assert_eq!(app.ready()?["proxy"]["target"], "opening");
-  click(&app, "proxy-prepare")?;
+  app.click_control("proxy-prepare")?;
   let done = app.wait(|v| v["proxy"]["busy"] == false && v["proxy"]["phase"] == "done")?;
   assert!(done["proxy"]["bytes"].as_u64() > Some(0));
   assert_eq!(done["proxy"]["pieces"], 1);
@@ -72,16 +66,16 @@ fn local_previews_follow_the_painted_frame_and_keep_the_selection_intact() -> Re
     difference > 0.0 && difference < 8.0,
     "unexpected difference {difference}"
   );
-  click(&app, "proxy-menu")?;
-  let original = click(&app, "proxy-bypass")?;
+  app.click_control("proxy-menu")?;
+  let original = app.click_control("proxy-bypass")?;
   assert_eq!(original["proxy"]["enabled"], false);
   assert_eq!(original["b_inputs"]["originals"], 1);
   assert_eq!(original["at"], prior["at"]);
   dismiss(&app)?;
   let again = app.capture("bypass")?;
   assert_eq!(monitor_distance(&full, &again), 0.);
-  click(&app, "proxy-menu")?;
-  click(&app, "proxy-auto")?;
+  app.click_control("proxy-menu")?;
+  app.click_control("proxy-auto")?;
   dismiss(&app)?;
   app.send(json!({"op":"compare","revision":prior["base"]}))?;
   let pair = app.ready()?;
@@ -110,17 +104,17 @@ fn local_previews_follow_the_painted_frame_and_keep_the_selection_intact() -> Re
   assert_eq!(linked["proxy"]["bytes"], reduced["proxy"]["bytes"]);
   assert_eq!(linked["sample_at"], at["sample_at"]);
   assert_eq!(linked["at"], at["at"]);
-  click(&app, "proxy-menu")?;
+  app.click_control("proxy-menu")?;
   app.capture("shared")?;
-  click(&app, "proxy-clear")?;
+  app.click_control("proxy-clear")?;
   let remains = app.wait(|v| {
     v["proxy"]["busy"] == false && v["proxy"]["generation"] != linked["proxy"]["generation"]
   })?;
   assert_eq!(remains["proxy"]["pieces"], 1);
   assert_eq!(remains["source"], "summit");
-  click(&app, "proxy-clear-all")?;
+  app.click_control("proxy-clear-all")?;
   app.capture("confirm")?;
-  click(&app, "proxy-remove-all")?;
+  app.click_control("proxy-remove-all")?;
   let cleared =
     app.wait(|v| v["proxy"]["busy"] == false && v["proxy"]["bytes"] == 0 && v["ready"] == true)?;
   assert_eq!(cleared["b_inputs"]["originals"], 1);
@@ -172,7 +166,7 @@ fn another_client_can_prepare_damage_and_clear_during_review() -> Result<()> {
       .is_err()
   );
   app.capture("narrow")?;
-  click(&app, "proxy-menu")?;
+  app.click_control("proxy-menu")?;
   app.capture("menu")?;
   dismiss(&app)?;
   let storage = dir.join("locations").join("Previews");
@@ -185,7 +179,7 @@ fn another_client_can_prepare_damage_and_clear_during_review() -> Result<()> {
   let fallback = app.ready()?;
   assert_eq!(fallback["b_inputs"]["fallbacks"], 1);
   assert_eq!(fallback["b_inputs"]["originals"], 1);
-  click(&app, "proxy-menu")?;
+  app.click_control("proxy-menu")?;
   app.wait(|v| v["proxy"]["bytes"] == 7 && v["proxy"]["coverage"] == "empty")?;
   app.capture("fallback")?;
   dismiss(&app)?;
@@ -262,7 +256,7 @@ fn an_interrupted_process_leaves_only_its_own_unpublished_pictures_to_reclaim() 
   drop(app);
   drop(lock);
   let app = Hidden::open(&dir, &project, 938, 654, &out)?;
-  click(&app, "proxy-menu")?;
+  app.click_control("proxy-menu")?;
   let view = app.wait(|v| v["proxy"]["interrupted"][0]["movies"] == 1)?;
   assert_eq!(view["proxy"]["pieces"], 0);
   assert!(view["proxy"]["interrupted"][0]["bytes"].as_u64() > Some(0));
@@ -291,10 +285,10 @@ fn an_interrupted_process_leaves_only_its_own_unpublished_pictures_to_reclaim() 
     view["proxy"]["interrupted"]
   );
   app.capture("both")?;
-  click(&app, "proxy-storage")?;
+  app.click_control("proxy-storage")?;
   app.capture("shared")?;
-  click(&app, "proxy-storage-back")?;
-  click(&app, "proxy-recover")?;
+  app.click_control("proxy-storage-back")?;
+  app.click_control("proxy-recover")?;
   let cleaned =
     app.wait(|v| v["proxy"]["phase"] == "done" && v["proxy"]["interrupted"] == json!([]))?;
   assert_eq!(cleaned["proxy"]["interrupted_bytes"], 0);
@@ -378,13 +372,13 @@ fn stored_clips_are_scrollable_and_can_be_cleared_from_an_unrelated_view() -> Re
     assert_eq!(v["token"], json!(last.status.token));
     assert_eq!(v["b_inputs"]["originals"], 1);
   };
-  click(&app, "proxy-menu")?;
-  let opened = click(&app, "proxy-storage")?;
+  app.click_control("proxy-menu")?;
+  let opened = app.click_control("proxy-storage")?;
   untouched(&opened);
   assert_eq!(opened["proxy"]["browsing"], true);
   assert_eq!(opened["proxy"]["selections"], 12);
   app.capture("removed")?;
-  click(&app, "proxy-drop-angle-00")?;
+  app.click_control("proxy-drop-angle-00")?;
   let left = app.wait(|v| v["proxy"]["selections"] == 11 && v["proxy"]["busy"] == false)?;
   untouched(&left);
   assert_eq!(left["proxy"]["bytes"], bytes);
@@ -397,7 +391,7 @@ fn stored_clips_are_scrollable_and_can_be_cleared_from_an_unrelated_view() -> Re
   app.send(json!({"op":"scroll_test","at":at,"delta":-1200.0}))?;
   app.wait(|v| v["inspector_rows"]["links"]["proxy-drop-angle-11"].is_array())?;
   app.capture("scrolled")?;
-  click(&app, "proxy-drop-angle-11")?;
+  app.click_control("proxy-drop-angle-11")?;
   let after = app.wait(|v| v["proxy"]["selections"] == 10 && v["proxy"]["busy"] == false)?;
   untouched(&after);
   let keep = &ids[1];
@@ -415,7 +409,7 @@ fn stored_clips_are_scrollable_and_can_be_cleared_from_an_unrelated_view() -> Re
   let only = app.wait(|v| v["proxy"]["selections"] == 1)?;
   untouched(&only);
   app.capture("exclusive")?;
-  click(&app, "proxy-drop-angle-01")?;
+  app.click_control("proxy-drop-angle-01")?;
   let empty = app.wait(|v| v["proxy"]["bytes"] == 0 && v["proxy"]["busy"] == false)?;
   untouched(&empty);
   assert!(
@@ -425,7 +419,7 @@ fn stored_clips_are_scrollable_and_can_be_cleared_from_an_unrelated_view() -> Re
       .starts_with("Released ")
   );
   app.capture("empty")?;
-  click(&app, "proxy-storage-back")?;
+  app.click_control("proxy-storage-back")?;
   dismiss(&app)?;
   assert!(files() == before);
   app.quit()

@@ -398,3 +398,6 @@ fn an_output_claimed_during_encoding_is_never_overwritten() -> Result<()> {
 
 #[path = "delivery/duration.rs"]
 mod duration;
+
+#[path = "delivery/space.rs"]
+mod space;

@@ -238,6 +238,12 @@ pub enum Request {
     at: Time,
     revision: Option<Uuid>,
   },
+  AnchorPoint {
+    scene: Id,
+    at: Time,
+    target: review_core::Anchor,
+    revision: Option<Uuid>,
+  },
   Pose {
     scene: Id,
     at: Time,
@@ -584,6 +590,16 @@ impl Session {
         at,
         revision,
       } => value(self.snapshot(revision)?.frame(&sequence, at)?),
+      AnchorPoint {
+        scene,
+        at,
+        target,
+        revision,
+      } => {
+        let (from, project) = self.versioned(revision)?;
+        let world = project.anchor_point(&scene, at, &target)?;
+        Ok(json!({"from":from,"scene":scene,"at":at,"target":target,"world":world}))
+      }
       Pose {
         scene,
         at,

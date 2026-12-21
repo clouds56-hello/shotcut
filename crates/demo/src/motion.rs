@@ -53,6 +53,7 @@ impl Rider<'_> {
   }
   fn point(&self, part: &str, uv: [f64; 2]) -> Anchor {
     Anchor {
+      space: Default::default(),
       depth: 0.5,
       layer: self.key(part),
       uv,
@@ -298,6 +299,7 @@ pub(super) fn follow() -> Vec<Edit> {
       id: id("detail"),
       tracking: Some(Tracking {
         target: Anchor {
+          space: Default::default(),
           depth: 0.5,
           layer: id("lead-coat"),
           uv: [0.53, 0.74],

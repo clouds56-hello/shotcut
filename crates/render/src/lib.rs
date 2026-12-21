@@ -6,7 +6,9 @@ mod fullscreen;
 mod gpu;
 mod graph;
 mod observer;
-pub use observer::{GuideLayer, GuideLight, GuideLink, Guides, Observer, Outline, Point};
+pub use observer::{
+  GridLines, GuideLayer, GuideLight, GuideLink, Guides, Observer, Outline, Point,
+};
 mod pipeline;
 mod pool;
 mod scopes;

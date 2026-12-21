@@ -573,3 +573,184 @@ fn unrelated_sequences_do_not_spend_the_budget_of_a_short_scene_inspection() -> 
   assert!(others.scene_tracks(&id("crowded"), &stage).is_err());
   Ok(())
 }
+
+#[test]
+fn a_material_point_drives_the_rig_and_camera_through_an_animated_fold() -> Result<(), Error> {
+  let mut cloth = layer("cloth", 10., 12., 80.);
+  cloth["transform"]["height"] = json!(40);
+  cloth["transform"]["rotation"] = json!(20);
+  cloth["visible"] = json!(false);
+  cloth["mesh"] = json!({"columns":2,"rows":2,"offsets":[[0,0],[0,0],[0,0],[0.5,-0.5]]});
+  let target = json!({"layer":"cloth","uv":[0.75,0.75],"space":"surface"});
+  let rigid = json!({"layer":"cloth","uv":[0.75,0.75]});
+  let rig = json!({
+    "bindings":[{"id":"fold","span":span(0,6000),"targets":{"sleeve":"cloth"},
+      "motion":{"kind":"inline","animation":{"duration":Time::seconds(6),"channels":[
+        {"target":"sleeve","property":"deformation","keys":[{"at":Time::ZERO,"value":0},{"at":Time::seconds(6),"value":1}]}
+      ]}}}],
+    "constraints":[
+      {"kind":"parent","layer":"tag","target":target},
+      {"kind":"follow","layer":"mark","target":target},
+      {"kind":"follow","layer":"static","target":rigid},
+      {"kind":"look_at","layer":"pointer","target":target},
+      {"kind":"two_bone_ik","upper":"arm","lower":"wrist","root":{"layer":"cloth","space":"surface","uv":[0.625,0.625]},"goal":target}
+    ]
+  });
+  let project = stage(
+    vec![
+      layer("tag", 0., 0., 1.),
+      layer("mark", 0., 0., 1.),
+      layer("static", 0., 0., 1.),
+      layer("pointer", 0., 0., 9.),
+      layer("arm", 0., 0., 17.),
+      layer("wrist", 0., 0., 17.),
+      cloth,
+    ],
+    rig,
+  )?;
+  let p = project.edit(&batch(json!([
+    {"op":"set_tracking","id":"close","tracking":{"target":target,"screen":[0.4,0.7]}},
+    {"op":"set_lens","id":"close","lens":{"focus_distance":400,"aperture":23},"target":target}
+  ])))?;
+  let surface: Anchor = serde_json::from_value(target).unwrap();
+  let legacy: Anchor = serde_json::from_value(rigid.clone()).unwrap();
+  assert_eq!(
+    serde_json::to_value(&legacy).unwrap(),
+    json!({"layer":"cloth","uv":[0.75,0.75]})
+  );
+  for ms in [0, 750, 2000, 3999, 0] {
+    let t = Time::millis(ms + 1000);
+    let pose = p.scene_pose(&id("stage"), t)?;
+    let body = part(&pose, "cloth");
+    let amount = (ms + 1000) as f64 / 6000.;
+    let [x, y, z] = body
+      .world
+      .point([0.75 + 0.25 * amount, 0.75 - 0.25 * amount]);
+    let root = body
+      .world
+      .point([0.625 + 0.125 * amount, 0.625 - 0.125 * amount]);
+    near(body.mesh.as_ref().unwrap().amount, amount);
+    assert!(!body.visible);
+    xy(p.anchor_point(&id("stage"), t, &surface)?, x, y);
+    for who in ["tag", "mark"] {
+      xy(part(&pose, who).world.position(), x, y);
+    }
+    near(part(&pose, "tag").world.rotation, 20.);
+    near(part(&pose, "mark").world.rotation, 0.);
+    near(
+      part(&pose, "pointer").world.rotation,
+      y.atan2(x).to_degrees(),
+    );
+    let [rx, ry, _] = pose.point(&legacy)?;
+    xy(part(&pose, "static").world.position(), rx, ry);
+    xy(part(&pose, "arm").world.point([0., 0.5]), root[0], root[1]);
+    xy(part(&pose, "wrist").world.point([1., 0.5]), x, y);
+    let pic = p.picture(&id("close"), Time::millis(ms))?;
+    xy(pic.target.unwrap(), x, y);
+    let projected = pic
+      .camera
+      .project([x, y, z], pic.content.size(), pic.size)
+      .unwrap();
+    near(projected[0], 0.4);
+    near(projected[1], 0.7);
+    near(pic.camera.lens.unwrap().focus_distance, 400. - z);
+  }
+  Ok(())
+}
+
+#[test]
+fn surface_targets_require_a_real_mesh_in_every_consumer() {
+  let p = pair();
+  let target = json!({"layer":"a","space":"surface"});
+  for edit in [
+    json!({"op":"set_rig","id":"stage","rig":{"constraints":[{"kind":"follow","layer":"b","target":target}]}}),
+    json!({"op":"set_lens","id":"close","lens":{"focus_distance":400,"aperture":50},"target":target}),
+    json!({"op":"set_tracking","id":"close","tracking":{"target":target}}),
+  ] {
+    let err = p.edit(&batch(json!([edit]))).unwrap_err().to_string();
+    assert!(err.contains("mesh"), "{err}");
+  }
+  let point: Anchor = serde_json::from_value(target).unwrap();
+  assert!(p.anchor_point(&id("stage"), Time::ZERO, &point).is_err());
+  assert!(at(&p, 400).point(&point).is_err());
+}
+
+#[test]
+fn changing_an_attachment_space_is_reviewable_and_can_be_reconciled_with_a_grid_edit()
+-> Result<(), Error> {
+  let mut art = layer("cloth", 12., 20., 100.);
+  let grid = json!({"rows":2,"columns":2,"amount":0.75,"offsets":[[0,0],[0,0],[0,0],[0.1,0.2]]});
+  art["mesh"] = grid;
+  let base = stage(vec![art.clone(), layer("tag", 0., 0., 12.)], json!({}))?;
+  let attach = |space: &str| {
+    let target = json!({"space":space,"layer":"cloth","uv":[0.8,0.8]});
+    batch(json!([
+      {"op":"set_tracking","id":"close","tracking":{"target":target}},
+      {"op":"set_lens","id":"close","lens":{"aperture":15,"focus_distance":400},"target":target},
+      {"op":"set_rig","id":"stage","rig":{"constraints":[{"kind":"follow","layer":"tag","target":target}]}}
+    ]))
+  };
+  let start = base.edit(&attach("rigid"))?;
+  let motion = start.edit(&attach("surface"))?;
+  let changes = start.component_changes(&motion);
+  assert_eq!(changes.len(), 3);
+  for change in &changes {
+    assert!(
+      change
+        .working
+        .as_ref()
+        .is_some_and(|target| target.contains("Surface")),
+      "{change:?}"
+    );
+    assert!(!change.base.as_ref().unwrap().contains("Surface"));
+  }
+  let mut update = start.get(&id("stage"))?.object.clone();
+  let Object::Scene2D(s) = &mut update else {
+    unreachable!()
+  };
+  s.layers[0].mesh.as_mut().unwrap().amount = 1.;
+  let published = start.edit(&[Edit::Replace {
+    id: id("stage"),
+    object: update.clone(),
+  }])?;
+  let merged = start.reconcile(&motion, &published, &[])?;
+  let combined = merged.preview.unwrap();
+  let t = Time::millis(1800);
+  let point = combined
+    .picture(&id("close"), Time::millis(800))?
+    .target
+    .unwrap();
+  let pose = combined.scene_pose(&id("stage"), t)?;
+  assert_eq!(point, part(&pose, "tag").world.position());
+  assert_ne!(
+    point,
+    motion
+      .picture(&id("close"), Time::millis(800))?
+      .target
+      .unwrap()
+  );
+  let Object::Scene2D(s) = &mut update else {
+    unreachable!()
+  };
+  s.layers[0].mesh = None;
+  let bare = start.edit(&[Edit::Replace {
+    id: id("stage"),
+    object: update,
+  }])?;
+  let conflict = start.reconcile(&motion, &bare, &[])?;
+  assert!(conflict.preview.is_none());
+  assert!(conflict.problem.unwrap().contains("mesh"));
+  for bad in [
+    json!({"layer":"cloth","space":"surface","uv":[-0.1,0.4]}),
+    json!({"layer":"cloth","space":"surface","depth":0.6}),
+    json!({"layer":"tag","space":"surface"}),
+    json!({"layer":"missing","space":"surface"}),
+  ] {
+    assert!(
+      combined
+        .anchor_point(&id("stage"), t, &serde_json::from_value(bad).unwrap())
+        .is_err()
+    );
+  }
+  Ok(())
+}

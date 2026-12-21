@@ -55,15 +55,9 @@ impl Plane {
     if let Some(mesh) = &self.mesh
       && mesh.valid()
     {
-      let columns = mesh.columns as usize;
-      return Bounds3::from_points(mesh.offsets.iter().enumerate().map(|(i, [a, b])| {
-        let u = (i % columns) as f64 / f64::from(mesh.columns - 1);
-        let v = (i / columns) as f64 / f64::from(mesh.rows - 1);
-        [
-          u + f64::from(*a) * mesh.amount - 0.5,
-          v + f64::from(*b) * mesh.amount - 0.5,
-          0.,
-        ]
+      return Bounds3::from_points((0..mesh.offsets.len()).filter_map(|i| {
+        let [x, y] = mesh.vertex(i)?;
+        Some([x - 0.5, y - 0.5, 0.])
       }));
     }
     match &self.content {
