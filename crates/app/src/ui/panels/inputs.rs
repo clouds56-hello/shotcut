@@ -238,12 +238,18 @@ impl Review {
           .child(field("Color", format!("#{r:02X}{g:02X}{b:02X}{a:02X}")));
       }
       Object::Media(media) => {
-        info = info.child(detail(
-          self.file_location(media.folder.as_ref(), &media.path),
-        ));
         if let Some(folder) = &media.folder {
-          info = info.child(field("Source folder", folder.to_string()));
+          info = info.child(
+            row()
+              .gap_2()
+              .child(Icon::Folder.draw(SOFT, 14.))
+              .child(strong(self.folder_label(folder), TEXT, 12.)),
+          );
+          if self.folders.locations.directory(folder).is_none() {
+            info = info.child(txt("Disconnected", AMBER, 11.));
+          }
         }
+        info = info.child(detail(media.path.clone()));
         if let MediaKind::Lut3d { cube } = media.media {
           let label = |[x, y, z]: [f32; 3]| format!("{x}  {y}  {z}");
           info = info

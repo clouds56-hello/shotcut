@@ -18,7 +18,9 @@ pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod proxy;
 pub use proxy::{PROXY_EDGE, PreviewInputs, ProxyEncoder, ProxyFile, ProxyFiles, ProxyIndex};
 mod sources;
-pub use sources::{MediaRoot, Preparation, PreparedVideo, SourceCost, Sources, supported_file};
+pub use sources::{
+  MediaRoot, MissingOriginal, Preparation, PreparedVideo, SourceCost, Sources, supported_file,
+};
 mod mix;
 pub use mix::{LevelsReport, MixReport, Mixer, SAMPLE_RATE, Tap};
 mod output;

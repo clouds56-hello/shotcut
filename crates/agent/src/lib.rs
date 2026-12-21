@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 mod collaboration;
 mod folders;
-pub use folders::{FolderCheck, FolderStore, FolderSummary, Folders, default_locations};
+pub use folders::{
+  FolderCheck, FolderFiles, FolderStore, FolderSummary, Folders, default_locations,
+};
 mod delivery;
 pub use delivery::{
   ExportedMovie, MatchStrength, MatchedMovie, MovieMatch, MovieOptions, identify_movie,
@@ -89,12 +91,16 @@ pub enum Request {
     generation: Uuid,
     ids: Vec<Id>,
   },
-  Folders {},
+  Folders {
+    reference: Option<Origin>,
+  },
   CheckFolder {
+    reference: Option<Origin>,
     token: Uuid,
     folder: Id,
   },
   ConnectFolder {
+    reference: Option<Origin>,
     token: Uuid,
     folder: Id,
     generation: Uuid,
@@ -503,28 +509,39 @@ impl Session {
           .proxy_store(self.work()?.status()?.project)
           .clear(generation, &ids)?,
       ),
-      Folders {} => {
+      Folders { reference } => {
+        let reference = self.folder_reference(reference.as_ref())?;
         let snapshot = self.work()?.state()?;
         let local = self.folder_store(snapshot.status.project).load()?;
         Ok(
-          json!({"token":snapshot.status.token,"generation":local.generation,"folders":local.summary(&snapshot.project)}),
+          json!({"token":snapshot.status.token,"generation":local.generation,"folders":local.summary_with(&snapshot.project, reference.as_ref())}),
         )
       }
-      CheckFolder { token, folder } => {
-        value(self.check_folder(token, &folder, self.folder_argument()?)?)
+      CheckFolder {
+        token,
+        folder,
+        reference,
+      } => {
+        let directory = self.folder_argument()?;
+        let reference = self.folder_reference(reference.as_ref())?;
+        value(self.check_folder_with(token, &folder, directory, reference.as_ref())?)
       }
       ConnectFolder {
+        reference,
         token,
         folder,
         generation,
         allow_missing,
       } => {
-        let local = self.connect_folder(
+        let directory = self.folder_argument()?;
+        let reference = self.folder_reference(reference.as_ref())?;
+        let local = self.connect_folder_with(
           token,
           &folder,
           generation,
-          self.folder_argument()?,
+          directory,
           allow_missing,
+          reference.as_ref(),
         )?;
         Ok(json!({"folder":folder,"generation":local.generation}))
       }

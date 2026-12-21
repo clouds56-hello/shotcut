@@ -36,12 +36,29 @@ pub struct SourceCost {
   pub metal_bytes: Option<u64>,
 }
 
+mod labels;
+
+/// A failed read can be surfaced in a different document from the live
+/// edit. Carry the portable locator rather than recovering it from text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingOriginal {
+  pub folder: Id,
+  pub path: String,
+}
+
+impl std::fmt::Display for MissingOriginal {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "missing media '{}/{}'", self.folder, self.path)
+  }
+}
+
 /// A local root is separate from the authored file. Resolve symlinks and
 /// reject paths that escape that root before contacting a decoder.
 #[derive(Clone)]
 pub struct MediaRoot {
   primary: PathBuf,
   folders: std::sync::Arc<BTreeMap<Id, PathBuf>>,
+  labels: std::sync::Arc<BTreeMap<Id, String>>,
   selected: Option<Id>,
 }
 
@@ -52,6 +69,7 @@ impl MediaRoot {
     Ok(Self {
       primary: root,
       folders: Default::default(),
+      labels: Default::default(),
       selected: None,
     })
   }
@@ -65,6 +83,7 @@ impl MediaRoot {
       Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self {
         primary: std::path::absolute(path)?,
         folders: Default::default(),
+        labels: Default::default(),
         selected: None,
       }),
       Err(e) => Err(e.into()),
@@ -76,12 +95,13 @@ impl MediaRoot {
   }
 
   pub fn folder_label(&self, folder: &Id) -> Option<&str> {
-    self.folders.get(folder)?.file_name()?.to_str()
+    self.labels.get(folder).map(String::as_str)
   }
 
   /// Local paths are host configuration. An unresolved folder ID must never
   /// fall back to another card containing a file with the same name.
   pub fn with_folders(mut self, folders: BTreeMap<Id, PathBuf>) -> Self {
+    self.labels = std::sync::Arc::new(labels::labels(&self.primary, &folders));
     self.folders = std::sync::Arc::new(folders);
     self
   }
@@ -111,6 +131,23 @@ impl MediaRoot {
   }
 
   pub fn resolve(&self, path: &str) -> Result<PathBuf> {
+    self.resolve_path(path).map_err(|err| {
+      if let Some(folder) = &self.selected
+        && err
+          .downcast_ref::<std::io::Error>()
+          .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+      {
+        err.context(MissingOriginal {
+          folder: folder.clone(),
+          path: path.to_owned(),
+        })
+      } else {
+        err
+      }
+    })
+  }
+
+  fn resolve_path(&self, path: &str) -> Result<PathBuf> {
     ensure!(
       !path.chars().any(char::is_control)
         && !path.contains([':', '\\'])

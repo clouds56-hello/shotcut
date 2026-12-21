@@ -5,7 +5,7 @@ use panels::{detail, section};
 impl Review {
   pub(super) fn folder_title(&self, folder: Option<&Id>) -> String {
     match folder {
-      Some(id) => self.folders.name(id),
+      Some(id) => self.folder_label(id),
       None => self.files.folder.clone(),
     }
   }
@@ -14,18 +14,7 @@ impl Review {
     let Some(id) = folder else {
       return path.to_owned();
     };
-    let name = self.folders.name(id);
-    let duplicate = name == self.files.folder
-      || self
-        .folders
-        .rows
-        .iter()
-        .any(|r| r.id != *id && self.folders.name(&r.id) == name);
-    if duplicate {
-      format!("{name} ({id})/{path}")
-    } else {
-      format!("{name}/{path}")
-    }
+    format!("{}/{path}", self.folder_label(id))
   }
 
   pub(super) fn pick_button(
@@ -36,7 +25,7 @@ impl Review {
   ) -> Stateful<Div> {
     let busy = self.folders.progress().is_some() || self.files.editing();
     let label = match &folder {
-      Some(id) => format!("Reconnect {} to another folder", self.folders.name(id)),
+      Some(id) => format!("Reconnect {} to another folder", self.folder_label(id)),
       None => "Choose a folder or media files".to_owned(),
     };
     let glyph = if folder.is_some() {
@@ -110,7 +99,7 @@ impl Review {
       return panel.child(self.confirm_folder(proposal, cx));
     }
     if let Some(id) = &state.forget {
-      let name = state.name(id);
+      let name = self.folder_label(id);
       let token = self.model.status.token;
       return panel.child(section().gap_2()
         .child(strong(format!("Disconnect {name}?"),TEXT,13.))
@@ -132,19 +121,57 @@ impl Review {
       .flex_1()
       .p_2()
       .gap_1();
-    for (i, row_data) in std::iter::once(None)
-      .chain(state.rows.iter().map(Some))
+    let a = self.missing_original(true);
+    let b = self.missing_original(false);
+    let offline = |id: &Id| match (
+      a.is_some_and(|m| &m.folder == id),
+      b.is_some_and(|m| &m.folder == id),
+    ) {
+      (true, true) => Some("Offline in A and B"),
+      (true, false) => Some("Offline in A"),
+      (false, true) if self.model.reference.is_some() => Some("Offline in B"),
+      (false, true) => Some("Offline"),
+      _ => None,
+    };
+    let affected = state.rows.iter().filter(|r| offline(&r.id).is_some());
+    let remaining = state.rows.iter().filter(|r| offline(&r.id).is_none());
+    for (i, row_data) in affected
+      .map(Some)
+      .chain([None])
+      .chain(remaining.map(Some))
       .enumerate()
     {
       let folder = row_data.map(|row| row.id.clone());
+      let issue = folder.as_ref().and_then(offline);
       let selected = folder == self.files.folder_id;
       let connected = row_data.is_none_or(|r| r.connected);
       let name = self.folder_title(folder.as_ref());
       let subtitle = match row_data {
+        Some(r) if r.reference_only > 0 => {
+          format!("Working  {}  ·  Only in A  {}", r.files, r.reference_only)
+        }
         Some(r) if !connected => format!("Disconnected  ·  {}", count_label(r.files, "file")),
-        Some(r) => format!("{}  ·  {}", r.id, count_label(r.files, "file")),
+        Some(r) => count_label(r.files, "file"),
         None => "Project folder".to_owned(),
       };
+      let example = row_data.and_then(|r| {
+        if let Some(m) = a.into_iter().chain(b).find(|m| m.folder == r.id) {
+          return Some(m.path.clone());
+        }
+        if r.connected {
+          return None;
+        }
+        let graph = if r.files == 0 {
+          self.model.reference.as_ref()?.project.as_ref()
+        } else {
+          &self.model.project
+        };
+        let entry = graph.get(r.example.as_ref()?).ok()?;
+        match &entry.object {
+          Object::Media(m) => Some(m.path.clone()),
+          _ => None,
+        }
+      });
       let hint = if let Some(dir) = folder.as_ref().and_then(|id| state.locations.directory(id)) {
         format!("Browse {}", dir.display())
       } else if !connected {
@@ -153,7 +180,7 @@ impl Review {
         format!("Browse {name}")
       };
       let target = folder.clone();
-      let color = if !connected {
+      let color = if !connected || issue.is_some() {
         AMBER
       } else if selected {
         MINT
@@ -173,6 +200,8 @@ impl Review {
             .flex_1()
             .gap_1()
             .child(strong(name, TEXT, 12.))
+            .when_some(issue, |b, title| b.child(txt(title, AMBER, 11.)))
+            .when_some(example.clone(), |b, path| b.child(txt(path, SOFT, 11.)))
             .child(txt(subtitle, color, 11.)),
         )
         .when(disabled, |s| s.opacity(0.5).cursor_default())
@@ -193,7 +222,13 @@ impl Review {
         });
       let mut item = row()
         .flex_none()
-        .h(px(54.))
+        .h(px(if issue.is_some() {
+          90.
+        } else if example.is_some() {
+          70.
+        } else {
+          54.
+        }))
         .pr_1()
         .rounded(px(6.))
         .when(selected, |s| s.bg(rgb(SELECTED)))
@@ -205,7 +240,7 @@ impl Review {
             icon(
               ("disconnect-folder", i),
               Icon::Unlink,
-              format!("Disconnect {} on this Mac", state.name(&id)),
+              format!("Disconnect {} on this Mac", self.folder_label(&id)),
               false,
             )
             .size(px(25.))
@@ -222,9 +257,13 @@ impl Review {
       }
       rows = rows.child(item);
     }
-    panel.child(rows).child(section().child(detail(
-      "Choose a folder to browse new files. Issues and linked files cover the whole project.",
-    )))
+    panel
+      .child(rows)
+      .child(section().child(detail(if a.is_some() || b.is_some() {
+        "Use the link beside the offline folder to check its new location."
+      } else {
+        "Choose a folder to browse new files. Issues and linked files cover the whole project."
+      })))
   }
 
   pub fn leave_folders(&mut self, w: &mut Window, c: &mut Context<Self>) {
@@ -236,51 +275,127 @@ impl Review {
     }
   }
 
-  fn confirm_folder(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
+  fn folder_choice(&self, p: &Proposal) -> Div {
     let check = &p.check;
-    let count = check.problems.len();
-    let partial = count > 0;
-    let eligible = check.eligible(true);
-    let name = p
-      .directory
-      .file_name()
-      .unwrap_or_default()
-      .to_string_lossy()
-      .into_owned();
-    let mut text = section()
+    let leaf = |path: &std::path::Path| {
+      path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+    };
+    let next = leaf(&p.directory);
+    if !p.reconnect {
+      return section()
+        .gap_2()
+        .child(strong("Reference in place", TEXT, 13.))
+        .child(
+          row()
+            .gap_2()
+            .child(Icon::Folder.draw(MINT, 16.))
+            .child(strong(next, TEXT, 14.)),
+        )
+        .child(detail(p.directory.display().to_string()))
+        .child(detail(
+          "Only this Mac remembers the folder. Originals stay in place.",
+        ));
+    }
+    let known = self.folders.locations.directory(&check.folder);
+    let collision = known.is_some_and(|dir| !check.current_location && leaf(dir) == next);
+    let title = |path: &std::path::Path| {
+      if collision && let Some(parent) = path.parent().and_then(std::path::Path::file_name) {
+        format!("{}/{}", parent.to_string_lossy(), leaf(path))
+      } else {
+        leaf(path)
+      }
+    };
+    let current = if collision {
+      title(known.unwrap())
+    } else {
+      self.folder_label(&check.folder)
+    };
+    let proposed = if check.current_location {
+      current.clone()
+    } else {
+      check
+        .assigned_to
+        .as_ref()
+        .map_or_else(|| title(&p.directory), |id| self.folder_label(id))
+    };
+    let pane = |caption: &'static str, name: String, color| {
+      column()
+        .min_w_0()
+        .flex_1()
+        .gap_1()
+        .child(txt(caption, SOFT, 11.))
+        .child(
+          detail(name)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(color)),
+        )
+    };
+    let left = if known.is_some() {
+      "Current"
+    } else {
+      "Disconnected"
+    };
+    let right = if check.current_location {
+      "Same folder"
+    } else {
+      "Proposed"
+    };
+    let mut card = section()
       .gap_2()
-      .child(strong(
-        if p.reconnect {
-          "Reconnect originals"
-        } else {
-          "Reference in place"
-        },
-        TEXT,
-        13.,
-      ))
+      .child(strong("Reconnect originals", TEXT, 13.))
       .child(
         row()
           .gap_2()
-          .child(Icon::Folder.draw(MINT, 17.))
-          .child(strong(name, TEXT, 14.)),
-      )
-      .child(detail(p.directory.display().to_string()))
-      .child(detail(
-        "Only this Mac remembers the folder. Originals stay in place.",
-      ))
-      .child(mono(check.folder.to_string(), SOFT, 11.));
-    if check.verified + count > 0 {
-      text = text
-        .child(strong(
-          format!("{} matched  ·  {count} unresolved", check.verified),
-          if partial { AMBER } else { MINT },
-          12.,
-        ))
-        .child(detail(format!(
+          .child(pane(left, current.clone(), TEXT))
+          .child(Icon::Arrow.draw(DIM, 14.))
+          .child(pane(
+            right,
+            proposed.clone(),
+            if check.eligible(true) { MINT } else { AMBER },
+          )),
+      );
+    if collision
+      && current == proposed
+      && let Some(path) = known
+    {
+      card = card
+        .child(txt("Current location", SOFT, 11.))
+        .child(detail(path.display().to_string()))
+        .child(txt("Proposed location", SOFT, 11.));
+    }
+    card.child(detail(p.directory.display().to_string()))
+  }
+
+  fn confirm_folder(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
+    let check = &p.check;
+    let count = check.unresolved();
+    let partial = count > 0;
+    let eligible = check.eligible(true);
+    let mut text = self.folder_choice(p);
+    if check.verified() + count > 0 {
+      text = text.child(strong(
+        format!("{} matched  ·  {count} unresolved", check.verified()),
+        if partial { AMBER } else { MINT },
+        12.,
+      ));
+      if check.verified() > 0 {
+        text = text.child(detail(format!(
           "{} sampled  ·  {} full SHA-256",
-          check.verified - check.full,
-          check.full
+          check.verified() - check.full(),
+          check.full()
         )));
+      }
+    }
+    if let Some(other) = &check.reference_only {
+      let working = check.working.verified + check.working.problems.len();
+      let earlier = other.verified + other.problems.len();
+      text = text.child(detail(format!(
+        "Working copy  {working}   ·   Only in A  {earlier}"
+      )));
     }
     if !p.files.is_empty() {
       text = text.child(detail(format!(
@@ -288,37 +403,68 @@ impl Review {
         count_label(p.files.len(), "file")
       )));
     }
-    if partial {
-      text = text.child(
-        detail(if eligible {
-          "Missing files will stay offline."
-        } else {
-          "Choose another folder. The current location will stay unchanged."
-        })
-        .text_color(rgb(AMBER)),
-      );
+    let note = if let Some(id) = &check.assigned_to {
+      Some(format!(
+        "Already connected as {}. Choose a different location.",
+        self.folder_label(id)
+      ))
+    } else if partial && eligible {
+      Some("Missing originals will stay offline.".to_owned())
+    } else if partial {
+      Some(
+        "This folder cannot supply the originals. The current location stays unchanged.".to_owned(),
+      )
+    } else if check.current_location {
+      Some("The location is unchanged. Retry offline pictures and sound.".to_owned())
+    } else if p.reconnect {
+      Some("This location applies to all working copies and revisions on this Mac.".to_owned())
+    } else {
+      None
+    };
+    if let Some(message) = note {
+      let color = if partial || !eligible { AMBER } else { SOFT };
+      text = text.child(detail(message).text_color(rgb(color)));
     }
     let mut list = column()
       .flex_1()
       .id("check-results")
       .overflow_y_scroll()
       .child(text);
-    for (id, state) in check.problems.iter().take(100) {
-      let path = self
-        .model
-        .project
-        .get(id)
-        .ok()
+    let originals = check.working.problems.iter().map(|(id, s)| (id, s, false));
+    let extra = check
+      .reference_only
+      .iter()
+      .flat_map(|r| r.problems.iter())
+      .map(|(id, s)| (id, s, true));
+    for (id, state, earlier) in originals.chain(extra).take(100) {
+      let graph = if earlier {
+        p.reference.as_deref()
+      } else {
+        Some(self.model.project.as_ref())
+      };
+      let path = graph
+        .and_then(|g| g.get(id).ok())
         .and_then(|entry| match &entry.object {
           Object::Media(media) => Some(media.path.to_owned()),
           _ => None,
         })
         .unwrap_or_else(|| id.to_string());
-      list = list.child(section().child(strong(path, TEXT, 12.)).child(txt(
-        crate::media_files::state_name(*state),
-        AMBER,
-        11.,
-      )));
+      list = list.child(
+        section()
+          .child(
+            row()
+              .gap_2()
+              .when(check.reference_only.is_some(), |row| {
+                row.child(card(
+                  if earlier { "A" } else { "B" },
+                  if earlier { BLUE } else { MINT },
+                  RAISED,
+                ))
+              })
+              .child(strong(path, TEXT, 12.)),
+          )
+          .child(txt(crate::media_files::state_name(*state), AMBER, 11.)),
+      );
     }
     if count > 100 {
       list = list.child(section().child(detail(format!("{} more unresolved files", count - 100))));
@@ -327,6 +473,8 @@ impl Review {
       "Choose another folder"
     } else if partial {
       "Connect matching files"
+    } else if check.current_location {
+      "Retry originals"
     } else if p.reconnect {
       "Reconnect folder"
     } else {

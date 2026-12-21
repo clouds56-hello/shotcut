@@ -35,6 +35,24 @@ pub use waveform::{TrackWave, Waveform};
 pub type ColorReading = std::result::Result<Arc<review_render::ColorReport>, String>;
 pub type Image = std::result::Result<Still, String>;
 
+pub struct MonitorError {
+  pub message: String,
+  pub missing: Option<review_media::MissingOriginal>,
+}
+
+impl From<anyhow::Error> for MonitorError {
+  fn from(error: anyhow::Error) -> Self {
+    Self {
+      missing: error
+        .downcast_ref::<review_media::MissingOriginal>()
+        .cloned(),
+      message: format_error(error),
+    }
+  }
+}
+
+pub type MonitorImage = std::result::Result<Still, MonitorError>;
+
 #[derive(Clone)]
 pub enum Overlay {
   None,
@@ -148,7 +166,7 @@ impl Request {
     engine: &mut Engine,
     reference: bool,
     current: &dyn Fn() -> bool,
-  ) -> Option<Image> {
+  ) -> Option<MonitorImage> {
     if !current() {
       return None;
     }
@@ -166,7 +184,7 @@ impl Request {
             engine.with_originals(render)
           }else{render(engine)}
         })
-        .map_err(format_error)
+        .map_err(MonitorError::from)
     })
   }
 
@@ -495,8 +513,8 @@ struct Displayed {
   epoch: u64,
   at: Time,
   latency: Duration,
-  image: Option<Image>,
-  reference: Option<Image>,
+  image: Option<MonitorImage>,
+  reference: Option<MonitorImage>,
 }
 
 enum Ready {
@@ -1108,7 +1126,7 @@ impl Preview {
     }
     changed
   }
-  pub fn image(&self, reference: bool) -> Option<&Image> {
+  pub fn image(&self, reference: bool) -> Option<&MonitorImage> {
     self.latest.as_ref().and_then(|s| {
       if reference {
         s.reference.as_ref()

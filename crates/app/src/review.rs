@@ -551,7 +551,16 @@ impl Review {
     }
   }
 
+  pub(crate) fn folder_label(&self, id: &review_core::Id) -> String {
+    self
+      .root
+      .folder_label(id)
+      .unwrap_or_else(|| id.as_str())
+      .to_owned()
+  }
+
   fn comparison_changed(&mut self) {
+    self.folders.follow_comparison(&self.model);
     let auditioning_a = self.audition == model::Audition::A;
     let restored = self.model.constrain_comparison().unwrap_or_else(|e| {
       self.document_error = Some(format!("Could not restore the overlay tracks · {e:#}"));
@@ -654,7 +663,8 @@ impl Review {
         Change::Confirm(proposal) => {
           ensure!(
             proposal.check.generation == self.folders.locations.generation
-              && proposal.check.token == self.model.status.token,
+              && proposal.check.token == self.model.status.token
+              && self.folders.matches_proposal(&proposal),
             "The project or folder settings changed. Check the folder again."
           );
           if return_to_files {
@@ -673,7 +683,14 @@ impl Review {
               || locations.generation == self.folders.locations.generation,
             "The folder changed again. Review its current location."
           );
-          self.changed_locations(locations);
+          if locations.generation == prior {
+            // Reattaching the same disk can restore a failed sample
+            // without changing its mapping. The working browser scans
+            // on entry, but no scan covers files exclusive to A.
+            self.refresh_files(vec![], self.model.reference.is_some());
+          } else {
+            self.changed_locations(locations);
+          }
           browse
         }
       };
@@ -841,6 +858,7 @@ impl Review {
     changed |= self.poll_versions();
     changed |= self.library.poll(&self.model);
     changed |= self.poll_comments();
+    changed |= self.folders.follow_comparison(&self.model);
     changed |= self.poll_folders();
     changed |= self.poll_proxies();
     if let Some(update) = self.files.poll(
@@ -932,6 +950,37 @@ impl Review {
     changed
   }
 
+  /// Use the failed sample on its own side. Looking up a selected source
+  /// in B can suggest the wrong card after a replacement in the edit.
+  pub(crate) fn missing_original(&self, reference: bool) -> Option<&review_media::MissingOriginal> {
+    let m = &self.model;
+    if (reference && m.reference.is_none())
+      || m
+        .gap_at(reference, self.preview.at().unwrap_or(m.at))
+        .is_some()
+    {
+      return None;
+    }
+    if m.plot_source().is_some() {
+      if reference {
+        m.plot_error()
+          .is_none()
+          .then_some(self.reference_wave.missing.as_ref())
+          .flatten()
+      } else {
+        self.source_wave.missing.as_ref()
+      }
+    } else {
+      self
+        .preview
+        .image(reference)?
+        .as_ref()
+        .err()?
+        .missing
+        .as_ref()
+    }
+  }
+
   pub fn status(&self, window: &Window) -> Value {
     let m = &self.model;
     let t = &self.transport;
@@ -960,12 +1009,13 @@ impl Review {
     } else {
       p.image(true)
         .and_then(|i| i.as_ref().err())
-        .map(String::as_str)
+        .map(|e| e.message.as_str())
     };
     let error = p
       .image(false)
       .filter(|_| b_gap.is_none())
       .and_then(|i| i.as_ref().err())
+      .map(|e| &e.message)
       .or(p.error.as_ref());
     let mut status = json!({
       "version":crate::VERSION, "build":crate::BUILD,"process_id":std::process::id(),
@@ -1040,6 +1090,7 @@ impl Review {
       "library_first":self.library.group(m.scope).ids.get(self.library.group(m.scope).visible.start),
       "find_open":self.find.is_some(),
       "media_files":self.files.status(), "folder_panel":self.folders.status(),
+      "offline_folder":{"a":self.missing_original(true).map(|m|&m.folder),"b":self.missing_original(false).map(|m|&m.folder)},
       "file_tiles":p.files.samples.len(), "file_tiles_pending":p.files.pending,
       "file_tile_errors":p.files.samples.values().filter(|v|v.is_err()).count(),
       "file_start":self.files.visible.start, "file_end":self.files.visible.end,

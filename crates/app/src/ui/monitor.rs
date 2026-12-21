@@ -698,7 +698,40 @@ impl Review {
       .justify_center()
       .items_center()
       .overflow_hidden();
-    if let Some(id) = m.plot_source() {
+    if let Some(location) = self.missing_original(reference) {
+      let name = self.folder_label(&location.folder);
+      let path = self.file_location(Some(&location.folder), &location.path);
+      let id = if reference {
+        "locate-reference-folder"
+      } else {
+        "locate-working-folder"
+      };
+      surface = surface
+        .px_3()
+        .gap_2()
+        .child(Icon::Folder.draw(AMBER, 24.))
+        .child(strong("Original offline", AMBER, 14.))
+        .child(panels::detail(path).max_w_full().text_center())
+        .when(
+          !self.show_library || !self.files.open || !self.folders.open,
+          |s| {
+            s.child(
+              clickable(id, format!("Show source folder · {name}"))
+                .gap_2()
+                .px_2()
+                .h(px(30.))
+                .rounded(px(5.))
+                .bg(rgb(RAISED))
+                .hover(|s| s.bg(rgb(HOVER)))
+                .child(Icon::Link.draw(MINT, 16.))
+                .child(strong("Show source folder", MINT, 12.))
+                .on_click(
+                  cx.listener(|v, _, w, c| v.apply(Action::FolderPanel { open: true }, w, c)),
+                ),
+            )
+          },
+        );
+    } else if let Some(id) = m.plot_source() {
       surface = surface.child(self.plot(id, reference));
     } else if let Some(gap) = m.gap_at(reference, self.preview.at().unwrap_or(m.at)) {
       let color = if reference { BLUE } else { MINT };
@@ -797,7 +830,7 @@ impl Review {
               .px_5()
               .text_size(px(12.))
               .text_color(rgb(SOFT))
-              .child(err.clone()),
+              .child(err.message.clone()),
           )
           .when(
             !reference && (!self.show_library || !self.files.open),

@@ -1,6 +1,10 @@
 //! The system picker grants a local folder. The application still asks
 //! before remembering that folder or changing which originals it supplies.
-use crate::{media_files::Group, review::Review};
+use crate::{
+  media_files::Group,
+  model::{Model, ReferenceSource},
+  review::Review,
+};
 use anyhow::{Context as _, Result, ensure};
 use gpui::Context;
 use review_agent::{FolderCheck, FolderSummary, Folders, Session};
@@ -8,7 +12,10 @@ use review_core::{Id, Project};
 use serde_json::{Value, json};
 use std::{
   path::{Path, PathBuf},
-  sync::mpsc::{self, Receiver, TryRecvError},
+  sync::{
+    Arc,
+    mpsc::{self, Receiver, TryRecvError},
+  },
   thread,
 };
 use uuid::Uuid;
@@ -18,6 +25,7 @@ pub struct Proposal {
   pub files: Vec<String>,
   pub check: FolderCheck,
   pub reconnect: bool,
+  pub reference: Option<Arc<Project>>,
 }
 
 pub struct Browse {
@@ -45,6 +53,7 @@ pub struct Panel {
   pub open: bool,
   pub locations: Folders,
   pub rows: Vec<FolderSummary>,
+  reference: Option<Arc<Project>>,
   pub proposal: Option<Proposal>,
   pub forget: Option<Id>,
   pub error: Option<String>,
@@ -58,6 +67,7 @@ impl Panel {
     let mut panel = Self {
       open: false,
       rows: vec![],
+      reference: None,
       locations,
       proposal: None,
       forget: None,
@@ -71,9 +81,44 @@ impl Panel {
   }
 
   pub fn refresh(&mut self, project: &Project) {
-    let mut rows = self.locations.summary(project);
+    let mut rows = self
+      .locations
+      .summary_with(project, self.reference.as_deref());
     rows.sort_by_cached_key(|row| self.name(&row.id).to_lowercase());
     self.rows = rows;
+  }
+
+  fn matches(&self, reference: Option<&Arc<Project>>) -> bool {
+    match (&self.reference, reference) {
+      (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+      (None, None) => true,
+      _ => false,
+    }
+  }
+
+  pub fn matches_proposal(&self, p: &Proposal) -> bool {
+    !p.reconnect || self.matches(p.reference.as_ref())
+  }
+
+  /// Generated image comparisons use the same original inputs. A
+  /// candidate file is provisional and cannot authorize a replacement.
+  pub fn follow_comparison(&mut self, m: &Model) -> bool {
+    let next = m.reference.as_ref().and_then(|r| match r.source {
+      ReferenceSource::Candidate { .. }
+      | ReferenceSource::BeforeGrade { .. }
+      | ReferenceSource::ClipFraming { .. } => None,
+      _ => Some(&r.project),
+    });
+    if self.matches(next) {
+      return false;
+    }
+    self.reference = next.cloned();
+    self.refresh(&m.project);
+    if self.proposal.as_ref().is_some_and(|p| p.reconnect) || self.forget.is_some() {
+      self.reset();
+      self.error = Some("The comparison changed. Check the folder again.".into());
+    }
+    true
   }
 
   pub fn status(&self) -> Value {
@@ -147,6 +192,11 @@ impl Panel {
   ) -> Result<()> {
     let known = self.locations.clone();
     let reconnect = folder.is_some();
+    let reference = if reconnect {
+      self.reference.clone()
+    } else {
+      None
+    };
     self.open = true;
     self.start("Checking originals…", move || {
       let (directory, files) = chosen_folder(&paths, reconnect)?;
@@ -165,7 +215,7 @@ impl Panel {
         }
       }
       let id = folder.unwrap_or_else(Folders::new_id);
-      let check = session.check_folder(token, &id, &directory)?;
+      let check = session.check_folder_with(token, &id, &directory, reference.as_deref())?;
       ensure!(
         check.generation == known.generation,
         "Folders changed. Choose the folder again."
@@ -175,6 +225,7 @@ impl Panel {
         files,
         check,
         reconnect,
+        reference,
       }))
     })
   }
@@ -182,26 +233,32 @@ impl Panel {
   pub fn connect(&mut self, session: Session, allow_missing: bool) -> Result<()> {
     let p = self.proposal.take().context("Choose a folder first")?;
     ensure!(
-      p.check.eligible(allow_missing),
+      self.matches_proposal(&p) && p.check.eligible(allow_missing),
       "Choose a folder with matching originals"
     );
     self.start("Connecting folder…", move || {
       let prior = p.check.generation;
-      let locations = session.connect_folder(
+      let locations = session.connect_folder_with(
         p.check.token,
         &p.check.folder,
         prior,
         &p.directory,
         allow_missing,
+        p.reference.as_deref(),
       )?;
-      let group = if !p.check.problems.is_empty() {
+      let group = if !p.check.working.problems.is_empty() {
         Group::Issues
-      } else if p.reconnect && p.check.verified > 0 {
+      } else if p.reconnect && p.check.working.verified > 0 {
         Group::Linked
       } else {
         Group::New
       };
-      let browse = Some(Browse {
+      // A directory only used by A has no linked working files. Keep the
+      // folder list visible and leave the parked browser intact.
+      let only_a = p.check.reference_only.is_some()
+        && p.check.working.verified == 0
+        && p.check.working.problems.is_empty();
+      let browse = (!only_a).then_some(Browse {
         folder: Some(p.check.folder),
         files: p.files,
         group,

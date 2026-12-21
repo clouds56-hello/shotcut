@@ -36,31 +36,8 @@ pub struct Folders {
   paths: BTreeMap<Id, PathBuf>,
 }
 
-#[derive(Serialize)]
-pub struct FolderSummary {
-  pub id: Id,
-  pub connected: bool,
-  pub files: usize,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct FolderCheck {
-  pub folder: Id,
-  pub generation: Uuid,
-  pub token: Uuid,
-  pub verified: usize,
-  pub full: usize,
-  pub problems: BTreeMap<Id, LinkState>,
-}
-
-impl FolderCheck {
-  pub fn eligible(&self, allow_missing: bool) -> bool {
-    self.problems.is_empty()
-      || (allow_missing
-        && self.verified > 0
-        && self.problems.values().all(|v| *v == LinkState::Missing))
-  }
-}
+mod checks;
+pub use checks::{FolderCheck, FolderFiles, FolderSummary};
 
 impl FolderStore {
   pub fn new(dir: PathBuf, project: Uuid) -> Self {
@@ -177,28 +154,6 @@ impl FolderStore {
 }
 
 impl Folders {
-  pub fn summary(&self, project: &Project) -> Vec<FolderSummary> {
-    let mut counts = BTreeMap::new();
-    for id in self.paths.keys() {
-      counts.insert(id.clone(), 0usize);
-    }
-    for (_, entry) in project.entries() {
-      if let Object::Media(media) = &entry.object
-        && let Some(id) = &media.folder
-      {
-        *counts.entry(id.clone()).or_default() += 1;
-      }
-    }
-    counts
-      .into_iter()
-      .map(|(id, files)| FolderSummary {
-        connected: self.paths.contains_key(&id),
-        id,
-        files,
-      })
-      .collect()
-  }
-
   pub fn directory(&self, id: &Id) -> Option<&Path> {
     self.paths.get(id).map(PathBuf::as_path)
   }
@@ -227,46 +182,35 @@ impl Session {
     )
   }
 
+  pub(crate) fn folder_reference(
+    &self,
+    reference: Option<&crate::Origin>,
+  ) -> Result<Option<Project>> {
+    let Some(reference) = reference else {
+      return Ok(None);
+    };
+    let version = self.read_version(reference)?;
+    if version.project_id != self.work()?.status()?.project {
+      return Err(review_store::Error::Unrelated.into());
+    }
+    Ok(Some(version.project))
+  }
+
   pub fn check_folder(&self, token: Uuid, folder: &Id, directory: &Path) -> Result<FolderCheck> {
+    self.check_folder_with(token, folder, directory, None)
+  }
+
+  pub fn check_folder_with(
+    &self,
+    token: Uuid,
+    folder: &Id,
+    directory: &Path,
+    reference: Option<&Project>,
+  ) -> Result<FolderCheck> {
     let state = self.checked(token)?;
     let known = self.folder_store(state.status.project).load()?;
     let target = MediaRoot::new(directory)?;
-    let mut check = FolderCheck {
-      folder: folder.clone(),
-      generation: known.generation,
-      token,
-      verified: 0,
-      full: 0,
-      problems: BTreeMap::new(),
-    };
-    for (id, entry) in state.project.entries() {
-      let Object::Media(m) = &entry.object else {
-        continue;
-      };
-      if m.folder.as_ref() != Some(folder) {
-        continue;
-      }
-      let Some(saved) = &m.identity else {
-        check.problems.insert(id.clone(), LinkState::Unverified);
-        continue;
-      };
-      let full = saved.sha256.is_some();
-      match target.verify(m, &m.path, full) {
-        Ok(()) => {
-          check.verified += 1;
-          check.full += usize::from(full);
-        }
-        Err(e) => {
-          let kind = match e.downcast_ref::<std::io::Error>() {
-            Some(err) if err.kind() == std::io::ErrorKind::NotFound => LinkState::Missing,
-            Some(_) => LinkState::Unreadable,
-            None => LinkState::Different,
-          };
-          check.problems.insert(id.clone(), kind);
-        }
-      }
-    }
-    Ok(check)
+    Ok(known.check(token, folder, &target, &state.project, reference))
   }
 
   pub fn connect_folder(
@@ -277,13 +221,30 @@ impl Session {
     directory: &Path,
     allow_missing: bool,
   ) -> Result<Folders> {
+    self.connect_folder_with(token, folder, generation, directory, allow_missing, None)
+  }
+
+  pub fn connect_folder_with(
+    &self,
+    token: Uuid,
+    folder: &Id,
+    generation: Uuid,
+    directory: &Path,
+    allow_missing: bool,
+    reference: Option<&Project>,
+  ) -> Result<Folders> {
     let directory = directory.canonicalize()?;
     if directory.parent().is_none() {
       return Err(Error::Invalid(
         "select a media folder, not the filesystem root",
       ));
     }
-    let check = self.check_folder(token, folder, &directory)?;
+    let check = self.check_folder_with(token, folder, &directory, reference)?;
+    if check.assigned_to.is_some() {
+      return Err(Error::Invalid(
+        "directory already connected to another source folder",
+      ));
+    }
     if !check.eligible(allow_missing) {
       return Err(Error::Invalid(
         "folder contains missing, unverified or different originals. Inspect the folder check first",

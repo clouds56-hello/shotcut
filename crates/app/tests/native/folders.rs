@@ -98,6 +98,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
     wrong["folder_panel"]["check"]["problems"][input],
     "different"
   );
+  assert_eq!(wrong["folder_panel"]["check"]["assigned_to"], *b);
   app.readback("conflict")?;
   key("escape")?;
   let check = choose(&app, a, &["New disk"])?;
@@ -144,6 +145,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
     v["comparison_error"].is_string() && v["folder_panel"]["generation"] == detached["generation"]
   })?;
   ensure!(lost["error"].is_null() && lost["sides"] == 2 && lost["media_files"]["open"] == false);
+  assert_eq!(lost["offline_folder"], json!({"a":a,"b":null}));
   app.readback("left-offline")?;
   let host = review_agent::Session {
     working: Some(project.join("take.changes")),
@@ -168,5 +170,277 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
     assert_eq!(again.get_pixel(x, 325), compare.get_pixel(x, 325));
   }
   ensure!(red_pixels(&again) > 45_000 && docs()? == bytes);
+
+  // Only the comparison now refers to the disconnected card. Repair
+  // must not add the originals back to B or jump to the New group.
+  let hill = report["report"]["sources"]
+    .as_object()
+    .unwrap()
+    .iter()
+    .find(|(_, s)| s["folder"] == *a && s["path"] == "002.png")
+    .unwrap()
+    .0;
+  let removed =
+    app.send(json!({"op":"apply","token":edited["token"],"edits":[{"op":"remove","id":hill}]}))?;
+  app.wait(|v| v["token"] == removed["token"])?;
+  let bytes = docs()?;
+  let before = app
+    .send(json!({"op":"folders","reference":{"kind":"revision","revision":published["base"]}}))?;
+  let unmap=app.send(json!({"op":"disconnect_folder","token":removed["token"],"folder":a,"generation":before["generation"]}))?;
+  let offline = app.wait(|v| {
+    v["comparison_error"].is_string() && v["folder_panel"]["generation"] == unmap["generation"]
+  })?;
+  let card_row = offline["folder_panel"]["folders"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|r| r["id"] == *a)
+    .context("lost comparison directory")?;
+  assert_eq!(card_row["files"], 0);
+  assert_eq!(card_row["reference_only"], 2);
+  assert_eq!(card_row["connected"], false);
+  app.readback("show-a")?;
+  click(468, 404)?;
+  app.wait(|v| v["folder_panel"]["open"] == true && v["media_files"]["checked"] == true)?;
+  assert_eq!(offline["offline_folder"]["a"], *a);
+  app.readback("only-a")?;
+  let second = dir.join("New disk/002.png");
+  let held = dir.join("held.png");
+  fs::rename(&second, &held)?;
+  let incomplete = choose(&app, a, &["New disk"])?;
+  assert_eq!(
+    incomplete["folder_panel"]["check"]["reference_only"]["verified"],
+    1
+  );
+  assert_eq!(
+    incomplete["folder_panel"]["check"]["reference_only"]["problems"][hill],
+    "missing"
+  );
+  app.readback("only-a-partial")?;
+  key("escape")?;
+  fs::rename(&held, &second)?;
+  let initial = choose(&app, a, &["New disk"])?;
+  assert_eq!(
+    initial["folder_panel"]["check"]["reference_only"]["verified"],
+    2
+  );
+  app.readback("only-a-check")?;
+  app.send(json!({"op":"compare","revision":null}))?;
+  let stale = app.wait(|v| v["folder_panel"]["check"].is_null() && v["compare"].is_null())?;
+  assert!(
+    stale["folder_panel"]["error"]
+      .as_str()
+      .unwrap_or_default()
+      .contains("comparison")
+  );
+  assert_eq!(stale["folder_panel"]["generation"], unmap["generation"]);
+  app.send(json!({"op":"compare","revision":published["base"]}))?;
+  app.wait(|v| v["comparison_error"].is_string() && v["compare"] == published["base"])?;
+  let old = choose(&app, a, &["New disk"])?;
+  assert_eq!(old["folder_panel"]["check"]["verified"], 0);
+  assert_eq!(
+    old["folder_panel"]["check"]["reference_only"]["verified"],
+    2
+  );
+  app.readback("recover-a")?;
+  click(138, 609)?;
+  let ok = app.wait(|v| {
+    v["folder_panel"]["generation"] != unmap["generation"]
+      && v["folder_panel"]["progress"].is_null()
+      && v["ready"] == true
+      && v["comparison_error"].is_null()
+  })?;
+  assert_eq!(ok["source"], *input);
+  assert_eq!(ok["sequence_at"], restored["sequence_at"]);
+  assert_eq!(ok["compare"], published["base"]);
+  assert_eq!(ok["token"], removed["token"]);
+  assert_eq!(ok["folder_panel"]["open"], true);
+  assert_eq!(ok["media_files"]["folder"], old["media_files"]["folder"]);
+  ensure!(red_pixels(&app.capture("only-a-restored")?) > 45_000 && docs()? == bytes);
+
+  // A drive disappears then comes back at exactly the same path.
+  // There is no mapping change to trigger a redraw in this case.
+  let drive = dir.join("New disk");
+  fs::rename(&drive, &red)?;
+  app.send(json!({"op":"compare","revision":null}))?;
+  app.wait(|v| v["compare"].is_null())?;
+  app.send(json!({"op":"compare","revision":published["base"]}))?;
+  app.wait(|v| v["offline_folder"]["a"] == *a)?;
+  fs::rename(&red, &drive)?;
+  let retry = choose(&app, a, &["New disk"])?;
+  assert_eq!(retry["folder_panel"]["check"]["current_location"], true);
+  app.readback("same-folder")?;
+  click(138, 609)?;
+  let final_state = app.wait(|v| {
+    v["comparison_error"].is_null() && v["ready"] == true && v["folder_panel"]["progress"].is_null()
+  })?;
+  assert_eq!(
+    final_state["folder_panel"]["generation"],
+    ok["folder_panel"]["generation"]
+  );
+  ensure!(red_pixels(&app.capture("rechecked")?) > 45_000 && docs()? == bytes);
+  app.quit()
+}
+
+#[test]
+fn tell_three_identically_named_camera_directories_apart() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("camera-roots")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let mut host = review_agent::Session {
+    working: Some(project.join("take.changes")),
+    project: Some(project.join("first-light.review")),
+    media_root: Some(project.clone()),
+    locations: Some(dir.join("locations")),
+    ..Default::default()
+  };
+  let invoke = |session: &review_agent::Session, op: Value| -> Result<Value> {
+    session
+      .execute(serde_json::from_value(op)?)
+      .map_err(Into::into)
+  };
+  let mut state = invoke(&host, json!({"op":"folders"}))?;
+  let token = state["token"].clone();
+  let mut items = Vec::new();
+  for (name, shade) in [("Left", 170), ("Right", 50), ("Backup", 170)] {
+    let path = dir.join(name).join("DCIM");
+    fs::create_dir_all(&path)?;
+    image::RgbImage::from_pixel(128, 72, image::Rgb([shade, 24u8, 50]))
+      .save(path.join("001.png"))?;
+    if name == "Backup" {
+      continue;
+    }
+    host.source_folder = Some(path);
+    let id = format!("card-{}", name.to_lowercase());
+    state = invoke(
+      &host,
+      json!({"op":"connect_folder","token":token,"folder":id,"generation":state["generation"]}),
+    )?;
+    items.push(json!({"id":id,"folder":id,"name":"Still","path":"001.png"}));
+  }
+  invoke(
+    &host,
+    json!({"op":"import","token":token,"folder_generation":state["generation"],"items":items}),
+  )?;
+  let bytes = || -> Result<_> {
+    Ok((
+      fs::read(project.join("take.changes"))?,
+      fs::read(project.join("first-light.review"))?,
+    ))
+  };
+  let before = bytes()?;
+  let app = Hidden::open(&dir, &project, 960, 680, &out)?;
+  let key = |key: &str| app.send(json!({"op":"key_test","key":key}));
+  let query = |text: &str| app.send(json!({"op":"text_test","text":text}));
+  app.send(json!({"op":"select_source","id":"card-left"}))?;
+  key("cmd-f")?;
+  query("left/dcim/001")?;
+  assert_eq!(app.view()?["library_size"], 1);
+  app.capture("left")?;
+  key("escape")?;
+  app.send(json!({"op":"folder_panel","open":true}))?;
+  app.wait(|v| v["media_files"]["checked"] == true)?;
+  app.capture("cards")?;
+  let card = json!("card-left");
+  let wrong = choose(&app, &card, &["Right/DCIM"])?;
+  assert_eq!(wrong["folder_panel"]["check"]["assigned_to"], "card-right");
+  app.capture("other")?;
+  key("escape")?;
+  let backup = choose(&app, &card, &["Backup/DCIM"])?;
+  assert_eq!(backup["folder_panel"]["check"]["verified"], 1);
+  app.capture("copy")?;
+  key("escape")?;
+  app.send(json!({"op":"browse_folder","folder":"card-right"}))?;
+  connected(&app, &json!("card-right"))?;
+  app.capture("new")?;
+  app.send(json!({"op":"pointer_test","from":[206,111]}))?;
+  assert_eq!(app.view()?["media_files"]["group"], "linked");
+  key("cmd-f")?;
+  query("right/dcim/001")?;
+  assert_eq!(app.view()?["media_files"]["matches"], 1);
+  app.capture("right")?;
+  ensure!(bytes()? == before);
+  app.quit()
+}
+
+#[test]
+fn find_the_missing_original_from_a_picture_or_waveform() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let out = capture_directory("offline-monitor")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let card = dir.join("Sound unit");
+  fs::create_dir(&card)?;
+  for file in ["bells.wav", "ridge.mp4"] {
+    fs::copy(project.join(file), card.join(file))?;
+  }
+  let mut host = review_agent::Session {
+    working: Some(project.join("take.changes")),
+    project: Some(project.join("first-light.review")),
+    locations: Some(dir.join("locations")),
+    source_folder: Some(card.clone()),
+    media_root: Some(project.clone()),
+    ..Default::default()
+  };
+  let invoke = |session: &review_agent::Session, op: Value| -> Result<Value> {
+    Ok(session.execute(serde_json::from_value(op)?)?)
+  };
+  let initial = invoke(&host, json!({"op":"folders"}))?;
+  let folder = json!("microphone");
+  let saved = invoke(
+    &host,
+    json!({"op":"connect_folder","token":initial["token"],"generation":initial["generation"],"folder":folder}),
+  )?;
+  let next = invoke(
+    &host,
+    json!({"op":"import","token":initial["token"],"folder_generation":saved["generation"],"items":[
+      {"id":"recorder","name":"Recording","folder":folder,"path":"bells.wav"},
+      {"id":"rushes","name":"Rushes","folder":folder,"path":"ridge.mp4"}
+    ]}),
+  )?;
+  let token = &next["token"];
+  let documents = || -> Result<_> {
+    Ok((
+      fs::read(project.join("take.changes"))?,
+      fs::read(project.join("first-light.review"))?,
+    ))
+  };
+  let before = documents()?;
+  let moved = dir.join("Moved");
+  fs::rename(&card, &moved)?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  app.send(json!({"op":"select_source","id":"rushes"}))?;
+  app.wait(|v| v["offline_folder"]["b"] == folder && v["error"].is_string())?;
+  app.readback("clip")?;
+  app.send(json!({"op":"select_source","id":"recorder"}))?;
+  app.wait(|v| {
+    v["waveform_pending"] == false
+      && v["offline_folder"]["b"] == folder
+      && v["source_waveform"] == 0
+  })?;
+  app.readback("audio")?;
+  app.send(json!({"op":"pointer_test","from":[678,375]}))?;
+  app.wait(|v| v["folder_panel"]["open"] == true && v["media_files"]["checked"] == true)?;
+  app.readback("audio-location")?;
+  host.source_folder = Some(moved);
+  let restored = invoke(
+    &host,
+    json!({"op":"connect_folder","token":token,"generation":saved["generation"],"folder":folder}),
+  )?;
+  let sound = app.wait(|v| {
+    v["folder_panel"]["generation"] == restored["generation"] && v["source_waveform"] == 1100
+  })?;
+  assert_eq!(sound["offline_folder"], json!({"a":null,"b":null}));
+  assert_eq!(sound["source"], "recorder");
+  app.capture("waveform")?;
+  app.send(json!({"op":"select_source","id":"rushes"}))?;
+  assert_eq!(app.ready()?["token"], *token);
+  app.capture("movie")?;
+  ensure!(documents()? == before);
   app.quit()
 }

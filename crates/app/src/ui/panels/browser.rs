@@ -184,7 +184,9 @@ impl Review {
         .link(&id)
         .map(|l| l.state)
         .filter(|s| s.offline());
-      let error = state.is_some() || self.preview.thumbs.get(&id).is_some_and(|i| i.is_err());
+      let error = state.is_some()
+        || self.preview.thumbs.get(&id).is_some_and(|i| i.is_err())
+        || (selected && self.source_wave.missing.is_some());
       let note = self.library.notes.get(&id).copied();
       let (hint, layer, when) = match self.library.parts.get(&id) {
         Some(review_core::SourceMatch::Layer { layer, source, at }) => (

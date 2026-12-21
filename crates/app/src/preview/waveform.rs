@@ -91,6 +91,7 @@ pub struct Waveform {
   pub peak: [f32; 2],
   pub tracks: BTreeMap<Id, TrackWave>,
   pub error: Option<String>,
+  pub missing: Option<review_media::MissingOriginal>,
   work: Option<Receiver<Result<Analysis>>>,
   cancel: Option<Sender<()>>,
   progress: Arc<AtomicU8>,
@@ -140,7 +141,11 @@ impl Waveform {
         self.peak = analysis.mix.peak;
         self.tracks = analysis.tracks;
       }
-      Ok(Err(e)) => self.error = Some(format_error(e)),
+      Ok(Err(e)) => {
+        let err = MonitorError::from(e);
+        self.error = Some(err.message);
+        self.missing = err.missing;
+      }
       Err(mpsc::TryRecvError::Empty) => {
         let now = self.percent();
         return std::mem::replace(&mut self.last, now) != now;

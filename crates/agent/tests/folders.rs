@@ -194,3 +194,145 @@ fn reconnect_two_cuts_and_history_without_copying_or_rewriting_sources() -> Resu
   assert!(!root.join("002.png").exists());
   Ok(())
 }
+
+#[test]
+fn check_only_additional_originals_of_the_requested_reference() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let here = dir.path().canonicalize()?;
+  let card = here.join("A");
+  let new_disk = here.join("B");
+  fs::create_dir(&card)?;
+  let file = here.join("edit.review");
+  let work = here.join("edit.changes");
+  let history = History::create(&file)?;
+  let state = history
+    .checkout(history.head(&"main".parse().unwrap())?, &work)?
+    .status()?;
+  let host = Session {
+    project: Some(file.clone()),
+    working: Some(work.clone()),
+    media_root: Some(here.clone()),
+    locations: Some(here.join("locations")),
+    source_folder: Some(card.clone()),
+    ..Default::default()
+  };
+  put(&card.join("sky.png"), 99)?;
+  put(&card.join("hill.png"), 114)?;
+  let initial = run(&host, json!({"op":"folders"}))?;
+  let attach = run(
+    &host,
+    json!({"op":"connect_folder","token":state.token,"generation":initial["generation"],"folder":"card-a"}),
+  )?;
+  let imported = run(
+    &host,
+    json!({"op":"import","token":state.token,"folder_generation":attach["generation"],"full":true,"items":[
+      {"id":"sky","path":"sky.png","name":"Sky","folder":"card-a"},
+      {"id":"hill","path":"hill.png","name":"Hill","folder":"card-a"}
+    ]}),
+  )?;
+  let saved = run(
+    &host,
+    json!({"op":"publish","token":imported["token"],"branch":"main","message":"Two plates"}),
+  )?;
+  let reference = json!({"kind":"revision","revision":saved["base"]});
+  let edit = run(
+    &host,
+    json!({"op":"apply","token":saved["token"],"edits":[{"op":"remove","id":"hill"}]}),
+  )?;
+  let token = &edit["token"];
+  let snapshots = || -> Result<_> { Ok((fs::read(&file)?, fs::read(&work)?)) };
+  let before = snapshots()?;
+  let fronts = run(&host, json!({"op":"folders","reference":reference}))?;
+  let row = &fronts["folders"][0];
+  assert_eq!(row["files"], 1);
+  assert_eq!(row["reference_only"], 1);
+  assert_eq!(
+    run(&host, json!({"op":"folders"}))?["folders"][0]["reference_only"],
+    0
+  );
+  let check = json!({"op":"check_folder","folder":"card-a","token":token,"reference":reference});
+  let verified = run(&host, check.clone())?;
+  assert_eq!(verified["current_location"], true);
+  assert_eq!(verified["full"], 1);
+  assert_eq!(verified["reference_only"]["full"], 1);
+  assert!(!verified.to_string().contains(here.to_str().unwrap()));
+  let conflict = run(
+    &host,
+    json!({"op":"check_folder","folder":"card-b","token":token}),
+  )?;
+  assert_eq!(conflict["assigned_to"], "card-a");
+  assert_eq!(conflict["problems"], json!({}));
+  rejected(
+    &host,
+    json!({"op":"connect_folder","token":token,"folder":"card-b","generation":fronts["generation"]}),
+  )?;
+  rejected(
+    &host,
+    json!({"op":"folders","reference":{"kind":"base","token":saved["token"]}}),
+  )?;
+  let unrelated = here.join("other.review");
+  let second = History::create(&unrelated)?;
+  rejected(
+    &Session {
+      project: Some(unrelated),
+      ..host.clone()
+    },
+    json!({"op":"folders","reference":{"kind":"revision","revision":second.head(&"main".parse().unwrap())?}}),
+  )?;
+
+  fs::rename(&card, &new_disk)?;
+  let moved = Session {
+    source_folder: Some(new_disk.clone()),
+    ..host.clone()
+  };
+  let mut request = json!({"op":"connect_folder","token":token,"folder":"card-a","generation":fronts["generation"],"reference":reference});
+  put(&new_disk.join("hill.png"), 19)?;
+  let wrong = run(&moved, check.clone())?;
+  assert_eq!(wrong["reference_only"]["problems"]["hill"], "different");
+  assert_eq!(wrong["verified"], 1);
+  assert_eq!(wrong["current_location"], false);
+  let subset = run(
+    &moved,
+    json!({"op":"check_folder","token":token,"folder":"card-a"}),
+  )?;
+  assert_eq!(subset["verified"], 1);
+  assert!(subset.get("reference_only").is_none());
+  let mut partial = request.clone();
+  partial["allow_missing"] = json!(true);
+  rejected(&moved, partial.clone())?;
+  fs::rename(new_disk.join("hill.png"), new_disk.join("aside.png"))?;
+  assert_eq!(
+    run(&moved, check.clone())?["reference_only"]["problems"]["hill"],
+    "missing"
+  );
+  rejected(&moved, request.clone())?;
+  fs::rename(new_disk.join("sky.png"), new_disk.join("aside-2.png"))?;
+  rejected(&moved, partial.clone())?;
+  fs::rename(new_disk.join("aside-2.png"), new_disk.join("sky.png"))?;
+  let current = run(&moved, partial)?;
+  rejected(&moved, request.clone())?;
+  request["generation"] = current["generation"].clone();
+  put(&new_disk.join("hill.png"), 114)?;
+  assert_eq!(run(&moved, request)?["generation"], current["generation"]);
+  ensure!(snapshots()? == before);
+
+  // Same folder, path and object ID, different recording.
+  put(&new_disk.join("sky.png"), 212)?;
+  let mut media = run(
+    &moved,
+    json!({"op":"inspect_media","folder":"card-a","path":"sky.png","full":true}),
+  )?;
+  media["kind"] = json!("media");
+  let newer = run(
+    &moved,
+    json!({"op":"apply","token":token,"edits":[{"op":"replace","id":"sky","object":media}]}),
+  )?;
+  let identities = run(
+    &moved,
+    json!({"op":"check_folder","token":newer["token"],"folder":"card-a","reference":reference}),
+  )?;
+  assert_eq!(identities["verified"], 1);
+  assert_eq!(identities["reference_only"]["verified"], 1);
+  assert_eq!(identities["reference_only"]["problems"]["sky"], "different");
+  Ok(())
+}

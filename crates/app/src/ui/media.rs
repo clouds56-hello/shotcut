@@ -64,7 +64,11 @@ impl Review {
           .child(
             column()
               .flex_1()
-              .child(strong("Media files", TEXT, 13.))
+              .child(strong(
+                if width < 270. { "Files" } else { "Media files" },
+                TEXT,
+                13.,
+              ))
               .child(txt(self.folder_title(files.folder_id.as_ref()), SOFT, 11.)),
           )
           .child(Icon::Down.draw(SOFT, 14.))
@@ -215,6 +219,7 @@ impl Review {
     let mut input = None;
     let mut thumbnail = None;
     let mut unreadable = false;
+    let mut issue = None;
     let (name, description, glyph, selected, tooltip) = if new {
       let file = list.file(index);
       let path = Path::new(&file.path);
@@ -293,16 +298,16 @@ impl Review {
         ));
       }
       let location = self.file_location(link.folder.as_ref(), &link.path);
-      if let Some((folder, _)) = location.rsplit_once('/') {
-        desc = format!("{folder}  ·  {desc}");
+      if files.group == Group::Issues {
+        issue = Some(state_name(link.state));
       }
       input = Some(id.clone());
       (
         entry.name.clone(),
-        desc,
+        location.clone(),
         kind(&entry.object).0,
         self.model.source.as_ref() == Some(id),
-        format!("Inspect {location}"),
+        format!("Inspect {location}  ·  {desc}"),
       )
     };
     let color = if files.group == Group::Issues || unreadable {
@@ -328,7 +333,12 @@ impl Review {
           column()
             .flex_1()
             .gap_1()
-            .child(strong(name, TEXT, 12.))
+            .child(
+              row()
+                .gap_1()
+                .child(strong(name, TEXT, 12.).flex_1())
+                .when_some(issue, |r, status| r.child(card(status, AMBER, RAISED))),
+            )
             .child(txt(description, color, 11.)),
         )
         .when(new, |r| r.child(check(selected)))

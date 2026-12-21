@@ -577,9 +577,9 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 
 | Operation | Required fields | Behavior |
 | --- | --- | --- |
-| `folders` | none | List folder IDs, configured flags and reference counts for the working state, plus its token and the local mapping generation |
-| `check_folder` | `token`, `folder` | Check originals in the directory chosen by the host. Returns `verified`, `full`, `problems` by source ID and the local generation |
-| `connect_folder` | `token`, `folder`, `generation` | Check again before recording the location on this machine |
+| `folders` | none | List folder IDs, configured flags, original counts, working token and local generation. Accepts an optional `reference` |
+| `check_folder` | `token`, `folder` | Check the host directory against the working file and an optional `reference`. Report `verified`, `full`, `problems` by source ID and local generation |
+| `connect_folder` | `token`, `folder`, `generation` | Check again before recording the location on this machine. Repeat the same `reference` if used |
 | `disconnect_folder` | `token`, `folder`, `generation` | Forget the local mapping while retaining all saved references |
 | `scan_media` | optional `folder` | List candidate paths under one folder, skipping hidden entries and symbolic links |
 | `media_report` | optional `revision`, `folder` | Check all saved sources and discover candidates and new files under one folder |
@@ -629,7 +629,13 @@ JSON
 "$agent" --working "$work" --media-root local/first-light '{"op":"scan_media","folder":"camera-a"}'
 ```
 
-The two path flags are host configuration and never accepted over a socket. Only a direct process can grant access to another directory. A directory check covers the selected working state. It checks the full digest when one was saved. With `allow_missing: true` at least one file must match and every other problem must be a missing file. Different, unreadable and unverified files always block replacement. A new folder may have zero references. A configured folder can still be offline. Inspect `report.folder_problem` if discovery fails.
+The two path flags are host configuration and never accepted over a socket. Only a direct process can grant access to another directory. A directory check covers the working state by default. It checks the full digest when one was saved. With `allow_missing: true` at least one file must match and every other problem must be a missing file. Different, unreadable and unverified files always block replacement. A new folder may have zero references. A configured folder can still be offline. Inspect `report.folder_problem` if discovery fails.
+
+With a comparison open, supply the same saved input to all three requests. For example, use `"reference":{"kind":"revision","revision":"REVISION_UUID"}` with `folders`, `check_folder` and `connect_folder` and provide the corresponding `--project`. The selector accepts a revision, a checked working snapshot, its base, a thread, a delivery or a rebase preview. An input from a different project is rejected. The native confirmation uses its active comparison automatically. Provisional file matches and grade or framing previews do not extend the check.
+
+- In `folders`, `files` counts distinct working originals. `reference_only` counts additional originals needed for the comparison. A disconnected folder used only by the reference remains visible.
+- In `check_folder`, the top-level counts and problems describe the working state. When needed, the nested `reference_only` object has the same three fields. A file shared by both versions with the same path, identity and digest policy is read once, even if its object ID changed. Two recordings with different identities at the same path must pass independently. The partial-match rule applies to both sets together.
+- `current_location` means the host chose the existing directory. `assigned_to` identifies a different folder already using this directory. This blocks connection even if every file matches. Re-read both selectors and the generation after a change. No check grants permission to skip verification at confirmation.
 
 Use the returned generation as `folder_generation` with `import` and `relink` for external selections. An outdated selection fails even when the working token still matches. Either operation checks again at the time of the write. To verify the saved locator, omit `path` and `folder`. For a candidate, supply its `path` and optional target `folder`. A single-file relink always checks the full digest when saved. A folder move leaves portable locators unchanged and takes effect for every working file and revision on this Mac.
 
@@ -815,7 +821,7 @@ While comparing two audio sources or two sequences on the same timeline, use `{"
 
 Use `{"op":"refresh_alternatives"}` to list sibling working files of the same project. Wait until `view.alternatives_pending` is false. Pass the chosen `alternatives[].status.token` to `compare_working` as `token`. The viewer loads a snapshot for A and leaves B as the active edit target. The socket accepts no file path for this operation. A changed or missing file reports `alternatives_error` and leaves any prior comparison intact. Check the tagged `reference` for the selected working snapshot or revision. Refreshing the list never updates the selected snapshot. End either comparison with `{"op":"compare","revision":null}`.
 
-`{"op":"folder_panel","open":true}` opens source folders. `browse_folder` with `folder` set to a known ID or null selects a directory. `view.folder_panel` reports IDs and any pending check without exposing local paths. `view.media_files.folder` identifies the directory used for new files and candidate searches. These actions leave the working token alone.
+`{"op":"folder_panel","open":true}` opens source folders. `browse_folder` with `folder` set to a known ID or null selects a directory. `view.folder_panel` reports IDs and any pending check without exposing local paths. `view.offline_folder.a` and `view.offline_folder.b` identify the external folder behind a missing image or waveform on each monitor, or return null. `view.media_files.folder` identifies the directory used for new files and candidate searches. These actions leave the working token alone.
 
 `{"op":"mixer_panel","open":true,"placement":"tower"}` selects a sound on the audible side. Omit the placement to keep the current selection. `{"op":"solo_sound","placement":"tower"}` isolates it. Send a null placement to return to the mix. Closing the mixer, inspecting a source or switching sides clears the filter. `view.mixer` includes the selection, audible side, solo, lane and placement counts, analyzed peaks and the last 80 ms of channel levels before and after clamping during playback. While open, `active` identifies the sounds at the cursor. These are transient view operations.
 
