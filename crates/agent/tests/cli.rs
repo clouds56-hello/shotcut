@@ -171,6 +171,28 @@ fn inspect_motion_and_camera_history_without_loading_a_media_file() {
   );
   let data = || fs::read(dir.path().join("cut.changes")).unwrap();
   let unmodified = data();
+  let mut query = json!({"op":"motion_path","scope":{"kind":"placement","sequence":"cut","placement":"slide"},"at":t(1),"samples":2});
+  let answer = run(query.clone());
+  let path = &answer["path"];
+  assert_eq!(path["samples"].as_array().unwrap().len(), 3);
+  assert_eq!(path["target"]["layer"], "flag");
+  let marked = &path["samples"][1];
+  assert_eq!(marked["at"], t(1));
+  assert_eq!(marked["point"]["world"], picture["target"]);
+  assert_eq!(marked["point"]["gate"], json!([0.5, 0.5]));
+  assert_eq!(marked["camera"], picture["camera"]);
+  assert!(marked["eye"].is_null());
+  query["target"] = json!({"layer":"flag"});
+  query["revision"] = first["base"].clone();
+  let earlier = run(query.clone());
+  assert_ne!(answer["from"], earlier["from"]);
+  assert_eq!(
+    earlier["path"]["samples"][1]["point"]["world"],
+    json!([-20., 0., 0.])
+  );
+  query["target"]["layer"] = json!("missing");
+  assert_eq!(call(&dir, query)["ok"], false);
+  assert_eq!(data(), unmodified);
   let conflict = call(
     &dir,
     json!({"op":"apply","token":driven["token"],"edits":[

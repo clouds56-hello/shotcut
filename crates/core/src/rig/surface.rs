@@ -68,27 +68,30 @@ impl Mesh {
 
 impl LayerPose {
   pub(super) fn anchor(&self, anchor: &Anchor) -> Result<[f64; 3], Error> {
-    match anchor.space {
-      AnchorSpace::Rigid => Ok(if anchor.depth == 0.5 {
-        self.world.point(anchor.uv)
+    anchor.locate(self.world, self.mesh.as_ref())
+  }
+}
+
+impl Anchor {
+  /// A visible picture plane and its full layer pose use the same map.
+  pub(crate) fn locate(&self, world: Transform, mesh: Option<&Mesh>) -> Result<[f64; 3], Error> {
+    match self.space {
+      AnchorSpace::Rigid => Ok(if self.depth == 0.5 {
+        world.point(self.uv)
       } else {
-        self
-          .world
-          .point3([anchor.uv[0], anchor.uv[1], anchor.depth])
+        world.point3([self.uv[0], self.uv[1], self.depth])
       }),
       AnchorSpace::Surface => {
-        let uv = self
-          .mesh
-          .as_ref()
-          .filter(|_| anchor.depth == 0.5)
-          .and_then(|m| m.surface_uv(anchor.uv))
+        let uv = mesh
+          .filter(|_| self.depth == 0.5)
+          .and_then(|m| m.surface_uv(self.uv))
           .ok_or_else(|| {
             invalid(
               &self.layer,
               "a surface anchor needs a mesh and a point on its middle plane",
             )
           })?;
-        Ok(self.world.point(uv))
+        Ok(world.point(uv))
       }
     }
   }

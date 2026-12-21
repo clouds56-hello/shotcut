@@ -24,7 +24,9 @@ use budget::Screen;
 mod files;
 mod incoming;
 mod trace;
+mod trails;
 pub(crate) use trace::{Paint, Report};
+pub use trails::{Trail, Trails};
 mod waveform;
 pub use files::FileSample;
 use files::FileTiles;
@@ -40,7 +42,7 @@ pub enum Overlay {
     ratio: f32,
     target: Option<review_render::Point>,
   },
-  Scene(Arc<Guides>),
+  Scene(Arc<Guides>, Option<Arc<trails::Reading>>),
   Framing(Arc<review_core::SuggestedFrame>),
 }
 #[derive(Clone)]
@@ -71,6 +73,7 @@ struct Request {
   inspect_outgoing: Option<Id>,
   pose: Observer,
   frame_layer: Option<(Id, Id)>,
+  path: [Option<Box<review_core::PathRequest>>; 2],
   visibility: Visibility,
   archived: bool,
   scopes: bool,
@@ -253,6 +256,10 @@ impl Request {
             .map(|p| p.world)
         });
     }
+    // Read the posed part before temporary solo and hide remove artwork.
+    let reading = self.path[usize::from(reference)]
+      .as_deref()
+      .and_then(|query| trails::Reading::capture(project, &picture, query));
     visibility.picture(&mut picture);
     let framing = if let Subject::Source(id) = &self.subject
       && self.source_view(project, id, reference) == model::ClipView::Gate
@@ -298,7 +305,7 @@ impl Request {
           // The neutral studio lamp isn't part of the asset.
           guides.lights.clear();
         }
-        (frame, Overlay::Scene(Arc::new(guides)))
+        (frame, Overlay::Scene(Arc::new(guides), reading))
       }
     };
     anyhow::ensure!(current(), "render superseded");
@@ -888,6 +895,7 @@ impl Preview {
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
+          path: trails::requests(m, at),
           visibility: m.visibility.clone(),
           archived: m.archived_sequence().is_some(),
           scopes: self.scopes,

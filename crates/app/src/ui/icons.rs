@@ -30,6 +30,7 @@ pub(super) enum Icon {
   Prepare,
   Trash,
   Guides,
+  Trail,
   Scene,
   Light,
   Canvas,
@@ -136,6 +137,9 @@ impl Icon {
       Self::Scene => glyph!("M10 1.5L18 6v8l-8 4.5L2 14V6z M2 6l8 4.5L18 6 M10 10.5v8"),
       Self::Canvas => glyph!("M2 2h4M2 2v4M14 2h4v4M18 14v4h-4M2 14v4h4M5 6h10v8H5z"),
       Self::Shot => glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M8 6.5l5 3.5-5 3.5z"),
+      Self::Trail => glyph!(
+        "M4 14.2a1.9 1.9 0 1 0 .01 .01M5.9 15h5a3 3 0 0 0 0-6H8a2.8 2.8 0 0 1 0-5.6h7 M13 1l3 2.5L13 6"
+      ),
       Self::Guides => glyph!(
         "M3 3h14v14H3z M8 1v4 M12 1v4 M8 15v4 M12 15v4 M1 8h4 M15 8h4 M1 12h4 M15 12h4 M8 10h4 M10 8v4"
       ),
@@ -205,6 +209,16 @@ impl Render for Tip {
   }
 }
 pub(super) fn clickable(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
+  menu_trigger(id, name, false)
+}
+
+/// An open popup owns the pointer. Its launcher stays named, but its
+/// hover hint must not cover the controls the user is choosing from.
+pub(super) fn menu_trigger(
+  id: impl Into<ElementId>,
+  name: impl Into<SharedString>,
+  open: bool,
+) -> Stateful<Div> {
   let name = name.into();
   let label = name.split("    ").next().unwrap_or(&name).to_string();
   div()
@@ -215,7 +229,9 @@ pub(super) fn clickable(id: impl Into<ElementId>, name: impl Into<SharedString>)
     .cursor_pointer()
     .flex()
     .items_center()
-    .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
+    .when(!open, |el| {
+      el.tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
+    })
 }
 
 pub(super) fn icon(

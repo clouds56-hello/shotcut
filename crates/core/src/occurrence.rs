@@ -7,6 +7,8 @@ mod point;
 pub use point::*;
 mod tracks;
 pub use tracks::*;
+mod trajectory;
+pub use trajectory::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Occurrence {

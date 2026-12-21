@@ -158,6 +158,9 @@ pub enum Action {
   Guides {
     visible: bool,
   },
+  MotionTrails {
+    enabled: bool,
+  },
   FrameLayer {
     enabled: bool,
   },
@@ -529,6 +532,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "b"
             | "z"
             | "g"
+            | "p"
             | "f"
             | "1"
             | "2"

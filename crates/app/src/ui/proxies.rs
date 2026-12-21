@@ -50,9 +50,10 @@ impl Review {
         },
       )
     };
-    clickable(
+    icons::menu_trigger(
       "preview-files",
       "Local video proxies · Prepare, inspect or remove",
+      panel.open,
     )
     .h(px(29.))
     .px(px(6.))
@@ -84,7 +85,7 @@ impl Review {
       self.model.reference.is_none()
         && current.is_some()
         && !panel.local.summary.pieces.is_empty()
-        && (width > 600. || width > 480. && self.model.source.is_none())
+        && (width > 690. || width > 560. && self.model.source.is_none() && !self.model.observing())
         && self.model.overlap().is_none(),
       |b| b.child(strong(label, color, 11.)),
     )

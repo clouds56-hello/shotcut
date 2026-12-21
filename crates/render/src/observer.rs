@@ -40,6 +40,8 @@ impl Observer {
 /// rectangle illustrates the beam. Perspective rays meet at the eye.
 #[derive(Clone, Debug)]
 pub struct Guides {
+  map: Orbit,
+  extent: Size,
   pub include_camera: bool,
   pub eye: Point,
   pub gate: Outline,
@@ -138,7 +140,27 @@ pub struct GuideLink {
   pub to: Point,
 }
 
-#[derive(Clone, Copy)]
+impl Guides {
+  /// Use the projection of this exact observer picture for every
+  /// sample, even when the observer follows a moving subject.
+  pub fn project(&self, world: [f64; 3]) -> Point {
+    self.map.point(world)
+  }
+  pub fn camera_marker(&self, camera: review_core::Camera) -> Point {
+    self.project(camera.world([0., 0., marker_depth(camera.projection, self.extent)]))
+  }
+}
+
+fn marker_depth(projection: Projection, size: Size) -> f64 {
+  match projection {
+    Projection::Perspective { distance } => distance,
+    // The back of a finite example beam gives a parallel camera
+    // a handle. It does not claim a finite projection center.
+    Projection::Orthographic => f64::from(size.width.max(size.height)) * 0.88,
+  }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Orbit {
   right: [f64; 3],
   down: [f64; 3],
@@ -175,12 +197,7 @@ impl Orbit {
     let (sw, sh) = (f64::from(p.size.width), f64::from(p.size.height));
     let fit = cam.fit(size, p.size);
     let [_, _, back] = cam.axes();
-    let depth = match cam.projection {
-      Projection::Perspective { distance } => distance,
-      // Orthographic rays have no finite eye. A short section of the
-      // parallel beam suffices to describe the direction and the gate.
-      Projection::Orthographic => w.max(h) * 0.88,
-    };
+    let depth = marker_depth(cam.projection, size);
     let corners = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
     let gate = corners.map(|[a, b]| {
       let (x, y) = (sw * a * 0.5 / fit, sh * b * 0.5 / fit);
@@ -227,6 +244,8 @@ impl Orbit {
     } * pose.zoom;
     map.scale = [scale / tw, scale / th];
     let guides = Guides {
+      map,
+      extent: size,
       include_camera: pose.include_camera,
       eye: map.point(eye),
       gate: gate.map(|v| map.point(v)),

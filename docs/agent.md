@@ -51,6 +51,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
+| `motion_path` | `scope`, optional `target`, `at` and `samples` | [Camera and part positions](#inspect-a-camera-and-a-moving-part) for one filmed use or one source |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
 | `color_at` | `sequence`, `at`, optional `revision` | List grade IDs and paths through the evaluated picture, including both sides of active joins |
@@ -67,7 +68,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `locate_source`, `cuts`, `pose`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `locate_source`, `cuts`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
@@ -305,6 +306,26 @@ These examples refer to the moving clouds on the first sample project. Probe a p
 ```
 
 `anchor_point` takes scene time and an optional `revision`. Its `world` position includes binding, deformation and the solved parent transform. To relate this sample to the displayed picture, first resolve the shot's trim and time map. Preview visibility and guide switches do not enter this calculation.
+
+### Inspect a camera and a moving part
+
+Choose one placement and supply the sequence time to measure a particular frame. At a transition the incoming and outgoing placements expose independent lenses. A source query uses source time and a 30 Hz inspection grid. Valid sources are a scene, a shot and a clip cut from a shot. The scene needs a target. For a shot, omit `target` to follow its tracking anchor or inspect only an untracked camera.
+
+```json
+{"op":"motion_path","scope":{"kind":"placement","sequence":"film","placement":"pursuit"},"target":{"layer":"lead-glove"},"at":{"ticks":7,"scale":1},"samples":96}
+{"op":"motion_path","scope":{"kind":"source","id":"downhill"},"target":{"layer":"lead-coat","uv":[0.53,0.74]}}
+```
+
+For a recording inside another shot, add `"inside":{"shot":"close","via":["screen"]}` to the placement scope, substituting the recorded shot ID and its ordered containing layer IDs. Use `"via":[]` for a directly filmed clip. Read the route from `occurrences`. The sample stays in the selected camera's own scene and gate. An outer camera sees the recording as a flat picture.
+
+The result includes `from` and `path`. Supply `revision` to examine an older state. No media or viewer is needed.
+
+- `span` is half open. `step` gives the underlying frame interval. The first instant, last playable grid point and an optional exact `at` are kept. `samples` limits regular samples to 2 through 512, with a default of 144. Large sets can reduce the count. `sparse` flags a reduced grid.
+- Each sample has its own `at`, `shot_at` and `timing`. Read `timing.input` for scene or input time. The optional `point` gives `world`, normalized `gate` coordinates, `active`, layer `local` time and layer `timing`. Speeds include the enclosing edits. A held input can still have a moving camera.
+- An inactive layer can still drive a rig. `active` covers authored visibility, span and opacity. It does not test occlusion. `gate` is null without a lens or behind a perspective camera. Values outside the unit square lie outside the frame. A parallel camera has no finite `eye`.
+- `path.connect[i].camera` and `.point` say whether to draw the respective segment from sample `i - 1` to sample `i`. They separate visibility gaps, stepped channels and role boundaries even on a sparse path. The first pair is false. A sampled path can miss finer motion between evaluations.
+
+The native socket also accepts `{"op":"motion_trails","enabled":true}` in [Scene](review.md#inspect-a-moving-subject). In `view.motion_trails`, A and B report their own scope, sample count and `exact` reading for the current picture. While a new path is pending, avoid using a previous placement's values. `show_part` includes the reviewer's temporary visibility choice. This display state is independent of an edit or export.
 
 ## Focus the taking camera
 

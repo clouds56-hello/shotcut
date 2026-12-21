@@ -1,6 +1,9 @@
 use review_core::*;
 use serde_json::{Value, json};
 
+#[path = "rig/paths.rs"]
+mod paths;
+
 fn id(name: &str) -> Id {
   name.parse().unwrap()
 }

@@ -286,6 +286,13 @@ pub enum Request {
     at: Time,
     revision: Option<Uuid>,
   },
+  MotionPath {
+    scope: review_core::PathScope,
+    target: Option<review_core::Anchor>,
+    samples: Option<u16>,
+    at: Option<Time>,
+    revision: Option<Uuid>,
+  },
   AnchorPoint {
     scene: Id,
     at: Time,
@@ -725,6 +732,22 @@ impl Session {
         at,
         revision,
       } => value(self.snapshot(revision)?.frame(&sequence, at)?),
+      MotionPath {
+        scope,
+        target,
+        samples,
+        at,
+        revision,
+      } => {
+        let (from, project) = self.versioned(revision)?;
+        let path = project.motion_path(&review_core::PathRequest {
+          scope,
+          target,
+          samples,
+          at,
+        })?;
+        Ok(json!({"from":from,"path":path}))
+      }
       AnchorPoint {
         scene,
         at,

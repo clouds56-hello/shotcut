@@ -196,7 +196,7 @@ impl Model {
   pub fn position(&self, reference: bool) -> Option<Result<Position<'_>, Gap>> {
     self.position_at(reference, self.at)
   }
-  fn position_at(&self, reference: bool, at: Time) -> Option<Result<Position<'_>, Gap>> {
+  pub(crate) fn position_at(&self, reference: bool, at: Time) -> Option<Result<Position<'_>, Gap>> {
     if self.source.is_some() {
       return None;
     }

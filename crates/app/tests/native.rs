@@ -724,6 +724,8 @@ mod finishing;
 
 #[path = "native/rig.rs"]
 mod rig;
+#[path = "native/trails.rs"]
+mod trails;
 
 #[path = "native/optics.rs"]
 mod optics;

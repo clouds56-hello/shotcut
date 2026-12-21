@@ -317,3 +317,34 @@ impl Plan {
     Ok(())
   }
 }
+
+impl Plan {
+  /// Controllers whose transforms can affect this world point. Both IK
+  /// lengths contribute to both segments even though solve visits the
+  /// upper segment first. No recursion on long attachment chains.
+  pub(crate) fn pose_inputs<'a>(&self, stage: &'a Stage, target: &'a Id) -> BTreeSet<&'a Id> {
+    let mut affected = BTreeSet::new();
+    let mut pending = vec![target];
+    while let Some(id) = pending.pop() {
+      if !affected.insert(id) {
+        continue;
+      }
+      let node = &self.nodes[self.indices[id]];
+      for index in [node.attachment, node.aim, node.arm].into_iter().flatten() {
+        match &stage.rig.constraints[index] {
+          Constraint::Parent { target, .. }
+          | Constraint::Follow { target, .. }
+          | Constraint::LookAt { target, .. } => pending.push(&target.layer),
+          Constraint::TwoBoneIk {
+            upper,
+            lower,
+            root,
+            goal,
+            ..
+          } => pending.extend([upper, lower, &root.layer, &goal.layer]),
+        }
+      }
+    }
+    affected
+  }
+}

@@ -1,5 +1,6 @@
 mod framing;
 mod scopes;
+mod trails;
 use crate::magnify::{Frame, Pan, Scale, Zoom};
 use std::{cell::Cell, rc::Rc};
 type PointerFrame = Rc<Cell<Option<Frame>>>;
@@ -78,7 +79,13 @@ fn lamp(window: &mut Window, rect: Rect, l: &review_render::GuideLight) {
   path(window, rect, points, color, 1.45);
 }
 
-fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Option<&(Id, Id)>) {
+fn draw_overlay(
+  window: &mut Window,
+  rect: Rect,
+  overlay: &Overlay,
+  active: Option<&(Id, Id)>,
+  trail: Option<&crate::preview::Trail>,
+) {
   match overlay {
     Overlay::None => (),
     Overlay::Framing(frame) => framing::draw(window, rect, frame),
@@ -114,7 +121,7 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
         marker(window, rect, *p, 0xffcb80ff, 7.);
       }
     }
-    Overlay::Scene(guides) => {
+    Overlay::Scene(guides, _) => {
       path(
         window,
         rect,
@@ -206,6 +213,9 @@ fn draw_overlay(window: &mut Window, rect: Rect, overlay: &Overlay, active: Opti
           }
         }
       }
+      if let Some(path) = trail {
+        trails::draw(window, rect, guides, path);
+      }
       if let Some(p) = guides.target {
         path(window, rect, [(guides.eye, p)], 0xffcb80c4, 1.5);
         marker(window, rect, p, 0xffcb80ff, 7.);
@@ -245,7 +255,7 @@ pub(super) fn still(image: Still) -> impl IntoElement {
 }
 
 pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
-  selected_surface(image, cover, None, None, Zoom::default(), None)
+  selected_surface(image, cover, None, None, Zoom::default(), None, None)
 }
 
 fn selected_surface(
@@ -255,6 +265,7 @@ fn selected_surface(
   paint: Option<crate::preview::Paint>,
   zoom: Zoom,
   hit: Option<PointerFrame>,
+  trail: Option<crate::preview::Trail>,
 ) -> impl IntoElement {
   canvas(
     |_, _, _| (),
@@ -272,7 +283,13 @@ fn selected_surface(
       }
       if !matches!(&image.overlay, Overlay::None) {
         window.with_content_mask(Some(gpui::ContentMask { bounds: frame }), |window| {
-          draw_overlay(window, frame, &image.overlay, active.as_ref());
+          draw_overlay(
+            window,
+            frame,
+            &image.overlay,
+            active.as_ref(),
+            trail.as_ref(),
+          );
         });
       }
     },
@@ -338,11 +355,12 @@ impl Review {
 
   fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
+    let narrow = width < if m.observing() { 585. } else { 500. };
     let mut bar = row()
       .flex_none()
       .h(px(45.))
-      .px_3()
-      .gap_2()
+      .px(px(if narrow { 7. } else { 12. }))
+      .gap(px(if narrow { 4. } else { 8. }))
       .bg(rgb(PANEL))
       .border_b_1()
       .border_color(rgb(DARK));
@@ -389,18 +407,20 @@ impl Review {
           clickable(text, format!("{text} view    {key}"))
             .h(px(25.))
             .gap(px(6.))
-            .px(px(if width > 460. { 11. } else { 7. }))
+            .px(px(if narrow { 7. } else { 11. }))
             .rounded(px(5.))
             .when(active, |b| b.bg(rgb(HOVER)))
             .hover(|s| s.bg(rgb(HOVER)))
             .child(glyph.draw(if active { MINT } else { DIM }, 15.))
-            .when(width > 515., |b| b.child(strong(text, color, 12.)))
+            .when(!narrow && width > 515., |b| {
+              b.child(strong(text, color, 12.))
+            })
             .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Mode { mode }, w, c))),
         );
       }
       bar = bar.child(tabs);
       if let Some(pair) = m.overlap()
-        && width > 654.
+        && width > if m.observing() { 736. } else { 654. }
       {
         let text = if m.mode == Mode::Camera {
           format!(
@@ -427,6 +447,24 @@ impl Review {
     }
     if self.can_choose_quality() {
       bar = bar.child(self.quality_button(width, cx));
+    }
+    if self.can_show_trails() {
+      let active = self.model.motion_trails && m.guides;
+      bar = bar.child(self.trace_control(
+        "motion-trails",
+        div().flex_none().child(button(
+          cx,
+          "motion-trails",
+          Icon::Trail,
+          if active {
+            "Hide motion paths    P"
+          } else {
+            "Show motion paths    P"
+          },
+          active,
+          Action::MotionTrails { enabled: !active },
+        )),
+      ));
     }
     if m.observing() && m.selected_part().is_some() {
       bar = bar.child(button(
@@ -517,7 +555,7 @@ impl Review {
     bar
   }
 
-  fn pane(&self, reference: bool, cx: &mut Context<Self>) -> Div {
+  fn pane(&self, reference: bool, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let mut pane = column()
       .flex_1()
@@ -747,6 +785,7 @@ impl Review {
             self.preview.monitor_paint(m, &self.transport, reference),
             self.image_zoom,
             hit,
+            self.trails.get(m, &self.preview, reference),
           ))
         }
         Some(Err(err)) => surface
@@ -797,6 +836,9 @@ impl Review {
     }
     pane
       .child(surface)
+      .when(m.reference.is_some() && self.show_paths(), |b| {
+        b.child(self.path_reading(reference, width * 0.5 - 16.))
+      })
       .when(self.coloring() && self.scopes_open, |parent| {
         parent.child(self.scope_chart(reference))
       })
@@ -1070,10 +1112,10 @@ impl Review {
       .overflow_hidden();
     if m.reference.is_some() {
       display = display
-        .child(self.pane(true, cx))
+        .child(self.pane(true, width, cx))
         .child(div().h_full().w(px(1.)).bg(rgb(EDGE)));
     }
-    display = display.child(self.pane(false, cx));
+    display = display.child(self.pane(false, width, cx));
     if observing {
       display = display
         .cursor_grab()
@@ -1122,11 +1164,13 @@ impl Review {
         }));
     }
     monitor = monitor.child(display);
-    if observing {
+    if self.show_paths() {
+      monitor = monitor.child(self.trail_legend(width));
+    } else if observing {
       let pose = m.pose();
       let has_focus = [false, true].into_iter().any(|reference| {
         (!reference || m.reference.is_some()) && matches!(self.preview.image(reference),
-          Some(Ok(frame)) if matches!(&frame.overlay, Overlay::Scene(guides) if guides.focal_plane.is_some()))
+          Some(Ok(frame)) if matches!(&frame.overlay, Overlay::Scene(guides, _) if guides.focal_plane.is_some()))
       });
       monitor = monitor.child(
         row()

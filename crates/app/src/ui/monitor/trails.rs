@@ -1,0 +1,303 @@
+//! Scene-only graphics. Reproject the whole path into the current
+//! observer, including when it follows one part across the stage.
+use super::*;
+use crate::preview::Trail;
+use review_render::Guides;
+
+const PART: u32 = 0x75e4ff;
+const LENS: u32 = 0xffbe72;
+
+type Segment = (Point, Point);
+
+fn on_screen(p: Point) -> bool {
+  p.into_iter().all(|v| (0.0..=1.).contains(&v))
+}
+
+/// Keep very distant subjects out of the stroke tessellator, even
+/// when just one end of their movement enters a magnified viewport.
+fn clip((start, end): Segment) -> Option<Segment> {
+  let (mut low, mut high) = (0_f64, 1_f64);
+  for (a, b) in start.into_iter().zip(end) {
+    if !a.is_finite() || !b.is_finite() {
+      return None;
+    }
+    let delta = f64::from(b) - f64::from(a);
+    if delta == 0. {
+      if !(0.0..=1.0).contains(&a) {
+        return None;
+      }
+      continue;
+    }
+    let left = -f64::from(a) / delta;
+    let right = (1. - f64::from(a)) / delta;
+    low = low.max(left.min(right));
+    high = high.min(left.max(right));
+    if low >= high {
+      return None;
+    }
+  }
+  let lerp = |t: f64| {
+    std::array::from_fn(|i| {
+      (f64::from(start[i]) * (1. - t) + f64::from(end[i]) * t).clamp(0., 1.) as f32
+    })
+  };
+  Some((lerp(low), lerp(high)))
+}
+
+#[derive(Default)]
+struct Stroke {
+  before: Vec<Segment>,
+  after: Vec<Segment>,
+  arrows: Vec<Segment>,
+  distance: f32,
+  first: Option<Point>,
+  width: f32,
+  height: f32,
+}
+
+impl Stroke {
+  fn push(&mut self, from: Point, to: Point, future: bool) {
+    let Some((a, b)) = clip((from, to)) else {
+      return;
+    };
+    let (dx, dy) = ((b[0] - a[0]) * self.width, (b[1] - a[1]) * self.height);
+    let length = dx.hypot(dy);
+    if length < 0.001 {
+      return;
+    }
+    let (u, v) = (dx / length, dy / length);
+    let offset = |along: f32, side: f32| {
+      [
+        a[0] + (u * along - v * side) / self.width,
+        a[1] + (v * along + u * side) / self.height,
+      ]
+    };
+    // Use screen-space marks so their size does not change on orbit.
+    if future {
+      let mut x = -(self.distance % 9.);
+      while x < length {
+        if x + 5. > 0. {
+          self
+            .after
+            .push((offset(x.max(0.), 0.), offset((x + 5.).min(length), 0.)));
+        }
+        x += 9.;
+      }
+    } else {
+      self.before.push((a, b));
+    }
+    let mut arrow = (28. - self.distance).rem_euclid(72.);
+    while arrow < length {
+      for side in [-3., 3.] {
+        self
+          .arrows
+          .push((offset(arrow - 5., side), offset(arrow, 0.)));
+      }
+      arrow += 72.;
+    }
+    self.distance += length;
+  }
+
+  fn paint(self, window: &mut Window, rect: Rect, color: u32) {
+    let base = color << 8;
+    for (lines, alpha, width) in [
+      (&self.before, 255, 2.),
+      (&self.after, 213, 1.65),
+      (&self.arrows, 255, 1.9),
+    ] {
+      path(window, rect, lines.iter().copied(), 0x0b1522cb, width + 2.);
+      path(window, rect, lines.iter().copied(), base | alpha, width);
+    }
+    if self.distance > 14.
+      && let Some(a) = self.first
+    {
+      let center = pos(rect, a);
+      let area = Bounds::new(center - point(px(3.3), px(3.3)), size(px(6.6), px(6.6)));
+      window.paint_quad(fill(area, rgba(base | 255)).corner_radii(px(3.3)));
+    }
+  }
+}
+
+pub(super) fn draw(window: &mut Window, rect: Rect, guides: &Guides, trail: &Trail) {
+  let data = &trail.data;
+  for lens in [false, true] {
+    if lens && !guides.include_camera || !lens && !trail.show_part {
+      continue;
+    }
+    let mut stroke = Stroke {
+      width: f32::from(rect.size.width).max(1.),
+      height: f32::from(rect.size.height).max(1.),
+      ..Default::default()
+    };
+    let project = |sample: &review_core::PathSample| {
+      if lens {
+        sample.camera.map(|c| guides.camera_marker(c))
+      } else {
+        sample
+          .point
+          .as_ref()
+          .filter(|p| p.active)
+          .map(|p| guides.project(p.world))
+      }
+    };
+    let current = trail.exact().and_then(project);
+    let mut previous = None;
+    for (sample, link) in data.samples.iter().zip(&data.connect) {
+      let point = project(sample);
+      if sample.at == data.span.start
+        && let Some(p) = point
+        && on_screen(p)
+      {
+        stroke.first = Some(p)
+      }
+      let connect = if lens { link.camera } else { link.point };
+      if connect && let (Some((at, a)), Some(b)) = (previous, point) {
+        if at < trail.at && sample.at > trail.at {
+          // The live point can sit between two decimated times. The
+          // solid and dashed strokes meet at the actual projected mark.
+          if let Some(mid) = current {
+            stroke.push(a, mid, false);
+            stroke.push(mid, b, true);
+          }
+        } else {
+          stroke.push(a, b, sample.at > trail.at);
+        }
+      }
+      previous = point.map(|p| (sample.at, p));
+    }
+    stroke.paint(window, rect, if lens { LENS } else { PART });
+    if !lens && let Some(p) = current.filter(|&p| on_screen(p)) {
+      let center = pos(rect, p);
+      for (r, ink) in [(5., 0x0c1520f5), (3.6, 0xeef9ffff), (2.25, 0x12839aff)] {
+        let area = Bounds::new(center - point(px(r), px(r)), size(px(r * 2.), px(r * 2.)));
+        window.paint_quad(fill(area, rgba(ink)).corner_radii(px(r)));
+      }
+    }
+  }
+}
+
+impl Review {
+  pub(crate) fn can_show_trails(&self) -> bool {
+    let m = &self.model;
+    m.observing()
+      && if m.source.is_some() {
+        m.selected_part().is_some()
+      } else {
+        [false, true]
+          .into_iter()
+          .any(|reference| m.position(reference).is_some_and(|p| p.is_ok()))
+      }
+  }
+}
+
+impl Review {
+  pub(super) fn show_paths(&self) -> bool {
+    self.model.motion_trails && self.model.guides && self.can_show_trails()
+  }
+
+  pub(super) fn path_reading(&self, reference: bool, width: f32) -> Div {
+    let m = &self.model;
+    let display = row()
+      .h(px(21.))
+      .justify_center()
+      .gap_2()
+      .overflow_hidden()
+      .flex_none();
+    let Some(t) = self.trails.get(m, &self.preview, reference) else {
+      return display.child(
+        if !self.preview.image(reference).is_some_and(Result::is_ok) {
+          div()
+        } else if let Some(e) = self.trails.error(m, &self.preview, reference) {
+          txt(e.to_owned(), AMBER, 11.)
+        } else {
+          txt("Reading motion…", SOFT, 11.)
+        },
+      );
+    };
+    let label = t.data.target.as_ref().map(|x| x.layer.to_string());
+    let sample = t.exact();
+    let part = sample.and_then(|v| v.point.as_ref());
+    let gate = part.and_then(|p| p.gate);
+    let state = if label.is_some() && !t.show_part {
+      Some("Hidden")
+    } else if part.is_some_and(|v| !v.active) {
+      Some("Inactive")
+    } else if gate.is_some_and(|uv| uv.iter().any(|p| !(0.0..=1.).contains(p))) {
+      Some("Outside frame")
+    } else if part.is_some() && gate.is_none() && t.data.shot.is_some() {
+      Some("Behind camera")
+    } else if sample.is_some_and(|s| s.timing.holding) {
+      Some("Source held")
+    } else if part.is_some_and(|p| p.timing.is_some_and(|v| v.holding)) {
+      Some("Layer input held")
+    } else {
+      None
+    };
+    let camera = sample.and_then(|s| s.camera);
+    display
+      .when_some(label, |b, name| {
+        b.child(txt(name, PART, 11.).max_w(px((width - 134.).clamp(34., 165.))))
+      })
+      .when_some(state, |b, value| b.child(txt(value, AMBER, 11.)))
+      .when_some(gate.filter(|_| state.is_none()), |b, [x, y]| {
+        b.when(width > 315., |b| b.child(txt("Frame", DIM, 11.)))
+          .child(mono(format!("X {:.1}%  Y {:.1}%", x * 100., y * 100.), SOFT, 11.).flex_none())
+      })
+      .when_some(camera.filter(|_| t.data.target.is_none()), |b, c| {
+        b.child(mono(format!("{:.2}×", c.zoom), LENS, 11.))
+          .when(t.camera_stationary(), |b| {
+            b.child(txt("Fixed position", SOFT, 11.))
+          })
+      })
+      .when(t.data.sparse && width > 375., |b| {
+        b.child(txt("Sampled", DIM, 10.))
+      })
+  }
+
+  pub(super) fn trail_legend(&self, width: f32) -> Div {
+    let m = &self.model;
+    let pose = m.pose();
+    let pair = m.reference.is_some();
+    row()
+      .h(px(24.))
+      .px_2()
+      .gap_2()
+      .justify_center()
+      .flex_none()
+      .overflow_hidden()
+      .when(!m.spatial_source(), |v| {
+        v.child(Icon::Camera.draw(LENS, 14.))
+          .when(pair || width > 528., |b| b.child(txt("Camera", LENS, 11.)))
+      })
+      .when(!pair, |v| {
+        v.child(self.path_reading(false, (width - 190.).max(170.)))
+      })
+      .child(rule())
+      .child(txt("━━  Past", TEXT, 11.))
+      .child(txt("┄┄  Ahead", SOFT, 11.))
+      .when(width > if pair { 468. } else { 735. }, |v| {
+        v.child(rule()).child(mono(
+          format!(
+            "{:.0}°  {:.0}°   {:.0}%",
+            pose.yaw,
+            pose.pitch,
+            pose.zoom * 100.
+          ),
+          SOFT,
+          11.,
+        ))
+      })
+  }
+}
+#[cfg(test)]
+mod tests {
+  use super::*;
+  #[test]
+  fn clip_crossing_and_reversed_trails_before_tessellation() {
+    let a = ([1., 0.5], [0., 0.5]);
+    assert_eq!(clip(([500., 0.5], [-900., 0.5])), Some(a));
+    assert_eq!(clip(([-2., 0.5], [-3., 1.])), None);
+    assert_eq!(clip(([0., f32::NAN], [1., 1.])), None);
+    assert_eq!(clip(([-1., -1.], [3., 3.])), Some(([0., 0.], [1., 1.])));
+  }
+}

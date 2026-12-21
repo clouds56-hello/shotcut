@@ -59,6 +59,7 @@ pub struct Review {
   pub overlay_scroll: gpui::UniformListScrollHandle,
   pub scene_scroll: gpui::UniformListScrollHandle,
   pub preview: Preview,
+  pub trails: crate::preview::Trails,
   pub proxies: Proxies,
   pub transport: Transport,
   pub waveform: Waveform,
@@ -186,6 +187,7 @@ impl Review {
       scene_scroll: Default::default(),
       model,
       preview,
+      trails: Default::default(),
       proxies,
       transport,
       waveform,
@@ -921,6 +923,9 @@ impl Review {
       }
       changed = true;
     }
+    changed |= self
+      .trails
+      .poll(&self.model, &self.preview, self.transport.playing());
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
     changed |= self.reference_wave.poll();
@@ -997,6 +1002,7 @@ impl Review {
       "changes":self.versions.status(m),
       "alternatives":self.alternatives.files,"alternatives_pending":self.alternatives.busy(),
       "alternatives_error":self.alternatives.error,
+      "motion_trails":self.trails.status(m,p),
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
       "expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"solo":m.visibility.solo,
       "guides":m.guides,"observing":m.observing(),"observer":{"yaw":m.pose().yaw,"pitch":m.pose().pitch,"zoom":m.pose().zoom},
@@ -1490,6 +1496,16 @@ impl Review {
         reframe = true;
       }
       Guides { visible } => self.model.guides = visible,
+      MotionTrails { enabled } => {
+        ensure!(
+          !enabled || self.can_show_trails(),
+          "open a shot in Scene or expand a scene layer to inspect motion"
+        );
+        self.model.motion_trails = enabled;
+        if enabled {
+          self.model.guides = true;
+        }
+      }
       FrameLayer { enabled } => {
         ensure!(
           !enabled || self.model.observing() && self.model.selected_part().is_some(),
@@ -1543,6 +1559,7 @@ impl Review {
         }
       }
       ResetPreview {} => {
+        self.model.motion_trails = false;
         self.model.clip_view = model::ClipView::Original;
         if self.model.framing_pair() {
           self.compare_version(None)?;

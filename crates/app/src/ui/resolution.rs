@@ -43,12 +43,13 @@ impl Review {
     } else {
       SOFT
     };
-    clickable(
+    icons::menu_trigger(
       "monitor-resolution",
       format!(
         "Preview resolution · {label} · {caption} · {}",
         self.image_zoom.scale.label()
       ),
+      self.quality_menu,
     )
     .h(px(29.))
     .flex_none()

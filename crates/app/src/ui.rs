@@ -445,6 +445,9 @@ impl Review {
       (false, "left" | "right") => Action::Step {
         forward: key == "right",
       },
+      (false, "p") if self.can_show_trails() => Action::MotionTrails {
+        enabled: !self.model.motion_trails || !self.model.guides,
+      },
       (false, "f") if self.model.observing() && self.model.selected_part().is_some() => {
         Action::FrameLayer {
           enabled: !self.model.frame_layer,
