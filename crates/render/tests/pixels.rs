@@ -642,3 +642,103 @@ mod spatial;
 
 #[path = "pixels/color.rs"]
 mod color;
+
+#[test]
+fn a_path_overview_keeps_still_art_still_across_the_entire_camera_move() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let target = Size {
+    width: 320,
+    height: 184,
+  };
+  for projection in [
+    Projection::Orthographic,
+    Projection::Perspective { distance: 48. },
+  ] {
+    let mut shot = room();
+    let cameras = [-38., 0., 69.].map(|x| Camera {
+      x,
+      y: -x / 3.,
+      roll: x / 4.,
+      zoom: if x < 0. { 0.72 } else { 1.3 },
+      projection,
+      ..Default::default()
+    });
+    let path = MotionPath {
+      scope: PathScope::Source { id: id("room") },
+      shot: Some(id("room")),
+      source: id("stage"),
+      span: Span {
+        start: Time::ZERO,
+        duration: Time::seconds(3),
+      },
+      step: Time::seconds(1),
+      target: None,
+      sparse: false,
+      samples: cameras
+        .into_iter()
+        .enumerate()
+        .map(|(i, camera)| PathSample {
+          at: Time::seconds(i as u64),
+          shot_at: Some(Time::seconds(i as u64)),
+          timing: Timing {
+            input: Time::seconds(i as u64),
+            holding: false,
+            speed: 1.,
+            interval: None,
+          },
+          camera: Some(camera),
+          tracked: Some([i as f64 * 6., 0., 0.]),
+          eye: None,
+          point: None,
+        })
+        .collect(),
+      connect: vec![PathLinks::default(); 3],
+    };
+    for yaw in [-33., 0., 67.] {
+      let mut pose = Observer {
+        yaw,
+        ..Default::default()
+      };
+      pose.overview = Some(pose.overview(&shot, &path));
+      let mut stable = None;
+      for sample in &path.samples {
+        shot.at = sample.at;
+        shot.camera = sample.camera.unwrap();
+        shot.target = sample.tracked;
+        let (rendered, guides) = r.observe(&shot, target, pose, &mut colors)?;
+        for p in guides
+          .gate
+          .into_iter()
+          .chain([guides.eye])
+          .chain(guides.rear.into_iter().flatten())
+        {
+          assert!(
+            p.iter().all(|v| (0.08..=0.92).contains(v)),
+            "lost guide at {p:?}"
+          );
+        }
+        let pixels = r.capture(&rendered)?.rgba;
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] > 120));
+        if let Some((start, origin)) = &stable {
+          assert!(start == &pixels);
+          assert_eq!(origin, &guides.project([0.; 3]));
+        } else {
+          stable = Some((pixels, guides.project([0.; 3])));
+        }
+      }
+      let mut zoomed = pose;
+      zoomed.zoom = 2.;
+      let (_, closer) = r.observe(&shot, target, zoomed, &mut colors)?;
+      let (_, normal) = r.observe(&shot, target, pose, &mut colors)?;
+      for i in 0..2 {
+        assert!((closer.eye[i] - 0.5 - (normal.eye[i] - 0.5) * 2.).abs() < 1e-5);
+      }
+      zoomed.pitch = 44.;
+      let (_, rotated) = r.observe(&shot, target, zoomed, &mut colors)?;
+      zoomed.overview = None;
+      let (_, clean) = r.observe(&shot, target, zoomed, &mut colors)?;
+      assert_eq!(clean.gate, rotated.gate);
+    }
+  }
+  Ok(())
+}

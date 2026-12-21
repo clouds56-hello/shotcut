@@ -622,6 +622,7 @@ fn the_observer_projects_the_grid_with_the_picture_and_aim_point() -> Result<()>
         zoom: 1.2,
         focus: Some(layers(&mut p)[0].inspection_box()),
         include_camera: false,
+        ..Default::default()
       };
       let (image, guide) = r.observe(&p, size, pose, &mut colors)?;
       let layer = &guide.layers[0];

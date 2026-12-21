@@ -73,7 +73,8 @@ struct Request {
   inspect_outgoing: Option<Id>,
   pose: Observer,
   frame_layer: Option<(Id, Id)>,
-  path: [Option<Box<review_core::PathRequest>>; 2],
+  path: [Option<Box<trails::overview::Inspection>>; 2],
+  framing_generation: u64,
   visibility: Visibility,
   archived: bool,
   scopes: bool,
@@ -259,7 +260,10 @@ impl Request {
     // Read the posed part before temporary solo and hide remove artwork.
     let reading = self.path[usize::from(reference)]
       .as_deref()
-      .and_then(|query| trails::Reading::capture(project, &picture, query));
+      .and_then(|inspection| {
+        inspection.frame(&picture, &mut pose);
+        trails::Reading::capture(project, &picture, &inspection.query)
+      });
     visibility.picture(&mut picture);
     let framing = if let Subject::Source(id) = &self.subject
       && self.source_view(project, id, reference) == model::ClipView::Gate
@@ -485,6 +489,7 @@ enum Command {
 }
 
 struct Displayed {
+  framing_generation: u64,
   prefetched: bool,
   cost: Option<Box<trace::Work>>,
   epoch: u64,
@@ -642,6 +647,7 @@ fn run(
         cost,
         prefetched: false,
         epoch: job.epoch,
+        framing_generation: job.framing_generation,
         at: job.at,
         latency: job.start.elapsed(),
         image,
@@ -710,6 +716,7 @@ pub struct Preview {
   delay_start: bool,
   batch: u64,
   latest: Option<Displayed>,
+  framing: trails::overview::Framing,
   screen_time: trace::ScreenTime,
   pub thumbs: BTreeMap<Id, Image>,
   pub strip: BTreeMap<Tile, Image>,
@@ -765,6 +772,7 @@ impl Preview {
       delay_start: false,
       batch: 0,
       latest: None,
+      framing: Default::default(),
       screen_time: Default::default(),
       thumbs: BTreeMap::new(),
       strip: BTreeMap::new(),
@@ -895,7 +903,8 @@ impl Preview {
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
-          path: trails::requests(m, at),
+          path: self.framing.requests(m, at),
+          framing_generation: self.framing.generation,
           visibility: m.visibility.clone(),
           archived: m.archived_sequence().is_some(),
           scopes: self.scopes,

@@ -342,3 +342,97 @@ fn between_sparse_marks_the_reading_belongs_to_the_presented_picture() -> Result
   assert!(fs::read(project.join("take.changes"))? == before);
   app.quit()
 }
+
+#[test]
+fn the_scene_stays_fixed_as_the_camera_travels_across_a_soloed_plate() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("path-overview")?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let original = app.ready()?;
+  let t = |ms: u64| seek(ms, 1000)["at"].clone();
+  let change=app.send(json!({"op":"apply","token":original["token"],"edits":[
+    {"op":"set_motion","id":"wide","motion":{"kind":"inline","animation":{"duration":t(3500),"channels":[
+      {"property":"x","keys":[{"at":t(0),"value":-1070},{"at":t(3500),"value":2020}]},
+      {"property":"y","keys":[{"at":t(0),"value":-300},{"at":t(3500),"value":275}]},
+      {"property":"roll","keys":[{"at":t(0),"value":-15},{"at":t(3500),"value":50}]},
+      {"property":"zoom","keys":[{"at":t(0),"value":1.15},{"at":t(3500),"value":2.4}]}
+    ]}}}
+  ]}))?;
+  app.wait(|v| v["token"] == change["token"])?;
+  let docs = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
+  let before = docs();
+  let key = |key: &str| app.send(json!({"op":"key_test","key":key}));
+  app.send(seek(3, 1))?;
+  key("3")?;
+  app.send(json!({"op":"preview_layer","owner":"crossing","layer":"peaks","mode":"solo"}))?;
+  app.ready()?;
+  key("p")?;
+  let start = app.wait(settled)?;
+  app.capture("framed")?;
+  key("g")?;
+  let first = app.capture("plain")?;
+  for (at, label) in [(4, "middle"), (5, "end")] {
+    app.send(seek(at, 1))?;
+    let next = app.capture(label)?;
+    assert_eq!(monitor_distance(&first, &next), 0.);
+  }
+  key("g")?;
+  let end = app.wait(settled)?;
+  let camera = |v: &Value| {
+    v["motion_trails"]["b"]["exact"]["camera"]["x"]
+      .as_f64()
+      .unwrap()
+  };
+  assert!(camera(&end) - camera(&start) > 1000.);
+  app.capture("moved")?;
+  app.send(json!({"op":"orbit","yaw":50.,"pitch":-12.,"zoom":1.0}))?;
+  app.wait(settled)?;
+  key("g")?;
+  let turned = app.capture("turned")?;
+  assert!(monitor_distance(&first, &turned) > 1.);
+  app.send(seek(3, 1))?;
+  assert_eq!(monitor_distance(&turned, &app.capture("turned-start")?), 0.);
+  key("g")?;
+  app.wait(settled)?;
+  key("p")?;
+  key("g")?;
+  let single = app.capture("one-frame")?;
+  assert!(monitor_distance(&turned, &single) > 1.);
+  assert_eq!(app.ready()?["at"], start["at"]);
+  // Hold the rolling queue at its first picture. Toggling the path
+  // must not reset sound. On pause the same instant needs one redraw.
+  app.send(json!({"op":"mute","muted":true}))?;
+  let hold = |blocked| app.send(json!({"op":"delay_video_test","blocked":blocked}));
+  for (enabled, expected, label) in [
+    (true, &turned, "pause-with"),
+    (false, &single, "pause-without"),
+  ] {
+    key("g")?;
+    app.ready()?;
+    hold(true)?;
+    let started = app.send(json!({"op":"play"}))?;
+    app.send(json!({"op":"motion_trails","enabled":enabled}))?;
+    let frozen = app.wait(|v| {
+      v["playing"] == true
+        && v["motion_trails"]["enabled"] == enabled
+        && v["video_buffering"] == true
+        && (!enabled || settled(v))
+    })?;
+    assert_eq!(frozen["clock_generation"], started["clock_generation"]);
+    assert_eq!(frozen["shown_at"], start["at"]);
+    app.send(json!({"op":"pause"}))?;
+    hold(false)?;
+    app.wait(|v| {
+      v["ready"] == true && v["presented"].as_u64().unwrap() > frozen["presented"].as_u64().unwrap()
+    })?;
+    key("g")?;
+    assert_eq!(monitor_distance(expected, &app.capture(label)?), 0.);
+    assert_eq!(app.ready()?["at"], start["at"]);
+  }
+  assert!(docs() == before);
+  app.quit()
+}

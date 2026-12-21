@@ -68,6 +68,8 @@ pub struct PathSample {
   /// Speeds include any enclosing clock and refer to the requested scope.
   pub timing: Timing,
   pub camera: Option<Camera>,
+  /// The camera's own anchor can differ from the selected part.
+  pub tracked: Option<[f64; 3]>,
   /// A parallel camera has a gate but no finite eye.
   pub eye: Option<[f64; 3]>,
   pub point: Option<PathPoint>,
@@ -194,6 +196,14 @@ impl<'a> Plan<'a> {
         pose.as_ref(),
       )?),
     };
+    let tracked = match frame {
+      Some(picture) => picture.target,
+      None => pose
+        .as_ref()
+        .zip(self.shot.and_then(|s| s.tracking.as_ref()))
+        .map(|(pose, tracking)| pose.point(&tracking.target))
+        .transpose()?,
+    };
     let eye = camera.and_then(|c| match c.projection {
       Projection::Perspective { distance } => Some(c.world([0., 0., distance])),
       Projection::Orthographic => None,
@@ -235,6 +245,7 @@ impl<'a> Plan<'a> {
       shot_at: self.shot.map(|_| local.input),
       timing: input,
       camera,
+      tracked,
       eye,
       point,
     })

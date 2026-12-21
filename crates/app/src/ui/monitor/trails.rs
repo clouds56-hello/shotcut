@@ -245,9 +245,7 @@ impl Review {
       })
       .when_some(camera.filter(|_| t.data.target.is_none()), |b, c| {
         b.child(mono(format!("{:.2}×", c.zoom), LENS, 11.))
-          .when(t.camera_stationary(), |b| {
-            b.child(txt("Fixed position", SOFT, 11.))
-          })
+          .when(t.fixed, |b| b.child(txt("Fixed position", SOFT, 11.)))
       })
       .when(t.data.sparse && width > 375., |b| {
         b.child(txt("Sampled", DIM, 10.))

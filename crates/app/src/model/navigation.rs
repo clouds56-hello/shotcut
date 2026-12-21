@@ -89,6 +89,7 @@ fn asset_camera([yaw, pitch, zoom]: [f64; 3]) -> Observer {
     zoom,
     include_camera: false,
     focus: None,
+    overview: None,
   }
 }
 

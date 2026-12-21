@@ -4,6 +4,10 @@ use crate::graph::Quad;
 use anyhow::{Result, ensure};
 use review_core::{Id, LinkKind, Picture, Projection, Size, Transform};
 
+mod framing;
+use framing::CameraShape;
+pub use framing::Overview;
+
 pub type Point = [f32; 2];
 pub type Outline = [Point; 4];
 
@@ -14,6 +18,8 @@ pub struct Observer {
   pub zoom: f64,
   /// Optional inspection center in scene units. Never changes the taking lens.
   pub focus: Option<Transform>,
+  /// Projected coverage of one motion path, shared by all of its frames.
+  pub overview: Option<Overview>,
   /// A source asset has no filmed viewpoint.
   pub include_camera: bool,
 }
@@ -25,6 +31,7 @@ impl Default for Observer {
       pitch: 12.,
       zoom: 1.,
       focus: None,
+      overview: None,
       include_camera: true,
     }
   }
@@ -173,59 +180,45 @@ fn dot(v: [f64; 3], axis: [f64; 3]) -> f64 {
 }
 
 impl Orbit {
-  pub(crate) fn new(p: &Picture, target: Size, pose: Observer) -> Result<(Self, Guides)> {
-    ensure!(pose.valid(), "observer outside supported range");
-    ensure!(
-      target.width > 0 && target.height > 0,
-      "empty observer surface"
-    );
-    let cam = p.camera;
+  fn basis(pose: Observer) -> Self {
     let [right, down, _] = review_core::Camera {
       yaw: pose.yaw,
       pitch: pose.pitch,
       ..Default::default()
     }
     .axes();
-    let mut map = Self {
+    Self {
       right,
       down,
       origin: [0.; 2],
       scale: [1.; 2],
-    };
+    }
+  }
+
+  pub(crate) fn new(p: &Picture, target: Size, pose: Observer) -> Result<(Self, Guides)> {
+    ensure!(pose.valid(), "observer outside supported range");
+    ensure!(
+      target.width > 0 && target.height > 0,
+      "empty observer surface"
+    );
+    let mut map = Self::basis(pose);
     let size = p.content.size();
     let (w, h) = (f64::from(size.width), f64::from(size.height));
-    let (sw, sh) = (f64::from(p.size.width), f64::from(p.size.height));
-    let fit = cam.fit(size, p.size);
-    let [_, _, back] = cam.axes();
-    let depth = marker_depth(cam.projection, size);
-    let corners = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
-    let gate = corners.map(|[a, b]| {
-      let (x, y) = (sw * a * 0.5 / fit, sh * b * 0.5 / fit);
-      cam.world([x, y, 0.])
-    });
-    let rear = matches!(cam.projection, Projection::Orthographic)
-      .then(|| gate.map(|point| std::array::from_fn(|i| point[i] + back[i] * depth)));
-    let eye = cam.world([0., 0., depth]);
-    let focal_plane = cam.lens.map(|lens| {
-      let t = lens.focus_distance / depth;
-      gate.map(|corner| std::array::from_fn(|i| eye[i] + (corner[i] - eye[i]) * t))
-    });
-    let mut min = [f64::INFINITY; 2];
-    let mut max = [f64::NEG_INFINITY; 2];
-    for position in corners
-      .map(|[x, y]| [x * w * 0.6, y * h * 0.6, 0.])
-      .into_iter()
-      .chain(pose.include_camera.then_some(gate).into_iter().flatten())
-      .chain(rear.filter(|_| pose.include_camera).into_iter().flatten())
-      .chain(pose.include_camera.then_some(eye))
-      .chain(p.target.filter(|_| pose.include_camera))
-    {
-      let xy = map.raw(position);
-      for i in 0..2 {
-        min[i] = min[i].min(xy[i]);
-        max[i] = max[i].max(xy[i]);
-      }
-    }
+    let shape = CameraShape::new(p.camera, size, p.size);
+    let Overview { min, max, .. } = pose
+      .overview
+      .filter(|frame| frame.matches(pose, size, p.size))
+      .unwrap_or_else(|| {
+        let mut current = Overview::canvas(pose, &map, size, p.size);
+        current.lens(&map, &shape, p.target);
+        current
+      });
+    let CameraShape {
+      gate,
+      rear,
+      eye,
+      focal_plane,
+    } = shape;
     let (tw, th) = (f64::from(target.width), f64::from(target.height));
     let scale = if let Some(part) = pose.focus {
       let extent = part.width.hypot(part.height).hypot(part.depth);

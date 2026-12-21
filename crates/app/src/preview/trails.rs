@@ -1,5 +1,6 @@
 //! Each pane keeps one inspection for the picture it actually shows.
 //! Orbit, framing the selected part and zoom only reproject the result.
+pub(super) mod overview;
 use super::{Model, Overlay, Preview};
 use crate::job::Job;
 use review_core::{Anchor, AnchorSpace, MotionPath, PathRequest, PathScope, Project, Time};
@@ -19,6 +20,7 @@ struct Pane {
   key: Option<Key>,
   resolving: Option<Job<Option<MotionPath>>>,
   cancel: Arc<AtomicBool>,
+  fixed: bool,
   data: Option<Result<Arc<MotionPath>, String>>,
 }
 
@@ -28,6 +30,7 @@ impl Drop for Pane {
   }
 }
 
+#[derive(Clone)]
 struct Key {
   graph: Weak<Project>,
   scope: PathScope,
@@ -63,21 +66,6 @@ impl Reading {
       sample,
     }))
   }
-}
-
-pub(super) fn requests(m: &Model, at: Time) -> [Option<Box<PathRequest>>; 2] {
-  if !m.motion_trails || !m.guides || !m.observing() {
-    return [None, None];
-  }
-  [false, true].map(|reference| {
-    let want = at_time(m, reference, at)?;
-    Some(Box::new(PathRequest {
-      scope: want.scope,
-      target: want.target,
-      at: Some(want.at),
-      samples: None,
-    }))
-  })
 }
 
 impl Choice<'_> {
@@ -168,6 +156,22 @@ fn at_time(m: &Model, reference: bool, time: Time) -> Option<Choice<'_>> {
   })
 }
 
+fn stationary(path: &MotionPath) -> bool {
+  let Some(first) = path.samples.first() else {
+    return false;
+  };
+  let Some(start) = first.camera else {
+    return false;
+  };
+  path.samples.iter().skip(1).all(|sample| match first.eye {
+    Some(eye) => sample.eye == Some(eye),
+    // A parallel beam's displayed handle also moves when its direction changes.
+    None => sample
+      .camera
+      .is_some_and(|c| c.pivot() == start.pivot() && c.pitch == start.pitch && c.yaw == start.yaw),
+  })
+}
+
 impl Pane {
   fn poll(&mut self, desired: Option<Choice<'_>>, playing: bool, retain: bool) -> bool {
     let mut changed = false;
@@ -175,7 +179,10 @@ impl Pane {
       && !self.cancel.load(Ordering::Acquire)
     {
       self.data = match result {
-        Ok(Some(path)) => Some(Ok(Arc::new(path))),
+        Ok(Some(path)) => {
+          self.fixed = stationary(&path);
+          Some(Ok(Arc::new(path)))
+        }
         Ok(None) => None,
         Err(error) => Some(Err(format!("{error:#}"))),
       };
@@ -230,21 +237,11 @@ pub struct Trail {
   pub data: Arc<MotionPath>,
   pub at: Time,
   pub show_part: bool,
+  pub fixed: bool,
   reading: Option<Arc<Reading>>,
 }
 
 impl Trail {
-  pub fn camera_stationary(&self) -> bool {
-    let Some(first) = self.data.samples.first() else {
-      return false;
-    };
-    self
-      .data
-      .samples
-      .iter()
-      .skip(1)
-      .all(|p| p.eye == first.eye && p.camera.map(|c| c.pivot()) == first.camera.map(|c| c.pivot()))
-  }
   pub fn exact(&self) -> Option<&review_core::PathSample> {
     if let Some(value) = &self.reading {
       return Some(&value.sample);
@@ -266,7 +263,7 @@ impl Trails {
     pane.data.as_ref()?.as_ref().err().map(String::as_str)
   }
 
-  pub fn poll(&mut self, m: &Model, p: &Preview, playing: bool) -> bool {
+  pub fn poll(&mut self, m: &Model, p: &mut Preview, playing: bool) -> bool {
     let mut changed = false;
     for reference in [false, true] {
       let pane = &mut self.panes[usize::from(reference)];
@@ -275,8 +272,29 @@ impl Trails {
       } else {
         None
       };
-      let retain = m.motion_trails && m.observing() && (!reference || m.reference.is_some());
+      let retain = m.motion_trails
+        && m.observing()
+        && (m.source.is_none() || m.selected_part().is_some())
+        && (!reference || m.reference.is_some());
       changed |= pane.poll(desired, playing, retain);
+    }
+    if changed {
+      p.framing.sync(&self.panes, m);
+    }
+    // The playing queue drains naturally. A pause may land on an older
+    // buffered picture just after the path arrived. Refresh that instant
+    // once, including when P was switched off during playback.
+    if !playing
+      && m.observing()
+      && p.latest.as_ref().is_some_and(|shown| {
+        shown.epoch == p.epoch
+          && shown.at == m.current()
+          && shown.framing_generation != p.framing.generation
+      })
+    {
+      p.advance_epoch();
+      p.request(m, false, false);
+      changed = true;
     }
     changed
   }
@@ -297,6 +315,7 @@ impl Trails {
       data,
       at: desired.at,
       reading: desired.reading,
+      fixed: pane.fixed,
       show_part,
     })
   }

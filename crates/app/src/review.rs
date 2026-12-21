@@ -925,7 +925,7 @@ impl Review {
     }
     changed |= self
       .trails
-      .poll(&self.model, &self.preview, self.transport.playing());
+      .poll(&self.model, &mut self.preview, self.transport.playing());
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
     changed |= self.reference_wave.poll();

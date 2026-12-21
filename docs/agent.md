@@ -321,7 +321,7 @@ For a recording inside another shot, add `"inside":{"shot":"close","via":["scree
 The result includes `from` and `path`. Supply `revision` to examine an older state. No media or viewer is needed.
 
 - `span` is half open. `step` gives the underlying frame interval. The first instant, last playable grid point and an optional exact `at` are kept. `samples` limits regular samples to 2 through 512, with a default of 144. Large sets can reduce the count. `sparse` flags a reduced grid.
-- Each sample has its own `at`, `shot_at` and `timing`. Read `timing.input` for scene or input time. The optional `point` gives `world`, normalized `gate` coordinates, `active`, layer `local` time and layer `timing`. Speeds include the enclosing edits. A held input can still have a moving camera.
+- Each sample has its own `at`, `shot_at` and `timing`. Read `timing.input` for scene or input time. The optional `tracked` coordinate follows the camera's own anchor even if a different part was selected. The optional `point` gives `world`, normalized `gate` coordinates, `active`, layer `local` time and layer `timing`. Speeds include the enclosing edits. A held input can still have a moving camera.
 - An inactive layer can still drive a rig. `active` covers authored visibility, span and opacity. It does not test occlusion. `gate` is null without a lens or behind a perspective camera. Values outside the unit square lie outside the frame. A parallel camera has no finite `eye`.
 - `path.connect[i].camera` and `.point` say whether to draw the respective segment from sample `i - 1` to sample `i`. They separate visibility gaps, stepped channels and role boundaries even on a sparse path. The first pair is false. A sampled path can miss finer motion between evaluations.
 
