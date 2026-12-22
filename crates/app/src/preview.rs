@@ -187,6 +187,9 @@ impl Request {
   fn resolve(&self, p: &Project, reference: bool) -> Result<Option<ViewSample>> {
     match &self.subject {
       Subject::Source(id) => {
+        if reference && model::Gap::source(p, id, self.at).is_some() {
+          return Ok(None);
+        }
         let mut picture = if self.viewpoints(p).effective(self.mode) != Mode::Camera {
           p.inspection_picture(id, self.at)?
         } else if self.source_view(p, id, reference) == model::ClipView::Framed {

@@ -467,3 +467,93 @@ fn a_changing_time_hint_does_not_drop_a_press_on_the_same_shot() -> Result<()> {
   assert!(before == documents(&project)?);
   app.quit()
 }
+
+/// The monitor follows the selected source. A missing shot in one
+/// revision is a navigable difference, including across a speed hold.
+#[test]
+fn compare_a_new_source_through_its_common_input_and_back() -> Result<()> {
+  let (_tmp, project, app) = fixture("version-input", 1400, 803)?;
+  let t = Time::millis;
+  let before = app.ready()?;
+  let size = json!({"width":320,"height":180});
+  let edits = json!([
+    {"op":"replace","id":"summit","object":{"kind":"clip","source":"ridge",
+      "span":{"start":t(125),"duration":t(2750)}}},
+    {"op":"create","id":"new-view","name":"Snow drift","object":{"kind":"shot","source":"summit",
+      "size":size,"offset":t(125),"duration":t(1200),
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(600),"input":t(300)},{"at":t(1200),"input":t(300)}]}},
+    {"op":"create","id":"new-range","name":"Snow drift","object":{"kind":"clip","source":"new-view",
+      "span":{"start":t(0),"duration":t(900)}}},
+    {"op":"create","id":"chime","name":"Echo","object":{"kind":"clip","source":"bells",
+      "span":{"start":t(1000),"duration":t(1200)}}}
+  ]);
+  let edit = app.send(json!({"op":"apply","token":before["token"],"edits":edits}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let snapshot = documents(&project)?;
+  app.send(seek(4, 1))?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.wait(|v| v["ready"] == true && v["sides"] == 2)?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  let source = |id: &str, at| -> Result<Value> {
+    app.send(json!({"op":"select_source","id":id,"at":t(at)}))?;
+    app.ready()
+  };
+  let absent = source("new-view", 800)?;
+  assert_eq!(absent["a_gap"], "no_source");
+  assert!(absent["comparison_error"].is_null() && absent["error"].is_null());
+  assert!(absent["shown_a_at"].is_null() && absent["a_at"].is_null());
+  assert_eq!(absent["shown_b_at"], json!(t(800)));
+  assert_eq!(
+    absent["shown_compare_input"],
+    json!({"id":"summit","at":t(425)})
+  );
+  app.send(json!({"op":"start_trace","capacity":4}))?;
+  app.capture("absent")?;
+  let trace = app.send(json!({"op":"finish_trace"}))?;
+  assert_eq!(trace["loading_paints"], json!({"primary":0,"reference":0}));
+  let compare = |id: &str, at| -> Result<()> {
+    let v = app.click_control("compare-input")?;
+    assert_eq!(v["source"], id);
+    assert_eq!(v["at"], json!(t(at)));
+    assert_eq!(v["shown_a_at"], v["at"]);
+    assert_eq!(v["shown_b_at"], v["at"]);
+    assert_eq!(v["sequence_at"], json!(t(4000)));
+    assert!(v["comparison_error"].is_null() && v["a_gap"].is_null());
+    assert!(v["shown_compare_input"].is_null());
+    app.send(json!({"op":"source_back"}))?;
+    app.ready()?;
+    Ok(())
+  };
+  compare("summit", 425)?;
+  let back = app.ready()?;
+  assert_eq!(back["source"], "new-view");
+  assert_eq!(back["at"], absent["at"]);
+  app.send(seek(1, 5))?;
+  assert_eq!(app.ready()?["shown_compare_input"]["at"], json!(t(225)));
+  let tail = source("summit", 2600)?;
+  assert_eq!(tail["a_gap"], "end");
+  assert_eq!(tail["a_duration"], json!(t(2500)));
+  assert!(tail["comparison_error"].is_null() && tail["shown_a_at"].is_null());
+  app.capture("tail")?;
+  compare("ridge", 2725)?;
+  app.send(seek(5, 2))?;
+  assert_eq!(app.ready()?["a_gap"], "end");
+  app.send(seek(12, 5))?;
+  let both = app.ready()?;
+  assert!(both["a_gap"].is_null() && both["comparison_error"].is_null());
+  assert_eq!(both["shown_a_at"], json!(t(2400)));
+  let isolated = source("new-range", 300)?;
+  assert_eq!(isolated["a_gap"], "no_source");
+  assert!(isolated["shown_compare_input"].is_null());
+  let sound = source("chime", 100)?;
+  assert_eq!(sound["a_gap"], "no_source");
+  assert!(sound["comparison_error"].is_null());
+  app.capture("sound")?;
+  compare("bells", 1100)?;
+  app.send(json!({"op":"select_source","id":null}))?;
+  let parked = app.ready()?;
+  assert_eq!(parked["at"], json!(t(4000)));
+  assert_eq!(parked["alignment"], "timeline");
+  assert_eq!(documents(&project)?, snapshot);
+  app.quit()
+}

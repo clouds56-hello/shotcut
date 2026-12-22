@@ -13,6 +13,7 @@ pub enum Alignment {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gap {
+  NoSource,
   NoSequence,
   NoPlacement,
   ShortPlacement,
@@ -20,15 +21,14 @@ pub enum Gap {
 }
 
 impl Gap {
-  pub fn label(self, reference: bool) -> &'static str {
-    match self {
-      Gap::NoSequence if reference => "Sequence absent from A",
-      Gap::NoSequence => "Sequence absent from B",
-      Gap::NoPlacement => "No matching placement on A",
-      Gap::ShortPlacement => "Shot on A ended",
-      Gap::End if reference => "End of A",
-      Gap::End => "End of B",
+  /// An absent object and a shorter input are valid differences between
+  /// revisions. File errors on an existing sample still go to the reader.
+  pub(crate) fn source(project: &Project, id: &Id, at: Time) -> Option<Self> {
+    if project.get(id).is_err() {
+      return Some(Self::NoSource);
     }
+    let end = project.duration(id).ok().flatten()?;
+    (at >= end).then_some(Self::End)
   }
 }
 
@@ -279,11 +279,42 @@ impl Model {
       Some(self.live_total())
     }
   }
+  /// A shot or trim present on only one side may still have a direct
+  /// input that can be inspected at the same instant on both sides.
+  pub fn shared_input(&self, shown: Time) -> Option<(&Id, Time)> {
+    let id = self.source.as_ref()?;
+    let earlier = &self.reference.as_ref()?.project;
+    let (input, mut at) = match &self.project.get(id).ok()?.object {
+      Object::Shot(s) => (&s.source, s.timing(shown).ok()?.input),
+      Object::Clip(c) => (&c.source, c.span.start.sample_plus(shown).ok()?),
+      _ => return None,
+    };
+    if self.project.duration(input).ok()?.is_none() {
+      at = Time::ZERO;
+    }
+    if Gap::source(earlier, input, at).is_some()
+      || Gap::source(&self.project, input, at).is_some()
+      || !(is_picture(&self.project, input) && is_picture(earlier, input)
+        || is_audio(&self.project, input) && is_audio(earlier, input))
+    {
+      return None;
+    }
+    Some((input, at))
+  }
+
   pub fn gap(&self, reference: bool) -> Option<Gap> {
-    self.gap_at(reference, self.at)
+    self.gap_at(reference, self.current())
   }
   pub fn gap_at(&self, reference: bool, at: Time) -> Option<Gap> {
-    self.reference.as_ref()?;
+    let pair = self.reference.as_ref()?;
+    if let Some(id) = &self.source {
+      let project = if reference {
+        &pair.project
+      } else {
+        &self.project
+      };
+      return Gap::source(project, id, at);
+    }
     self.position_at(reference, at)?.err()
   }
   pub fn constrain_comparison(&mut self) -> Result<bool> {

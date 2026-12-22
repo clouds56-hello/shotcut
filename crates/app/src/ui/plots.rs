@@ -326,6 +326,9 @@ impl Review {
         .gap_2()
         .px_2()
         .child(txt(name, SOFT, 12.))
+        .when(m.gap(reference) == Some(crate::model::Gap::End), |row| {
+          row.child(txt("Ended", SOFT, 11.).flex_none())
+        })
         .child(mono(elapsed(duration), DIM, 11.).flex_none()),
     )
   }

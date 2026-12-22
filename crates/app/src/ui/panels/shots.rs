@@ -489,7 +489,7 @@ impl Review {
         && let Ok(shot) = a.project.get(&p.cut.shot)
       {
         let mut panel = section()
-          .child(heading(Icon::Shot, "Reference · A"))
+          .child(heading(Icon::Shot, "Reference shot"))
           .child(strong(shot.name.clone(), TEXT, 14.))
           .child(field("In shot", seconds(p.local)))
           .child(field("Duration", seconds(p.cut.span.duration)));
@@ -499,9 +499,14 @@ impl Review {
           panel = panel.child(field("Input", e.name.clone()));
         }
         return panel.child(detail(if m.reference_only() {
-          "This sequence is absent from B."
+          "This sequence is only in the reference."
+        } else if matches!(
+          m.reference.as_ref().map(|r| &r.source),
+          Some(ReferenceSource::Update { .. })
+        ) {
+          "The working copy has ended."
         } else {
-          "B has ended."
+          "The current edit has ended."
         }));
       }
       return section().child(detail("No shot at this time."));

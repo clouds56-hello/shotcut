@@ -1006,14 +1006,24 @@ impl Review {
     changed
   }
 
+  /// Resolve the link from the picture the reviewer can see. A pending
+  /// seek may already have moved the requested clock to a different shot.
+  pub(crate) fn compare_input(&self) -> Option<(&review_core::Id, Time)> {
+    let m = &self.model;
+    m.source.as_ref()?;
+    let shown = self.preview.shown_time(m, false)?;
+    match m.gap_at(true, shown)? {
+      crate::model::Gap::NoSource | crate::model::Gap::End => m.shared_input(shown),
+      _ => None,
+    }
+  }
+
   /// Use the failed sample on its own side. Looking up a selected source
   /// in B can suggest the wrong card after a replacement in the edit.
   pub(crate) fn missing_original(&self, reference: bool) -> Option<&review_media::MissingOriginal> {
     let m = &self.model;
     if (reference && m.reference.is_none())
-      || m
-        .gap_at(reference, self.preview.at().unwrap_or(m.at))
-        .is_some()
+      || m.gap_at(reference, self.preview.monitor_slot(m)).is_some()
     {
       return None;
     }
@@ -1109,6 +1119,7 @@ impl Review {
       "local":cut.and_then(|c|m.at.sample_since(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
       "reference_only":m.reference_only(),
+      "shown_compare_input":self.compare_input().map(|(id,at)|json!({"id":id,"at":at})),
       "alignment":m.reference.as_ref().filter(|_|m.source.is_none()).map(|_|m.alignment),
       "a_at":m.monitor_time(true),"a_placement":reference.as_ref().map(|p|&p.cut.placement),
       "a_shot":reference.as_ref().map(|p|&p.cut.shot),"a_local":reference.as_ref().map(|p|p.local),

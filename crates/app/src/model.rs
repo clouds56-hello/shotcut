@@ -302,7 +302,7 @@ impl Model {
     let id = self.plot_source()?;
     let earlier = &self.reference.as_ref()?.project;
     match earlier.get(id) {
-      Err(_) => Some("This source is absent from A."),
+      Err(_) => None,
       Ok(e)
         if matches!(e.object, Object::Animation(_))
           && matches!(
@@ -313,7 +313,7 @@ impl Model {
         None
       }
       Ok(_) if self.audio_pair() => None,
-      Ok(_) => Some("This source has a different type on A."),
+      Ok(_) => Some("The reference has a different source type."),
     }
   }
 

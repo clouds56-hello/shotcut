@@ -1,3 +1,4 @@
+mod comparison;
 mod framing;
 mod scopes;
 mod selections;
@@ -782,7 +783,7 @@ impl Review {
       let choice = if reference
         && let Some(id) = &m.source
         && m.plot_source().is_none()
-        && m.gap(true).is_none()
+        && m.gap_at(true, self.preview.monitor_slot(m)).is_none()
         && let Some(actual) =
           crate::model::Viewpoints::of(&other.project, id).fallback(m.view_mode())
       {
@@ -821,6 +822,9 @@ impl Review {
       } else {
         "pane-title-b"
       };
+      let compact = width < 650.;
+      let role = comparison::badge(&other.source, reference, false);
+      let listen = format!("Listen to {role} · {choice}");
       let help = match notice {
         Some(reason) => format!("{choice}  ·  {reason}"),
         None => choice,
@@ -831,9 +835,9 @@ impl Review {
           .w_full()
           .justify_center()
           .h(px(30.))
-          .gap_2()
+          .gap(px(if compact { 4. } else { 8. }))
           .child(card(
-            if reference { "A" } else { "B" },
+            comparison::badge(&other.source, reference, compact),
             if reference { BLUE } else { MINT },
             if reference { 0x2c3a55 } else { SELECTED },
           ))
@@ -867,11 +871,7 @@ impl Review {
                 } else {
                   Icon::Muted
                 },
-                if reference {
-                  "Listen to A"
-                } else {
-                  "Listen to B"
-                },
+                listen,
                 active,
                 Action::Audition { side },
               )
@@ -919,51 +919,12 @@ impl Review {
             )
           },
         );
-    } else if let Some(id) = m.plot_source() {
+    } else if let Some(id) = m.plot_source()
+      && m.gap(reference) != Some(Gap::NoSource)
+    {
       surface = surface.child(self.plot(id, reference));
-    } else if let Some(gap) = m.gap_at(reference, self.preview.at().unwrap_or(m.at)) {
-      let color = if reference { BLUE } else { MINT };
-      let extent = if reference {
-        m.reference_total()
-      } else {
-        Some(m.live_total())
-      };
-      surface = surface
-        .gap_2()
-        .child(
-          (if gap == Gap::End {
-            Icon::Clock
-          } else {
-            Icon::Shot
-          })
-          .draw(color, 22.),
-        )
-        .child(strong(gap.label(reference), TEXT, 13.))
-        .when_some(extent.filter(|_| gap == Gap::End), |s, t| {
-          s.child(mono(seconds(t), SOFT, 12.))
-        })
-        .when(matches!(gap, Gap::NoPlacement | Gap::ShortPlacement), |s| {
-          s.child(
-            clickable("gap-at-time", "Compare at this sequence time")
-              .gap_1()
-              .rounded(px(5.))
-              .px_2()
-              .py_1()
-              .bg(rgb(RAISED))
-              .hover(|s| s.bg(rgb(HOVER)))
-              .child(Icon::Clock.draw(BLUE, 14.))
-              .child(strong("Compare by time", TEXT, 11.))
-              .on_click(cx.listener(move |v, _, w, c| {
-                v.apply(
-                  Action::CompareBy {
-                    mode: Alignment::Timeline,
-                  },
-                  w,
-                  c,
-                )
-              })),
-          )
-        });
+    } else if let Some(gap) = m.gap_at(reference, self.preview.monitor_slot(m)) {
+      surface = surface.child(self.gap_panel(gap, reference, cx));
     } else {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => {
