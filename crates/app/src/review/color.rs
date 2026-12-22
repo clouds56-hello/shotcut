@@ -99,7 +99,7 @@ impl Review {
       .preview
       .image(false)
       .and_then(|frame| frame.as_ref().ok())
-      .map_or(&[], |frame| frame.grades.as_ref())
+      .map_or(&[], |frame| frame.grades())
   }
 
   pub(super) fn validate_grade(&self, focus: &control::GradeTarget) -> Result<()> {

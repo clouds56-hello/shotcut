@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Browsing {
+  frame_inputs: bool,
+  frame_offset: f32,
   query: String,
   assets: Position,
   clips: Position,
@@ -69,6 +71,8 @@ impl Group {
 impl Library {
   pub fn browsing(&self) -> Browsing {
     Browsing {
+      frame_inputs: self.frame_inputs,
+      frame_offset: self.frame_offset(),
       query: self.query.clone(),
       assets: self.group(Scope::Assets).position(),
       clips: self.group(Scope::Clips).position(),
@@ -81,6 +85,8 @@ impl Library {
     if state == Browsing::default() {
       return;
     }
+    self.frame_inputs = state.frame_inputs;
+    self.restore_frame_offset(state.frame_offset);
     self.query = state.query;
     self.departures = state.departures;
     let searching = !self.query.is_empty();

@@ -190,15 +190,20 @@ impl Review {
     if self.show_library {
       library = library
         .w(px(left - 21.))
-        .child(strong(
-          if self.files.open {
-            "Media files"
-          } else {
-            "Library"
-          },
-          TEXT,
-          13.,
-        ))
+        .when(self.files.open || left >= 221., |r| {
+          r.child(
+            strong(
+              if self.files.open {
+                "Media files"
+              } else {
+                "Library"
+              },
+              TEXT,
+              13.,
+            )
+            .flex_none(),
+          )
+        })
         .child(space())
         .when(!self.files.open, |r| r.child(self.browser_tools(left, cx)));
     }
@@ -479,6 +484,7 @@ impl Review {
         Action::MediaPanel { open: false }
       }
       (false, "escape") if self.model.source.is_some() => Action::SourceBack {},
+      (false, "escape") if self.showing_frame_inputs() => Action::FrameInputs { open: false },
       (false, "escape") => Action::ResetPreview {},
       (false, "b") if self.model.offer_original() => Action::CompareFraming {},
       (false, "b") => Action::Compare {

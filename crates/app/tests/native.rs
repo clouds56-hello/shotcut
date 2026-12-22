@@ -845,6 +845,8 @@ mod detail;
 #[path = "native/proxies.rs"]
 mod proxies;
 
+#[path = "native/frame_inputs.rs"]
+mod frame_inputs;
 #[path = "native/framing.rs"]
 mod framing;
 #[path = "native/handoff.rs"]

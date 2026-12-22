@@ -389,6 +389,27 @@ impl Model {
       self.observer = Observer::default();
     }
   }
+  /// A source may have been shortened since this route was parked.
+  /// Use the same local clock that back() restores before indexing.
+  pub fn back_target(&self) -> Option<(&Id, Option<Time>)> {
+    self.source.as_ref()?;
+    if let Some(parent) = self.navigation.parents.last() {
+      let end = self.project.duration(&parent.source).ok()?;
+      let time = end.map(|duration| {
+        if parent.at < duration {
+          parent.at
+        } else {
+          last_frame_before(duration, unindexed_step())
+        }
+      });
+      return Some((&parent.source, time));
+    }
+    Some((
+      self.sequence.as_ref()?,
+      (self.total() > Time::ZERO).then_some(self.at),
+    ))
+  }
+
   pub fn parent_id(&self) -> Option<&Id> {
     self.navigation.parents.last().map(|p| &p.source)
   }

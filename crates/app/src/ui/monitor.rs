@@ -394,13 +394,26 @@ impl Review {
       .border_color(rgb(DARK));
     if let Some(id) = &m.source {
       let parent = m.parent_id().map(|p| m.label(p));
-      let back = parent.clone().unwrap_or_else(|| "sequence".into());
+      let back = m
+        .back_target()
+        .map(|(target, time)| {
+          let label = m.label(target);
+          match time {
+            Some(at) => format!("{label} at {}", elapsed(at)),
+            None => label,
+          }
+        })
+        .unwrap_or_else(|| "library".into());
       bar = bar
         .child(button(
           cx,
           "return",
           Icon::Back,
-          format!("Back to {back}    Esc"),
+          if m.reference.is_some() {
+            format!("Back to {back}")
+          } else {
+            format!("Back to {back}    Esc")
+          },
           false,
           Action::SourceBack {},
         ))

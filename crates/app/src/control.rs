@@ -301,6 +301,15 @@ pub enum Action {
   LibraryPanel {
     open: bool,
   },
+  FrameInputs {
+    open: bool,
+  },
+  InspectFrameInput {
+    row: usize,
+    id: Id,
+    #[serde(default)]
+    at: Option<Time>,
+  },
   MediaPanel {
     open: bool,
   },

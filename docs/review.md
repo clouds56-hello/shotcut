@@ -275,6 +275,14 @@ Show each use in the project with its sequence, placement and time. Repeated use
 
 For a timed source, display elapsed time in milliseconds. Left and right should step to the preceding or following presentation sample when a recording has a usable timestamp index. In a saved selection, use the same clock translated by the in point and keep the out point exclusive. For a scene, animation, unindexed source or compound track, use the viewer's playback grid. The sequence always steps on its own authored frame grid.
 
+### Find the recording in front of you
+
+Choose the frame icon in **Library** to see **This frame**. Read down from the shot, through its clip or scene, to the original. During a dissolve each shot keeps its own set of inputs. In a comparison this list follows the working picture on B. In Canvas and Scene it follows the inspected shot. An amber clock means a later request is still waiting for the picture.
+
+Click a row to pause and inspect that input at its own time. Use the back arrow to return to the picture you followed. For example, in the First Light sequence at 0.750 seconds the original opens at 1.000 seconds. Click the frame icon again to resume browsing. Existing filters and the search query stay in place in the full library.
+
+Moving thumbnails can reuse nearby pictures. Pause to request the exact sample. The list follows enabled inputs, including animated controllers and active sound placements. It does not measure pixel coverage or audibility.
+
 ## Distinguish the input from its placements
 
 A still image has dimensions and project uses. A clip of that same image has an authored interval and can play. Show the appropriate controls for each. Space and frame keys on a still or empty monitor must not start a clock or produce an error. Every project use should identify the destination sequence, shot and time even after the section header scrolls away. Opening another input should reveal its own details. Try the last of sixty shots in a second sequence with the library closed.

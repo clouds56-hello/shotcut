@@ -284,6 +284,26 @@ In Camera view, choose **Compare suggestion**. Amber marks on the Camera track o
 
 Wait for `view.framing_review.state` to reach `ready` on the intended `id`. The native scan runs independently of image loading and can also report `scanning` or `error`. The summary includes coverage, the number of ranges, the one-based `current` peak if selected and nullable `previous` and `next` targets. Only step when the respective target exists. Wait for `view.ready` and check `shown_shot_cameras` before reading the displayed pair. Leaving the comparison clears this summary. No edit or checkpoint is created.
 
+### Follow the inputs of the displayed picture
+
+The frame icon in Library replaces the lists with a temporary view of the working picture. These requests use the native connection. Read the actual index and ID before following a row.
+
+```json
+{"op":"select_sequence","id":"film"}
+{"op":"seek","at":{"ticks":3,"scale":4}}
+{"op":"frame_inputs","open":true}
+{"op":"view"}
+{"op":"inspect_frame_input","row":2,"id":"ridge","at":{"ticks":3,"scale":4}}
+{"op":"source_back"}
+{"op":"frame_inputs","open":false}
+```
+
+The example opens the recording under **Dawn over the ridge** at 0.75 seconds in the First Light sequence. The recording opens at 1.0 seconds because the selection starts a quarter of a second in.
+
+`view.frame_inputs` is null when the list is closed. While it is visible, `at` names the displayed time, `held` signals a different requested time, and `rows` lists the working side's resolved inputs. A picture still loading or missing has no rows. A sound or animation source uses the plot clock. A row has an `id`, its local `at` or null for an untimed object, a `role` and a nullable zero-based `parent` pointing to an earlier row. Roles include the shot or sound placement, layer, overlay, binding, grade table and its pass. A controller's motion can remain in use when its drawing is hidden.
+
+The list preserves repeated uses in compositing order, with a separate time for each. A transition includes a shot only while it contributes to the blend. Audio rows describe active placements on the sequence, including silent regions. The displayed sample can still be an earlier one during a seek. The optional `at` on `inspect_frame_input` checks the displayed time of the whole list. The row and ID must agree. Following a row pauses at the displayed time and opens its local sample. These requests do not create edits.
+
 ### Inspect the same guide through both cameras
 
 In a shot camera comparison press G or toggle the guide icon to see the inspected placement's measured subject in each output. The pair starts with the overlay off. Its setting is independent of the Canvas and Scene controls.

@@ -35,6 +35,10 @@ impl Review {
 
   fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.show_library = true;
+    if !self.files.open && self.library.frame_inputs {
+      self.library.frame_inputs = false;
+      self.thumbnails(None);
+    }
     self.sequence_menu = false;
     let query = self.query().to_owned();
     let label = if self.files.open {
@@ -96,6 +100,9 @@ impl Review {
       .is_some_and(|f| f.read(c).focus.is_focused(w))
     {
       return true;
+    }
+    if self.showing_frame_inputs() {
+      return false;
     }
     if !cmd && key == "escape" && self.show_library && !self.files.open {
       use crate::library::Drawer;

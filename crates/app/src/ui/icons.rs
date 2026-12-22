@@ -22,6 +22,7 @@ pub(super) enum Icon {
   ZoomIn,
   ZoomOut,
   Fit,
+  FrameInputs,
   PanelLeft,
   PanelRight,
   Camera,
@@ -131,6 +132,9 @@ impl Icon {
       Self::ZoomIn => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6M8 5v6"),
       Self::ZoomOut => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6"),
       Self::Fit => glyph!("M3 4v12m14-12v12M1 10h18M6 7l-3 3 3 3m8-6 3 3-3 3"),
+      Self::FrameInputs => {
+        glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M5 9l5-3 5 3-5 3z M5 12l5 3 5-3")
+      }
       Self::PanelLeft => glyph!("M2 3h16v14H2z M7 3v14 M4.5 6v8"),
       Self::PanelRight => glyph!("M2 3h16v14H2z M13 3v14 M15.5 6v8"),
       Self::Layers => glyph!("M2 6l8-4 8 4-8 4z M2 10l8 4 8-4 M2 14l8 4 8-4"),

@@ -83,6 +83,8 @@ impl Group {
 pub(super) struct Departure {
   owner: Option<Id>,
   scope: Scope,
+  #[serde(default)]
+  frame_offset: f32,
   pub(super) rows: [Option<Anchor>; Scope::ALL.len()],
 }
 
@@ -101,13 +103,33 @@ impl Library {
     }
   }
 
+  pub fn frame_offset(&self) -> f32 {
+    f32::from(-self.frame_scroll.0.borrow().base_handle.offset().y).max(0.)
+  }
+
+  pub(super) fn restore_frame_offset(&mut self, offset: f32) {
+    self.frame_scroll = Default::default();
+    if offset.is_finite() && offset > 0. {
+      self
+        .frame_scroll
+        .0
+        .borrow()
+        .base_handle
+        .set_offset(point(px(0.), -px(offset)));
+    }
+  }
+
   pub fn follow(&mut self, model: &mut Model, id: Id, at: Time) -> anyhow::Result<()> {
     let before = Departure {
       owner: model.source.clone(),
       scope: model.scope,
+      frame_offset: self.frame_offset(),
       rows: Scope::ALL.map(|s| self.group(s).anchor()),
     };
     model.inspect_input(id, at)?;
+    if before.owner != model.source {
+      self.frame_scroll = Default::default();
+    }
     if before.owner != model.source && before.owner.as_ref() == model.parent_id() {
       self.departures.push(before);
     }
@@ -132,6 +154,7 @@ impl Library {
     if let Some(i) = self.departures.iter().rposition(|s| s.owner == m.source) {
       let stop = self.departures.remove(i);
       m.scope = stop.scope;
+      self.restore_frame_offset(stop.frame_offset);
       for (group, anchor) in self.groups.iter_mut().zip(stop.rows) {
         if let Some(row) = anchor {
           group.position_at(row);

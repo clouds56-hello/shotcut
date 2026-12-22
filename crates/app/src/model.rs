@@ -172,6 +172,10 @@ pub struct Model {
   pub scope: Scope,
 }
 
+fn unindexed_step() -> Time {
+  Time::new(1, 30).unwrap()
+}
+
 fn last_frame_before(end: Time, step: Time) -> Time {
   let start = end
     .index_of(step)
@@ -359,7 +363,7 @@ impl Model {
     self
       .cadence
       .filter(|_| self.source.is_some())
-      .unwrap_or_else(|| Time::new(1, 30).unwrap())
+      .unwrap_or_else(unindexed_step)
   }
   pub fn frame_start(&self, t: Time) -> Time {
     let step = self.step();
@@ -826,126 +830,6 @@ impl Model {
         Some(&s.source)
       }
       _ => None,
-    }
-  }
-
-  pub fn active_inputs(&self) -> BTreeSet<Id> {
-    let mut inputs = Inputs {
-      project: &self.project,
-      ids: BTreeSet::new(),
-    };
-    let mut collect_picture = |mut picture: Picture| {
-      self
-        .visibility
-        .picture(&self.project, &mut picture, self.view_mode());
-      inputs.picture(&picture);
-    };
-    if let Some(id) = &self.source {
-      let picture = if self.view_mode() == Mode::Camera {
-        self.project.source_picture(id, self.source_at)
-      } else {
-        self.project.inspection_picture(id, self.source_at)
-      };
-      if let Ok(picture) = picture {
-        collect_picture(picture);
-      }
-    } else if self.mode == Mode::Camera {
-      if let Some(id) = &self.sequence
-        && let Ok(mut frame) = self.project.frame(id, self.at)
-      {
-        self.visibility.frame(&self.project, &mut frame);
-        for (_, picture) in frame.pictures() {
-          inputs.picture(picture);
-        }
-        inputs.overlays(id, &frame.post);
-        for s in &frame.audio {
-          inputs.sample(&s.input);
-        }
-      }
-    } else if let Some(cut) = self.inspected_cut()
-      && let Ok(at) = self.at.sample_since(cut.span.start)
-      && let Ok(picture) = self.project.picture(&cut.shot, at)
-    {
-      collect_picture(picture);
-    }
-    inputs.ids
-  }
-}
-
-struct Inputs<'a> {
-  project: &'a Project,
-  ids: BTreeSet<Id>,
-}
-
-impl Inputs<'_> {
-  fn sample(&mut self, input: &review_core::Sample) {
-    self.ids.insert(input.media.clone());
-    self.ids.extend(input.clip.iter().cloned());
-  }
-  fn motion(&mut self, motion: Option<&review_core::Motion>) {
-    if let Some(review_core::Motion::Asset { id }) = motion {
-      self.ids.insert(id.clone());
-    }
-  }
-  fn overlays(&mut self, owner: &Id, post: &[ResolvedEffect]) {
-    for (_, grade) in post.iter().filter_map(Effect::grade) {
-      if let Some(lut) = grade.active_table() {
-        self.sample(&lut.source);
-      }
-    }
-    for layer in post.iter().filter_map(Effect::overlay) {
-      if let Ok(e) = self.project.get(owner)
-        && let Some(l) = e.object.layer(&layer.layer)
-      {
-        self.motion(l.motion.as_ref());
-      }
-      self.content(&layer.content);
-    }
-  }
-  fn picture(&mut self, picture: &Picture) {
-    if let Ok(s) = self.project.shot(&picture.shot) {
-      self.ids.insert(picture.shot.clone());
-      self.motion(s.motion.as_ref());
-    }
-    self.content(&picture.content);
-    self.overlays(&picture.shot, &picture.post);
-  }
-  fn content(&mut self, content: &Content) {
-    match content {
-      Content::Media { input, .. } | Content::Chart { input, .. } => self.sample(input),
-      Content::Geometry { asset, texture, .. } => {
-        self.ids.insert(asset.clone());
-        if let Some(t) = texture {
-          self.content(t);
-        }
-      }
-      Content::Scene {
-        scene, layers, at, ..
-      } => {
-        self.ids.insert(scene.clone());
-        if let Ok(e) = self.project.get(scene)
-          && let Some(s) = e.object.stage()
-        {
-          for binding in &s.rig.bindings {
-            if binding.span.local(*at).ok().flatten().is_some() {
-              self.motion(Some(&binding.motion));
-            }
-          }
-          // A hidden controller still moves its descendants.
-          for layer in &s.layers {
-            if layer.motion.is_some() && layer.span.local(*at).ok().flatten().is_some() {
-              self.motion(layer.motion.as_ref());
-            }
-          }
-        }
-        for l in layers {
-          self.content(&l.content);
-        }
-      }
-      Content::Filmed { clip, picture } => {
-        self.ids.insert(clip.clone());
-        self.picture(picture);
-      }
     }
   }
 }

@@ -97,6 +97,10 @@ pub struct UseCounts {
 
 #[derive(Default)]
 pub struct Library {
+  /// A temporary view over the displayed inputs. Keep the four library
+  /// groups, active filters and their scroll handles independent.
+  pub frame_inputs: bool,
+  pub frame_scroll: UniformListScrollHandle,
   groups: [Group; Scope::ALL.len()],
   departures: Vec<Departure>,
   index: SourceIndex,

@@ -167,7 +167,7 @@ impl Review {
 
   pub(super) fn filter_button(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let group = self.library.group(self.model.scope);
-    let open = group.drawer != Drawer::Closed;
+    let open = !self.library.frame_inputs && group.drawer != Drawer::Closed;
     let button = icon(
       "filters",
       Icon::Filter,
@@ -180,6 +180,10 @@ impl Review {
     )
     .size(px(if width < 210. { 23. } else { 26. }))
     .on_click(cx.listener(move |v, _, _, c| {
+      if v.library.frame_inputs {
+        v.library.frame_inputs = false;
+        v.thumbnails(None);
+      }
       v.library.group_mut(v.model.scope).drawer = if open {
         Drawer::Closed
       } else {

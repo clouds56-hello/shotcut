@@ -2,6 +2,7 @@ use super::*;
 use crate::library::Drawer;
 use crate::ui::counts::Count;
 mod filters;
+mod frame;
 
 /// Compact library rows preserve the clock. The inspector always has
 /// the full time, source type and name.
@@ -69,6 +70,28 @@ impl Review {
     row()
       .gap(px(if width < 210. { 1. } else { 3. }))
       .flex_none()
+      .child(
+        self.trace_control(
+          "frame-inputs",
+          div().flex_none().child(
+            button(
+              cx,
+              "frame-inputs",
+              Icon::FrameInputs,
+              if self.library.frame_inputs {
+                "Return to the full library"
+              } else {
+                "Show inputs in the displayed frame"
+              },
+              self.library.frame_inputs,
+              Action::FrameInputs {
+                open: !self.library.frame_inputs,
+              },
+            )
+            .size(edge),
+          ),
+        ),
+      )
       .child(self.filter_button(width, cx))
       .child(self.trace_control(
         "find-sources",
@@ -191,6 +214,9 @@ impl Review {
     if self.files.open {
       return self.media_browser(width, compact, cx);
     }
+    if self.library.frame_inputs {
+      return self.frame_browser(width, cx);
+    }
     let m = &self.model;
     let header = self.collections(width, cx);
     let scope = m.scope;
@@ -248,7 +274,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Vec<Div> {
     let m = &self.model;
-    let active = m.active_inputs();
+    let active = self.preview.frame_inputs(m);
     let mut rows = Vec::with_capacity(range.len());
     for i in range {
       let Some(id) = self.library.group(m.scope).ids.get(i).cloned() else {
@@ -417,7 +443,7 @@ impl Review {
       } else {
         entry.name.clone()
       };
-      let showing = active.contains(&id);
+      let showing = active.iter().any(|r| r.id == id);
       let camera = matches!(obj, Object::Clip(c) if c.suggested_camera.is_some());
       let score = match obj {
         Object::Clip(c) => c.image_quality,

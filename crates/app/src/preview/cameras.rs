@@ -34,7 +34,11 @@ impl ViewSample {
         .pictures_mut()
         .map(|(id, picture)| CameraSample::preview(project, Some(id.clone()), picture))
         .collect(),
-      Self::Picture(picture) => Ok(Box::new([CameraSample::preview(project, None, picture)?])),
+      Self::Picture(picture, placement) => Ok(Box::new([CameraSample::preview(
+        project,
+        placement.clone(),
+        picture,
+      )?])),
     }
   }
 }

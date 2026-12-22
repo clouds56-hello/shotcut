@@ -71,8 +71,8 @@ pub enum Overlay {
 #[derive(Clone)]
 pub struct Still {
   pub inputs: PreviewInputs,
+  details: Option<Arc<inputs::FrameDetails>>,
   pub solo: Option<model::SoloFrame>,
-  pub grades: Arc<[review_core::GradeUse]>,
   pub color: Option<ColorReading>,
   pub timing: Option<FrameTimes>,
   pub surface: PreviewSurface,
@@ -81,7 +81,9 @@ pub struct Still {
 }
 
 mod cameras;
+mod inputs;
 pub use cameras::ProjectedGuide;
+pub(crate) use inputs::{FrameInput, InputRole};
 mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
@@ -139,7 +141,7 @@ struct Request {
 
 enum ViewSample {
   Sequence(Box<review_core::Frame>, Option<model::SoloFrame>),
-  Picture(Box<Picture>),
+  Picture(Box<Picture>, Option<Id>),
 }
 
 /// A planned pane always carries the project that resolved its clock.
@@ -204,7 +206,7 @@ impl Request {
         if let review_core::Content::Chart { space, .. } = &mut picture.content {
           *space = self.table_space;
         }
-        Ok(Some(ViewSample::Picture(Box::new(picture))))
+        Ok(Some(ViewSample::Picture(Box::new(picture), None)))
       }
       Subject::Sequence(id) => {
         let alignment = if reference {
@@ -222,7 +224,10 @@ impl Request {
         };
         if self.mode != Mode::Camera {
           let picture = p.picture(&sample.cut.shot, sample.local)?;
-          return Ok(Some(ViewSample::Picture(Box::new(picture))));
+          return Ok(Some(ViewSample::Picture(
+            Box::new(picture),
+            Some(sample.cut.placement.clone()),
+          )));
         }
         let mut frame = p.frame(id, sample.at)?;
         let solo = self.visibility(reference).frame(p, &mut frame);
@@ -287,7 +292,7 @@ impl Request {
     current: &dyn Fn() -> bool,
   ) -> Result<Still> {
     let max = self.screen.edge;
-    let mut picture = match sample {
+    let (mut picture, placement) = match sample {
       ViewSample::Sequence(frame, solo) => {
         let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
         anyhow::ensure!(current(), "render superseded");
@@ -312,7 +317,9 @@ impl Request {
         return Ok(Still {
           solo,
           inputs: engine.preview_inputs(),
-          grades: frame.grade_uses().into(),
+          details: Some(Arc::new(inputs::FrameDetails::frame(
+            project, &frame, reference,
+          ))),
           color,
           timing: None,
           surface,
@@ -320,7 +327,7 @@ impl Request {
           overlay: Overlay::None,
         });
       }
-      ViewSample::Picture(picture) => picture,
+      ViewSample::Picture(picture, placement) => (picture, placement),
     };
     // A can predate the conversion of the selected clip from a
     // recording into a filmed input. Never invent a camera for that pane.
@@ -443,7 +450,11 @@ impl Request {
     Ok(Still {
       solo,
       inputs: engine.preview_inputs(),
-      grades: Default::default(),
+      details: (!reference).then(|| {
+        Arc::new(inputs::FrameDetails::picture(
+          project, self, &picture, placement,
+        ))
+      }),
       color: None,
       timing,
       surface: engine.display.present(
@@ -587,8 +598,8 @@ fn thumbnail(
     let rendered = engine.render(p, &p.frame(id, at)?, size)?;
     return Ok(Still {
       solo: None,
+      details: None,
       inputs: engine.preview_inputs(),
-      grades: Default::default(),
       color: None,
       timing: None,
       surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
@@ -605,8 +616,8 @@ fn thumbnail(
   let rendered = engine.picture(p, &picture, size)?;
   Ok(Still {
     solo: None,
+    details: None,
     inputs: engine.preview_inputs(),
-    grades: Default::default(),
     color: None,
     timing: None,
     surface: if p.shot(id).is_ok() {

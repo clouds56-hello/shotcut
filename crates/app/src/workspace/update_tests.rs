@@ -687,12 +687,20 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
     },
   );
   browser.follow(m, id("near-view"), Time::millis(500))?;
+  browser.frame_inputs = true;
+  browser
+    .frame_scroll
+    .0
+    .borrow()
+    .base_handle
+    .set_offset(point(px(0.), px(-121.5)));
   browser.follow(m, id("detail"), Time::millis(750))?;
   browser.follow(m, id("crossing"), Time::millis(4250))?;
   browser.follow(m, id("cabin"), Time::ZERO)?;
   let saved = browser.browsing();
   save_update(&path, &app, Preferences::default(), "abcdef123456")?;
   let mut next = reopen(&path)?;
+  assert!(next.library.frame_inputs);
   assert!(next.library.browsing() == saved);
   let m = &mut next.model;
   assert_eq!(m.scope, Scope::Assets);
@@ -708,6 +716,9 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
     assert_eq!(m.scope, scope);
     assert_eq!(m.source, source.map(id));
     assert_eq!(m.current(), Time::millis(ms));
+    if ms == 500 {
+      assert_eq!(next.library.frame_offset(), 121.5)
+    }
   }
   assert_eq!(next.library.group(Scope::Assets).scroll_top(), 231.5);
   assert_eq!(next.library.group(Scope::Shots).drawer, Drawer::Usage);

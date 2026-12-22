@@ -564,7 +564,7 @@ impl Review {
     // Shots are already sampled at their displayed times. Only request
     // a separate midpoint when a library or inspector row needs one.
     let mut ids = Vec::new();
-    if self.show_library && !self.files.open {
+    if self.show_library && !self.files.open && !self.library.frame_inputs {
       self.library.schedule(self.model.scope, &mut ids);
       if !self.library.cues.is_empty() {
         ids.retain(|id| {
@@ -974,7 +974,10 @@ impl Review {
     if layout != self.layout
       || self.inspector_thumbnails.changed()
       || self.overlay_thumbnails.changed()
-      || (self.show_library && !self.files.open && self.library.needs_thumbnails(self.model.scope))
+      || (self.show_library
+        && !self.files.open
+        && !self.library.frame_inputs
+        && self.library.needs_thumbnails(self.model.scope))
     {
       self.layout = layout;
       self.thumbnails(None);
@@ -1051,6 +1054,25 @@ impl Review {
     }
   }
 
+  pub(crate) fn showing_frame_inputs(&self) -> bool {
+    self.show_library && !self.files.open && self.library.frame_inputs
+  }
+  fn frame_input_status(&self) -> Option<serde_json::Value> {
+    if !self.showing_frame_inputs() {
+      return None;
+    }
+    let p = &self.preview;
+    let m = &self.model;
+    let rows = p.frame_inputs(m);
+    let at = p.monitor_slot(m);
+    Some(json!({
+      "at":at,
+      "held":at!=m.current(),
+      "back":m.back_target().map(|(id,at)|json!({"id":id,"at":at})),
+      "offset":self.library.frame_offset(),
+      "rows":rows.as_ref(),
+    }))
+  }
   pub fn status(&self, window: &Window) -> Value {
     let m = &self.model;
     let t = &self.transport;
@@ -1169,6 +1191,7 @@ impl Review {
       "mixer":self.mix_status(),"audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
+      "frame_inputs":self.frame_input_status(),
       "library_query":self.library.query,
       "library_filter":self.library.group(m.scope).selection,
       "library_drawer":self.library.group(m.scope).drawer,
@@ -1267,6 +1290,7 @@ impl Review {
     let mut sequence = false;
     let mut thumbs = false;
     let scrubbing = matches!(action, Scrub { .. });
+    let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
     let time_only = matches!(
       action,
       Seek { .. } | Step { .. } | SelectShot { .. } | StepFramingRange { .. }
@@ -1499,6 +1523,32 @@ impl Review {
         reposition = true;
         self.sequence_menu = false;
       }
+      InspectFrameInput { row, id, at } => {
+        ensure!(self.showing_frame_inputs(), "open the frame inputs first");
+        let slot = self.preview.monitor_slot(&self.model);
+        ensure!(at.is_none_or(|t| t == slot), "the displayed time changed");
+        let local = self
+          .preview
+          .frame_inputs(&self.model)
+          .get(row)
+          .filter(|r| r.id == id)
+          .context("the displayed input changed")?
+          .at;
+        ensure!(
+          self.model.source.as_ref() != Some(&id),
+          "this input is already open"
+        );
+        self.transport.stop();
+        self.cancel_scrub();
+        // Follow what was actually visible, even if a later seek or the
+        // audio clock has moved the requested position to another shot.
+        self.model.seek(slot);
+        self
+          .library
+          .follow(&mut self.model, id, local.unwrap_or_default())?;
+        sources = true;
+        reposition = true;
+      }
       InspectInput { id, at } => {
         self.library.follow(&mut self.model, id, at)?;
         sources = true;
@@ -1565,6 +1615,7 @@ impl Review {
         thumbs = true;
       }
       Scope { scope } => {
+        self.library.frame_inputs = false;
         if self.files.open && self.find.is_some() {
           self.finish_find(false, window, cx);
         }
@@ -2017,6 +2068,21 @@ impl Review {
           self.alternatives.scan();
         }
       }
+      FrameInputs { open } => {
+        if open {
+          if self.find.is_some() {
+            self.finish_find(false, window, cx);
+          }
+          if self.files.open {
+            self.close_match();
+            self.files.set_open(false);
+            self.folders.open = false;
+          }
+          self.show_library = true;
+        }
+        self.library.frame_inputs = open;
+        thumbs = true;
+      }
       LibraryPanel { open } => {
         if !open && self.find.is_some() {
           self.finish_find(false, window, cx);
@@ -2246,6 +2312,9 @@ impl Review {
     }
     let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();
     if new_view {
+      if !linked_input && prior_subject != self.model.subject() {
+        self.library.frame_scroll = Default::default();
+      }
       self.image_zoom = Default::default();
       self.drag = None;
       self.quality_menu = false;
