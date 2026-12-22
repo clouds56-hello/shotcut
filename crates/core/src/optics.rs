@@ -39,7 +39,38 @@ impl Project {
   }
 }
 
+/// One point measured by the taking camera. Distances use the optical
+/// axis, not a straight line to the eye. A positive offset is behind
+/// the focal plane. A radius always uses the shot's own pixel grid.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PointDepth {
+  pub world_z: f64,
+  pub eye_distance: Option<f64>,
+  pub focus_offset: Option<f64>,
+  pub blur_radius_px: Option<f64>,
+}
+
+impl PointDepth {
+  pub fn behind_eye(self) -> bool {
+    self.eye_distance.is_some_and(|d| d <= 0.)
+  }
+}
+
 impl Camera {
+  pub fn point_depth(self, world: [f64; 3], source: Size, gate: Size) -> PointDepth {
+    let z = self.local(world)[2];
+    let eye_distance = match self.projection {
+      Projection::Perspective { distance } => Some(distance - z),
+      Projection::Orthographic => None,
+    };
+    let focused = eye_distance.filter(|&d| d > 0.).zip(self.lens);
+    PointDepth {
+      world_z: world[2],
+      eye_distance,
+      focus_offset: focused.map(|(d, lens)| d - lens.focus_distance),
+      blur_radius_px: focused.map(|_| self.blur_radius(z, source, gate)),
+    }
+  }
   /// Project the disc of confusion into the output gate, in pixels.
   /// The sharp plane does not move when the aperture changes.
   pub fn blur_radius(self, z: f64, source: Size, gate: Size) -> f64 {

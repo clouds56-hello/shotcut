@@ -86,7 +86,8 @@ impl Review {
         TEXT,
         12.,
       ))
-      .child(space());
+      .child(space())
+      .when_some(self.pinned_shot_button(cx), |r, link| r.child(link));
     for (i, icon, key, name) in [
       (
         index.checked_sub(1),
@@ -159,12 +160,22 @@ impl Review {
           .text_color(rgb(AMBER)),
       );
     }
+    let optical = !updating && matches!(c.at.part, Part::Lens | Part::Camera);
+    if optical {
+      // Keep both live readings visible together above potentially
+      // long authored values, even with an expanded timeline.
+      values = values
+        .child(self.displayed_setting(Side::Published, &c.at))
+        .child(self.displayed_setting(Side::Working, &c.at));
+    }
     for (take, id, caption, color, value) in [
       (
         Side::Published,
         "published-choice",
         if updating {
           "Published"
+        } else if optical {
+          "A · Reference setting"
         } else {
           "A · Reference"
         },
@@ -174,7 +185,13 @@ impl Review {
       (
         Side::Working,
         "working-choice",
-        if updating { "Working" } else { "B · Live" },
+        if updating {
+          "Working"
+        } else if optical {
+          "B · Current setting"
+        } else {
+          "B · Current"
+        },
         MINT,
         &c.working,
       ),

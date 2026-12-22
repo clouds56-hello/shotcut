@@ -105,17 +105,19 @@ impl Review {
           z: Some(sample.world.z),
           opacity: sample.opacity,
           focus: picture.filter(|p| p.camera.lens.is_some()).map(|p| {
-            let z = p.camera.local(sample.world.position())[2];
-            let radius = p.camera.blur_radius(z, s.size, p.size);
+            let depth = p
+              .camera
+              .point_depth(sample.world.position(), s.size, p.size);
+            let radius = depth.blur_radius_px.unwrap_or_default();
             if illumination.is_some() {
-              if p.camera.plane_scale(z).is_none() {
+              if depth.behind_eye() {
                 "Center behind eye".into()
               } else if radius < 0.36 {
                 "Center sharp".into()
               } else {
                 format!("Center {radius:.1} px")
               }
-            } else if p.camera.plane_scale(z).is_none() {
+            } else if depth.behind_eye() {
               "Behind camera".to_owned()
             } else if radius < 0.36 {
               "Sharp".to_owned()

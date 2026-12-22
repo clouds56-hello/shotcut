@@ -185,3 +185,45 @@ fn the_exclusive_aperture_key_remains_readable_after_the_pose_clock_ends() {
     8.
   );
 }
+
+#[test]
+fn point_depth_uses_the_taking_axis_and_the_native_shot_grid() {
+  let stage = Size {
+    width: 1600,
+    height: 800,
+  };
+  let gate = Size {
+    width: 800,
+    height: 400,
+  };
+  let camera = Camera {
+    projection: Projection::Perspective { distance: 1200. },
+    yaw: 29.,
+    pitch: -18.,
+    zoom: 1.6,
+    lens: Some(Lens {
+      aperture: 20.,
+      focus_distance: 1000.,
+    }),
+    ..Default::default()
+  };
+  let at = |x, z| camera.point_depth(camera.world([x, 70., z]), stage, gate);
+  let a = at(0., 400.);
+  let b = at(775., 400.);
+  assert!((a.world_z - b.world_z).abs() > 50.);
+  for reading in [a, b] {
+    assert!((reading.eye_distance.unwrap() - 800.).abs() < 1e-7);
+    assert!((reading.focus_offset.unwrap() + 200.).abs() < 1e-7);
+    assert!((reading.blur_radius_px.unwrap() - 2.4).abs() < 1e-7);
+  }
+  let sharp = at(70., 200.);
+  assert!(sharp.blur_radius_px.unwrap().abs() < 1e-7);
+  assert!(at(20., 0.).focus_offset.unwrap() > 0.);
+  let behind = at(40., 1220.);
+  assert!(behind.behind_eye());
+  assert!(behind.blur_radius_px.is_none() && behind.focus_offset.is_none());
+  let flat = Camera::default().point_depth([5., 2., 170.], stage, gate);
+  assert_eq!(flat.world_z, 170.);
+  assert!(!flat.behind_eye());
+  assert!(flat.eye_distance.is_none() && flat.blur_radius_px.is_none());
+}

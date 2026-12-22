@@ -3,50 +3,84 @@
 //! input samples, grade stack and both transition clocks stay untouched.
 use super::*;
 
-/// The taking lenses travel with their surfaces. The playhead can
-/// already be on a new shot or a different side of the overlap.
+/// The taking camera travels with the surface it produced. Zoom,
+/// projection and depth of field can change independently over time.
+#[derive(serde::Serialize)]
+pub(crate) struct DisplayedCamera {
+  pub placement: Option<Id>,
+  pub shot: Id,
+  pub at: Time,
+  pub camera: review_core::Camera,
+}
+
+impl DisplayedCamera {
+  fn capture(picture: &Picture, placement: Option<&Id>) -> Self {
+    Self {
+      placement: placement.cloned(),
+      shot: picture.shot.clone(),
+      at: picture.at,
+      camera: picture.camera,
+    }
+  }
+}
+
 pub(super) enum Lenses {
   None,
-  One(f64),
-  Pair([f64; 2]),
+  One(DisplayedCamera),
+  Pair([DisplayedCamera; 2]),
 }
 
 impl Lenses {
   pub(super) fn frame(frame: &review_core::Frame) -> Self {
-    let mut values = frame.pictures().map(|(_, p)| p.camera.zoom);
-    match (values.next(), values.next()) {
+    let mut cameras = frame
+      .pictures()
+      .map(|(id, p)| DisplayedCamera::capture(p, Some(id)));
+    match (cameras.next(), cameras.next()) {
       (Some(a), Some(b)) => Self::Pair([a, b]),
       (Some(a), None) => Self::One(a),
       _ => Self::None,
     }
   }
 
-  pub(super) fn picture(p: &Project, req: &Request, picture: &Picture, reference: bool) -> Self {
+  pub(super) fn picture(
+    p: &Project,
+    req: &Request,
+    picture: &Picture,
+    placement: Option<&Id>,
+    reference: bool,
+  ) -> Self {
     if p.shot(&picture.shot).is_ok() {
-      return Self::One(picture.camera.zoom);
+      return Self::One(DisplayedCamera::capture(picture, placement));
     }
     if let Subject::Source(id) = &req.subject
       && id == &picture.shot
       && req.source_view(p, id, reference) == model::ClipView::Framed
     {
-      return Self::One(picture.camera.zoom);
+      return Self::One(DisplayedCamera::capture(picture, None));
     }
-    // A filmed clip wraps the selected shot in a neutral picture
-    // for normal playback. Its own camera is inside that wrapper.
+    // A filmed clip wraps the selected shot in a neutral picture.
     if let review_core::Content::Filmed { picture, .. } = &picture.content {
-      return Self::One(picture.camera.zoom);
+      return Self::One(DisplayedCamera::capture(picture, placement));
     }
     Self::None
   }
 }
 
 impl Preview {
-  pub(crate) fn shown_zoom(&self, reference: bool) -> &[f64] {
+  pub(crate) fn shown_optics(&self, reference: bool) -> &[DisplayedCamera] {
     match self.details(reference).map(|d| &d.lenses) {
       Some(Lenses::One(value)) => std::slice::from_ref(value),
       Some(Lenses::Pair(values)) => values,
       _ => &[],
     }
+  }
+
+  pub(crate) fn shown_zoom(&self, reference: bool) -> Vec<f64> {
+    self
+      .shown_optics(reference)
+      .iter()
+      .map(|v| v.camera.zoom)
+      .collect()
   }
 }
 

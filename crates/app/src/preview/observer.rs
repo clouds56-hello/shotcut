@@ -25,6 +25,52 @@ pub(crate) fn matching_layer(
   Some((other.clone(), id.clone()))
 }
 
+/// A rebuilt stage can preserve a layer with the same ID and input.
+/// Use the same identity for its outline and its numeric readout.
+pub(crate) fn displayed_part(
+  m: &Model,
+  guides: &review_render::Guides,
+  reference: bool,
+) -> Option<(Id, Id)> {
+  let part = m.expanded_layer.as_ref()?;
+  if reference
+    && let Some(other) = &m.reference
+    && let Some(link) = matching_layer(&m.project, &other.project, &guides.shot, part)
+  {
+    return Some(link);
+  }
+  Some(part.clone())
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct LayerDepth {
+  pub scene: Id,
+  pub layer: Id,
+  pub spatial: bool,
+  #[serde(flatten)]
+  pub point: review_core::PointDepth,
+}
+
+impl super::Preview {
+  pub(crate) fn layer_depth(&self, m: &Model, reference: bool) -> Option<LayerDepth> {
+    if !m.observing() || (reference && m.reference.is_none()) {
+      return None;
+    }
+    let frame = self.image(reference)?.as_ref().ok()?;
+    let super::Overlay::Scene(guides, _) = &frame.overlay else {
+      return None;
+    };
+    let (scene, layer) = displayed_part(m, guides, reference)?;
+    let point = guides.layer_depth(&scene, &layer)?;
+    Some(LayerDepth {
+      scene,
+      layer,
+      point,
+      spatial: guides.spatial,
+    })
+  }
+}
+
 /// The controls shared by both panes. Focus and motion bounds are
 /// evaluated independently in the pictures for each side.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]

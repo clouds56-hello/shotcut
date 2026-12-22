@@ -52,6 +52,21 @@ fn compare_a_focus_pull_and_refocus_while_listening() -> Result<()> {
   assert!(frame(20)?["picture"]["camera"]["lens"].is_null());
   app.send(json!({"op":"compare","revision":old["base"]}))?;
   app.capture("compare")?;
+  app.send(json!({"op":"history_panel","open":true}))?;
+  app.wait(|v| v["changes"]["pending"] == false && v["changes"]["shots"]["count"] == 1)?;
+  app.send(json!({"op":"inspect_change","at":{"object":"detail","part":"lens"}}))?;
+  for tick in [25, 29, 33, 25] {
+    app.send(seek(tick, 4))?;
+    let view = app.ready()?;
+    let sample = &view["shown_optics"]["b"][0];
+    assert_eq!(sample["camera"], frame(tick)?["picture"]["camera"]);
+    assert_eq!(sample["shot"], "detail");
+    assert!(view["shown_optics"]["a"][0]["camera"]["lens"].is_null());
+    assert!(view["inspector_rows"]["links"]["history-optics-b"].is_array());
+    assert!(view["inspector_rows"]["links"]["history-optics-a"].is_array());
+  }
+  app.capture("history-settings")?;
+  app.send(json!({"op":"history_panel","open":false}))?;
   key("3")?;
   app.capture("observers")?;
   key("b")?;

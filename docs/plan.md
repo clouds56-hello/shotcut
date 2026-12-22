@@ -1181,3 +1181,15 @@ Test a large edit inside one shot, repeated and trimmed inputs, a hold, moved an
 Adapt the V1 practice of reviewing one group of changes at a time. In V2 group by an affected placement on either side of the current sequence. Reuse the same component indices, detail pages and destinations as the full list. Sort the shot's camera and finishing controls ahead of its inputs when building the comparison off the UI thread.
 
 Check that filtering leaves playback alone, that inspecting another part of the film does not replace the list, and that deliberate shot navigation takes a pinned filter along. Exercise removed shots, a live edit to an open lens, the last picture edit disappearing, leaving and returning to a source, explicit addresses outside the filter, a different film using the same placement ID and returning to the full comparison. Confirm that update proposals have no placement filter.
+
+### Compare the posed center in Scene
+
+V1 projected guides from layer textures. V2 keeps the root center from the resolved pose before the observer separates layers. The selection outline and depth label use the same correspondence rule across versions. The taking camera measures axial distance and focus at the center using the shot gate. This keeps inspection independent of observer pose and monitor resolution.
+
+Check a tilted layer, a moving part, a missing match, a hidden layer and a delayed seek. Compare both readings against the resolved picture. Orbit, spread, follow, hide guides and switch views. Confirm that no observer action writes an edit and that unrelated pictures carry no stale depth.
+
+### Compare settings with the displayed lens
+
+V1 compared authored change groups and read camera values at the requested time. V2 preserves the authored comparison and carries the resolved taking camera with each displayed surface. History can show the live result of motion or tracking even when the selected property holds only an initial value.
+
+Check an animated aperture and focus at constant zoom against the saved settings. Hold a frame across a dissolve, inspect both placements, seek out of the shot and switch between Camera, Canvas and Scene. Confirm that each displayed camera follows its own pane and that inspecting its values leaves history untouched. Both frame readings and the way back to a pinned shot should be visible above the stored settings in a short window. Return from another part of the film to a modified shot or to a removed placement on A without closing the selected difference.

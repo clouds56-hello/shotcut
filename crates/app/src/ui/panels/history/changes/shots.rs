@@ -70,10 +70,16 @@ impl Review {
       .gap_1()
       .hover(|v| v.bg(rgb(HOVER)));
     let slot = if let Some((icon, _)) = step {
+      let color = match icon {
+        Icon::Locate if !link.active => AMBER,
+        Icon::Locate if earlier => BLUE,
+        Icon::Locate => MINT,
+        _ => SOFT,
+      };
       div()
         .flex_none()
         .w(px(23.))
-        .child(target.justify_center().child(icon.draw(SOFT, 14.)))
+        .child(target.justify_center().child(icon.draw(color, 14.)))
     } else {
       let tint = if earlier { BLUE } else { MINT };
       div().min_w_0().flex_1().child(
@@ -86,6 +92,21 @@ impl Review {
       )
     };
     self.trace_control(key, slot)
+  }
+
+  pub(super) fn pinned_shot_button(&self, cx: &mut Context<Self>) -> Option<Div> {
+    let m = &self.model;
+    let pin = self.versions.filtered_placement(m)?;
+    let target = self.versions.shot_cursor(m)?.target;
+    if &target.row.placement != pin {
+      return None;
+    }
+    Some(self.shot_link(
+      &target,
+      "changed-shot",
+      Some((Icon::Locate, "Return to pinned shot")),
+      cx,
+    ))
   }
 
   pub(super) fn shot_filter_button(&self, cx: &mut Context<Self>) -> Option<Div> {

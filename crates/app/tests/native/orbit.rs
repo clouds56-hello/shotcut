@@ -2,6 +2,9 @@
 //! can arrive. Waiting for ready after each gesture would hide blank frames.
 use super::*;
 
+#[path = "orbit/depth.rs"]
+mod depth;
+
 #[path = "orbit/performance.rs"]
 mod performance;
 

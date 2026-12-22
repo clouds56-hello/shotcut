@@ -27,10 +27,10 @@ pub(super) struct LensLabel {
 }
 
 impl LensLabel {
-  pub(super) fn from_values(values: &[f64]) -> Option<Self> {
-    let zoom = camera::zoom_label;
-    let (value, help) = match *values {
-      [z] => (zoom(z), format!("Camera zoom · {}", zoom(z))),
+  fn from_cameras(values: &[crate::preview::DisplayedCamera]) -> Option<Self> {
+    let zoom = |v: &crate::preview::DisplayedCamera| camera::zoom_label(v.camera.zoom);
+    let (value, help) = match values {
+      [one] => (zoom(one), format!("Camera zoom · {}", zoom(one))),
       [from, to] => (
         format!("{} → {}", zoom(from), zoom(to)),
         format!("Outgoing · {}    Incoming · {}", zoom(from), zoom(to)),
@@ -81,7 +81,7 @@ impl LensLabel {
 
 impl Review {
   pub(super) fn lens_label(&self, reference: bool) -> Option<LensLabel> {
-    let mut value = LensLabel::from_values(self.preview.shown_zoom(reference))?;
+    let mut value = LensLabel::from_cameras(self.preview.shown_optics(reference))?;
     if let Some(join) = self.preview.shown_transition(reference) {
       value.help.push_str("    ");
       value.help.push_str(&self.transition_help(reference, join));

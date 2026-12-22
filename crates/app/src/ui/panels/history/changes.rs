@@ -1,5 +1,6 @@
 mod details;
 mod locations;
+mod optics;
 mod shots;
 use super::*;
 use crate::versions::{self, Write};

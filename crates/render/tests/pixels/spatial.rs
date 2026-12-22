@@ -997,6 +997,11 @@ fn an_ordinary_stretch_uses_one_pass_but_overlapping_cells_keep_all_hits() -> Re
 fn a_spatial_room_keeps_its_draw_and_guides_when_spacing_is_requested() -> Result<()> {
   let mut r = Renderer::new()?;
   let mut stage = studio();
+  stage.camera.lens = Some(review_core::Lens {
+    focus_distance: 370.,
+    aperture: 36.,
+  });
+  stage.camera.yaw = 11.;
   let mut other = plane("blue", 12., -40., 130.);
   other.transform.height = 60.;
   let mut near = plane("red", -14., 20., 100.);
@@ -1013,6 +1018,15 @@ fn a_spatial_room_keeps_its_draw_and_guides_when_spacing_is_requested() -> Resul
     &mut colors,
   )?;
   assert_eq!(b.spread_layers(), 0);
+  assert!(a.spatial && b.spatial);
+  let actual = b.layer_depth(&id("room"), &id("red")).unwrap();
+  let expected = stage
+    .camera
+    .point_depth([-14., 0., 20.], stage.content.size(), stage.size);
+  assert_eq!(actual, expected);
+  assert_eq!(a.layer_depth(&id("room"), &id("red")), Some(actual));
+  assert!(actual.blur_radius_px.is_some());
+  assert!(b.layer_depth(&id("room"), &id("absent")).is_none());
   assert_eq!(a.planes, b.planes);
   assert_eq!(a.gate, b.gate);
   assert_eq!(r.capture(&closed)?.rgba, r.capture(&spread)?.rgba);

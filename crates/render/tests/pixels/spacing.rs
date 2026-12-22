@@ -37,6 +37,10 @@ fn spacing_moves_flat_cards_guides_and_samples_together_only_in_the_observer() -
       .collect::<Vec<_>>();
     assert!((centers[0][0] - centers[1][0]).abs() > 0.13);
     for (index, layer) in b.layers.iter().enumerate() {
+      let original = a.layer_depth(&layer.scene, &layer.layer).unwrap();
+      assert_eq!(original.world_z, 0.);
+      assert_eq!(b.layer_depth(&layer.scene, &layer.layer), Some(original));
+      assert!(!b.spatial);
       let projected = b.project_layer(&layer.layer, [0.; 3]);
       for k in 0..2 {
         assert!((centers[index][k] - projected[k]).abs() < 1e-5)

@@ -178,6 +178,9 @@ fn the_monitor_keeps_its_displayed_blend_when_a_seek_crosses_a_cut() -> Result<(
   assert_eq!(held["transition"]["blend"]["kind"], "wipe");
   assert_eq!(held["shown_transition"], first["shown_transition"]);
   assert_eq!(held["shown_zoom"], first["shown_zoom"]);
+  assert_eq!(first["shown_optics"]["b"][0]["placement"], "dawn");
+  assert_eq!(first["shown_optics"]["b"][1]["placement"], "valley");
+  assert_eq!(held["shown_optics"], first["shown_optics"]);
   let pending = app.readback("held")?;
   // Include the resolution and proxy controls. They make room for the shown join.
   let bar = |img: &image::RgbImage| image::imageops::crop_imm(img, 253, 54, 866, 36).to_image();
@@ -186,6 +189,8 @@ fn the_monitor_keeps_its_displayed_blend_when_a_seek_crosses_a_cut() -> Result<(
   let wipe = app.ready()?;
   assert_eq!(wipe["shown_transition"]["b"]["blend"]["kind"], "wipe");
   assert_eq!(wipe["shown_transition"]["b"]["from"], "valley");
+  assert_eq!(wipe["shown_optics"]["b"][0]["placement"], "valley");
+  assert_eq!(wipe["shown_optics"]["b"][1]["placement"], "passengers");
   let new_frame = app.capture("wipe")?;
   assert!(bar(&reference) != bar(&new_frame));
   delay(true)?;
@@ -193,6 +198,7 @@ fn the_monitor_keeps_its_displayed_blend_when_a_seek_crosses_a_cut() -> Result<(
   let leaving = app.view()?;
   assert!(leaving["transition"].is_null());
   assert_eq!(leaving["shown_transition"], wipe["shown_transition"]);
+  assert_eq!(leaving["shown_optics"], wipe["shown_optics"]);
   assert!(bar(&new_frame) == bar(&app.readback("leaving")?));
   delay(false)?;
   let clear = app.ready()?;

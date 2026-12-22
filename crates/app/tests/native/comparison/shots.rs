@@ -166,6 +166,15 @@ fn a_replacement_and_removal_at_one_time_are_both_reachable() -> Result<()> {
   assert_eq!(a["a_placement"], "valley");
   assert_eq!(a["placement"], "new-shot");
   app.capture("removed")?;
+  let detail = app.click_control("first-change")?;
+  app.send(seek(1, 1))?;
+  let away = app.ready()?;
+  assert_ne!(away["a_placement"], "valley");
+  let returned = app.click_control("changed-shot")?;
+  assert_eq!(returned["a_placement"], "valley");
+  assert_eq!(returned["changes"]["focus"], detail["changes"]["focus"]);
+  assert_eq!(returned["changes"]["scope_placement"], "valley");
+  app.click_control("change-list")?;
   let again = app.click_control("previous-changed-shot")?;
   assert_eq!(current(&again)["placement"], "new-shot");
   assert_eq!(again["changes"]["scope_placement"], "new-shot");
@@ -285,6 +294,16 @@ fn pin_a_shot_without_seeking_and_follow_its_camera_during_an_edit() -> Result<(
   let lens = app.click_control("next-change")?;
   assert_eq!(lens["changes"]["focus"]["part"], "lens");
   assert_eq!(lens["at"], parked["at"]);
+  for key in ["history-optics-a", "history-optics-b"] {
+    assert!(lens["inspector_rows"]["links"][key].is_array(), "{key}");
+  }
+  let returned = app.click_control("changed-shot")?;
+  assert_eq!(returned["placement"], "passengers");
+  assert_eq!(returned["changes"]["focus"], lens["changes"]["focus"]);
+  let here = app.click_control("changed-shot")?;
+  assert_eq!(here["at"], returned["at"]);
+  app.send(seek(4, 1))?;
+  assert_eq!(app.ready()?["at"], parked["at"]);
   assert_eq!(documents(&project)?, before);
   let changed_again = app.send(json!({"op":"apply","token":edit["token"],"edits":[
     {"op":"set_lens","id":"detail","lens":{"focus_distance":3000,"aperture":36}}

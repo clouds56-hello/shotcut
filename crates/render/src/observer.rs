@@ -63,6 +63,9 @@ pub struct Guides {
   map: Orbit,
   pub(crate) stack: Stack,
   extent: Size,
+  gate_size: Size,
+  taking: review_core::Camera,
+  pub spatial: bool,
   pub include_camera: bool,
   pub eye: Point,
   pub gate: Outline,
@@ -81,6 +84,9 @@ pub struct GuideLayer {
   pub scene: Id,
   pub layer: Id,
   pub outline: Outline,
+  /// World position before applying the temporary spread. Nested
+  /// layers are inspected in their own scene, never as a root card.
+  pub(crate) root_center: Option<[f64; 3]>,
   /// Coverage inside a filmed insert, in the same space as the outer card.
   pub artwork: Option<Outline>,
   pub back: Option<Outline>,
@@ -164,6 +170,16 @@ pub struct GuideLink {
 }
 
 impl Guides {
+  /// Read the posed center on the exact picture retained in this pane.
+  /// No aim, rig or camera solve is needed during pointer movement.
+  pub fn layer_depth(&self, scene: &Id, layer: &Id) -> Option<review_core::PointDepth> {
+    let center = self
+      .layers
+      .iter()
+      .find(|guide| &guide.scene == scene && &guide.layer == layer)?
+      .root_center?;
+    Some(self.taking.point_depth(center, self.extent, self.gate_size))
+  }
   /// Use the projection of this exact observer picture for every
   /// sample, even when the observer follows a moving subject.
   pub fn project(&self, world: [f64; 3]) -> Point {
@@ -285,6 +301,15 @@ impl Orbit {
       map,
       stack,
       extent: size,
+      gate_size: p.size,
+      taking: p.camera,
+      spatial: matches!(
+        p.content,
+        review_core::Content::Scene {
+          lighting: Some(_),
+          ..
+        }
+      ),
       include_camera: pose.include_camera,
       eye: map.point(eye),
       gate: gate.map(|v| map.point(v)),

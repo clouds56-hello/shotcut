@@ -84,13 +84,14 @@ pub struct Still {
 mod cameras;
 mod inputs;
 mod transitions;
+pub(crate) use cameras::DisplayedCamera;
 pub use cameras::ProjectedGuide;
 pub(crate) use inputs::{FrameInput, InputRole};
 pub(crate) use transitions::ShownTransition;
 mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
-pub(crate) use observer::matching_layer;
+pub(crate) use observer::{displayed_part, matching_layer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Wake {
@@ -409,7 +410,13 @@ impl Request {
       Overlay::None
     };
     // The taking lens is independent of the Canvas fit and Scene orbit.
-    let lenses = cameras::Lenses::picture(project, self, &picture, reference);
+    let lenses = cameras::Lenses::picture(
+      project,
+      self,
+      &picture,
+      placement.as_ref().map(|p| &p.id),
+      reference,
+    );
     let (frame, overlay) = match mode {
       Mode::Canvas if !pose.include_camera => (
         engine.picture_while(project, &picture, fit(picture.size, max), current)?,

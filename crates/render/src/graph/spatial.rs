@@ -266,6 +266,7 @@ impl Visit<'_> {
             .map(|[u, v]| orbit.point(volume.point3([u, v, w])))
         };
         self.graph.layers.push(GuideLayer {
+          root_center: Some(layer.transform.position()),
           scene: scene.clone(),
           layer: layer.layer.clone(),
           artwork: crate::Observer::filmed_bounds(layer).map(|bounds| {

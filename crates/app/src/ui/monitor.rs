@@ -1,5 +1,6 @@
 mod cinema;
 mod comparison;
+mod depth;
 mod framing;
 mod picking;
 pub(crate) use picking::ScenePick;
@@ -1093,17 +1094,10 @@ impl Review {
                 }),
               );
           }
-          let selected = m.expanded_layer.as_ref().map(|part| {
-            if reference
-              && let Some(other) = &m.reference
-              && let Overlay::Scene(guides, _) = &image.overlay
-              && let Some(pair) =
-                crate::preview::matching_layer(&m.project, &other.project, &guides.shot, part)
-            {
-              return pair;
-            }
-            part.clone()
-          });
+          let selected = match &image.overlay {
+            Overlay::Scene(guides, _) => crate::preview::displayed_part(m, guides, reference),
+            _ => m.expanded_layer.clone(),
+          };
           surface.child(selected_surface(
             image,
             false,
@@ -1181,6 +1175,13 @@ impl Review {
         // The reading stays below the picture with guides on or off.
         // Both sides keep their image bounds when a path appears.
         let available = pair_width.unwrap_or_default() - if lens.is_some() { 70. } else { 0. };
+        let room = if self.show_paths() {
+          available - 104.
+        } else {
+          available
+        };
+        let depth = self.layer_depth_label(reference, room);
+        let remainder = available - depth.as_ref().map_or(0., |(_, w)| *w + 8.);
         b.child(
           row()
             .h(px(crate::timeline::Heights::READING))
@@ -1190,8 +1191,9 @@ impl Review {
             .justify_center()
             .gap_2()
             .when_some(lens.as_ref(), |r, value| r.child(reading(value)))
+            .when_some(depth, |r, (label, _)| r.child(label))
             .when(self.show_paths(), |r| {
-              r.child(self.path_reading(reference, available.max(0.)))
+              r.child(self.path_reading(reference, remainder.max(0.)))
             }),
         )
       })
@@ -1404,6 +1406,11 @@ impl Review {
       monitor = monitor.child(self.trail_legend(width));
     } else if observing {
       let pose = self.displayed_angle();
+      let depth = if m.reference.is_none() && width > 545. {
+        self.layer_depth_label(false, (width - 500.).min(226.))
+      } else {
+        None
+      };
       let has_focus = [false, true].into_iter().any(|reference| {
         (!reference || m.reference.is_some()) && matches!(self.preview.image(reference),
           Some(Ok(frame)) if matches!(&frame.overlay, Overlay::Scene(guides, _) if guides.focal_plane.is_some()))
@@ -1444,18 +1451,22 @@ impl Review {
               )
             },
           )
-          .when(width > 555., |b| {
-            let hint = if m.inspected_scene().is_some() {
-              if width >= 780. && m.expanded_layer.is_none() {
-                "Click a layer  ·  Drag to orbit  ·  Scroll to zoom"
+          .when_some(depth, |b, (label, _)| b.child(label))
+          .when(
+            width > 555. && (m.reference.is_some() || m.expanded_layer.is_none() || width > 950.),
+            |b| {
+              let hint = if m.inspected_scene().is_some() {
+                if width >= 780. && m.expanded_layer.is_none() {
+                  "Click a layer  ·  Drag to orbit  ·  Scroll to zoom"
+                } else {
+                  "Click a layer  ·  Drag to orbit"
+                }
               } else {
-                "Click a layer  ·  Drag to orbit"
-              }
-            } else {
-              "Drag to orbit  ·  Scroll to zoom"
-            };
-            b.child(txt(hint, DIM, 11.))
-          }),
+                "Drag to orbit  ·  Scroll to zoom"
+              };
+              b.child(txt(hint, DIM, 11.))
+            },
+          ),
       );
     }
     if (m.source.is_some() || self.cinema) && m.duration() > Time::ZERO {

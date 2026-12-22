@@ -660,6 +660,7 @@ impl Graph {
           let outline = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
             .map(|uv| orbit.point(space.point(layer.transform.point(uv))));
           self.layers.push(GuideLayer {
+            root_center: (space.slot == 0).then(|| layer.transform.position()),
             scene: scene.clone(),
             layer: layer.layer.clone(),
             outline,

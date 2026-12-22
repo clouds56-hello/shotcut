@@ -1305,6 +1305,7 @@ impl Review {
       "lens_curves":m.lens_status(),
       "suggested_shots":m.suggested_shots(),
       "shown_zoom":{"a":p.shown_zoom(true),"b":p.shown_zoom(false)},
+      "shown_optics":{"a":p.shown_optics(true),"b":p.shown_optics(false)},
       "shown_transition":{"a":p.shown_transition(true),"b":p.shown_transition(false)},
       "shown_shot_cameras":p.shown_cameras(),
       "can_compare_shot_original":m.can_compare_shot_original(),
@@ -1313,6 +1314,7 @@ impl Review {
       "framing_review":self.framing.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
       "shown_stack_slots":{"a":p.stack_slots(true),"b":p.stack_slots(false)},
+      "shown_layer_depth":{"a":p.layer_depth(m,true),"b":p.layer_depth(m,false)},
       "suggested_frame":m.source.as_ref().and_then(|id|m.project.camera_suggestion_at(id,m.current(),None).ok()),
     });
     let playback = json!({

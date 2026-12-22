@@ -1,0 +1,114 @@
+//! Depth belongs to the authored layer under the taking camera. The
+//! observer can orbit, follow or separate the cards without moving it.
+use super::*;
+
+fn signed_z(z: f64) -> String {
+  let z = if z.abs() < 0.05 { 0. } else { z };
+  if z == 0. {
+    "0".to_owned()
+  } else {
+    format!("{z:+.1}").trim_end_matches(".0").to_owned()
+  }
+}
+
+impl Review {
+  pub(super) fn layer_depth_label(&self, reference: bool, room: f32) -> Option<(Div, f32)> {
+    let m = &self.model;
+    if room < 40. || !m.observing() || m.expanded_layer.is_none() {
+      return None;
+    }
+    let key = if reference {
+      "layer-depth-a"
+    } else {
+      "layer-depth-b"
+    };
+    let mut label = row().gap_1().flex_none().max_w(px(room)).overflow_hidden();
+    let Some(sample) = self.preview.layer_depth(m, reference) else {
+      if m.reference.is_none()
+        || room < 76.
+        || !matches!(self.preview.image(reference),Some(Ok(f)) if matches!(f.overlay,Overlay::Scene(..)))
+      {
+        return None;
+      }
+      let help = "No visible instance of the selected layer in this picture";
+      return Some((
+        self.trace_control(
+          key,
+          div().child(
+            icons::hinted(label.child(txt("Not shown", SOFT, 11.)), key, help).aria_label(help),
+          ),
+        ),
+        65.,
+      ));
+    };
+    let depth = sample.point;
+    let kind = if sample.spatial { "3D" } else { "2D" };
+    let z = format!("Z {}", signed_z(depth.world_z));
+    let mut needed = (z.len() as f32 * 6.8 + 2.).max(27.);
+    let mut help =
+      format!("{kind} scene · World {z} at the layer center. Temporary spacing is excluded.");
+    let mut blur = None;
+    if depth.behind_eye() {
+      help.push_str(" The center is behind the camera.");
+      blur = Some("Behind eye".to_string());
+    } else {
+      if let Some(d) = depth.eye_distance {
+        help.push_str(&format!(" Axial distance {d:.1}."));
+      }
+      if let (Some(radius), Some(delta)) = (depth.blur_radius_px, depth.focus_offset) {
+        let relation = if delta.abs() < 0.05 {
+          "On the focus plane".to_owned()
+        } else {
+          let direction = if delta < 0. { "in front of" } else { "behind" };
+          format!("{:.1} units {direction} the focus plane", delta.abs())
+        };
+        help.push_str(&format!(
+          " {relation}. Blur radius at the center is {radius:.2} shot pixels."
+        ));
+        blur = Some(if radius < 0.36 {
+          "Sharp".to_owned()
+        } else {
+          format!("{radius:.1} px")
+        });
+      }
+    }
+    let radius_width = blur
+      .as_ref()
+      .map_or(0., |label| label.len() as f32 * 6.8 + 20.);
+    if needed + radius_width + 22. <= room {
+      label = label.child(txt(kind, SOFT, 10.5).flex_none());
+      needed += 22.;
+    }
+    label = label.child(mono(z, TEXT, 11.).flex_none());
+    if let Some(value) = blur
+      && needed + radius_width <= room
+    {
+      let color = if depth.behind_eye() { AMBER } else { 0xdba4ff };
+      label = label.child(Icon::Focus.draw(color, 12.));
+      if needed + radius_width + 39. <= room {
+        label = label.child(txt("Center", SOFT, 10.5).flex_none());
+        needed += 39.;
+      }
+      label = label.child(mono(value, color, 11.).flex_none());
+      needed += radius_width;
+    }
+    let tip = icons::hinted(label, key, help.clone()).aria_label(help);
+    Some((
+      self.trace_control(key, div().flex_none().child(tip)),
+      needed.min(room),
+    ))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn use_one_decimal_only_when_needed() {
+    assert_eq!(signed_z(1.004), "+1");
+    assert_eq!(signed_z(-231.76), "-231.8");
+    assert_eq!(signed_z(-0.001), "0");
+    assert_eq!(signed_z(84.4), "+84.4");
+  }
+}

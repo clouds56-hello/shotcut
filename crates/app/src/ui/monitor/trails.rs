@@ -256,9 +256,10 @@ impl Review {
     };
     let camera = sample.and_then(|s| s.camera);
     display
-      .when_some(label, |b, name| {
-        b.child(txt(name, PART, 11.).max_w(px((width - 134.).clamp(34., 165.))))
-      })
+      .when_some(
+        label.filter(|_| width >= 173. || gate.is_none() && state.is_none()),
+        |b, name| b.child(txt(name, PART, 11.).max_w(px((width - 134.).clamp(34., 165.)))),
+      )
       .when_some(state, |b, value| b.child(txt(value, AMBER, 11.)))
       .when_some(gate.filter(|_| state.is_none()), |b, [x, y]| {
         b.when(width > 315., |b| b.child(txt("Frame", DIM, 11.)))
