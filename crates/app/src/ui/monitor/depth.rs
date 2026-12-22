@@ -91,6 +91,23 @@ impl Review {
     let radius_width = blur
       .as_ref()
       .map_or(0., |label| label.len() as f32 * 6.8 + 20.);
+    if marked
+      && needed + radius_width > room
+      && let Some(value) = &blur
+    {
+      // Keep all measurements on the same line on short paired monitors.
+      let short_z = z.replace(' ', "");
+      let short_radius = value.replace(" px", "px");
+      let used = (short_z.len() + short_radius.len()) as f32 * 6.1 + 5.;
+      if used <= room {
+        let tint = if depth.behind_eye() { AMBER } else { 0xdba4ff };
+        let values = label
+          .child(mono(short_z, 0x75e4ff, 10.).flex_none())
+          .child(mono(short_radius, tint, 10.).flex_none());
+        let tip = icons::hinted(values, key, help.clone()).aria_label(help);
+        return Some((self.trace_control(key, div().flex_none().child(tip)), used));
+      }
+    }
     if needed + radius_width + 22. <= room {
       label = label.child(txt(kind, SOFT, 10.5).flex_none());
       needed += 22.;

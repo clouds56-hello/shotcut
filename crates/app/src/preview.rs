@@ -27,6 +27,7 @@ pub use budget::Quality;
 use budget::Screen;
 mod files;
 mod incoming;
+mod measurement;
 mod trace;
 mod trails;
 pub(crate) use trace::{Paint, Report};
@@ -344,7 +345,10 @@ impl Request {
           solo,
           inputs: engine.preview_inputs(),
           details: Some(Arc::new(inputs::FrameDetails::frame(
-            project, &frame, reference,
+            project,
+            &frame,
+            reference,
+            self.frame_point(project, &frame, reference, rendered.size),
           ))),
           color,
           timing: None,
@@ -389,6 +393,7 @@ impl Request {
     // Read the posed part before temporary solo and hide remove artwork.
     let reading = self.path[usize::from(reference)]
       .as_deref()
+      .filter(|_| mode == Mode::Scene)
       .and_then(|inspection| {
         inspection.frame(&picture, &mut pose);
         trails::Reading::capture(project, &picture, &inspection.query)
@@ -417,23 +422,29 @@ impl Request {
       placement.as_ref().map(|p| &p.id),
       reference,
     );
+    // Preserve the unexpanded taking camera when measuring focus.
+    let ratio = if mode == Mode::Canvas && pose.include_camera {
+      (0.72 / picture.camera.zoom.max(1.)).max(0.05)
+    } else {
+      1.
+    };
+    let size = fit(picture.size, max);
+    let mark = self.picture_point(project, &picture, reference, size, ratio);
     let (frame, overlay) = match mode {
       Mode::Canvas if !pose.include_camera => (
-        engine.picture_while(project, &picture, fit(picture.size, max), current)?,
+        engine.picture_while(project, &picture, size, current)?,
         Overlay::None,
       ),
       Mode::Camera => (
-        engine.picture_while(project, &picture, fit(picture.size, max), current)?,
+        engine.picture_while(project, &picture, size, current)?,
         framing,
       ),
       Mode::Canvas => {
         // Preserve the taking camera's projection and principal point. Its
         // exact gate occupies the same fraction of the expanded picture.
-        let ratio = (0.72 / picture.camera.zoom.max(1.)).max(0.05);
         picture.camera.zoom *= ratio;
-        let target = fit(picture.size, max);
         (
-          engine.picture_while(project, &picture, target, current)?,
+          engine.picture_while(project, &picture, size, current)?,
           Overlay::Gate {
             ratio: ratio as f32,
             target: picture
@@ -488,7 +499,7 @@ impl Request {
       solo,
       inputs: engine.preview_inputs(),
       details: Some(Arc::new(inputs::FrameDetails::picture(
-        project, self, &picture, placement, reference, lenses,
+        project, self, &picture, placement, reference, lenses, mark,
       ))),
       color,
       timing,

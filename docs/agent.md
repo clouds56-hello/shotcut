@@ -654,6 +654,18 @@ For an active point with the layer shown, `point_depth` describes its world Z an
 
 For a mark visible inside both taking frames of the same shot and scope, `view.motion_trails.offset.normalized` gives `[B.x - A.x, B.y - A.y]` in frame fractions. X increases to the right and Y increases down. The optional `size` and `pixels` give the common shot size and displacement in pixels. Both are null when the two shot sizes differ. The whole offset is null for automatic subjects, gaps, hidden or inactive parts, points outside the frame, unrelated placements and camera-free scenes. These coordinates describe the posed layer, without a new occlusion test at each instant.
 
+After marking a surface, switch views to inspect its projection. Camera starts with this guide off. Its setting is local to the selected point. The optional `camera` flag on `view.motion_trails.point` is true when enabled. Camera comparisons with their own original or suggested framing guides remain independent.
+
+```json
+{"op":"mode","mode":"camera"}
+{"op":"guides","visible":true}
+{"op":"mode","mode":"canvas"}
+```
+
+In Camera and Canvas, read `view.shown_motion_point.a` and `.b`. The readings follow the displayed pictures, independently of the transport. A reading includes the exact scope, time, shot time, scene, layer, input, material UV, world position, optical depth and shot gate coordinates. The `image` pair is normalized from the top left of the complete preview image, including aspect fit and Canvas expansion, before monitor magnification. The `weight` from zero to one describes this shot's contribution at the marked pixel through a transition. It does not measure texture alpha or occlusion by other layers. A camera-free Canvas has a position but no shot, gate or optical depth.
+
+A hidden guide, a missing surface, a masked layer, a noncontributing placement or a point outside the displayed image returns null. The full path and comparison offset remain in Scene. Switching the crosshair on or off reuses the displayed image. Clearing it restores the initial Camera preference for the next point.
+
 The native socket also accepts `{"op":"motion_trails","enabled":true}` in [Scene](review.md#inspect-a-moving-subject). In `view.motion_trails`, A and B report their own scope, sample count and `exact` reading for the current picture. While a new path is pending, avoid using a previous placement's values. `show_part` includes the reviewer's temporary visibility choice. This display state is independent of an edit or export.
 
 ## Focus the taking camera

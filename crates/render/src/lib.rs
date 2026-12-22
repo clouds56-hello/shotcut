@@ -26,6 +26,7 @@ use graph::{Graph, Pass, Quad};
 use pipeline::Pipeline;
 use pool::{Image, Pool};
 use review_core::{Picture, Sample, Size};
+pub use transition::transition_weight;
 use wgpu::TextureUsages as Uses;
 
 pub struct Renderer {

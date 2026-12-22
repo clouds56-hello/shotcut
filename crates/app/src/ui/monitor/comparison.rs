@@ -55,14 +55,22 @@ impl LensLabel {
     width >= fixed + controls + 24. + self.value.chars().count() as f32 * 6.5
   }
 
-  pub(super) fn draw(&self, reference: bool) -> Div {
+  pub(super) fn width(&self, compact: bool) -> f32 {
+    if compact {
+      self.value.chars().count() as f32 * 6.5 + 5.
+    } else {
+      62.
+    }
+  }
+
+  pub(super) fn draw(&self, reference: bool, compact: bool) -> Div {
     let tint = if reference { BLUE } else { MINT };
     let key = if reference { "lens-a" } else { "lens-b" };
     div().flex_none().child(
       icons::hinted(
         row()
           .gap(px(3.))
-          .child(Icon::Camera.draw(tint, 12.))
+          .when(!compact, |r| r.child(Icon::Camera.draw(tint, 12.)))
           .child(mono(self.value.clone(), tint, 10.5)),
         key,
         self.help.clone(),

@@ -103,7 +103,7 @@ impl Review {
     {
       // Use the lens of the displayed frame, including a held frame
       // during a seek. The screen magnification is a separate control.
-      clock = clock.child(self.trace_control("cinema-lens", lens.draw(false).ml(px(7.))));
+      clock = clock.child(self.trace_control("cinema-lens", lens.draw(false, false).ml(px(7.))));
     }
 
     let filming = (width >= 405. && m.reference.is_none())

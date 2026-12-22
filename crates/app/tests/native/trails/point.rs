@@ -152,17 +152,45 @@ fn inspect_the_same_grid_coordinate_through_a_new_stage_and_a_focus_change() -> 
   let ui = app.capture_layout("paired")?;
   assert!(ui["inspector_rows"]["links"]["point-offset"].is_array());
   assert!(ui["inspector_rows"]["links"]["clear-motion-point"].is_array());
+  let mode = |mode: &str| app.send(json!({"op":"mode","mode":mode}));
+  mode("camera")?;
+  let clean = app.ready()?;
+  assert!(clean["shown_motion_point"]["a"].is_null() && clean["shown_motion_point"]["b"].is_null());
+  app.send(json!({"op":"guides","visible":true}))?;
+  let camera = app.ready()?;
+  for side in ["a", "b"] {
+    super::monitor::check(
+      &pair["motion_trails"][side],
+      &camera["shown_motion_point"][side],
+      false,
+    );
+  }
+  app.capture("pair-camera")?;
+  mode("canvas")?;
+  let canvas = app.ready()?;
+  for side in ["a", "b"] {
+    super::monitor::check(
+      &pair["motion_trails"][side],
+      &canvas["shown_motion_point"][side],
+      true,
+    );
+  }
+  mode("scene")?;
+  let restored = app.wait(ready)?;
+  let mut with_camera = pair["motion_trails"].clone();
+  with_camera["point"]["camera"] = json!(true);
+  assert_eq!(restored["motion_trails"], with_camera);
   let hold = |blocked| app.send(json!({"op":"delay_video_test","blocked":blocked,"paused":true}));
   hold(true)?;
   app.send(json!({"op":"orbit","yaw":-44.,"pitch":21.,"zoom":1.2}))?;
-  assert_eq!(app.view()?["motion_trails"], pair["motion_trails"]);
+  assert_eq!(app.view()?["motion_trails"], with_camera);
   hold(false)?;
   app.wait(ready)?;
   app.send(json!({"op":"inspect_input","id":"bent","at":review_core::Time::seconds(1)}))?;
   assert!(app.ready()?["motion_trails"]["point"].is_null());
   app.send(json!({"op":"source_back"}))?;
   let back = app.wait(ready)?;
-  assert_eq!(back["motion_trails"], pair["motion_trails"]);
+  assert_eq!(back["motion_trails"], with_camera);
   let see = |mode: &str| {
     app.send(json!({"op":"preview_layer","owner":"bent","layer":"clouds","mode":mode}))
   };

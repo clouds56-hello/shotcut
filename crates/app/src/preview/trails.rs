@@ -154,7 +154,7 @@ fn at_time(m: &Model, reference: bool, time: Time) -> Option<Selection<'_>> {
       film.map(|film| (film.id, film.shot)),
     )
   } else {
-    let pos = m.position_at(reference, time)?.ok()?;
+    let pos = m.path_position(reference, time)?;
     let shot = graph.shot(&pos.cut.shot).ok()?;
     (
       PathScope::Placement {

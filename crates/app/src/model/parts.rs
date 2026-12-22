@@ -92,6 +92,9 @@ impl PartNavigation {
 pub struct MotionPoint {
   pub input: Id,
   pub uv: [f64; 2],
+  /// Filmed output stays clean until requested, independent of spatial guides.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub camera: bool,
 }
 
 impl MotionPoint {
@@ -133,6 +136,7 @@ impl Model {
     let mark = MotionPoint {
       input: part.source.clone(),
       uv,
+      camera: false,
     };
     self.select_part((scene, layer));
     self.motion_point = Some(mark);

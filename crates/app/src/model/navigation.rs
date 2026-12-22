@@ -412,10 +412,32 @@ impl Model {
     self.view_mode() == Mode::Scene
   }
 
+  /// A saved point belongs to the inspected part. A source comparison
+  /// that already has a dedicated guide keeps that guide and its setting.
+  pub fn picture_point(&self) -> bool {
+    self.motion_point.is_some()
+      && self.expanded_layer.is_some()
+      && !self.reference_only()
+      && !self.preview_pair()
+      && match self.view_mode() {
+        Mode::Scene => false,
+        Mode::Canvas => true,
+        Mode::Camera => {
+          self.viewpoints() == Viewpoints::Film
+            && (self.clip_view == ClipView::Original || self.suggestion().is_none())
+        }
+      }
+  }
+
+  pub fn camera_point(&self) -> bool {
+    self.view_mode() == Mode::Camera && self.picture_point()
+  }
+
   pub fn guide_view(&self) -> bool {
     self.shot_camera_pair()
       || self.shot_original_pair()
       || self.observing()
+      || self.picture_point()
       || self.view_mode() == Mode::Canvas && self.viewpoints() == Viewpoints::Film
   }
 

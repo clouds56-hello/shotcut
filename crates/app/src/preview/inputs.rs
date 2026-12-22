@@ -54,6 +54,7 @@ pub(crate) enum InputRole {
 /// needs neither an input walk nor a grade trace.
 pub(super) struct FrameDetails {
   pub(super) lenses: cameras::Lenses,
+  pub(super) mark: Option<Box<measurement::ShownPoint>>,
   pub(super) transition: Option<Box<ShownTransition>>,
   rows: Vec<FrameInput>,
   grades: Vec<review_core::GradeUse>,
@@ -88,7 +89,12 @@ impl Preview {
 }
 
 impl FrameDetails {
-  pub(super) fn frame(p: &Project, frame: &Frame, reference: bool) -> Self {
+  pub(super) fn frame(
+    p: &Project,
+    frame: &Frame,
+    reference: bool,
+    mark: Option<Box<measurement::ShownPoint>>,
+  ) -> Self {
     let grades = frame.grade_uses();
     let lenses = cameras::Lenses::frame(frame);
     let transition = ShownTransition::frame(frame);
@@ -96,6 +102,7 @@ impl FrameDetails {
       return Self {
         rows: Vec::new(),
         lenses,
+        mark,
         transition,
         grades,
       };
@@ -123,6 +130,7 @@ impl FrameDetails {
     Self {
       rows: walk.rows,
       lenses,
+      mark,
       transition,
       grades,
     }
@@ -135,6 +143,7 @@ impl FrameDetails {
     placement: Option<transitions::Inspected>,
     reference: bool,
     lenses: cameras::Lenses,
+    mark: Option<Box<measurement::ShownPoint>>,
   ) -> Self {
     let transition = ShownTransition::picture(p, req, placement.as_ref());
     if reference {
@@ -143,6 +152,7 @@ impl FrameDetails {
         grades: Vec::new(),
         transition,
         lenses,
+        mark,
       };
     }
     let mut walk = Walk::new(p);
@@ -159,6 +169,7 @@ impl FrameDetails {
     Self {
       rows: walk.rows,
       lenses,
+      mark,
       transition,
       grades: if req.mode == Mode::Camera {
         picture.grade_uses()

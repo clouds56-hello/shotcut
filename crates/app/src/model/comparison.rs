@@ -195,6 +195,7 @@ impl Model {
   /// except for a pane aligned to a particular placement or recording.
   pub fn inspection_changes_picture(&self) -> bool {
     self.view_mode() != Mode::Camera
+      || self.camera_point()
       || self.shot_original_pair()
       || (self.alignment == Alignment::Placement
         && self
@@ -228,6 +229,9 @@ impl Model {
   /// Framing guides are opt-in for each pair. Spatial inspection has
   /// its own preference, which must survive a camera comparison.
   pub fn visible_guides(&self) -> bool {
+    if self.camera_point() {
+      return self.motion_point.as_ref().is_some_and(|p| p.camera);
+    }
     match self.reference.as_ref().map(|r| &r.source) {
       Some(ReferenceSource::ShotCameras { guides } | ReferenceSource::ShotOriginal { guides }) => {
         *guides
@@ -236,6 +240,12 @@ impl Model {
     }
   }
   pub fn set_guides(&mut self, visible: bool) {
+    if self.camera_point()
+      && let Some(point) = self.motion_point.as_mut()
+    {
+      point.camera = visible;
+      return;
+    }
     match self.reference.as_mut().map(|r| &mut r.source) {
       Some(ReferenceSource::ShotCameras { guides } | ReferenceSource::ShotOriginal { guides }) => {
         *guides = visible
@@ -419,6 +429,21 @@ impl Model {
     self.position_at(reference, self.at)
   }
   pub(crate) fn position_at(&self, reference: bool, at: Time) -> Option<Result<Position<'_>, Gap>> {
+    self.resolve_position(reference, at, false)
+  }
+
+  /// Resolve the chosen shot even if Camera combines both sides of
+  /// a join. Its placement clock can differ from the incoming one.
+  pub(crate) fn path_position(&self, reference: bool, at: Time) -> Option<Position<'_>> {
+    self.resolve_position(reference, at, true)?.ok()
+  }
+
+  fn resolve_position(
+    &self,
+    reference: bool,
+    at: Time,
+    inspect: bool,
+  ) -> Option<Result<Position<'_>, Gap>> {
     if self.source.is_some() {
       return None;
     }
@@ -430,7 +455,7 @@ impl Model {
     };
     let outgoing = self
       .outgoing_choice()
-      .filter(|_| self.mode != Mode::Camera || alignment == Alignment::Placement);
+      .filter(|_| inspect || self.mode != Mode::Camera || alignment == Alignment::Placement);
     let original = reference && self.shot_original_pair();
     let outgoing = if original {
       // Position describes the requested sample, including the first

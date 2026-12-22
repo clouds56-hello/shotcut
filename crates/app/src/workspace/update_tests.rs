@@ -913,6 +913,11 @@ fn restore_a_local_motion_point_and_its_parent_independently() -> Result<()> {
   m.seek(Time::seconds(7));
   m.set_view_mode(Mode::Scene)?;
   m.inspect_point(id("crossing"), id("cabin"), [0.17, 0.43])?;
+  m.set_view_mode(Mode::Camera)?;
+  assert!(m.guide_view() && !m.visible_guides());
+  m.set_guides(true);
+  assert!(m.visible_guides());
+  m.set_view_mode(Mode::Scene)?;
   let parent = m.motion_point.clone();
   m.inspect_input(id("crossing"), Time::seconds(4))?;
   assert!(m.motion_point.is_none());
@@ -928,6 +933,11 @@ fn restore_a_local_motion_point_and_its_parent_independently() -> Result<()> {
   assert_eq!(m.motion_point, parent);
   assert!(m.observing() && m.motion_trails && m.guides);
   assert_eq!(m.selected_part(), Some(&(id("crossing"), id("cabin"))));
+  m.set_view_mode(Mode::Camera)?;
+  assert!(m.visible_guides());
+  m.set_guides(false);
+  m.set_view_mode(Mode::Canvas)?;
+  assert!(m.visible_guides());
   m.motion_point.as_mut().unwrap().input = id("replaced");
   m.reconcile_navigation()?;
   assert!(m.motion_point.is_none());

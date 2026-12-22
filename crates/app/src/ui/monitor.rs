@@ -265,17 +265,30 @@ pub(super) fn still(image: Still) -> impl IntoElement {
 }
 
 pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
-  selected_surface(image, cover, None, None, Zoom::default(), None, None)
+  selected_surface(
+    image,
+    cover,
+    Default::default(),
+    None,
+    Zoom::default(),
+    None,
+  )
+}
+
+#[derive(Default)]
+struct Highlights {
+  active: Option<(Id, Id)>,
+  trail: Option<crate::preview::Trail>,
+  point: Option<Point>,
 }
 
 fn selected_surface(
   image: Still,
   cover: bool,
-  active: Option<(Id, Id)>,
+  highlights: Highlights,
   paint: Option<crate::preview::Paint>,
   zoom: Zoom,
   hit: Option<PointerFrame>,
-  trail: Option<crate::preview::Trail>,
 ) -> impl IntoElement {
   canvas(
     |_, _, _| (),
@@ -291,15 +304,18 @@ fn selected_surface(
       if let Some(event) = paint {
         event.submit();
       }
-      if !matches!(&image.overlay, Overlay::None) {
+      if highlights.point.is_some() || !matches!(&image.overlay, Overlay::None) {
         window.with_content_mask(Some(gpui::ContentMask { bounds: frame }), |window| {
           draw_overlay(
             window,
             frame,
             &image.overlay,
-            active.as_ref(),
-            trail.as_ref(),
+            highlights.active.as_ref(),
+            highlights.trail.as_ref(),
           );
+          if let Some(point) = highlights.point {
+            trails::crosshair(window, frame, point);
+          }
         });
       }
     },
@@ -589,6 +605,14 @@ impl Review {
         (true, false) => "Show the recorded guide through both cameras    G",
         (false, true) if m.shot_original_pair() => "Hide the shot frame on the original    G",
         (false, false) if m.shot_original_pair() => "Show the shot frame on the original    G",
+        (false, true) if m.camera_point() => {
+          "Hide marked point    G    ·    Clear point    Shift-P"
+        }
+        (false, false) if m.camera_point() => "Show the marked point in Camera    G",
+        (false, true) if m.picture_point() => {
+          "Hide guides and marked point    G    ·    Clear point    Shift-P"
+        }
+        (false, false) if m.picture_point() => "Show guides and marked point    G",
         (false, true) => "Hide guides    G",
         (false, false) => "Show guides    G",
       };
@@ -748,13 +772,15 @@ impl Review {
       .items_center();
     let scene_caption = pair_width.is_some() && m.observing();
     let lens = pair_width.and_then(|_| self.lens_label(reference));
+    let compact_point =
+      self.show_paths() && m.motion_point.is_some() && pair_width.is_some_and(|w| w < 280.);
     let reading = |value: &comparison::LensLabel| {
       let key = if reference {
         "monitor-zoom-a"
       } else {
         "monitor-zoom-b"
       };
-      self.trace_control(key, value.draw(reference))
+      self.trace_control(key, value.draw(reference, compact_point))
     };
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
@@ -1113,11 +1139,17 @@ impl Review {
           surface.child(selected_surface(
             image,
             false,
-            selected,
+            Highlights {
+              active: selected,
+              trail: self.trails.get(m, &self.preview, reference),
+              point: self
+                .preview
+                .shown_motion_point(m, reference)
+                .map(|mark| mark.image.map(|v| v as f32)),
+            },
             self.preview.monitor_paint(m, &self.transport, reference),
             self.image_zoom,
             hit,
-            self.trails.get(m, &self.preview, reference),
           ))
         }
         Some(Err(err)) => surface
@@ -1186,16 +1218,25 @@ impl Review {
       .when(scene_caption, |b| {
         // The reading stays below the picture with guides on or off.
         // Both sides keep their image bounds when a path appears.
-        let available = pair_width.unwrap_or_default() - if lens.is_some() { 62. } else { 0. };
+        let lens_width = lens.as_ref().map_or(0., |lens| lens.width(compact_point));
+        let available = pair_width.unwrap_or_default() - lens_width;
         let room = if self.show_paths() {
           // On small paired monitors reserve a compact XY reading and
           // its gap before deciding how much depth information fits.
-          available - if available < 180. { 96. } else { 122. }
+          available
+            - if compact_point {
+              85.
+            } else if available < 180. {
+              96.
+            } else {
+              122.
+            }
         } else {
           available
         };
         let depth = self.layer_depth_label(reference, room);
-        let remainder = available - depth.as_ref().map_or(0., |(_, w)| *w + 8.);
+        let gap = if compact_point { 4. } else { 8. };
+        let remainder = available - depth.as_ref().map_or(0., |(_, w)| *w + gap);
         b.child(
           row()
             .h(px(crate::timeline::Heights::READING))
@@ -1203,7 +1244,7 @@ impl Review {
             .w_full()
             .overflow_hidden()
             .justify_center()
-            .gap_2()
+            .gap(px(gap))
             .when_some(lens.as_ref(), |r, value| r.child(reading(value)))
             .when_some(depth, |r, (label, _)| r.child(label))
             .when(self.show_paths(), |r| {

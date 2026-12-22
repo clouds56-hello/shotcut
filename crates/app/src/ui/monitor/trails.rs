@@ -288,7 +288,9 @@ impl Review {
       .when_some(state, |b, value| b.child(txt(value, AMBER, 11.)))
       .when_some(gate.filter(|_| state.is_none()), |b, [x, y]| {
         let (x, y) = (x * 100., y * 100.);
-        let values = if width < 116. {
+        let values = if width < 92. && (x >= 99.95 || y >= 99.95) {
+          mono(format!("X{x:.0}% Y{y:.0}%"), SOFT, 10.)
+        } else if width < 116. {
           mono(format!("X{x:.1}% Y{y:.1}%"), SOFT, 10.)
         } else {
           mono(format!("X {x:.1}%  Y {y:.1}%"), SOFT, 11.)
@@ -383,18 +385,22 @@ impl Review {
       .when(compare, |row| {
         let value = match delta {
           Some(delta) => {
-            let (xy,unit,space) = match (delta.pixels, delta.size) {
-              (Some(xy), Some(size)) => (xy,"px",format!("{} × {} shot pixels",size.width,size.height)),
-              _ => (delta.normalized.map(|x|x*100.),"%","percent of frame width and height".to_owned()),
+            let (xy, unit, space) = match (delta.pixels, delta.size) {
+              (Some(xy), Some(size)) => (
+                xy, "px", format!("{} × {} shot pixels", size.width, size.height),
+              ),
+              _ => (
+                delta.normalized.map(|x| x * 100.), "%", "percent of frame width and height".to_owned(),
+              ),
             };
-            let [x,y]=xy.map(|v|if v.abs()<0.05 {0.}else{v});
-            let label=format!("B−A  X{x:+.1} Y{y:+.1} {unit}");
-            let help=format!("Point displacement in {space}, current minus reference. Positive X is right and positive Y is down.");
+            let [x, y] = xy.map(|v| if v.abs() < 0.05 { 0. } else { v });
+            let label = format!("B−A  X{x:+.1} Y{y:+.1} {unit}");
+            let help = format!("Point displacement in {space}, current minus reference. Positive X is right and positive Y is down.");
             self.trace_control("point-offset", div().flex_none().child(
-              icons::hinted(mono(label,TEXT,10.5),"point-offset",help.clone()).aria_label(help)
+              icons::hinted(mono(label, TEXT, 10.5), "point-offset", help.clone()).aria_label(help)
             ))
           }
-          None => txt("B−A   —",DIM,11.),
+          None => txt("B−A   —", DIM, 11.),
         };
         row.child(div().w(px(172.)).flex_none().flex().justify_center().child(value))
       })

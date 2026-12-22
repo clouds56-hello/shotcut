@@ -1,6 +1,6 @@
 //! Carry an evaluated placement into the render queue. Only the render
 //! worker projects its coverage, once per inspection direction.
-use super::{Key, Pane, at_time};
+use super::{Key, Pane, Subject, at_time};
 use crate::model::Model;
 use review_core::{MotionPath, PathRequest, Picture, Time};
 use review_render::{Observer, Overview};
@@ -89,11 +89,22 @@ impl Framing {
     m: &Model,
     at: Time,
   ) -> [Option<Box<Inspection>>; 2] {
-    if !m.motion_trails || !m.observing() {
+    let scene = m.observing();
+    if !(scene && m.motion_trails || m.picture_point()) {
       return [None, None];
     }
     [false, true].map(|reference| {
       let want = at_time(m, reference, at)?.path()?;
+      // Other views only need the exact marked point. Never schedule
+      // an overview or substitute the camera's subject in those views.
+      if !scene {
+        return (want.subject == Subject::Point).then(|| {
+          Box::new(Inspection {
+            query: want.request(None),
+            frame: None,
+          })
+        });
+      }
       let frame = self.sides[usize::from(reference)]
         .as_mut()
         .filter(|view| want.matches(&view.key))

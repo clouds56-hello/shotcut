@@ -475,7 +475,9 @@ impl Review {
       },
       (false, "x") if self.can_spread() => self.toggle_stack(),
       (false, "p" | "P")
-        if shift_only && self.model.observing() && self.model.motion_point.is_some() =>
+        if shift_only
+          && self.model.motion_point.is_some()
+          && (self.model.observing() || self.model.picture_point()) =>
       {
         Action::ClearMotionPoint {}
       }
