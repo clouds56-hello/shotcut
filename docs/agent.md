@@ -39,7 +39,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 
 | Operation | Required fields | Result |
 | --- | --- | --- |
-| `init`, `history` | none | Create a new project or read its branches, checkpoints and revision metadata |
+| `init`, `history` | none | Create a new project or read its branches, checkpoints and revision metadata including `created_ms` (publication time in Unix milliseconds) |
 | `checkout` | `revision` | Create a new working file at the exact revision, returning its status |
 | `branch`, `checkpoint` | `name`, `revision` | Create a new reference |
 | `status`, `state` | none | Read a working token and cursor flags, or include the full project |

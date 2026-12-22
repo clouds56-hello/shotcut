@@ -162,6 +162,10 @@ The [navigation state](../crates/app/src/model/navigation.rs) keeps a separate v
 
 Find a geometry asset by name, ID and type. The item should precede assemblies with a matching layer or direct reference. Keep the latter discoverable and explain why they matched. Search for a named plate shared by multiple scenes, a clip moment, a title, a light and two recordings with the same name. Preserve the unfiltered order and the current picture. A result whose name never appears in a query must have a useful route back to the matching content. Show the same order and match context to a native user and a headless client. Never combine partial matches from unrelated layers into one result.
 
+### Identify a published edit by time
+
+Publish two similarly named edits in a minute, name a checkpoint and reopen the project. History should show the local date, time through seconds and actor. Hover to distinguish publications within a second by their milliseconds and UTC offset. Verify the ordinal, base badge and comparison action on a narrow panel. Comparing a revision or exporting it later must preserve its publication time and the working file.
+
 ### Bring a working file up to date
 
 A person and an agent start from one published film. One moves the lift, changes a lamp and publishes. The other adjusts the same lift's paint and reframes the second shot. They should see which changes can travel together, compare the combined image with their own working cut, then explicitly update the working base. Opening History or navigating the comparison must leave both files untouched. Updating a working file must leave the branch head alone until publication.

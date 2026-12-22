@@ -5,13 +5,7 @@ use review_store::{Delivery, HistoryInfo, OriginKind};
 use uuid::Uuid;
 
 fn local_time(ms: i64) -> String {
-  jiff::Timestamp::from_millisecond(ms)
-    .map(|ts| {
-      ts.to_zoned(jiff::tz::TimeZone::system())
-        .strftime("%Y-%m-%d  %H:%M")
-        .to_string()
-    })
-    .unwrap_or_else(|_| "Unknown date".into())
+  HistoryTime::at(ms, &TimeZone::system()).label
 }
 
 impl Review {

@@ -2,6 +2,36 @@ mod changes;
 mod exports;
 use super::*;
 use crate::versions::Write;
+use jiff::{Timestamp, tz::TimeZone};
+
+struct HistoryTime {
+  label: String,
+  date: Option<jiff::Zoned>,
+}
+
+impl HistoryTime {
+  fn at(ms: i64, zone: &TimeZone) -> Self {
+    let Ok(ts) = Timestamp::from_millisecond(ms) else {
+      return Self {
+        label: "Unknown date".into(),
+        date: None,
+      };
+    };
+    let local = ts.to_zoned(zone.clone());
+    let label = local.strftime("%Y-%m-%d  %H:%M:%S").to_string();
+    Self {
+      label,
+      date: Some(local),
+    }
+  }
+
+  fn publication(&self) -> String {
+    match &self.date {
+      Some(date) => format!("Published {}{}", self.label, date.strftime("%.3f %:z")),
+      None => "Publication time unavailable".into(),
+    }
+  }
+}
 
 impl Review {
   fn working_files(&self, cx: &mut Context<Self>) -> Div {
@@ -114,9 +144,14 @@ impl Review {
     panel = panel
       .child(self.exports_link(info, cx))
       .child(heading(Icon::History, "Published revisions").mx_3());
+    let zone = TimeZone::system();
     for (i, r) in info.revisions.iter().enumerate().rev() {
       let revision = Some(r.id);
       let label = m.revision_name(r.id);
+      let number = i + 1;
+      let named = label != format!("Revision {number}");
+      let time = HistoryTime::at(r.created_ms, &zone);
+      let hint = format!("Compare with revision {number}    {}", time.publication());
       let active = m.status.base == r.id;
       let heads = info
         .branches
@@ -131,7 +166,7 @@ impl Review {
         .map(|(name, _)| name.as_str())
         .collect::<Vec<_>>();
       panel = panel.child(
-        clickable(("revision", i), "Compare with this revision")
+        clickable(("revision", i), hint)
           .w_full()
           .gap_2()
           .px_3()
@@ -147,6 +182,9 @@ impl Review {
                 row()
                   .gap_2()
                   .child(strong(label, TEXT, 13.))
+                  .when(named, |b| {
+                    b.child(txt(format!("#{number}"), SOFT, 11.).flex_none())
+                  })
                   .when(active, |b| b.child(card("Base", MINT, SELECTED))),
               )
               .when(!heads.is_empty(), |el| {
@@ -156,16 +194,52 @@ impl Review {
                 el.child(txt(labels.join(", "), SOFT, 11.))
               })
               .child(detail(r.message.clone()))
-              .child(txt(
-                format!("Revision {}  ·  {:?}", i + 1, r.actor),
-                DIM,
-                11.,
-              )),
+              .child(
+                row()
+                  .gap_2()
+                  .child(mono(time.label, SOFT, 11.).flex_none())
+                  .child(txt(format!("{:?}", r.actor), SOFT, 11.)),
+              ),
           )
           .child(Icon::Compare.draw(SOFT, 16.))
           .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Compare { revision }, w, c))),
       );
     }
     panel
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn revisions_show_local_dates_and_disambiguate_close_publications() {
+    let zone = TimeZone::fixed(jiff::tz::offset(2));
+    let before = HistoryTime::at(-7_200_001, &zone);
+    let after = HistoryTime::at(-7_200_000, &zone);
+    let next = HistoryTime::at(-7_199_975, &zone);
+    assert_eq!(before.label, "1969-12-31  23:59:59");
+    assert_eq!(after.label, "1970-01-01  00:00:00");
+    assert_eq!(after.label, next.label);
+    assert_eq!(
+      after.publication(),
+      "Published 1970-01-01  00:00:00.000 +02:00"
+    );
+    assert_eq!(
+      next.publication(),
+      "Published 1970-01-01  00:00:00.025 +02:00"
+    );
+    assert_eq!(
+      HistoryTime::at(-7_199_000, &zone).label,
+      "1970-01-01  00:00:01"
+    );
+  }
+
+  #[test]
+  fn an_unrepresentable_history_time_keeps_the_revision_available() {
+    let date = HistoryTime::at(i64::MAX, &TimeZone::UTC);
+    assert_eq!(date.label, "Unknown date");
+    assert_eq!(date.publication(), "Publication time unavailable");
   }
 }
