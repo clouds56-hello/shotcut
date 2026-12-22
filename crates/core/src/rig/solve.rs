@@ -152,6 +152,15 @@ impl Project {
     Ok(out)
   }
 
+  /// Effective magnification in shot time, including input retiming and
+  /// the minimum zoom needed to cover a rotated gate. Tracking changes
+  /// the camera position and focus changes the lens, so neither requires
+  /// evaluating the stage when only magnification is requested.
+  pub fn camera_zoom_at(&self, shot: &Shot, at: Time) -> Result<f64, Error> {
+    let local = self.local_camera(shot, at)?;
+    Ok(self.covered_camera(shot, local)?.zoom)
+  }
+
   pub fn camera_at(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
     let pose = if shot.needs_pose() {
       Some(self.scene_pose(&shot.source, shot.timing(at)?.input)?)
@@ -224,6 +233,10 @@ impl Project {
         ));
       }
     }
+    self.covered_camera(shot, camera)
+  }
+
+  fn covered_camera(&self, shot: &Shot, mut camera: Camera) -> Result<Camera, Error> {
     if camera.keep_covered {
       camera.cover(self.flat_size(&shot.source, &shot.source)?, shot.size);
     }

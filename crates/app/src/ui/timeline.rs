@@ -605,8 +605,8 @@ impl Review {
     };
     let has_guides =
       m.source.is_none() && self.framing.report(m).is_some_and(|r| !r.spans.is_empty());
-    let show_camera = (m.camera_track.count > 0 || has_guides) && !self.mixing();
-    let camera_h = if compact { 17. } else { 22. };
+    let show_camera = (m.camera_track.visible() || has_guides) && !self.mixing();
+    let camera_h = if compact { 28. } else { 34. };
     let speed_h = if compact { 22. } else { 30. };
     let audio_rows = self.mix_rows(compact);
     let lane_h = if compact { 24. } else { 30. };
@@ -694,7 +694,19 @@ impl Review {
         } else {
           "Camera"
         };
-        col.child(track(Icon::Camera, label, camera_h, MINT))
+        let zoom = m
+          .camera_zoom()
+          .map_or_else(|| "—".to_owned(), super::camera::zoom_label);
+        let value = column()
+          .child(strong(label, SOFT, 10.5).line_height(px(12.)))
+          .child(mono(zoom, MINT, 11.).line_height(px(13.)));
+        col.child(
+          row()
+            .h(px(camera_h))
+            .gap_2()
+            .child(Icon::Camera.draw(MINT, 15.))
+            .child(value),
+        )
       })
       .when(speed_total > 0., |col| {
         col.child(track(

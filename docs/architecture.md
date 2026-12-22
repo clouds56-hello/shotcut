@@ -45,6 +45,8 @@ A selection can hold a `suggested_camera`. Its keys and optional subject measure
 
 The shot and clip never share a mutable camera. Copying a path converts the normalized centers to pixel coordinates and creates direct X, Y, zoom and roll channels on the shot using `input` motion. The ordinary `inline` and `asset` motions use shot-local time. For `input` motion the camera follows the shot's trim and speed map before sampling. Holding the source holds the copied path. Two shots filming a single clip can have different paths. Repeated placements of one shot still share its camera. A source trim is a change to which images are shown. Changing the description, subject measurements or recommendation does not affect the shot. The copy leaves the shot's size, lens, projection and final image passes in place.
 
+The Camera lane samples each distinct shot in local time, including input map boundaries for a copied path. Its vertical value is the effective zoom after gate coverage. Each placement draws its own path on a common scale. The readout evaluates the inspected placement directly at the sequence playhead. It stays independent of perspective depth, observer movement, monitor magnification and camera proposals.
+
 ### Spatial composition and filming
 
 A scene contains no taking camera. A shot owns projection, lens, pose, focus and camera motion. Two shots can film one scene independently. Updating the room changes both live references. Changing one lens affects just that shot. Duplicate the scene for a separate performance when appropriate.

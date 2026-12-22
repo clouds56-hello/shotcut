@@ -175,9 +175,11 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   let time = review_core::Time::millis;
   let range = json!({"start":time(0),"duration":time(6000)});
   let size = json!({"width":640,"height":360});
+  // The square-ish artwork needs about 1.69× to cover a wide gate.
+  // Keep the animated range above that floor, then test coverage alone.
   let keys = [0, 1000, 2000, 3000, 4000, 5000, 6000].map(|ms| {
     json!({
-      "at":time(ms),"value":1.1+ms as f64/10000.,"easing":"monotone"
+      "at":time(ms),"value":1.7+ms as f64/10000.,"easing":"monotone"
     })
   });
   let edits = json!([
@@ -205,20 +207,41 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   app.send(json!({"op":"select_sequence","id":"twice"}))?;
   let initial = app.ready()?;
   assert_eq!(initial["camera_keys"], 10);
+  let zoom = |v: &Value| v["camera_zoom"].as_f64().expect("timeline camera zoom");
+  assert!((zoom(&initial) - 1.8).abs() < 1e-8);
+  let range = initial["camera_zoom_range"].clone();
+  assert!((range[0].as_f64().unwrap() - 1.8).abs() < 1e-8);
+  assert!((range[1].as_f64().unwrap() - 2.2).abs() < 1e-8);
   let cues = app.send(json!({"op":"camera_keys","id":"reframe"}))?;
   assert_eq!(cues[1]["at"], json!(time(500)));
   assert_eq!(cues[2]["authored_at"], json!(time(3000)));
   app.capture("opening")?;
+  let controls = &app.view()?["inspector_rows"]["links"];
+  let row = controls["timeline-camera"][1].as_f64().unwrap();
+  let low = controls["timeline-camera-key"][1].as_f64().unwrap();
+  assert!(low > row + 2., "a key below the midpoint should sit lower");
   let v = app.click_control("timeline-camera-key")?;
   assert_eq!(v["at"], json!(time(500)));
+  assert!((zoom(&v) - 1.9).abs() < 1e-8);
   let v = app.click_control("next-camera-key")?;
   assert_eq!(v["at"], json!(time(1000)));
+  assert!((zoom(&v) - 2.0).abs() < 1e-8);
+  app.send(seek(3, 2))?;
+  assert_eq!(zoom(&app.ready()?), zoom(&v));
   let v = app.click_control("next-camera-key")?;
   assert_eq!(v["at"], json!(time(3000)));
   let v = app.click_control("next-camera-key")?;
   assert_eq!(v["at"], json!(time(3960)));
   assert_eq!(v["placement"], "back");
   assert_eq!(v["transition"]["inspecting"], "out");
+  // An exclusive key navigates to the last playable frame.
+  assert!((zoom(&v) - 2.196).abs() < 1e-8);
+  app.send(json!({"op":"inspect_transition","placement":"back"}))?;
+  let incoming = app.ready()?;
+  assert_eq!(incoming["at"], v["at"]);
+  assert!((zoom(&incoming) - 1.892).abs() < 1e-8);
+  app.send(json!({"op":"inspect_transition","placement":"out"}))?;
+  app.ready()?;
   let previous = app.click_control("prev-camera-key")?;
   assert_eq!(previous["at"], json!(time(3000)));
   app.send(seek(9, 2))?;
@@ -228,11 +251,28 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   assert_eq!(back["placement"], "back");
   app.send(json!({"op":"timeline","zoom":4.0,"start":0.75}))?;
   app.capture("zoom")?;
+  assert_eq!(app.view()?["camera_zoom_range"], range);
   assert_eq!(app.view()?["token"], json!(status.token));
   assert_eq!(documents(&project)?, saved);
   let edit = app.send(json!({"op":"apply","token":status.token,
     "edits":[{"op":"set_motion","id":"reframe","motion":null}]}))?;
   app.wait(|v| v["token"] == edit["token"] && v["camera_keys"] == 0)?;
+  let reset = app.ready()?;
+  assert_eq!(reset["at"], json!(time(6500)));
+  let covered = (640. / 400.) / (360. / 380.);
+  assert!((zoom(&reset) - covered).abs() < 1e-8);
+  assert_eq!(
+    reset["camera_zoom_range"],
+    json!([zoom(&reset), zoom(&reset)])
+  );
+  assert!(reset["inspector_rows"]["links"]["timeline-camera"].is_array());
+  assert!(reset["inspector_rows"]["links"]["timeline-camera-key"].is_null());
+  app.capture("coverage")?;
+  app.send(json!({"op":"apply","token":edit["token"],
+    "edits":[{"op":"set_camera","id":"reframe","camera":{"zoom":1.7}}]}))?;
+  let fixed = app.wait(|v| v["camera_zoom"] == 1.7)?;
+  assert_eq!(fixed["camera_keys"], 0);
+  assert_eq!(fixed["camera_zoom_range"], json!([1.7, 1.7]));
   assert_eq!(app.ready()?["at"], json!(time(6500)));
   app.quit()
 }

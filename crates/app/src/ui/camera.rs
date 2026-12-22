@@ -33,6 +33,14 @@ fn diamond(color: u32, clustered: bool) -> impl IntoElement {
 
 const KEYS: &str = "shot-camera";
 
+pub(super) fn zoom_label(zoom: f64) -> String {
+  if zoom < 0.01 {
+    format!("{zoom:.4}×")
+  } else {
+    format!("{zoom:.2}×")
+  }
+}
+
 impl Review {
   pub(super) fn seek_key(
     &mut self,
@@ -60,19 +68,35 @@ impl Review {
     self.detail_scroll().section(KEYS.into(), body)
   }
 
-  pub(super) fn camera_disclosure(&self, expanded: bool, cx: &mut Context<Self>) -> Div {
+  pub(super) fn camera_disclosure(
+    &self,
+    expanded: bool,
+    zoom: f64,
+    keyed: bool,
+    cx: &mut Context<Self>,
+  ) -> Div {
     let title = if expanded {
       "Collapse camera settings"
     } else {
       "Show camera settings"
+    };
+    let value = zoom_label(zoom);
+    let title = format!("{title} · Zoom {value}");
+    // Keep the multiplier, input clock and both key controls visible
+    // together when the inspector is narrow.
+    let full = !keyed || self.layout.width >= 1120.;
+    let summary = if full {
+      format!("Camera · {value}")
+    } else {
+      value
     };
     let control = clickable("camera-details", title)
       .h(px(27.))
       .rounded(px(4.))
       .gap(px(4.))
       .hover(|s| s.bg(rgb(HOVER)))
-      .child(Icon::Camera.draw(SOFT, 15.))
-      .child(strong("Camera", TEXT, 12.))
+      .child(Icon::Camera.draw(MINT, 14.))
+      .child(strong(summary, MINT, 11.))
       .child(if expanded { Icon::Down } else { Icon::Arrow }.draw(SOFT, 12.))
       .on_click(cx.listener(move |v, _, _, cx| {
         let inspector = v.detail_scroll();
@@ -201,15 +225,13 @@ impl Review {
       return lane;
     }
     let x = |time: Time| layout.x((time.as_seconds() / total) as f32);
-    let strips = &m.camera_track.strips;
+    let track = &m.camera_track;
+    let strips = &track.strips;
+    let mut curves = Vec::new();
+    let mut marks = Vec::new();
+    let mut last_marks = Vec::<(f32, f32)>::new();
     let project = m.sequence_project();
-    let selected = if m.reference_only() {
-      m.sequence
-        .as_ref()
-        .and_then(|id| project.cut_at(id, m.at).ok())
-    } else {
-      m.inspected_cut()
-    };
+    let selected = m.timeline_camera();
     let start = strips.partition_point(|s| cuts[s.index].span.end().is_ok_and(|t| x(t) < 0.));
     for strip in &strips[start..] {
       let cut = &cuts[strip.index];
@@ -227,38 +249,31 @@ impl Review {
       let label = project
         .get(&cut.shot)
         .map_or_else(|_| cut.shot.as_str(), |e| e.name.as_str());
-      let y = height * (0.5 + 0.22 * f32::from(strip.shift));
       let color = if selected { MINT } else { 0x73ada6 };
-      let h = if strip.shift == 0 {
-        height
-      } else {
-        height * 0.52
-      };
       lane = lane.child(
         div()
           .absolute()
-          .top(px(y - h * 0.5))
+          .top_0()
           .left(px(origin))
           .w(px((shown - 2.).max(1.)))
-          .h(px(h))
+          .h(px(height))
           .rounded(px(3.))
           .bg(rgb(if selected { SELECTED } else { 0x1e3133 })),
       );
       let place = |at: Time| left + w * (at.as_seconds() / cut.span.duration.as_seconds()) as f32;
-      let keys = &strip.keys;
-      let from = place(keys[0]).max(0.);
-      let to = place(keys[keys.len() - 1]).min(layout.width);
-      if to > from {
-        lane = lane.child(
-          div()
-            .absolute()
-            .top(px(y - 0.5))
-            .left(px(from))
-            .w(px(to - from))
-            .h(px(1.))
-            .bg(rgba((color << 8) | 0x88)),
-        );
-      }
+      let samples = &strip.curve.points;
+      // Keep a neighbor outside each edge to continue the line into view.
+      let a = samples
+        .partition_point(|p| place(p.at) < 0.)
+        .saturating_sub(1);
+      let b = (samples.partition_point(|p| place(p.at) <= layout.width) + 1).min(samples.len());
+      let points = samples[a..b]
+        .iter()
+        .map(|p| (place(p.at), track.y(p.zoom, height)))
+        .collect::<Vec<_>>();
+      curves.push((selected, color, points));
+      let keys = &strip.curve.keys;
+      let mut this_marks = Vec::new();
       // Group dense keys at screen resolution. Zoom reveals individual
       // diamonds. Arrow controls still reach every authored time.
       let mut first = keys.partition_point(|&t| place(t) < -0.01);
@@ -277,20 +292,45 @@ impl Review {
         };
         let local = group[index];
         let at = m.camera_position(cut, local);
-        let center = (left + pad)
-          .max(x)
+        let Some(zoom) = strip.curve.key_zoom(local) else {
+          first = end;
+          continue;
+        };
+        let y = track.y(zoom, height);
+        let mut center = (left + pad)
+          .max(place(local))
           .min(left + w - pad)
           .clamp(4., (layout.width - 4.).max(4.));
+        // Only move a colliding hit target horizontally. Both cameras
+        // keep the same zoom scale through a dissolve.
+        let near = last_marks.partition_point(|&(x, _)| x < center - 7.);
+        if let Some(&(other, _)) = last_marks[near..]
+          .iter()
+          .take_while(|&&(x, _)| x < center + 7.)
+          .find(|&&(_, h)| (h - y).abs() < 7.)
+        {
+          center = (other + 7.)
+            .min(left + w - pad)
+            .min(layout.width - 4.)
+            .max(4.);
+        }
+        this_marks.push((center, y));
+        let value = zoom_label(zoom);
         let title = if group.len() > 1 {
           format!(
-            "{} camera keys · Show {} of {} · {}",
+            "{} camera keys · Show {} of {} · {value} · {}",
             group.len(),
             index + 1,
             group.len(),
             elapsed(at)
           )
         } else {
-          format!("Camera key {} · {} · {}", first + 1, label, elapsed(at))
+          format!(
+            "Camera key {} · {} · {value} · {}",
+            first + 1,
+            label,
+            elapsed(at)
+          )
         };
         let placement = cut.placement.clone();
         let mark = clickable(
@@ -322,14 +362,54 @@ impl Review {
           .left(px(center - 4.5))
           .size(px(9.))
           .child(mark);
-        lane = lane.child(if selected && first == 1 {
+        marks.push(if selected && first == 1 {
           self.trace_control("timeline-camera-key", hit)
         } else {
           hit
         });
         first = end;
       }
+      last_marks = this_marks;
     }
+    // Paint all backgrounds first so the incoming shot never hides the
+    // outgoing lens. Draw each placement separately, including hard cuts.
+    let normal = track
+      .range
+      .filter(|[lo, hi]| *lo < 1. && *hi > 1.)
+      .map(|_| track.y(1., height));
+    let lines = canvas(
+      |_, _, _| (),
+      move |bounds, _, window, _| {
+        let pos = |x, y| bounds.origin + point(px(x), px(y));
+        if let Some(y) = normal {
+          window.paint_quad(fill(
+            Bounds::new(pos(0., y), size(bounds.size.width, px(1.))),
+            rgba(0xffffff30),
+          ));
+        }
+        for active in [false, true] {
+          for (selected, color, points) in &curves {
+            if *selected != active || points.len() < 2 {
+              continue;
+            }
+            let mut stroke = PathBuilder::stroke(px(if active { 1.8 } else { 1.4 }));
+            let (x, y) = points[0];
+            stroke.move_to(pos(x, y));
+            for &(x, y) in &points[1..] {
+              stroke.line_to(pos(x, y));
+            }
+            if let Ok(path) = stroke.build() {
+              window.paint_path(path, rgba((*color << 8) | if active { 0xff } else { 0xc0 }));
+            }
+          }
+        }
+      },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    lane = lane.child(lines).children(marks);
     if m.source.is_none() {
       lane = self.guide_marks(lane, x, layout.width, height - 2.);
     }

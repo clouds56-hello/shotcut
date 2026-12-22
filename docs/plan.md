@@ -177,6 +177,12 @@ Dropping a valid independent change, silently choosing a side, exposing local pa
 
 The [ordering test](../crates/core/src/reconcile/order.rs) walks all 8,450 ordered pairs drawn from the subsets and permutations of three shared placements plus a fourth addition with a shared or distinct ID. It caught a moved item being restored after a contested deletion in the same gap as a new item. Reversing the two authors and their decisions must preserve the result. The [transaction checks](../crates/store/tests/history.rs) cover concurrent writers, interrupted event insertion, detaching a working file, divergent histories, snapshot-only advances and publication after an update.
 
+### Read shot zoom across a cut
+
+A reviewer should recognize a push, hold or pullback in the Camera lane and read its factor at the playhead. Keep a shared scale, draw a separate path for every placement and follow the inspected side during a dissolve. Keep V1's summary of the current zoom next to the key controls and its convention of seeking an exclusive end key at the last playable frame. Use the V2 shot evaluator for values between keys, at time map boundaries and under automatic coverage.
+
+Compare the readout with rendered camera samples for a trimmed shot, a freeze, a rotating crop and both placements of a repeated shot. A fixed zoom can have no keys. Stepping keys, changing view, zooming the timeline and switching sides must leave the working copy untouched.
+
 ### Compare a finished shot to its recording
 
 From the current picture or the Camera inspector, compare the whole recording with the edited picture in place. Keep the same playback clock and sound through trims, speed maps, holds and transitions. Show which source instant was used, switch the inspected side of a dissolve and keep both clocks attached to the displayed pictures during delayed seeks. Project the evaluated lens onto the source plane, including perspective. Omit a nonfinite gate. Leave a clear gap for a composite, separate from a decoder error or an offline file.

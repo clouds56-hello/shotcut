@@ -98,6 +98,14 @@ In Camera view choose **Original** beside **Suggestion** in the inspector. When 
 
 Press **G** to see the shot boundary on the original. Mint shows a frame inside the source and coral shows a frame extending beyond it. The outline follows the actual lens before overlays and color adjustments. A lens looking across the horizon may have no finite outline. In a dissolve, select either visible shot in the inspector. Only the left pane switches. For a composite with no single recording, choose **View inputs** or read the sources already shown in **This frame**. Press **B** to close the comparison.
 
+### Read zoom on the Camera line
+
+The number under **Camera** shows the zoom at the sequence playhead. The Camera header in the inspector shows the zoom of the shot you are looking at, even when its settings are collapsed. When you open a shot from the library the inspector follows that shot and the timeline keeps its place.
+
+A rising line means the shot zooms in. A flat line can still contain a pan or a roll. Hover a diamond to read the zoom at a key. Click to visit it. An end key takes you to the last playable frame, so its target may differ slightly from the current value.
+
+All shots in a sequence share one scale. At a dissolve select **Outgoing** or **Incoming** in the inspector to highlight that camera and read its value. Zooming the timeline or magnifying the monitor leaves the shot zoom unchanged.
+
 ### Check a shot against the proposed lens
 
 In Camera, choose **Suggestion** or **Compare suggestion** in the inspector. Both sides show the same edit. The left uses the proposed lens where available and the right keeps the shot camera. Press **G** to show the recorded subject mark in both pictures. A mint mark fits inside the frame. Amber means some of the mark extends beyond an edge. For a narrow measurement the dashes indicate its span and short caps mark its visible ends. No line appears in a gap between measurements.

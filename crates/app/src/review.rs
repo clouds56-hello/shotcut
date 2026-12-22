@@ -1161,6 +1161,8 @@ impl Review {
     });
     let framing = json!({
       "camera_keys":m.camera_track.count,
+      "camera_zoom":m.camera_zoom(),
+      "camera_zoom_range":m.camera_track.range,
       "suggested_shots":m.suggested_shots(),
       "shown_shot_cameras":p.shown_cameras(),
       "can_compare_shot_original":m.can_compare_shot_original(),

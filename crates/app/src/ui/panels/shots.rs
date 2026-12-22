@@ -887,7 +887,7 @@ impl Review {
       .get()
       .unwrap_or(!show_post || shot.time_map.is_empty() || m.view_mode() != Mode::Camera);
     let header = row()
-      .child(self.camera_disclosure(expanded, cx))
+      .child(self.camera_disclosure(expanded, cam.zoom, shot.motion.is_some(), cx))
       .child(space())
       .when(shot.motion.is_some(), |el| {
         let clock = if matches!(shot.motion, Some(Motion::Input { .. })) {
@@ -924,8 +924,7 @@ impl Review {
         } else {
           panel.child(field("Position", format!("{:.1}   {:.1}", cam.x, cam.y)))
         }
-      })
-      .child(field("Zoom", format!("{:.2}×", cam.zoom)));
+      });
     if cam.keep_covered {
       camera = camera.child(field("Edges", "Keep covered".to_owned()));
     }

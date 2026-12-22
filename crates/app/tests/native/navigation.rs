@@ -358,9 +358,15 @@ fn follow_and_return_recover_partial_rows_without_overriding_a_manual_scroll() -
     column(&screen) == column(&same_row),
     "the visible list moved after returning"
   );
-  follow("turn-200")?;
-  scroll(1180.)?;
-  let manual = app.wait(|v| v["library_start"].as_u64().unwrap() < 170 && v["pending"] == 0)?;
+  // The height above the timeline determines where the selection lands.
+  // Check the actual wheel movement relative to that position.
+  let revealed = follow("turn-200")?;
+  let pixels = 1180.;
+  let expected = revealed["library_offset"].as_f64().unwrap() - f64::from(pixels);
+  scroll(pixels)?;
+  let manual = app.wait(|v| {
+    (v["library_offset"].as_f64().unwrap() - expected).abs() < 0.5 && v["pending"] == 0
+  })?;
   let kept = back()?;
   same(
     &kept,

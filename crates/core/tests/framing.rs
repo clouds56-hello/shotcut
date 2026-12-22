@@ -306,6 +306,7 @@ fn monotone_camera_passes_through_keys_without_reversing_or_drifting() {
     let at = ms(i * 10);
     let input = shot.timing(at).unwrap().input;
     let camera = edited.camera_at(shot, at).unwrap();
+    assert_eq!(edited.camera_zoom_at(shot, at).unwrap(), camera.zoom);
     assert_eq!(camera, proposal(input));
     assert!((1.3..=1.8).contains(&camera.zoom));
   }
@@ -341,6 +342,7 @@ fn covering_a_rotating_crop_preserves_free_framing_and_the_authored_path() {
   for i in 0..120 {
     let at = Time::new(i, 30).unwrap();
     let c = q.camera_at(shot, at).unwrap();
+    assert_eq!(q.camera_zoom_at(shot, at).unwrap(), c.zoom);
     let scale = c.fit(shot.size, shot.size);
     for x in [-320., 320.] {
       for y in [-180., 180.] {
