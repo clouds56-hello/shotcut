@@ -35,7 +35,7 @@ pub(crate) fn timed<T>(counter: Option<&mut u64>, f: impl FnOnce() -> T) -> T {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Info {
   duration: Stamp,
   width: u32,
@@ -56,6 +56,7 @@ unsafe extern "C" {
     dest: *mut f32,
     message: *mut u8,
   ) -> i32;
+  fn rv_source_cursor(handle: *mut c_void) -> *mut c_void;
   fn rv_source_open(path: *const c_char, info: *mut Info, message: *mut u8) -> *mut c_void;
   fn rv_neighbors(
     handle: *mut c_void,
@@ -109,14 +110,27 @@ impl Video {
     let raw = unsafe { rv_source_open(path.as_ptr(), &mut info, message.as_mut_ptr()) };
     let handle = Handle(NonNull::new(raw).ok_or_else(|| failure(&message))?);
     info.duration.time()?;
-    Ok(Self {
+    Ok(Self::empty(handle, info))
+  }
+
+  /// An independent sample cursor on the same verified asset. Reuse
+  /// track metadata without disturbing either playback position.
+  pub(super) fn sibling(&self) -> Option<Self> {
+    // SAFETY: The source is alive on its owning worker. A successful
+    // call transfers one newly retained source with no active reader.
+    let raw = unsafe { rv_source_cursor(self.handle.0.as_ptr()) };
+    Some(Self::empty(Handle(NonNull::new(raw)?), self.info))
+  }
+
+  fn empty(handle: Handle, info: Info) -> Self {
+    Self {
       handle,
       info,
       current: None,
       next: None,
       ended: false,
       last: None,
-    })
+    }
   }
 
   pub fn kind(&self) -> Result<MediaKind> {

@@ -210,6 +210,23 @@ void *rv_source_open(const char *path, RVInfo *info, char *message) {
   }
 }
 
+// Share only the immutable recording and track. Each independent time
+// owns its reader and output, including cancellation and lookahead.
+void *rv_source_cursor(void *handle) {
+  @autoreleasepool {
+    @try {
+      RVSource *source = (__bridge RVSource *)handle;
+      if (!source.track) return NULL;
+      RVSource *cursor = [RVSource new];
+      cursor.asset = source.asset;
+      cursor.track = source.track;
+      return (__bridge_retained void *)cursor;
+    } @catch (NSException *exception) {
+      return NULL;
+    }
+  }
+}
+
 void rv_release(void *object) {
   @autoreleasepool { (void)CFBridgingRelease(object); }
 }

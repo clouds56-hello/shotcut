@@ -40,6 +40,8 @@ pub struct SourceCost {
   pub projection_bytes: u64,
   pub cold_cursors: u32,
   pub opened: u32,
+  /// New cursors that share an existing asset and track.
+  pub shared_tracks: u32,
   pub source_us: u64,
   pub video_us: u64,
   pub reader: crate::ReaderCost,
@@ -576,15 +578,27 @@ impl Sources {
         if let Some(cost) = &mut self.cost {
           cost.opened += 1;
         }
-        if !self.videos.iter().any(|c| c.matches(media, stamp)) {
-          verify(path, stamp, media)?;
-        }
+        // Keep the same replacement order, including two independent
+        // trims of one original. Only share a validated track on this
+        // worker, never an active reader or its decoded buffers.
+        let matching = self.videos.iter().rev().find(|c| c.matches(media, stamp));
+        let source = if let Some(sibling) = matching.and_then(|v| v.source.sibling()) {
+          if let Some(cost) = &mut self.cost {
+            cost.shared_tracks += 1;
+          }
+          sibling
+        } else {
+          if matching.is_none() {
+            verify(path, stamp, media)?;
+          }
+          Video::open(path)?
+        };
         Cached {
           stamp,
           media: media.clone(),
           inserted: self.clock,
           used: self.clock,
-          source: Video::open(path)?,
+          source,
         }
       }
     };

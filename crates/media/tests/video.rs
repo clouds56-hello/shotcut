@@ -639,6 +639,7 @@ fn a_comparison_offer_expires_with_its_pair_and_preserves_both_frames() -> Resul
   let used = engine.finish_measurement().unwrap().inputs;
   assert_eq!(used.cursors, 2);
   assert_eq!(used.opened, 1);
+  assert_eq!(used.shared_tracks, 0);
   assert_eq!(used.preparation.unwrap().adopted, 1);
   assert!(engine.can_continue_video(&media, at(200)));
   assert!(engine.can_continue_video(&media, at(700)));
@@ -655,6 +656,7 @@ fn a_comparison_offer_expires_with_its_pair_and_preserves_both_frames() -> Resul
   let cold = engine.finish_measurement().unwrap().inputs;
   assert_eq!(cold.preparation.unwrap().adopted, 0);
   assert_eq!(cold.opened, 1);
+  assert_eq!(cold.shared_tracks, 1);
   assert_eq!(cold.reader.seeks, 1);
   Ok(())
 }
@@ -961,5 +963,97 @@ fn projecting_the_next_cut_keeps_the_last_visible_video_for_a_turn() -> Result<(
   render(71, 72, true)?;
   let jumped = render(5, 6, false)?;
   assert_eq!((jumped.cursors, jumped.projection_bytes), (0, 0));
+  Ok(())
+}
+
+#[test]
+fn revisit_a_track_in_a_full_pool_while_preserving_both_sample_positions() -> Result<()> {
+  use review_media::{Engine, MediaRoot};
+  let tmp = tempfile::tempdir()?;
+  let root = MediaRoot::new(tmp.path())?;
+  let mut movies = Vec::new();
+  for path in ["one.mp4", "two.mp4", "three.mp4", "four.mp4"] {
+    let file = tmp.path().join(path);
+    if movies.is_empty() {
+      recording(&file, "320x180")?;
+    } else {
+      std::fs::copy(tmp.path().join("one.mp4"), file)?;
+    }
+    movies.push(proxy_fixture(&root, path)?);
+  }
+  let mut engine = Engine::new(root.clone())?;
+  let draw = |e: &mut Engine, index: usize, ms: u64| -> Result<()> {
+    let (project, id) = &movies[index];
+    let at = Time::millis(ms);
+    let picture = project.source_picture(id, at)?;
+    let frame = e.picture(project, &picture, picture.size)?;
+    let image = e.renderer.capture(&frame)?;
+    let pixel = image.pixel(120, 90);
+    assert_eq!(pixel[0] > 200, ms < 500);
+    assert_eq!(pixel[2] > 200, ms >= 500);
+    assert_eq!(e.frame_times(id).unwrap().current, at);
+    Ok(())
+  };
+  for index in 0..4 {
+    engine.monitor_frame(|e| draw(e, index, 800))?;
+  }
+  // Revisit the second file at an earlier time in a full pool.
+  // The later sample must still be ready for the other camera.
+  engine.start_measurement();
+  engine.monitor_frame(|e| -> Result<()> {
+    draw(e, 1, 100)?;
+    draw(e, 1, 800)
+  })?;
+  let revisit = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(revisit.cursors, 4);
+  assert_eq!(revisit.opened, 1);
+  assert_eq!(revisit.shared_tracks, 1);
+  assert_eq!(revisit.reader.decoded, 1);
+  assert_eq!(revisit.reader.seeks, 1);
+  // In one monitor draw a different offset of that same file
+  // requires a separate cursor. The original still advances in place.
+  engine.start_measurement();
+  engine.monitor_frame(|e| -> Result<()> {
+    draw(e, 1, 200)?;
+    draw(e, 1, 900)?;
+    draw(e, 1, 0)?;
+    draw(e, 1, 200)
+  })?;
+  let split = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(split.cursors, 4);
+  assert_eq!(split.opened, 1);
+  assert_eq!(split.shared_tracks, 1);
+  assert_eq!(split.reader.seeks, 1);
+  engine.start_measurement();
+  engine.monitor_frame(|e| -> Result<()> {
+    draw(e, 1, 300)?;
+    draw(e, 1, 100)?;
+    draw(e, 1, 900)
+  })?;
+  let warm = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(warm.opened, 0);
+  assert_eq!(warm.shared_tracks, 0);
+  assert_eq!(warm.reader.seeks, 0);
+
+  let media = root.import("two.mp4", false)?;
+  let reader = root.prepare_video(&media, Time::ZERO, true)?;
+  engine.start_measurement();
+  engine.monitor_frame(|e| {
+    e.offer_monitor_video(reader);
+    draw(e, 1, 0)
+  })?;
+  let prepared = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(prepared.preparation.unwrap().adopted, 1);
+  assert_eq!(prepared.reader.seeks, 0);
+
+  // A changed file at the same location must still fail validation.
+  let changed = tmp.path().join("replacement");
+  std::fs::write(&changed, b"changed recording")?;
+  std::fs::rename(changed, tmp.path().join("two.mp4"))?;
+  let error = engine.monitor_frame(|e| draw(e, 1, 800)).unwrap_err();
+  ensure!(
+    format!("{error:#}").contains("mismatched media"),
+    "{error:#}"
+  );
   Ok(())
 }
