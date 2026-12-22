@@ -1,9 +1,11 @@
 //! A suggested composition belongs to a selection. A shot only uses it
 //! after an explicit copy into its own editable camera motion.
+mod ranges;
 use crate::{
   Animation, Camera, Channel, Clip, Easing, Error, Id, Key, MediaKind, Motion, Object, Project,
   Property, Size, Time, invalid,
 };
+pub use ranges::{FramingRange, FramingRanges};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

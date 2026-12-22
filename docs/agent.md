@@ -49,6 +49,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
 | `camera_keys` | shot `id`, optional `revision` | Shot-local camera times, authored times and grouped properties, including terminal keys |
+| `framing_ranges` | `id`, optional `first_frame`, `frames` and `revision` | Find intervals where a recorded guide extends past the authored frame |
 | `shot_framing_at` | `id`, `at` and optional `revision` | Compare the authored and suggested lenses on the same retimed shot input |
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
@@ -70,7 +71,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `locate_source`, `cuts`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 Each `occurrences` row includes an `input_window` on the requested source clock. The window has `start`, `end` and `includes_end`. Ordinary intervals exclude their end. A final hold can include it, and a freeze can reduce the whole use to one instant. Untimed inputs and routes outside the playable input clock have a null window. Disabled routes retain this information. The original `span` stays on the sequence clock.
 
@@ -257,6 +258,31 @@ In Camera view, open a shot or a sequence and choose **Compare suggestion** in t
 The first request is a read-only project query. It accepts a shot and shot-local time, optionally in a saved revision. It returns null for a valid shot without a direct proposal. Otherwise `authored` is the evaluated camera, `suggested` includes the clip clock and original source time, and `authored_guide_margins_px` measures the same guide through the authored lens. The latter is null if no guide is available or it cannot be projected. Both margin readings use the shot's output pixels. The preview uses the raw suggestion. Copying motion onto an existing camera can give a different result if, for example, the shot forces all edges to stay covered.
 
 The other requests use the native connection. The `suggested_shots` count includes repeated placements. When `reference.kind` is `shot_cameras`, the two panes share one timeline and one soundtrack. Wait for `ready`. The `shown_shot_cameras` array describes the actual left image in compositing order. Each entry has a nullable `placement`, a `shot`, local `at` and a `framing` result. A null `framing` identifies a shot using its own lens. The whole array is null when no comparison image is displayed. The comparison follows other eligible shots and sequence tabs. Leaving Camera view or opening an input without a proposal ends it. None of these requests copies or edits a path.
+
+### Find where a recorded guide leaves the frame
+
+Use `framing_ranges` to check a sequence on its output clock or a standalone shot at 30 samples per second. The query uses camera and guide data only. It does not read media. A narrow line may represent a single measurement on a subject. A detail shot can intentionally exclude the guide. Inspect the pictures before deciding whether to reframe.
+
+```jsonl
+{"op":"framing_ranges","id":"film","first_frame":0,"frames":300}
+{"op":"framing_ranges","id":"opening"}
+```
+
+- `first_frame` is zero based and defaults to zero. Request 1 to 4096 frames per page, with a default of 4096. Follow `next_frame` until null. Use the same `revision` for every page when concurrent edits are possible.
+- `frames` counts output samples. `pictures` counts contributing shots including both sides of a dissolve with nonzero weight. `measured` counts pictures with a projectable guide. A missing guide ends a run. Check coverage even when there are no ranges.
+- Each range belongs to one placement. Its `start`, exclusive `end` and `peak_at` use the requested clock. The peak is the first sample with the largest distance past any edge of the authored frame, measured in shot pixels before compositing. `shot_at` and `clip_at` give both local times at that peak. A standalone shot has a null placement. Ranges are ordered by peak time.
+- Page boundaries split continuous runs. Join touching fragments of the same placement, keeping the larger `pixels` reading and its local times. Keep the earlier peak on a tie.
+
+In Camera view, choose **Compare suggestion**. Amber marks on the Camera track or the open shot's seek bar show those intervals. The two arrows beside **Guide outside** pause playback and visit each peak. At a shared time the inspector can switch sides of a dissolve without moving the playhead. The shot's camera note gives context for the measurement.
+
+```jsonl
+{"op":"compare_shot_cameras"}
+{"op":"view"}
+{"op":"step_framing_range","forward":true}
+{"op":"step_framing_range","forward":false}
+```
+
+Wait for `view.framing_review.state` to reach `ready` on the intended `id`. The native scan runs independently of image loading and can also report `scanning` or `error`. The summary includes coverage, the number of ranges, the one-based `current` peak if selected and nullable `previous` and `next` targets. Only step when the respective target exists. Wait for `view.ready` and check `shown_shot_cameras` before reading the displayed pair. Leaving the comparison clears this summary. No edit or checkpoint is created.
 
 ## Animate a subject and track a point
 

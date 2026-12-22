@@ -1359,6 +1359,15 @@ impl Review {
       .rounded(px(5.))
       .bg(rgb(TEXT));
     let mut help = String::from("Seek in source");
+    if self.framing.report(m).is_some_and(|r| !r.spans.is_empty()) {
+      track = self.guide_marks(
+        track,
+        |at| (at.as_seconds() / duration) as f32 * extent,
+        extent,
+        -4.,
+      );
+      help.push_str(" · Amber marks above show guides outside the frame");
+    }
     if clips.is_some() {
       help.push_str(" · Clips above");
     }

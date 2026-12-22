@@ -683,6 +683,9 @@ impl Review {
     let mut panel = column()
       .flex_none()
       .child(self.trace_control(key, div().w_full().flex_none().child(control)));
+    if active {
+      panel = panel.child(self.guide_controls(cx));
+    }
     if active && let Some(shown) = self.preview.shown_cameras() {
       let placement = m
         .inspected_cut()
@@ -706,21 +709,48 @@ impl Review {
             panel = panel
               .child(inputs::framing_margin(
                 "shot-guide-a",
-                "A guide",
+                "Suggested",
                 suggested.guide_margins_px,
                 AMBER,
               ))
-              .child(inputs::framing_margin(
-                "shot-guide-b",
-                "B guide",
-                pair.authored_guide_margins_px,
-                AMBER,
+              .child(self.trace_control(
+                "guide-reading",
+                div().w_full().flex_none().child(inputs::framing_margin(
+                  "shot-guide-b",
+                  "In edit",
+                  pair.authored_guide_margins_px,
+                  AMBER,
+                )),
               ));
+          } else {
+            panel = panel.child(detail("No guide at this time."));
+          }
+          if let Ok(clip) = m.project.clip(&suggested.clip)
+            && let Some(path) = &clip.suggested_camera
+            && !path.note.trim().is_empty()
+          {
+            panel = panel.child(
+              icons::hinted(
+                div().w_full().overflow_hidden(),
+                "suggestion-note",
+                path.note.clone(),
+              )
+              .aria_label("Camera suggestion note")
+              .aria_description(path.note.clone())
+              .child(txt(path.note.clone(), SOFT, 11.5)),
+            );
           }
         } else {
           panel = panel.child(detail("No suggestion for this shot."));
         }
       }
+    }
+    // A held frame may still show the previous placement. Let the
+    // requested pair lay out both measurements before revealing them.
+    if active && (self.preview.ready(m) || self.transport.playing()) {
+      panel = self
+        .detail_scroll()
+        .section(framing::COMPARISON.into(), panel);
     }
     Some(panel)
   }

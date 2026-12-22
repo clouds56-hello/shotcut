@@ -342,6 +342,10 @@ fn refresh_a_suggestion_in_the_visible_pair_without_changing_the_shot() -> Resul
   let pair = app.click_control("compare-shot-cameras")?;
   let sample = |v: &Value| v["shown_shot_cameras"][0]["framing"].clone();
   let original = sample(&pair);
+  app.wait(|v| {
+    v["inspector_rows"]["links"]["guide-reading"].is_array()
+      && v["inspector_rows"]["links"]["compare-shot-cameras"].is_array()
+  })?;
   let previous = app.capture("opening")?;
   let change = |token: &Value, suggestion: Value| -> Result<Value> {
     let reply = app.send(json!({"op":"apply","token":token,"edits":[
@@ -384,5 +388,103 @@ fn refresh_a_suggestion_in_the_visible_pair_without_changing_the_shot() -> Resul
   assert!(app.send(json!({"op":"compare_shot_cameras"})).is_err());
   assert_eq!(app.ready()?["reference"]["kind"], "base");
   assert_eq!(documents(&project)?, snapshot);
+  app.quit()
+}
+
+#[test]
+fn visit_both_guide_peaks_at_one_output_time_and_refresh_after_an_edit() -> Result<()> {
+  let (_tmp, project, app) = fixture("guide-peaks", 1400, 890)?;
+  let start = app.ready()?;
+  let t = review_core::Time::millis;
+  let size = json!({"width":1280,"height":720});
+  let keys = json!([{"at":t(0),"zoom":1.,"center":[0.5,0.5]}]);
+  let edits = json!([
+    {"op":"create","id":"left","name":"Arriving","object":{"kind":"shot","source":"summit","size":size,
+      "duration":t(1400),"camera":{"zoom":2.}}},
+    {"op":"create","id":"right","name":"Leaving","object":{"kind":"shot","source":"summit","size":size,
+      "offset":t(800),"duration":t(900),"camera":{"zoom":2.}}},
+    {"op":"create","id":"pair","name":"One peak per shot","object":{"kind":"sequence","size":size,
+      "frame_duration":t(40),"shots":[{"id":"first","shot":"left"},{"id":"second","shot":"right",
+      "transition":{"from":"first","duration":t(600)}}]}},
+    {"op":"set_suggested_camera","id":"summit","suggestion":{"keys":keys,
+      "note":"The narrow guide crosses the left side during the dissolve.",
+      "guides":[{"at":t(600),"bounds":[0.4,0.4,0.6,0.6]},{"at":t(840),"bounds":[0.1,0.4,0.6,0.6]},
+      {"at":t(1120),"bounds":[0.4,0.4,0.6,0.6]},{"at":t(1260),"bounds":null}]}}
+  ]);
+  let edited = app.send(json!({"op":"apply","token":start["token"],"edits":edits}))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  let snapshot = documents(&project)?;
+  let ready = |id: &str| {
+    app.wait(|v| {
+      v["ready"] == true
+        && v["framing_review"]["state"] == "ready"
+        && v["framing_review"]["id"] == id
+    })
+  };
+  let step = |forward| app.send(json!({"op":"step_framing_range","forward":forward}));
+  let select = |id: &str| app.send(json!({"op":"select_sequence","id":id}));
+  select("pair")?;
+  app.send(seek(0, 1))?;
+  assert!(step(true).is_err());
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  let reviewed = ready("pair")?;
+  let d = &reviewed["framing_review"];
+  let query = app.send(json!({"op":"framing_ranges","id":"pair"}))?;
+  for field in ["measured", "pictures", "frames"] {
+    assert_eq!(d[field], query[field]);
+  }
+  assert_eq!(d["ranges"], 2);
+  assert_eq!(d["next"], query["ranges"][0]);
+  assert!(d["previous"].is_null() && d["current"].is_null());
+  assert!(step(false).is_err());
+  app.capture("before")?;
+  let first = app.click_control("next-guide-range")?;
+  assert_eq!(first["at"], json!(t(840)));
+  assert_eq!(first["transition"]["inspecting"], "first");
+  assert_eq!(first["framing_review"]["current"], 1);
+  assert_eq!(first["framing_review"]["next"], query["ranges"][1]);
+  app.wait(|v| v["inspector_rows"]["links"]["guide-reading"].is_array())?;
+  app.capture("first")?;
+  let second = app.click_control("next-guide-range")?;
+  assert_eq!(second["at"], first["at"]);
+  assert_eq!(second["transition"]["inspecting"], "second");
+  assert_eq!(second["framing_review"]["current"], 2);
+  assert_eq!(second["shown_shot_cameras"], first["shown_shot_cameras"]);
+  app.capture("second")?;
+  assert!(step(true).is_err());
+  let back = app.click_control("prev-guide-range")?;
+  assert_eq!(back["transition"]["inspecting"], "first");
+  assert!(step(false).is_err());
+  app.send(json!({"op":"select_source","id":"left","at":t(0)}))?;
+  let left = ready("left")?;
+  assert_eq!(left["framing_review"]["ranges"], 1);
+  assert!(left["framing_review"]["next"]["placement"].is_null());
+  step(true)?;
+  let moved = app.ready()?;
+  assert_eq!(moved["at"], json!(review_core::Time::new(5, 6)?));
+  assert_eq!(moved["framing_review"]["current"], 1);
+  app.capture("source")?;
+  app.send(json!({"op":"source_back"}))?;
+  ready("pair")?;
+  select("film")?;
+  select("pair")?;
+  let return_to_cut = ready("pair")?;
+  assert_eq!(return_to_cut["framing_review"]["ranges"], 2);
+  assert_eq!(snapshot, documents(&project)?);
+  let cleared = app.send(json!({"op":"apply","token":edited["token"],"edits":[
+    {"op":"set_suggested_camera","id":"summit","suggestion":{"keys":keys}}
+  ]}))?;
+  app.wait(|v| v["token"] == cleared["token"])?;
+  let empty = ready("pair")?;
+  assert_eq!(empty["framing_review"]["measured"], 0);
+  assert_eq!(empty["framing_review"]["ranges"], 0);
+  assert!(step(true).is_err() && step(false).is_err());
+  app.capture("empty")?;
+  let undo = app.send(json!({"op":"undo","token":cleared["token"]}))?;
+  app.wait(|v| v["token"] == undo["token"])?;
+  assert_eq!(ready("pair")?["framing_review"]["ranges"], 2);
+  app.send(json!({"op":"compare","revision":null}))?;
+  assert!(app.ready()?["framing_review"].is_null());
+  assert!(step(true).is_err());
   app.quit()
 }

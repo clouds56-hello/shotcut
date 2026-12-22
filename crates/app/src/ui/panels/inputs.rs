@@ -14,10 +14,7 @@ pub(super) fn framing_margin(
       ("right", margins.right),
       ("bottom", margins.bottom),
     ];
-    let (side, margin) = distances
-      .into_iter()
-      .min_by(|a, b| a.1.total_cmp(&b.1))
-      .unwrap();
+    let (side, margin) = margins.nearest();
     let value = |v: f64| {
       if v > 0. && v < 0.1 {
         "<0.1".to_owned()
@@ -29,6 +26,8 @@ pub(super) fn framing_margin(
     };
     let (text, color) = if margin < 0. {
       (format!("{} px past {side}", value(-margin)), warning)
+    } else if matches!(key, "shot-guide-a" | "shot-guide-b") {
+      (format!("{} px to {side}", value(margin)), MINT)
     } else {
       (
         if key == "source-margin" {
@@ -58,7 +57,7 @@ pub(super) fn framing_margin(
     (
       "No measurement".into(),
       DIM,
-      "No guide was recorded at this time".to_owned(),
+      "The guide is missing or could not be projected at this time".to_owned(),
     )
   };
   icons::hinted(row(), key, hint.clone())

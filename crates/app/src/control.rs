@@ -85,6 +85,9 @@ pub enum Action {
   },
   CompareFraming {},
   CompareShotCameras {},
+  StepFramingRange {
+    forward: bool,
+  },
   MonitorZoom {
     scale: crate::magnify::Scale,
     center: Option<[f32; 2]>,

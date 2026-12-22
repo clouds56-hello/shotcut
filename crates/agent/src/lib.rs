@@ -264,6 +264,13 @@ pub enum Request {
     id: Id,
     revision: Option<Uuid>,
   },
+  FramingRanges {
+    id: Id,
+    #[serde(default)]
+    first_frame: u64,
+    frames: Option<u16>,
+    revision: Option<Uuid>,
+  },
   ShotFramingAt {
     id: Id,
     at: Time,
@@ -728,6 +735,16 @@ impl Session {
           .input_timing(&id, layer.as_ref(), at)?,
       ),
       CameraKeys { id, revision } => value(self.snapshot(revision)?.camera_keys(&id)?),
+      FramingRanges {
+        id,
+        first_frame,
+        frames,
+        revision,
+      } => value(self.snapshot(revision)?.framing_ranges(
+        &id,
+        first_frame,
+        frames.unwrap_or(4096),
+      )?),
       ShotFramingAt { id, at, revision } => {
         value(self.snapshot(revision)?.shot_framing_at(&id, at)?)
       }

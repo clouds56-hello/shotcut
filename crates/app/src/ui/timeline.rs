@@ -603,7 +603,9 @@ impl Review {
         .child(icon.draw(color, 15.))
         .child(strong(text, SOFT, 11.))
     };
-    let show_camera = m.camera_track.count > 0 && !self.mixing();
+    let has_guides =
+      m.source.is_none() && self.framing.report(m).is_some_and(|r| !r.spans.is_empty());
+    let show_camera = (m.camera_track.count > 0 || has_guides) && !self.mixing();
     let camera_h = if compact { 17. } else { 22. };
     let speed_h = if compact { 22. } else { 30. };
     let audio_rows = self.mix_rows(compact);

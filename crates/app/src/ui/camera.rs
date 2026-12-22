@@ -133,6 +133,58 @@ impl Review {
     buttons
   }
 
+  /// Draw once per visible pixel run. The map belongs to exactly one
+  /// clock, so opening a shot must never mark the parked film.
+  pub(super) fn guide_marks(&self, track: Div, x: impl Fn(Time) -> f32, width: f32, y: f32) -> Div {
+    let Some(report) = self.framing.report(&self.model) else {
+      return track;
+    };
+    if width <= 0. {
+      return track;
+    }
+    let spans = &report.spans;
+    let first = spans.partition_point(|&(_, b)| x(b) <= 0.);
+    let mut bars = Vec::<(f32, f32)>::new();
+    for &(start, end) in &spans[first..] {
+      let a = x(start).floor().max(0.);
+      if a >= width {
+        break;
+      }
+      let b = x(end).ceil().max(a + 1.).min(width);
+      if let Some(last) = bars.last_mut()
+        && last.1 >= a
+      {
+        last.1 = last.1.max(b);
+      } else {
+        bars.push((a, b));
+      }
+    }
+    if bars.is_empty() {
+      return track;
+    }
+    track.child(
+      canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+          for (a, b) in bars {
+            window.paint_quad(fill(
+              Bounds::new(
+                bounds.origin + point(px(a), px(0.)),
+                size(px(b - a), px(2.)),
+              ),
+              rgb(AMBER),
+            ));
+          }
+        },
+      )
+      .absolute()
+      .left_0()
+      .top(px(y))
+      .w_full()
+      .h(px(2.)),
+    )
+  }
+
   pub(super) fn camera_lane(&self, layout: Layout, height: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let total = m.total().as_seconds();
@@ -277,6 +329,9 @@ impl Review {
         });
         first = end;
       }
+    }
+    if m.source.is_none() {
+      lane = self.guide_marks(lane, x, layout.width, height - 2.);
     }
     self.trace_control("timeline-camera", lane)
   }

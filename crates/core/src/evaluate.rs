@@ -196,7 +196,7 @@ pub struct Outgoing {
 
 // Read and preview traversals must agree with the compositor at both
 // exact endpoints, even though the incoming cut already owns the cursor.
-fn contributing<T>(outgoing: Option<(f64, T)>, incoming: T) -> impl Iterator<Item = T> {
+pub(crate) fn contributing<T>(outgoing: Option<(f64, T)>, incoming: T) -> impl Iterator<Item = T> {
   let progress = outgoing.as_ref().map_or(1., |(v, _)| *v);
   let previous = outgoing.filter(|(v, _)| *v < 1.).map(|(_, t)| t);
   previous

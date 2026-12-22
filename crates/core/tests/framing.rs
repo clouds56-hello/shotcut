@@ -504,3 +504,129 @@ fn shot_framing_samples_both_lenses_on_the_same_retimed_input() {
   );
   assert_eq!(p, original);
 }
+
+fn cropped_pair() -> Project {
+  let p = attach(
+    &fixture(),
+    "selection",
+    json!({
+      "keys":[{"at":t(0),"center":[0.5,0.5],"zoom":1.}],
+      "guides":[{"at":t(0),"bounds":[0.1,0.35,0.2,0.6]}]
+    }),
+  )
+  .unwrap();
+  edit(&p,json!([
+    {"op":"set_camera","id":"tracked","camera":{"zoom":2.}},
+    {"op":"set_camera","id":"wide","camera":{"zoom":2.}},
+    {"op":"set_transition","id":"film","placement":"two","transition":{"from":"one","duration":t(1)}}
+  ])).unwrap()
+}
+
+#[test]
+fn measured_ranges_preserve_both_placements_and_the_output_clock() {
+  let p = cropped_pair();
+  let film = id("film");
+  let before = p.clone();
+  let all = p.framing_ranges(&film, 0, 4096).unwrap();
+  assert_eq!(all.total_frames, 175);
+  assert_eq!(all.frames, 175);
+  assert_eq!(all.next_frame, None);
+  // Twenty-five frames overlap. The incoming picture has zero weight
+  // at exactly the first sample of the transition.
+  assert_eq!(all.pictures, 199);
+  assert_eq!(all.measured, 199);
+  assert_eq!(all.ranges.len(), 2);
+  let first = &all.ranges[0];
+  assert_eq!(first.placement, Some(id("one")));
+  assert_eq!((first.start, first.peak_at, first.end), (t(0), t(0), t(4)));
+  assert_eq!(first.clip_at, t(1));
+  assert_eq!(first.edge, "left");
+  near(first.pixels, 192.);
+  let second = &all.ranges[1];
+  assert_eq!(second.placement, Some(id("two")));
+  assert_eq!(second.start, ms(3040));
+  assert_eq!(second.end, t(7));
+  for hit in &all.ranges {
+    let frame = p.frame(&film, hit.peak_at).unwrap();
+    let (_, picture) = frame
+      .pictures()
+      .find(|(pid, _)| Some(*pid) == hit.placement.as_ref())
+      .unwrap();
+    assert_eq!(picture.at, hit.shot_at);
+    let pair = p.shot_framing_at(&hit.shot, picture.at).unwrap().unwrap();
+    assert_eq!(hit.clip_at, pair.suggested.at);
+  }
+  let page = p.framing_ranges(&film, 76, 4).unwrap();
+  assert_eq!(page.pictures, 8);
+  assert_eq!(page.next_frame, Some(80));
+  assert_eq!(page.ranges.len(), 2);
+  assert_eq!(page.ranges[0].peak_at, page.ranges[1].peak_at);
+  assert_eq!(page.ranges[0].end, ms(3200));
+  assert_eq!(page.ranges[0].placement, first.placement);
+  let tail = p.framing_ranges(&film, 174, 2).unwrap();
+  assert_eq!(tail.frames, 1);
+  assert_eq!(tail.ranges[0].end, t(7));
+  assert!(p.framing_ranges(&film, 176, 2).is_err());
+  assert!(p.framing_ranges(&film, 0, 0).is_err());
+  assert!(p.framing_ranges(&film, 0, 4097).is_err());
+  assert!(p.framing_ranges(&id("selection"), 0, 2).is_err());
+  assert_eq!(
+    p.framing_ranges_while(&film, 76, |r| r.frames < 4).unwrap(),
+    page
+  );
+  assert_eq!(p, before);
+}
+
+#[test]
+fn gaps_are_unmeasured_and_a_held_peak_is_visited_once() {
+  let p = attach(
+    &cropped_pair(),
+    "selection",
+    json!({
+      "keys":[{"at":t(0),"center":[0.5,0.5],"zoom":1.}],
+      "guides":[
+        {"at":ms(1500),"bounds":[0.2,0.3,0.4,0.7]},
+        {"at":t(3),"bounds":[0.1,0.3,0.4,0.7]},
+        {"at":ms(3100),"bounds":null},
+        {"at":t(4),"bounds":[0.31,0.3,0.9,0.7]}
+      ]
+    }),
+  )
+  .unwrap();
+  let result = p.framing_ranges(&id("tracked"), 0, 180).unwrap();
+  assert_eq!(result.frame_duration, Time::new(1, 30).unwrap());
+  assert_eq!(result.frames, 120);
+  assert!(result.measured < result.frames);
+  assert_eq!(result.ranges.len(), 2);
+  assert_eq!(result.ranges[0].placement, None);
+  assert_eq!(result.ranges[0].peak_at, t(1));
+  assert_eq!(result.ranges[0].clip_at, t(3));
+  assert!(result.ranges[0].end > t(2));
+  assert!(result.ranges[0].end < result.ranges[1].start);
+  assert_eq!(result.ranges[1].edge, "right");
+  let plain = fixture().framing_ranges(&id("film"), 0, 4096).unwrap();
+  assert_eq!(plain.measured, 0);
+  assert!(plain.ranges.is_empty());
+}
+
+#[test]
+fn a_repeated_shot_keeps_its_own_partial_last_sample() {
+  let p = edit(
+    &cropped_pair(),
+    json!([
+      {"op":"create","id":"short","name":"Insert","object":{"kind":"shot","source":"selection",
+        "size":{"width":640,"height":360},"duration":ms(105),"camera":{"zoom":2.}}},
+      {"op":"create","id":"twice","name":"Back to back","object":{"kind":"sequence",
+        "size":{"width":640,"height":360},"frame_duration":ms(40),
+        "shots":[{"id":"in","shot":"short"},{"id":"out","shot":"short"}]}}
+    ]),
+  )
+  .unwrap();
+  let result = p.framing_ranges(&id("twice"), 0, 4096).unwrap();
+  assert_eq!(result.frames, 6);
+  assert_eq!(result.ranges.len(), 2);
+  assert_eq!(result.ranges[0].end, ms(105));
+  assert_eq!(result.ranges[1].start, ms(120));
+  assert_eq!(result.ranges[1].shot_at, ms(15));
+  assert_eq!(result.ranges[1].end, ms(210));
+}

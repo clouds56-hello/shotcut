@@ -55,6 +55,20 @@ fn compare_and_copy_a_recorded_proposal_before_assembly() -> Result<()> {
   )?;
   let revision = json!({"kind":"revision","revision":published["base"]});
   let initial = docs()?;
+  let edges = json!({"op":"framing_ranges","id":"long","first_frame":5,"frames":10,"revision":published["base"]});
+  let first = run(&session, edges.clone())?;
+  assert_eq!(first["frames"], 10);
+  assert_eq!(first["total_frames"], 30);
+  assert_eq!(first["next_frame"], 15);
+  assert_eq!(first["measured"], 0);
+  assert!(first["ranges"].as_array().unwrap().is_empty());
+  assert!(
+    run(
+      &session,
+      json!({"op":"framing_ranges","id":"long","frames":5000})
+    )
+    .is_err()
+  );
   let sample = run(
     &session,
     json!({"op":"camera_suggestion_at","id":"detail","at":at}),
@@ -103,6 +117,7 @@ fn compare_and_copy_a_recorded_proposal_before_assembly() -> Result<()> {
     ]}),
   )?;
   let before = docs()?;
+  assert_eq!(run(&session, edges)?, first);
   assert!(run(&session, reading)?.is_null());
   assert_eq!(pair, run(&session, prior)?);
   let historical = run(

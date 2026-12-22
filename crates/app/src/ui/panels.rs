@@ -1,6 +1,7 @@
 mod browser;
 mod color;
 mod discussion;
+mod framing;
 mod history;
 mod inputs;
 mod parts;

@@ -26,6 +26,7 @@ use std::{
 mod color;
 pub mod discussion;
 mod exports;
+mod framing;
 pub(crate) mod handoff;
 mod mix;
 mod open;
@@ -61,6 +62,7 @@ pub struct Review {
   pub scene_scroll: gpui::UniformListScrollHandle,
   pub preview: Preview,
   pub trails: crate::preview::Trails,
+  pub framing: framing::FramingReview,
   pub proxies: Proxies,
   pub transport: Transport,
   pub waveform: Waveform,
@@ -192,6 +194,7 @@ impl Review {
       model,
       preview,
       trails: Default::default(),
+      framing: Default::default(),
       proxies,
       transport,
       waveform,
@@ -1000,6 +1003,7 @@ impl Review {
     changed |= self
       .trails
       .poll(&self.model, &mut self.preview, self.transport.playing());
+    changed |= self.framing.poll(&self.model);
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
     changed |= self.reference_wave.poll();
@@ -1110,6 +1114,7 @@ impl Review {
       "camera_keys":m.camera_track.count,
       "suggested_shots":m.suggested_shots(),
       "shown_shot_cameras":p.shown_cameras(),
+      "framing_review":self.framing.status(m),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
         "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),
@@ -1261,7 +1266,10 @@ impl Review {
     let mut sequence = false;
     let mut thumbs = false;
     let scrubbing = matches!(action, Scrub { .. });
-    let time_only = matches!(action, Seek { .. } | Step { .. } | SelectShot { .. });
+    let time_only = matches!(
+      action,
+      Seek { .. } | Step { .. } | SelectShot { .. } | StepFramingRange { .. }
+    );
     let prior_overlap = self.model.inspect_outgoing.clone();
     let prior_mode = self.model.view_mode();
     let prior_subject = self.model.subject();
@@ -1601,6 +1609,28 @@ impl Review {
           reframe = true;
         }
       }
+      StepFramingRange { forward } => {
+        let report = self
+          .framing
+          .report(&self.model)
+          .context("Wait for camera comparison to check the recorded guides")?;
+        let nearby = report.nearby(&self.model);
+        let range = if forward {
+          nearby.next
+        } else {
+          nearby.previous
+        }
+        .context("No further guide outside the frame")?;
+        self.transport.stop();
+        self.model.seek(range.peak_at);
+        if let Some(placement) = &range.placement
+          && self.model.overlap().is_some()
+        {
+          self.model.inspect_side(placement.clone())?;
+        }
+        self.reveal_camera_comparison();
+        reposition = true;
+      }
       CompareShotCameras {} => {
         ensure!(
           self.model.reference.is_none(),
@@ -1620,6 +1650,7 @@ impl Review {
           project: self.model.project.clone(),
         });
         self.comparison_changed();
+        self.reveal_camera_comparison();
       }
       CompareFraming {} => {
         ensure!(

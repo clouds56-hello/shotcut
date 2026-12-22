@@ -330,13 +330,32 @@ fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
     red_pixels(&cabin(&wide)) > 10 && cabin(&wide) == cabin(&isolated),
     "layer pictures depend on the open library"
   );
-  let layers = app.ready()?["tiles"].as_u64().unwrap();
+  // The number of painting rows depends on the viewport and which
+  // camera controls apply. Track their identities across the panel swap.
+  let before = app.ready()?;
+  let rows = &before["inspector_rows"];
+  let samples = &rows["samples"];
+  ensure!(
+    samples
+      .as_array()
+      .is_some_and(|s| s.iter().any(|t| t["id"] == "cabin"))
+  );
+  assert_eq!(rows["visible"], rows["ready"]);
+  assert_eq!(before["tiles"], rows["visible"]);
   app.send(json!({"op":"history_panel","open":true}))?;
   app.send(json!({"op":"window_frame"}))?;
-  app.wait(|v| v["tiles"].as_u64().unwrap() + 6 == layers)?;
+  app.wait(|v| {
+    v["history_panel"] == true && v["tiles"] == 0 && v["inspector_rows"]["visible"] == 0
+  })?;
   app.send(json!({"op":"history_panel","open":false}))?;
   app.send(json!({"op":"window_frame"}))?;
-  app.wait(|v| v["tiles"] == layers && v["pending"] == 0)?;
+  app.wait(|v| {
+    v["history_panel"] == false
+      && v["pending"] == 0
+      && v["tiles"] == before["tiles"]
+      && v["inspector_rows"]["ready"] == rows["visible"]
+      && v["inspector_rows"]["samples"] == *samples
+  })?;
   ensure!(cabin(&app.capture("restored-inspector")?) == cabin(&wide));
   app.send(json!({"op":"library_panel","open":true}))?;
   app.send(json!({"op":"timeline","zoom":2.0,"start":0.27}))?;
