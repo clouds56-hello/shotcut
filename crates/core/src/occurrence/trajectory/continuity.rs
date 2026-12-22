@@ -11,7 +11,8 @@ pub(super) struct Continuity<'a> {
 }
 
 struct Curve<'a> {
-  channel: &'a Channel,
+  keys: &'a [crate::Key],
+  opacity: bool,
   clock: Clock,
   affects: PathLinks,
 }
@@ -39,7 +40,8 @@ impl<'a> Continuity<'a> {
           Property::FocusDistance | Property::Aperture
         ) {
           out.curves.push(Curve {
-            channel,
+            keys: &channel.keys,
+            opacity: channel.property == Property::Opacity,
             clock,
             affects: PathLinks {
               camera: true,
@@ -86,7 +88,8 @@ impl<'a> Continuity<'a> {
       };
       if affects.point || affects.camera {
         out.curves.push(Curve {
-          channel,
+          keys: &channel.keys,
+          opacity: channel.property == Property::Opacity,
           clock,
           affects,
         });
@@ -113,6 +116,23 @@ impl<'a> Continuity<'a> {
             offset: b.offset,
           },
         );
+      }
+    }
+    for morph in &stage.rig.morphs {
+      if morph.strength == 0. {
+        continue;
+      }
+      let affects = PathLinks {
+        point: morph.targets.keys().any(|id| point.contains(id)),
+        camera: morph.targets.keys().any(|id| camera.contains(id)),
+      };
+      if affects.point || affects.camera {
+        out.curves.push(Curve {
+          keys: &morph.keys,
+          opacity: false,
+          clock: Clock::Input,
+          affects,
+        });
       }
     }
     Ok(out)
@@ -166,9 +186,9 @@ impl Curve<'_> {
     if left == right {
       return Ok(false);
     }
-    let keys = &self.channel.keys;
+    let keys = self.keys;
     let first = keys.partition_point(|key| key.at <= left);
-    let opacity = self.channel.property == Property::Opacity;
+    let opacity = self.opacity;
     for (i, key) in keys
       .iter()
       .enumerate()

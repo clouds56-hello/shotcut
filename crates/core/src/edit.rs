@@ -22,6 +22,11 @@ pub enum Edit {
   Remove {
     id: Id,
   },
+  SetMorphStrength {
+    id: Id,
+    morph: Id,
+    strength: f64,
+  },
   SetRig {
     id: Id,
     rig: crate::Rig,
@@ -113,6 +118,11 @@ pub enum Edit {
     id: Id,
     layer: Id,
     transform: Transform,
+  },
+  SetBlend {
+    id: Id,
+    layer: Id,
+    blend: crate::BlendMode,
   },
   SetOpacity {
     id: Id,
@@ -322,6 +332,22 @@ impl Project {
           .remove(id)
           .ok_or_else(|| Error::Missing(id.clone()))?;
       }
+      Edit::SetMorphStrength {
+        id,
+        morph,
+        strength,
+      } => {
+        let Some(scene) = self.mutable(id)?.object.stage_mut() else {
+          return Err(invalid(id, "a morph requires a scene"));
+        };
+        let control = scene
+          .rig
+          .morphs
+          .iter_mut()
+          .find(|m| m.id == *morph)
+          .ok_or_else(|| invalid(id, format!("unknown morph '{morph}'")))?;
+        control.strength = *strength;
+      }
       Edit::SetRig { id, rig } => {
         let Some(scene) = self.mutable(id)?.object.stage_mut() else {
           return Err(invalid(id, "a rig requires a scene"));
@@ -466,6 +492,7 @@ impl Project {
         slot.clone_from(grade);
       }
       Edit::SetTransform { id, layer, .. }
+      | Edit::SetBlend { id, layer, .. }
       | Edit::SetOpacity { id, layer, .. }
       | Edit::SetMesh { id, layer, .. }
       | Edit::SetVisibility { id, layer, .. } => {
@@ -476,6 +503,7 @@ impl Project {
           .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
         match edit {
           Edit::SetTransform { transform, .. } => item.transform = *transform,
+          Edit::SetBlend { blend, .. } => item.blend = *blend,
           Edit::SetOpacity { opacity, .. } => item.opacity = *opacity,
           Edit::SetMesh { mesh, .. } => item.mesh.clone_from(mesh),
           Edit::SetVisibility { visible, .. } => item.visible = *visible,

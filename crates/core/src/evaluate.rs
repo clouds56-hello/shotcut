@@ -89,6 +89,8 @@ pub enum Content {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Plane {
+  #[serde(skip_serializing_if = "crate::BlendMode::normal")]
+  pub blend: crate::BlendMode,
   pub layer: Id,
   pub mesh: Option<Mesh>,
   pub transform: Transform,
@@ -690,6 +692,7 @@ impl<'a> Evaluator<'a> {
       }
     }
     Ok(Some(Plane {
+      blend: layer.blend,
       layer: layer.id.clone(),
       transform,
       opacity,

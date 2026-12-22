@@ -2,11 +2,13 @@
 //! onto local layer IDs. Constraints consume poses rather than pixels, so
 //! painter order, occlusion and temporary review visibility are irrelevant.
 mod compile;
+mod morph;
 mod parts;
 mod solve;
 mod surface;
 use crate::{Error, Id, Mesh, Motion, Span, Time, Transform, invalid};
 pub(crate) use compile::Plan;
+pub use morph::{Morph, MorphSample, MorphTarget};
 pub use parts::{Attachment, ScenePart, SceneParts};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,12 +18,14 @@ pub use surface::AnchorSpace;
 #[serde(default, deny_unknown_fields)]
 pub struct Rig {
   pub bindings: Vec<Binding>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub morphs: Vec<Morph>,
   pub constraints: Vec<Constraint>,
 }
 
 impl Rig {
   pub fn is_empty(&self) -> bool {
-    self.bindings.is_empty() && self.constraints.is_empty()
+    self.bindings.is_empty() && self.morphs.is_empty() && self.constraints.is_empty()
   }
 }
 
@@ -165,6 +169,8 @@ pub struct ScenePose {
   pub scene: Id,
   pub at: Time,
   pub layers: Vec<LayerPose>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub morphs: Vec<MorphSample>,
   pub links: Vec<RigLink>,
 }
 

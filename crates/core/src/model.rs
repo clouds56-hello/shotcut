@@ -231,9 +231,26 @@ fn enabled() -> bool {
   true
 }
 
+/// Compositing of a flat picture over the layers already drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendMode {
+  #[default]
+  Normal,
+  Screen,
+}
+
+impl BlendMode {
+  pub(crate) fn normal(&self) -> bool {
+    *self == Self::Normal
+  }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
+  #[serde(default, skip_serializing_if = "BlendMode::normal")]
+  pub blend: BlendMode,
   #[serde(default, skip_serializing_if = "crate::TimeMap::is_empty")]
   pub time_map: crate::TimeMap,
   #[serde(default, skip_serializing_if = "Option::is_none")]

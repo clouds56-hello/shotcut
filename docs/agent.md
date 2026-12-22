@@ -79,7 +79,7 @@ The native source ruler shows clip coverage above the seek rail. Two thin marks 
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_morph_strength`, `set_blend`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
 
 Every successful working edit rotates the working token. Export records change only project history. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -396,7 +396,7 @@ Put these edits in `apply.edits` to move the taking camera's target and replace 
 
 Send `tracking: null` or `motion: null` to remove the corresponding driver. Include a local `layer` in `set_motion` for a scene layer or a screen overlay. A reusable direct driver has the form `{"kind":"asset","id":"drift"}`. To change a shared movement, fetch its animation object and send a complete `replace` edit. All references update in the same transaction.
 
-Use `set_rig` to replace a scene's complete `rig`. Read the existing bindings and constraints first. The example below assumes a scene named `platform` with layers named `car`, `pin` and `sign`. It embeds one movement and attaches a level sign and a rotating part. A binding can also use an asset whose channels all have named targets.
+Use `set_rig` to replace a scene's complete `rig`. Read the existing bindings, morphs and constraints first. The example below assumes a scene named `platform` with layers named `car`, `pin` and `sign`. It embeds one movement and attaches a level sign and a rotating part. A binding can also use an asset whose channels all have named targets.
 
 ```json
 {
@@ -421,6 +421,31 @@ Use `set_rig` to replace a scene's complete `rig`. Read the existing bindings an
 ```
 
 Other relationships include `{"kind":"look_at","layer":"arrow","target":{"layer":"sign"},"offset":0}` and `{"kind":"two_bone_ik","upper":"arm","lower":"sleeve","root":{"layer":"coat","uv":[0.5,0.24]},"goal":{"layer":"hand"},"bend":"clockwise"}`. See [coordinates and evaluation](rendering.md#motion-and-constraints) for the way these interact. The transaction fails on cycles, overlapping drivers, unused or missing roles, invalid anchors and missing layers. The working token stays valid.
+
+### Combine deformations and blend artwork
+
+A scene rig accepts a `morphs` array. Each control has one signed curve in scene time, an optional name and a strength from zero to two (default one). The keys follow ordinary easing rules and stay in the range from minus one to one. Targets use the exact rows and columns of their layer grids. Each offset is a fraction of the original width and height in row-major vertex order. A control can have multiple targets and several controls can act on the same grid.
+
+For a stage with a two-by-two mesh on `cloth`, append this entry to `rig.morphs` and send the complete rig through `set_rig`.
+
+```json
+{
+  "id":"wind","name":"Wind","strength":1,
+  "keys":[{"at":{"ticks":0,"scale":1},"value":-1},{"at":{"ticks":1,"scale":1},"value":1}],
+  "targets":{"cloth":{"columns":2,"rows":2,"offsets":[[0,0],[0,0],[0,0],[0.1,-0.2]]}}
+}
+```
+
+To adjust just the strength, include the first edit below in an `apply` batch. Set it to zero to disable that contribution without removing the curve. The second edit screens a flat highlight over the artwork. It also works on a shot or sequence overlay. Use `normal` to restore source-over blending.
+
+```json
+[
+  {"op":"set_morph_strength","id":"stage","morph":"wind","strength":0.6},
+  {"op":"set_blend","id":"stage","layer":"highlight","blend":"screen"}
+]
+```
+
+The solver starts with the grid's animated amount and adds each signed contribution. The sum of absolute displacements at peak weights, including the full rest shape, must fit within sixteen layer widths and heights. `pose` reports each morph's sample, strength and effective weight. The layer mesh in the pose already includes those contributions. Use `object` for the original offsets. Scene tracks label the keys with `kind: "morph"` and the control ID. The native motion panel follows the same scene time.
 
 ### Inspect the inputs of a filmed scene
 

@@ -5,8 +5,8 @@ pub(crate) mod spatial;
 use crate::{GuideLayer, GuideLink, Guides, Observer, observer::Orbit};
 use anyhow::{Result, ensure};
 use review_core::{
-  Blend, Camera, Content, Effect, Frame, Id, Mesh, Outgoing, Picture, ResolvedEffect, Sample, Size,
-  Time, Transform,
+  Blend, BlendMode, Camera, Content, Effect, Frame, Id, Mesh, Outgoing, Picture, ResolvedEffect,
+  Sample, Size, Time,
 };
 use std::collections::BTreeMap;
 
@@ -32,6 +32,7 @@ struct Space {
   y: [f64; 2],
   z: f64,
   opacity: f64,
+  blend: BlendMode,
 }
 
 impl Space {
@@ -41,6 +42,7 @@ impl Space {
     y: [0., 1.],
     z: 0.,
     opacity: 1.,
+    blend: BlendMode::Normal,
   };
 
   fn vector(self, x: f64, y: f64) -> [f64; 2] {
@@ -52,7 +54,9 @@ impl Space {
     [self.center[0] + u, self.center[1] + v, self.z + z]
   }
 
-  fn child(self, t: Transform, size: Size, opacity: f64) -> Self {
+  fn child(self, plane: &review_core::Plane) -> Self {
+    let t = plane.transform;
+    let size = plane.content.size();
     let (s, c) = t.rotation.to_radians().sin_cos();
     let offset = self.vector(t.x, t.y);
     let w = t.width / f64::from(size.width);
@@ -62,7 +66,8 @@ impl Space {
       x: self.vector(c * w, s * w),
       y: self.vector(-s * h, c * h),
       z: self.z + t.z,
-      opacity: self.opacity * opacity,
+      opacity: self.opacity * plane.opacity,
+      blend: plane.blend,
     }
   }
 }
@@ -73,6 +78,7 @@ pub(crate) struct Quad {
   pub x: [f32; 2],
   pub y: [f32; 2],
   pub opacity: f32,
+  pub blend: BlendMode,
 }
 
 impl Quad {
@@ -81,6 +87,7 @@ impl Quad {
     x: [2., 0.],
     y: [0., -2.],
     opacity: 1.,
+    blend: BlendMode::Normal,
   };
 }
 
@@ -103,13 +110,14 @@ impl View {
 
   fn project(&self, space: Space, size: Size, mesh: Option<&Mesh>) -> Result<Option<Quad>> {
     if let Some(orbit) = self.orbit {
-      let quad = orbit.quad(
+      let mut quad = orbit.quad(
         space.center,
         space.z,
         space.vector(f64::from(size.width), 0.),
         space.vector(0., f64::from(size.height)),
         space.opacity,
       );
+      quad.blend = space.blend;
       ensure!(
         quad
           .x
@@ -159,6 +167,7 @@ impl View {
       x,
       y,
       opacity: space.opacity as f32,
+      blend: space.blend,
     }))
   }
 }
@@ -444,7 +453,7 @@ impl Graph {
           let mut draws = vec![Self::full(input)];
           let mut plane = layer.as_ref();
           loop {
-            let space = Space::ROOT.child(plane.transform, plane.content.size(), plane.opacity);
+            let space = Space::ROOT.child(plane);
             self.walk(
               &plane.content,
               plane.mesh.as_ref(),
@@ -546,7 +555,7 @@ impl Graph {
         }));
       }
       for layer in layers {
-        let child = space.child(layer.transform, layer.content.size(), layer.opacity);
+        let child = space.child(layer);
         if let Some(orbit) = view.orbit {
           let outline = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
             .map(|uv| orbit.point(space.point(layer.transform.point(uv))));

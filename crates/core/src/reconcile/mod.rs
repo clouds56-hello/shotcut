@@ -36,6 +36,7 @@ pub enum Part {
   TimeMap,
   Mesh,
   Material,
+  Blend,
   Opacity,
   Visibility,
   LightOrder,

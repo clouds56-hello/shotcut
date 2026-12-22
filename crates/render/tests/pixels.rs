@@ -20,6 +20,7 @@ fn image(name: &str) -> Content {
 }
 fn plane(name: &str, x: f64, z: f64, width: f64) -> Plane {
   Plane {
+    blend: Default::default(),
     mesh: None,
     layer: id(name),
     transform: Transform {
@@ -81,6 +82,46 @@ fn near(actual: &[u8], expected: [u8; 4]) {
       .all(|(&a, b)| a.abs_diff(b) <= 2),
     "{actual:?} vs {expected:?}"
   );
+}
+
+#[test]
+fn screen_uses_premultiplied_light_and_independent_coverage() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut capture = |p: &Picture| -> Result<Pixels> {
+    let output = renderer.render(p, p.size, &mut colors)?;
+    renderer.capture(&output)
+  };
+  let mut p = room();
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers[1].blend = BlendMode::Screen;
+  let light = capture(&p)?;
+  near(light.pixel(9, 4), [255, 0, 188, 255]);
+  near(light.pixel(6, 4), [255, 0, 0, 255]);
+  near(light.pixel(0, 0), [0; 4]);
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers[0].opacity = 0.5;
+  let half = capture(&p)?;
+  near(half.pixel(9, 4), [213, 0, 213, 192]);
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  let top = layers.pop().unwrap();
+  p.post.push(Effect::Overlay {
+    layer: Box::new(top),
+  });
+  near(capture(&p)?.pixel(9, 4), [213, 0, 213, 192]);
+  // Returning to normal after the screen draw must restore source-over.
+  let mut over = plane("red", 2., 0., 4.);
+  over.opacity = 0.5;
+  p.post.push(Effect::Overlay {
+    layer: Box::new(over),
+  });
+  near(capture(&p)?.pixel(9, 4), [238, 0, 146, 223]);
+  Ok(())
 }
 
 #[test]
@@ -517,6 +558,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     uv: [0.5; 2],
   };
   let mut root = Layer {
+    blend: Default::default(),
     time_map: Default::default(),
     material: None,
     id: id("root"),
@@ -586,6 +628,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
         layers: vec![dot, root],
         rig: Rig {
           bindings: vec![],
+          morphs: vec![],
           constraints: vec![Constraint::Parent {
             layer: id("dot"),
             target: point("root"),

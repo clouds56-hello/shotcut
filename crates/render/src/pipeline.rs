@@ -3,7 +3,7 @@ use crate::{
   gpu::{LINEAR, SRGB},
   graph::Quad,
 };
-use review_core::Mesh;
+use review_core::{BlendMode, Mesh};
 use wgpu::{TextureFormat as Format, util::DeviceExt};
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -19,6 +19,7 @@ struct Params {
 
 pub(crate) struct Pipeline {
   pipeline: wgpu::RenderPipeline,
+  screen: Option<wgpu::RenderPipeline>,
   sampler: wgpu::Sampler,
   output: bool,
   neutral: wgpu::Buffer,
@@ -34,36 +35,56 @@ impl Pipeline {
       min_filter: wgpu::FilterMode::Linear,
       ..Default::default()
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-      label: Some("composite"),
-      layout: None,
-      vertex: wgpu::VertexState {
-        module: &shader,
-        entry_point: Some("vertex"),
-        compilation_options: Default::default(),
-        buffers: &[],
-      },
-      primitive: wgpu::PrimitiveState {
-        topology: wgpu::PrimitiveTopology::TriangleList,
-        ..Default::default()
-      },
-      depth_stencil: None,
-      multisample: Default::default(),
-      fragment: Some(wgpu::FragmentState {
-        module: &shader,
-        entry_point: Some("fragment"),
-        compilation_options: Default::default(),
-        targets: &[Some(wgpu::ColorTargetState {
-          format,
-          blend: (!output).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-          write_mask: wgpu::ColorWrites::ALL,
-        })],
-      }),
-      multiview_mask: None,
-      cache: None,
+    let build = |label, blend| {
+      device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        vertex: wgpu::VertexState {
+          module: &shader,
+          entry_point: Some("vertex"),
+          compilation_options: Default::default(),
+          buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+          topology: wgpu::PrimitiveTopology::TriangleList,
+          ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+          module: &shader,
+          entry_point: Some("fragment"),
+          compilation_options: Default::default(),
+          targets: &[Some(wgpu::ColorTargetState {
+            format,
+            blend,
+            write_mask: wgpu::ColorWrites::ALL,
+          })],
+        }),
+        multiview_mask: None,
+        cache: None,
+      })
+    };
+    let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+    let pipeline = build("composite", (!output).then_some(over));
+    // In premultiplied linear RGB, screen is S + D * (1 - S).
+    // Coverage is the ordinary union of the two alpha channels.
+    let screen = (!output).then(|| {
+      build(
+        "screen",
+        Some(wgpu::BlendState {
+          color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrc,
+            operation: wgpu::BlendOperation::Add,
+          },
+          alpha: over.alpha,
+        }),
+      )
     });
     Self {
       pipeline,
+      screen,
       sampler,
       output,
       neutral: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -71,6 +92,13 @@ impl Pipeline {
         contents: &[0; 32],
         usage: wgpu::BufferUsages::STORAGE,
       }),
+    }
+  }
+
+  fn for_mode(&self, mode: BlendMode) -> &wgpu::RenderPipeline {
+    match mode {
+      BlendMode::Normal => &self.pipeline,
+      BlendMode::Screen => self.screen.as_ref().expect("blend only while compositing"),
     }
   }
 
@@ -123,7 +151,7 @@ impl Pipeline {
     });
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: None,
-      layout: &self.pipeline.get_bind_group_layout(0),
+      layout: &self.for_mode(q.blend).get_bind_group_layout(0),
       entries: &[
         wgpu::BindGroupEntry {
           binding: 0,
@@ -170,8 +198,12 @@ impl Pipeline {
       })],
       ..Default::default()
     });
-    pass.set_pipeline(&self.pipeline);
+    let mut current = None;
     for (input, quad, effect, mesh) in items {
+      if current != Some(quad.blend) {
+        pass.set_pipeline(self.for_mode(quad.blend));
+        current = Some(quad.blend);
+      }
       let group = self.group(gpu, input, quad, effect, mesh);
       pass.set_bind_group(0, &group, &[]);
       let cells = mesh.map_or(1, |m| u32::from(m.columns - 1) * u32::from(m.rows - 1));

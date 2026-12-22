@@ -223,6 +223,9 @@ fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
   if layers.iter().any(|l| l.visible != item.visible) {
     parts.push(if item.visible { "Shown" } else { "Hidden" }.into());
   }
+  if layers.iter().any(|l| l.blend != item.blend) {
+    parts.push(format!("{:?} blend", item.blend));
+  }
   if layers.iter().any(|l| l.opacity != item.opacity) {
     parts.push(format!("Opacity {}", item.opacity));
   }
@@ -344,7 +347,21 @@ pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
   let links = samples(constraints, &value.constraints, "Constraint", |_, v| {
     constraint(v)
   });
-  [cues, links]
+  let morphs = samples(
+    all.map(|r| r.morphs.as_slice()),
+    &value.morphs,
+    "Morph",
+    |_, v| {
+      format!(
+        "{} ×{} · {} keys · {} layers",
+        v.id,
+        v.strength,
+        v.keys.len(),
+        v.targets.len()
+      )
+    },
+  );
+  [cues, morphs, links]
     .into_iter()
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()

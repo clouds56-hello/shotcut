@@ -24,8 +24,11 @@ impl Graph {
         stack.push(first);
         continue;
       }
+      // Blur each run of coplanar pictures with the same blend operator.
+      // The result must still screen against everything behind the run.
+      let blend = first.quad.blend;
       let mut group = vec![first];
-      while let Some(item) = iter.next_if(|d| d.z == z) {
+      while let Some(item) = iter.next_if(|d| d.z == z && d.quad.blend == blend) {
         group.push(item);
       }
       // Collapse each finished stack so a long shot needs a bounded set
@@ -37,7 +40,9 @@ impl Graph {
         });
         stack.push(Self::full(index));
       }
-      stack.push(self.defocus(size, group, sigma)?);
+      let mut softened = self.defocus(size, group, sigma)?;
+      softened.quad.blend = blend;
+      stack.push(softened);
     }
     Ok(self.add(Pass::Composite { size, draws: stack }))
   }

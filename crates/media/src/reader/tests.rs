@@ -332,6 +332,7 @@ fn a_spatial_video_texture_keeps_its_colors_after_perspective_projection() -> Re
   };
   let panel = Geometry::Panel;
   let layer = Plane {
+    blend: Default::default(),
     layer: "surface".parse().unwrap(),
     mesh: None,
     opacity: 1.,

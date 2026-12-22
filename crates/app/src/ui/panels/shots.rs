@@ -118,6 +118,9 @@ impl Review {
         let mut readout = column()
           .flex_none()
           .child(opacity_field(layer.opacity, sample.opacity));
+        if layer.blend != review_core::BlendMode::Normal {
+          readout = readout.child(field("Blend", format!("{:?}", layer.blend)));
+        }
         if let Some(mesh) = &sample.mesh {
           readout = readout.child(
             row()
@@ -447,6 +450,14 @@ impl Review {
     let line = match annotation {
       None => line,
       Some(note) => column().flex_none().child(line).child(note),
+    };
+    let line = if z.is_none() && layer.blend != review_core::BlendMode::Normal {
+      column()
+        .flex_none()
+        .child(line)
+        .child(field("Blend", format!("{:?}", layer.blend)))
+    } else {
+      line
     };
     let overlay = z.is_none()
       && (layer.opacity != 1.

@@ -102,6 +102,7 @@ fn the_same_detail_stays_in_place_through_a_deformed_surface_export() -> Result<
     depth: 0.5,
   };
   let badge = Layer {
+    blend: Default::default(),
     id: id("badge"),
     source: id("panel"),
     offset: Time::ZERO,
@@ -206,6 +207,7 @@ fn the_same_detail_stays_in_place_through_a_deformed_surface_export() -> Result<
 fn transparent_surfaces_change_order_locally_in_the_movie() -> Result<()> {
   let duration = Time::seconds(1);
   let pane = |name: &str, yaw: f64, albedo: [f32; 3]| Layer {
+    blend: Default::default(),
     id: id(name),
     source: id("card"),
     span: Span {

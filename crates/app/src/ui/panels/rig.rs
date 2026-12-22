@@ -19,6 +19,31 @@ pub(super) fn point_label(target: &review_core::Anchor) -> Div {
   field(name, coords)
 }
 
+fn morph_row(morph: &review_core::Morph, sample: &review_core::MorphSample) -> Div {
+  let count = morph.targets.len();
+  let noun = if count == 1 { "part" } else { "parts" };
+  row()
+    .gap_1()
+    .flex_none()
+    .h(px(38.))
+    .child(
+      column()
+        .min_w_0()
+        .flex_1()
+        .child(strong(morph.label().to_owned(), TEXT, 11.))
+        .child(txt(
+          format!("{} · {count} {noun} · ×{:.2}", morph.id, sample.strength),
+          SOFT,
+          10.5,
+        )),
+    )
+    .child(mono(
+      format!("{:+.3}", sample.weight),
+      if sample.strength == 0. { DIM } else { MINT },
+      11.,
+    ))
+}
+
 impl Review {
   pub(super) fn related_layer(
     &self,
@@ -177,6 +202,12 @@ impl Review {
         panel = panel.child(line);
       }
     }
+    if !s.rig.morphs.is_empty() {
+      panel = panel.child(field("Morphs", s.rig.morphs.len().to_string()));
+      for (morph, sample) in s.rig.morphs.iter().zip(&pose.morphs) {
+        panel = panel.child(morph_row(morph, sample));
+      }
+    }
     if !s.rig.constraints.is_empty() {
       panel = panel.child(field("Constraints", s.rig.constraints.len().to_string()));
     }
@@ -251,6 +282,11 @@ impl Review {
       .child(numbers("Authored", layer.authored, SOFT))
       .child(numbers("Animated", layer.animated, BLUE))
       .child(numbers("Scene", layer.world, MINT));
+    for (morph, sample) in s.rig.morphs.iter().zip(&pose.morphs) {
+      if morph.targets.contains_key(&layer.layer) {
+        panel = panel.child(morph_row(morph, sample));
+      }
+    }
     for cue in &layer.cues {
       panel = panel.child(field(
         format!("{} · {}", cue.binding, cue.target),

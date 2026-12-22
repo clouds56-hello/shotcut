@@ -32,6 +32,7 @@ fn studio() -> Picture {
 
 fn object(name: &str, geom: Geometry, t: Transform, albedo: [f32; 3]) -> Plane {
   Plane {
+    blend: Default::default(),
     layer: id(name),
     mesh: None,
     transform: t,
@@ -439,6 +440,7 @@ fn tracked_fabric(spatial: bool, uv: [f64; 2]) -> Result<Project> {
   );
   create("panel", Object::Geometry(Geometry::Panel.into()));
   let cloth = Layer {
+    blend: Default::default(),
     time_map: Default::default(),
     material: spatial.then(|| Material {
       texture: Some(id("fabric")),

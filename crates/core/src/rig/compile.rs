@@ -11,6 +11,7 @@ pub(crate) struct Plan {
   pub(super) order: Vec<usize>,
   pub(super) tree_order: Vec<usize>,
   pub(super) grouped: bool,
+  pub(super) morphs: BTreeMap<usize, Vec<super::morph::Contribution>>,
   pub(super) bindings: Vec<Vec<usize>>,
 }
 
@@ -87,6 +88,7 @@ impl Plan {
         }
       }
     }
+    result.compile_morphs(id, scene)?;
     result.constraints(
       id,
       scene,
@@ -97,7 +99,7 @@ impl Plan {
     Ok(result)
   }
 
-  fn index(&self, id: &Id, key: &Id) -> Result<usize, Error> {
+  pub(super) fn index(&self, id: &Id, key: &Id) -> Result<usize, Error> {
     self
       .indices
       .get(key)

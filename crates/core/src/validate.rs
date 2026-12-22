@@ -444,6 +444,13 @@ impl Project {
         "place solid geometry and tilted layers in a 3D scene or film them before use",
       )?;
     }
+    if !layer.blend.normal() {
+      ensure(
+        id,
+        !spatial && object.stage().is_none(),
+        "blend flat pictures in a 2D scene or a screen overlay. Film a scene before blending its image",
+      )?;
+    }
     layer.time_map.check(id, layer.span.duration)?;
     if geometry {
       layer

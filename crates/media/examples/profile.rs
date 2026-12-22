@@ -59,6 +59,7 @@ fn fixture(dir: &Path) -> Result<MediaRoot> {
 
 fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
   let plane = |name: &str| Layer {
+    blend: Default::default(),
     time_map: Default::default(),
     material: None,
     id: id(name),

@@ -189,6 +189,12 @@ impl SourceIndex {
               words,
             ));
           }
+          for morph in &scene.rig.morphs {
+            text.push(morph.id.as_str());
+            if let Some(name) = &morph.name {
+              text.push(name);
+            }
+          }
           for cue in &scene.rig.bindings {
             text.push(cue.id.as_str());
             for role in cue.targets.keys() {

@@ -89,7 +89,11 @@ impl Project {
       return false;
     };
     let node = &plan.nodes[i];
-    node.role || node.attachment.is_some() || node.aim.is_some() || node.arm.is_some()
+    node.role
+      || plan.morphs.contains_key(&i)
+      || node.attachment.is_some()
+      || node.aim.is_some()
+      || node.arm.is_some()
   }
 
   /// Sample a prospective rig or camera point without editing the scene.
@@ -122,6 +126,7 @@ impl Project {
       at,
       layers: Vec::with_capacity(scene.layers.len()),
       links: vec![],
+      morphs: Vec::with_capacity(scene.rig.morphs.len()),
     };
     for layer in &scene.layers {
       let local = layer.span.local(at)?;
@@ -147,6 +152,7 @@ impl Project {
     }
     if let Some(plan) = self.rigs.get(id) {
       plan.animate(self, scene, &mut out)?;
+      plan.apply_morphs(&scene.rig, &mut out);
       plan.solve(scene, &mut out, object.lighting().is_some())?;
     }
     Ok(out)

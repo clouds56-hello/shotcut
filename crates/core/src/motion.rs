@@ -93,11 +93,19 @@ pub struct Mesh {
 }
 
 impl Mesh {
+  /// Thin strips can travel several times their short side when folded.
+  /// The bound covers the total posed displacement on either axis.
+  pub const MAX_OFFSET: f32 = 16.;
+
   pub fn valid(&self) -> bool {
     (2..=64).contains(&self.columns)
       && (2..=64).contains(&self.rows)
       && usize::from(self.columns) * usize::from(self.rows) == self.offsets.len()
-      && self.offsets.iter().flatten().all(|v| v.abs() <= 4.)
+      && self
+        .offsets
+        .iter()
+        .flatten()
+        .all(|v| v.abs() <= Self::MAX_OFFSET)
       && (0.0..=1.0).contains(&self.amount)
   }
 }

@@ -293,6 +293,7 @@ impl Orbit {
       x: axis(x),
       y: axis(y),
       opacity: opacity as f32,
+      blend: review_core::BlendMode::Normal,
     }
   }
 }

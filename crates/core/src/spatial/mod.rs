@@ -280,6 +280,7 @@ impl Geometry {
       links: vec![],
       lighting: Some(Lighting::default()),
       layers: vec![Plane {
+        blend: Default::default(),
         layer: id.clone(),
         mesh: None,
         transform,

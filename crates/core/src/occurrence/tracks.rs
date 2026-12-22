@@ -69,6 +69,9 @@ pub enum LayerKeySource {
   Motion {
     property: Property,
   },
+  Morph {
+    morph: Id,
+  },
   Role {
     binding: Id,
     role: Id,
@@ -232,6 +235,21 @@ impl Project {
                   property: channel.property,
                 },
               )?;
+            }
+          }
+        }
+        for morph in &stage.rig.morphs {
+          if morph.targets.contains_key(&layer.id) {
+            for key in owner.in_view(&morph.keys, |k| k.at)? {
+              if key.at >= layer.span.start && key.at <= layer.span.end()? {
+                mark(
+                  owner,
+                  key.at,
+                  LayerKeySource::Morph {
+                    morph: morph.id.clone(),
+                  },
+                )?;
+              }
             }
           }
         }

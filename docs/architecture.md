@@ -76,6 +76,12 @@ Geometry is an independent reusable asset with positions, UV coordinates and tri
 
 The camera's reference point is in scene units. At zero angles the camera looks down negative Z. Positive X goes right and Y goes down. Yaw and pitch orbit the reference point, roll turns the gate. Each perspective vertex keeps its own homogeneous W through rasterization. Use per-sample depth tests for solid surfaces and preserve coverage for cutouts. Spatial focus moves the eye around the entrance pupil while keeping the designated plane fixed. An external observer uses an independent projection and shows the taking camera, beam, focus and selected subject without changing authored state.
 
+### Shared deformations and flat artwork
+
+A scene rig can share a signed morph curve across several pieces of artwork. Each target names a layer and contributes a vertex delta in that layer's own grid. This adapts the shared weights and additive vertex math of the V1 mesh renderer. Curves use the scene clock, ordinary animation keys and normalized coordinates. No frame arrays or external rig manifests are required. The solver evaluates role and layer animation first, adds the weighted deltas to the posed grid, then evaluates attachments, tracking and the lens. A hidden driver continues to participate. This keeps a pin and its artwork on the same triangle.
+
+Normal alpha compositing and screen are independent of visibility. The flat renderer preserves paint order at equal depth and uses premultiplied values with source-over coverage for both operators. Screen uses the same color equation as the V1 artwork renderer. A live scene contributes its own planes to the parent. Film it first to blend the entire result as one picture. Spatial materials retain their depth and lighting model.
+
 ### Time, animation and sound
 
 Map sequence time to each active shot, shot time to scene time, then placement time to clip and source time. Transitions can sample two shots simultaneously. Use exact time values, half-open ranges and explicit frame rates. Round at frame or audio sample selection. Preserve the actual timestamps of variable-rate media. Seeking, stepping, playback and export must agree at boundaries. A hold and a speed ramp belong to the relevant mapping.

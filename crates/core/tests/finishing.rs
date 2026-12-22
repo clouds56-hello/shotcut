@@ -56,6 +56,33 @@ fn effect(post: &[ResolvedEffect], idx: usize) -> &Plane {
 }
 
 #[test]
+fn blend_is_local_to_a_layer_or_overlay() {
+  let p = edit();
+  let q = p
+    .edit(&batch(json!([
+      {"op":"set_blend","id":"room","layer":"sign","blend":"screen"},
+      {"op":"set_blend","id":"first","layer":"name","blend":"screen"},
+      {"op":"set_blend","id":"film","layer":"line","blend":"screen"}
+    ])))
+    .unwrap();
+  let f = q.frame(&id("film"), Time::millis(1900)).unwrap();
+  let Content::Scene { layers, .. } = f.picture.content else {
+    unreachable!()
+  };
+  assert_eq!(layers[0].blend, BlendMode::Screen);
+  assert_eq!(effect(&f.picture.post, 1).blend, BlendMode::Screen);
+  assert_eq!(effect(&f.post, 0).blend, BlendMode::Screen);
+  let original = p.frame(&id("film"), Time::millis(1900)).unwrap();
+  assert_eq!(effect(&original.post, 0).blend, BlendMode::Normal);
+  assert!(
+    p.edit(&batch(
+      json!([{"op":"set_blend","id":"film","layer":"sign","blend":"screen"}])
+    ))
+    .is_err()
+  );
+}
+
+#[test]
 fn a_title_has_independent_scene_shot_and_sequence_clocks() {
   let p = edit();
   let film = id("film");
