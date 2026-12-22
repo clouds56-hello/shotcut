@@ -254,6 +254,7 @@ impl Resume {
       && r.pose().zoom == m.pose().zoom
       && r.guides == m.guides
       && r.motion_trails == m.motion_trails
+      && r.motion_point == m.motion_point
       && r.alignment == m.alignment
       && r.alignment_pinned == m.alignment_pinned
       && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()

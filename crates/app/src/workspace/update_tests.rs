@@ -898,3 +898,39 @@ fn handoff_keeps_a_suspended_camera_pair_on_its_input_link() -> Result<()> {
   assert_eq!(before, docs());
   Ok(())
 }
+
+#[test]
+fn restore_a_local_motion_point_and_its_parent_independently() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?.join("project");
+  review_demo::create(&dir)?;
+  let mut view = viewer(&dir)?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(dir.join(name)).unwrap());
+  let before = docs();
+  let path = dir.join("point.workspace");
+  let m = &mut view.model;
+  m.seek(Time::seconds(7));
+  m.set_view_mode(Mode::Scene)?;
+  m.inspect_point(id("crossing"), id("cabin"), [0.17, 0.43])?;
+  let parent = m.motion_point.clone();
+  m.inspect_input(id("crossing"), Time::seconds(4))?;
+  assert!(m.motion_point.is_none());
+  m.set_view_mode(Mode::Scene)?;
+  m.inspect_point(id("crossing"), id("cables"), [0.78, 0.22])?;
+  let child = m.motion_point.clone();
+  assert_ne!(child, parent);
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
+  let mut live = reopen(&path)?;
+  let m = &mut live.model;
+  assert_eq!(m.motion_point, child);
+  m.back()?;
+  assert_eq!(m.motion_point, parent);
+  assert!(m.observing() && m.motion_trails && m.guides);
+  assert_eq!(m.selected_part(), Some(&(id("crossing"), id("cabin"))));
+  m.motion_point.as_mut().unwrap().input = id("replaced");
+  m.reconcile_navigation()?;
+  assert!(m.motion_point.is_none());
+  assert_eq!(before, docs());
+  Ok(())
+}

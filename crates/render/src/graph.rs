@@ -661,6 +661,7 @@ impl Graph {
             .map(|uv| orbit.point(space.point(layer.transform.point(uv))));
           self.layers.push(GuideLayer {
             root_center: (space.slot == 0).then(|| layer.transform.position()),
+            panel: space.slot == 0 && !matches!(layer.content, Content::Scene { .. }),
             scene: scene.clone(),
             layer: layer.layer.clone(),
             outline,

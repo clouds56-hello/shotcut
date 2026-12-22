@@ -2,20 +2,12 @@
 use super::*;
 
 pub(super) fn badge(source: &ReferenceSource, reference: bool, compact: bool) -> &'static str {
-  match source {
-    _ if source.is_preview() || matches!(source, ReferenceSource::Update { .. }) => {
-      if reference {
-        "A"
-      } else {
-        "B"
-      }
-    }
-    _ => match (reference, compact) {
-      (true, false) => "A · Reference",
-      (false, false) => "B · Current",
-      (true, true) => "A Ref",
-      (false, true) => "B Edit",
-    },
+  let short = compact || source.is_preview() || matches!(source, ReferenceSource::Update { .. });
+  match (reference, short) {
+    (true, true) => "A",
+    (false, true) => "B",
+    (true, false) => "A · Reference",
+    (false, false) => "B · Current",
   }
 }
 
@@ -50,13 +42,14 @@ impl LensLabel {
   ) -> bool {
     // Reserve room for the side badge, the name and the clock. Never
     // take away an audio control to fit a second magnification.
-    // A camera comparison uses a single letter. Its shorter badge
-    // leaves room for both lenses even with a narrow inspector.
-    let fixed = match (compact, badge.len() == 1) {
-      (true, true) => 148.,
-      (true, false) => 176.,
-      (false, true) => 184.,
-      (false, false) => 237.,
+    // Narrow comparisons and camera previews use a single letter.
+    // Keep the extra space for the revision, clock and lens values.
+    let fixed = if compact {
+      148.
+    } else if badge.len() == 1 {
+      184.
+    } else {
+      237.
     };
     let controls = if audio { 34. } else { 0. } + if proxy { 42. } else { 0. };
     width >= fixed + controls + 24. + self.value.chars().count() as f32 * 6.5
@@ -137,13 +130,14 @@ impl Review {
       Gap::NoOriginal => "No single original",
       Gap::NoPlacement => "No matching shot",
       Gap::ShortPlacement => "Reference shot ended",
-      Gap::NoSequence if !reference => "Only in reference",
+      Gap::NoSequence if !reference => "Sequence only in A",
       Gap::NoSequence | Gap::NoSource if update => "Only in working copy",
-      Gap::NoSequence | Gap::NoSource => "Only in current edit",
+      Gap::NoSequence => "Sequence only in B",
+      Gap::NoSource => "Source only in B",
       Gap::End if m.source.is_some() => "End of source",
-      Gap::End if reference => "End of reference",
+      Gap::End if reference => "End of A",
       Gap::End if update => "End of working copy",
-      Gap::End => "End of current edit",
+      Gap::End => "End of B",
     };
     let mut panel = column()
       .items_center()

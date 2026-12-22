@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
 pub(crate) use comparison::{CameraPair, CameraReturn};
 pub use navigation::{Navigation, Viewpoints};
-pub use parts::{PartList, PartRow, part_label, part_name};
+pub use parts::{MotionPoint, PartList, PartRow, part_label, part_name};
 pub use ranges::Occurrences;
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
@@ -173,6 +173,7 @@ pub struct Model {
   pub table_space: review_core::TableSpace,
   pub guides: bool,
   pub motion_trails: bool,
+  pub motion_point: Option<MotionPoint>,
   pub expanded_layer: Option<(Id, Id)>,
   pub frame_layer: bool,
   pub visibility: Visibility,
@@ -247,6 +248,7 @@ impl Model {
       table_space: Default::default(),
       guides: true,
       motion_trails: false,
+      motion_point: None,
       expanded_layer: None,
       frame_layer: false,
       visibility: Visibility::default(),

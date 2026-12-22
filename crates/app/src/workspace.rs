@@ -116,6 +116,8 @@ struct Selection {
   hide_guides: bool,
   #[serde(default)]
   motion_trails: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  motion_point: Option<crate::model::MotionPoint>,
   viewport: [f32; 2],
   panels: [bool; 3],
   #[serde(default)]
@@ -194,6 +196,7 @@ fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
     m.scope = s.scope;
     m.guides = !s.hide_guides;
     m.motion_trails = s.motion_trails;
+    m.motion_point = s.motion_point;
     m.reconcile_navigation()?;
     if let Some(scene) = s.pinned_scene
       && s.sequence == m.sequence
@@ -287,6 +290,7 @@ fn persist(
     mode: m.mode,
     hide_guides: !m.guides,
     motion_trails: m.motion_trails,
+    motion_point: m.motion_point.clone(),
     observer: [m.observer.yaw, m.observer.pitch, m.observer.zoom],
     navigation: m.navigation.clone(),
     expanded_layer: m.expanded_layer.clone(),

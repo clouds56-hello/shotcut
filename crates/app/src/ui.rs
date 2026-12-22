@@ -474,7 +474,12 @@ impl Review {
         forward: key == "right",
       },
       (false, "x") if self.can_spread() => self.toggle_stack(),
-      (false, "p") if self.can_show_trails() => Action::MotionTrails {
+      (false, "p" | "P")
+        if shift_only && self.model.observing() && self.model.motion_point.is_some() =>
+      {
+        Action::ClearMotionPoint {}
+      }
+      (false, "p") if !shift_only && self.can_show_trails() => Action::MotionTrails {
         enabled: !self.model.motion_trails || !self.model.guides,
       },
       (false, "f") if self.model.observing() && self.model.selected_part().is_some() => {

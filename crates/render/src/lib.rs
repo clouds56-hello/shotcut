@@ -7,7 +7,8 @@ mod gpu;
 mod graph;
 mod observer;
 pub use observer::{
-  GridLines, GuideLayer, GuideLight, GuideLink, Guides, Observer, Outline, Overview, Point,
+  GridLines, GuideLayer, GuideLight, GuideLink, Guides, LayerHit, Observer, Outline, Overview,
+  Point,
 };
 mod pipeline;
 mod pool;

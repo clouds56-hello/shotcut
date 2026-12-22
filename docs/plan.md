@@ -1205,3 +1205,15 @@ Read counts before seeking. Test a filmed insert, a 2D scene with multiple depth
 V1 projected motion in the observer and measured a track in a second monitor plan. V2 resolves the selected part separately in each filmed scene with the same identity check used for picking, framing and depth. The path and per-frame sample share one request. A missing correspondence requests the solved camera alone, so the other version's tracking target cannot stand in for the missing artwork.
 
 Compare a rebuilt shot, including a layer with two different anchors, an untracked part, a new part, a layer ID reused for a different input and an inactive part. Check independent visibility, observer spacing, a delayed projection and the exact path in both panes. Verify that the compact readout preserves the image area while showing position and depth together.
+
+### Version labels on compact comparisons
+
+V1 distinguished outgoing and incoming pictures in its clip comparisons. V2 names each version or working file beside its role. Use a single letter when space is scarce, preserve the full name in the hint and distinguish source and sequence gaps by side. Check a published revision and a working copy beside their references, with both panels open. Keep camera, source and audio comparisons legible at the same widths.
+
+### Compare a point on the visible drawing
+
+A sparse drawing can occupy a small part of a transparent plate. The layer center is a poor proxy for a window or an eye. V1 hit-tested projected placement surfaces against coverage. V2 first reads the existing integer layer ID from the displayed GPU image, then maps the center of that texel back through the observer's projected panel and the exact mesh triangles. This needs no second texture or per-frame inverse map. Reject overlapping folds, volumes and groups. Keep an ordinary click and drag separate from measuring a point.
+
+Check a point in both versions of a shot whose scene has changed. Compare the projected position with a direct motion query and use the actual taking lens to read focus and blur. Verify that the selected coordinates and each camera's tracked point remain independent through playback, temporary spacing, orbit, a delayed render, source navigation, a viewer update and a change of input. Keep the saved project bytes intact.
+
+V1 compared decoded colors within a pair of equally sized monitor images. The point readout measures a different property. Subtract the two taking-frame coordinates of the same marked input on the same shot and placement, independently of observer zoom and preview resolution. Check both signs, unequal gates, a hidden layer, absent paths and a realigned comparison. Never attribute a composition change solely to parallax.

@@ -118,6 +118,25 @@ impl Stroke {
   }
 }
 
+/// Keep the measured detail visible, especially on short paired monitors.
+pub(super) fn crosshair(window: &mut Window, rect: Rect, p: Point) {
+  let w = f32::from(rect.size.width).max(1.);
+  let h = f32::from(rect.size.height).max(1.);
+  let r = if h < 140. { 3.5 } else { 5. };
+  let tip = |i: usize, distance: f32| {
+    let angle = std::f32::consts::TAU * i as f32 / 16.;
+    [
+      p[0] + distance * angle.cos() / w,
+      p[1] + distance * angle.sin() / h,
+    ]
+  };
+  let ring = (0..16).map(|i| (tip(i, r), tip(i + 1, r)));
+  let arms = (0..4).map(|i| (tip(i * 4, r), tip(i * 4, r * 2.1)));
+  let lines = ring.chain(arms).filter_map(clip);
+  path(window, rect, lines.clone(), 0x081323e0, 3.1);
+  path(window, rect, lines, 0x75e4ffff, 1.3);
+}
+
 pub(super) fn draw(window: &mut Window, rect: Rect, guides: &Guides, trail: &Trail) {
   let data = &trail.data;
   for lens in [false, true] {
@@ -170,6 +189,10 @@ pub(super) fn draw(window: &mut Window, rect: Rect, guides: &Guides, trail: &Tra
     }
     stroke.paint(window, rect, if lens { LENS } else { PART });
     if !lens && let Some(p) = current.filter(|&p| on_screen(p)) {
+      if trail.marked {
+        crosshair(window, rect, p);
+        continue;
+      }
       let center = pos(rect, p);
       for (r, ink) in [(5., 0x0c1520f5), (3.6, 0xeef9ffff), (2.25, 0x12839aff)] {
         let area = Bounds::new(center - point(px(r), px(r)), size(px(r * 2.), px(r * 2.)));
@@ -287,13 +310,31 @@ impl Review {
       })
   }
 
-  pub(super) fn trail_legend(&self, width: f32) -> Div {
+  pub(super) fn trail_legend(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let pose = self.displayed_angle();
     let pair = m.reference.is_some();
-    let room = width - if width > 735. { 356. } else { 208. };
+    let mark = m
+      .motion_point
+      .as_ref()
+      .filter(|_| m.selected_part().is_some());
+    let delta = self.trails.point_offset(m, &self.preview);
+    // Reserve this space through an inactive interval so the other
+    // controls stay still at the first and last frame of a layer.
+    let compare = mark.is_some() && pair && m.viewpoints() == crate::model::Viewpoints::Film;
+    let coordinates = mark.is_some() && width > if pair { 800. } else { 890. };
+    let extra = if coordinates {
+      155.
+    } else if mark.is_some() {
+      29.
+    } else {
+      0.
+    } + if compare { 181. } else { 0. };
+    let angles = width - extra > if pair { 468. } else { 735. };
+    let room = width - extra - if angles { 356. } else { 208. };
     let depth = if !pair && m.expanded_layer.is_some() {
-      self.layer_depth_label(false, (room - 185.).min(205.))
+      let reserve = if room < 300. { 105. } else { 185. };
+      self.layer_depth_label(false, (room - reserve).min(205.))
     } else {
       None
     };
@@ -307,16 +348,60 @@ impl Review {
       .overflow_hidden()
       .when(pose.include_camera, |v| {
         v.child(Icon::Camera.draw(LENS, 14.))
-          .when(pair || width > 528., |b| b.child(txt("Camera", LENS, 11.)))
+          .when(width > 528. || (pair && !compare), |b| b.child(txt("Camera", LENS, 11.)))
       })
       .when_some(depth, |v, (label, _)| v.child(label))
       .when(!pair, |v| {
-        v.child(self.path_reading(false, path_width.max(140.)))
+        v.child(self.path_reading(false, path_width.max(96.)))
+      })
+      .when_some(mark, |row, mark| {
+        let [u, v] = mark.uv.map(|p| p * 100.);
+        let help = format!(
+          "Clear point at {u:.1}%, {v:.1}% of the layer and restore its default path    Shift-P"
+        );
+        row
+          .child(
+            self.trace_control(
+              "clear-motion-point",
+              div().flex_none().child(
+                button(
+                  cx,
+                  "clear-motion-point",
+                  Icon::Locate,
+                  help,
+                  true,
+                  Action::ClearMotionPoint {},
+                )
+                .size(px(19.)),
+              ),
+            ),
+          )
+          .when(coordinates, |r| {
+            r.child(mono(format!("UV {u:.1}% {v:.1}%"), PART, 10.5).flex_none())
+          })
+      })
+      .when(compare, |row| {
+        let value = match delta {
+          Some(delta) => {
+            let (xy,unit,space) = match (delta.pixels, delta.size) {
+              (Some(xy), Some(size)) => (xy,"px",format!("{} × {} shot pixels",size.width,size.height)),
+              _ => (delta.normalized.map(|x|x*100.),"%","percent of frame width and height".to_owned()),
+            };
+            let [x,y]=xy.map(|v|if v.abs()<0.05 {0.}else{v});
+            let label=format!("B−A  X{x:+.1} Y{y:+.1} {unit}");
+            let help=format!("Point displacement in {space}, current minus reference. Positive X is right and positive Y is down.");
+            self.trace_control("point-offset", div().flex_none().child(
+              icons::hinted(mono(label,TEXT,10.5),"point-offset",help.clone()).aria_label(help)
+            ))
+          }
+          None => txt("B−A   —",DIM,11.),
+        };
+        row.child(div().w(px(172.)).flex_none().flex().justify_center().child(value))
       })
       .child(rule())
       .child(txt("━━  Past", TEXT, 11.))
       .child(txt("┄┄  Ahead", SOFT, 11.))
-      .when(width > if pair { 468. } else { 735. }, |v| {
+      .when(angles, |v| {
         v.child(rule()).child(mono(
           format!(
             "{:.0}°  {:.0}°   Zoom {:.0}%",

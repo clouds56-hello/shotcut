@@ -225,6 +225,12 @@ pub enum Action {
   MotionTrails {
     enabled: bool,
   },
+  MotionPoint {
+    scene: Id,
+    layer: Id,
+    uv: [f64; 2],
+  },
+  ClearMotionPoint {},
   FrameLayer {
     enabled: bool,
   },
@@ -385,6 +391,8 @@ pub enum Action {
     phase: Option<PointerPhase>,
     #[serde(default)]
     double: bool,
+    #[serde(default)]
+    alt: bool,
     from: [f32; 2],
     to: Option<[f32; 2]>,
   },
@@ -589,12 +597,17 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
       from,
       to,
       double,
+      alt,
       phase,
     } => {
       ensure!(
         phase.is_none() || (to.is_none() && !*double),
         "a pointer phase takes one position"
       );
+      let modifiers = gpui::Modifiers {
+        alt: *alt,
+        ..Default::default()
+      };
       let click_count = if *double { 2 } else { 1 };
       let end = to.as_ref().unwrap_or(from);
       let locate = |p: &[f32; 2]| point(px(p[0]), px(p[1]));
@@ -613,7 +626,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
           PlatformInput::MouseMove(MouseMoveEvent {
             position: start,
             pressed_button: None,
-            modifiers: Default::default(),
+            modifiers,
           }),
           c,
         );
@@ -625,7 +638,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             position: start,
             click_count,
             first_mouse: false,
-            modifiers: Default::default(),
+            modifiers,
           }),
           c,
         );
@@ -635,7 +648,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
           PlatformInput::MouseMove(MouseMoveEvent {
             position: finish,
             pressed_button: Some(button),
-            modifiers: Default::default(),
+            modifiers,
           }),
           c,
         );
@@ -646,7 +659,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             button,
             position: finish,
             click_count,
-            modifiers: Default::default(),
+            modifiers,
           }),
           c,
         );
@@ -714,6 +727,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "shift-f"
             | "shift-0"
             | "shift-l"
+            | "shift-p"
             | "cmd-1"
             | "cmd-3"
             | "tab"

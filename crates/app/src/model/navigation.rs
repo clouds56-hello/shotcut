@@ -120,6 +120,8 @@ struct Detail {
   clip_view: ClipView,
   guides: Option<bool>,
   trails: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  motion_point: Option<MotionPoint>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -490,6 +492,7 @@ impl Model {
       clip_view: self.clip_view,
       guides: Some(self.guides),
       trails: Some(self.motion_trails),
+      motion_point: self.motion_point.clone(),
     }
   }
   fn restore_detail(&mut self, detail: Detail) {
@@ -507,6 +510,13 @@ impl Model {
         .ok()
         .and_then(|e| e.object.layer(l))
         .is_some()
+    });
+    self.motion_point = detail.motion_point.filter(|point| {
+      self
+        .expanded_layer
+        .as_ref()
+        .and_then(|(scene, layer)| self.project.get(scene).ok()?.object.layer(layer))
+        .is_some_and(|part| point.matches(&self.project, part))
     });
     self.frame_layer = detail.framed && self.expanded_layer.is_some();
   }

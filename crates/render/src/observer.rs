@@ -5,11 +5,13 @@ use anyhow::{Result, ensure};
 use review_core::{Id, LinkKind, Picture, Projection, Size, Transform};
 
 mod artwork;
+mod coordinates;
 mod framing;
 pub(crate) mod picking;
 mod stack;
 use framing::CameraShape;
 pub use framing::Overview;
+pub use picking::LayerHit;
 pub(crate) use stack::Stack;
 
 pub type Point = [f32; 2];
@@ -87,6 +89,9 @@ pub struct GuideLayer {
   /// World position before applying the temporary spread. Nested
   /// layers are inspected in their own scene, never as a root card.
   pub(crate) root_center: Option<[f64; 3]>,
+  /// A flat surface with a unique material coordinate, excluding groups
+  /// and solids. A filmed insert exposes only its resulting picture.
+  pub(crate) panel: bool,
   /// Coverage inside a filmed insert, in the same space as the outer card.
   pub artwork: Option<Outline>,
   pub back: Option<Outline>,
@@ -178,7 +183,12 @@ impl Guides {
       .iter()
       .find(|guide| &guide.scene == scene && &guide.layer == layer)?
       .root_center?;
-    Some(self.taking.point_depth(center, self.extent, self.gate_size))
+    Some(self.point_depth(center))
+  }
+
+  /// Read a measured point before any temporary spacing or orbit.
+  pub fn point_depth(&self, world: [f64; 3]) -> review_core::PointDepth {
+    self.taking.point_depth(world, self.extent, self.gate_size)
   }
   /// Use the projection of this exact observer picture for every
   /// sample, even when the observer follows a moving subject.

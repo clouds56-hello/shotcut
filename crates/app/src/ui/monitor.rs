@@ -557,9 +557,9 @@ impl Review {
           "motion-trails",
           Icon::Trail,
           if active {
-            "Hide motion paths    P"
+            "Hide motion paths    P    Option-click the artwork to follow a point"
           } else {
-            "Show motion paths    P"
+            "Show motion paths    P    Option-click the artwork to follow a point"
           },
           active,
           Action::MotionTrails { enabled: !active },
@@ -885,9 +885,10 @@ impl Review {
       let compact = width < 650.;
       let role = comparison::badge(&other.source, reference, false);
       let listen = format!("Listen to {role} · {choice}");
+      let identity = format!("{role} · {choice}");
       let mut help = match notice {
-        Some(reason) => format!("{choice}  ·  {reason}"),
-        None => choice,
+        Some(reason) => format!("{identity}  ·  {reason}"),
+        None => identity.clone(),
       };
       let proxy = self.proxy_label(reference);
       if let Some(reading) = &lens {
@@ -912,11 +913,22 @@ impl Review {
           .justify_center()
           .h(px(self.layout.heights(m).comparison()))
           .gap(px(if compact { 4. } else { 8. }))
-          .child(card(
-            badge,
-            if reference { BLUE } else { MINT },
-            if reference { 0x2c3a55 } else { SELECTED },
-          ))
+          .child(
+            icons::hinted(
+              card(
+                badge,
+                if reference { BLUE } else { MINT },
+                if reference { 0x2c3a55 } else { SELECTED },
+              ),
+              if reference {
+                "pane-role-a"
+              } else {
+                "pane-role-b"
+              },
+              identity.clone(),
+            )
+            .aria_label(identity),
+          )
           .child(icons::hinted(
             strong(
               title,
@@ -1060,7 +1072,7 @@ impl Review {
                 let pick = layout
                   .get()
                   .and_then(|f| f.subject(e.position))
-                  .and_then(|uv| ScenePick::new(v, guides.clone(), reference, uv));
+                  .and_then(|uv| ScenePick::new(v, guides.clone(), reference, uv, e.modifiers.alt));
                 v.start_orbit(e.position, pick);
                 cx.stop_propagation();
               }),
@@ -1405,7 +1417,7 @@ impl Review {
     }
     monitor = monitor.child(display);
     if self.show_paths() {
-      monitor = monitor.child(self.trail_legend(width));
+      monitor = monitor.child(self.trail_legend(width, cx));
     } else if observing {
       let pose = self.displayed_angle();
       let depth = if m.reference.is_none() && width > 545. {

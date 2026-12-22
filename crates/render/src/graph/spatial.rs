@@ -267,6 +267,11 @@ impl Visit<'_> {
         };
         self.graph.layers.push(GuideLayer {
           root_center: Some(layer.transform.position()),
+          panel: match &layer.content {
+            Content::Scene { .. } => false,
+            Content::Geometry { geometry, .. } => matches!(geometry.as_ref(), Geometry::Panel),
+            _ => true,
+          },
           scene: scene.clone(),
           layer: layer.layer.clone(),
           artwork: crate::Observer::filmed_bounds(layer).map(|bounds| {

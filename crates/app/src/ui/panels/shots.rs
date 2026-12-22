@@ -557,7 +557,7 @@ impl Review {
     ) {
       "The working copy has ended."
     } else {
-      "The current edit has ended."
+      "The sequence on B has ended."
     }))
   }
 

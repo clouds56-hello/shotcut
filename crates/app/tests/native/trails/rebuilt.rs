@@ -50,7 +50,7 @@ fn a_bare_reference_with_no_matching_layer_has_no_work_pending() -> Result<()> {
   app.quit()
 }
 
-fn both(v: &Value) -> bool {
+pub(super) fn both(v: &Value) -> bool {
   settled(v)
     && v["motion_trails"]["a"]["pending"] == false
     && v["motion_trails"]["a"]["exact"]["at"] == v["shown_at"]

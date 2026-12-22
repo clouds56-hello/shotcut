@@ -68,6 +68,11 @@ fn hits_use_coverage_and_depth_of_the_exact_presented_frame() -> Result<()> {
     let right = first.project([2., 0., 0.]);
     assert_eq!(selected(&first, left)?, Some("red"));
     assert_eq!(selected(&first, right)?, Some("window"));
+    for (screen, expected) in [(left, 0.25), (right, 0.75)] {
+      let uv = first.hit_at(screen)?.unwrap().material_uv().unwrap();
+      assert!((uv[0] - expected).abs() < 0.015);
+      assert!((uv[1] - 0.5).abs() < 0.015);
+    }
     for miss in [[0.02, 0.5], [1., 0.], [-0.1, 0.4], [f32::NAN, 0.]] {
       assert_eq!(selected(&first, miss)?, None);
     }
@@ -132,6 +137,7 @@ fn picking_tracks_the_mesh_and_expanded_owner_inside_a_group() -> Result<()> {
     let point = g.project_layer(&id("group"), [-1., 0., 0.]);
     assert_eq!(selected(&g, point)?, Some("group"));
     assert_eq!(g.layer_at(point)?.unwrap().scene, id("stage"));
+    assert!(g.hit_at(point)?.unwrap().material_uv().is_none());
   }
   Ok(())
 }
@@ -149,5 +155,82 @@ fn a_tilted_intersection_picks_the_nearer_surface_on_each_side() -> Result<()> {
   let (_, g) = r.observe(&p, SIZE, facing(), &mut load)?;
   assert_eq!(selected(&g, g.project([-2., 0., 0.]))?, Some("red"));
   assert_eq!(selected(&g, g.project([2., 0., 0.]))?, Some("blue"));
+  Ok(())
+}
+
+#[test]
+fn read_a_material_point_through_the_exact_displayed_pose() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let target = Size {
+    width: 960,
+    height: 540,
+  };
+  for spatial in [false, true] {
+    for bend in [false, true] {
+      let mut p = cutout(spatial);
+      let Content::Scene { layers, .. } = &mut p.content else {
+        unreachable!()
+      };
+      let mut red = plane("red", 0., 0., 8.);
+      red.transform.rotation = 19.;
+      if spatial {
+        red.transform.pitch = -21.;
+        red.transform.yaw = 13.;
+      }
+      let posed = red.transform;
+      let mesh = bend.then(|| Mesh {
+        columns: 3,
+        rows: 3,
+        amount: 0.8,
+        offsets: vec![
+          [0., 0.],
+          [0.04, -0.09],
+          [0., 0.],
+          [-0.17, 0.],
+          [0.16, -0.12],
+          [0.12, 0.],
+          [0., 0.],
+          [0.02, 0.12],
+          [0., 0.],
+        ]
+        .into(),
+      });
+      red.mesh = mesh.clone();
+      *layers = vec![plane("blue", -6., 0., 1.), red];
+      for yaw in [-31., 19.] {
+        let observer = Observer {
+          yaw,
+          pitch: 12.,
+          spread: 1.,
+          ..facing()
+        };
+        let (_, g) = r.observe(&p, target, observer, &mut load)?;
+        let project = |uv| {
+          let mapped = mesh.as_ref().map_or(uv, |m| m.surface_uv(uv).unwrap());
+          g.project_layer(&id("red"), posed.point(mapped))
+        };
+        for uv in [[0.25, 0.32], [0.72, 0.25], [0.69, 0.74], [0.48, 0.56]] {
+          let screen = project(uv);
+          let hit = g.hit_at(screen)?.expect("visible panel");
+          assert_eq!(hit.layer.layer, id("red"));
+          let actual = hit.material_uv().expect("unique location");
+          assert!(
+            (actual[0] - uv[0]).hypot(actual[1] - uv[1]) < 0.016,
+            "{uv:?} -> {actual:?}"
+          );
+          // Reproject to the exact pixel read by the GPU. The pointer
+          // itself is continuous and can lie up to half a pixel away.
+          for ((pointer, measured), n) in screen
+            .into_iter()
+            .zip(project(actual))
+            .zip([target.width, target.height])
+          {
+            let center = (f64::from(pointer) * f64::from(n)).floor() + 0.5;
+            assert!((f64::from(measured) * f64::from(n) - center).abs() < 0.001);
+          }
+        }
+      }
+    }
+  }
   Ok(())
 }

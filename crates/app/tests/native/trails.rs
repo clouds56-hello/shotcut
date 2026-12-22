@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "trails/point.rs"]
+mod point;
 #[path = "trails/rebuilt.rs"]
 mod rebuilt;
 

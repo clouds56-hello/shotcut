@@ -42,15 +42,30 @@ impl Review {
         65.,
       ));
     };
-    let depth = sample.point;
+    let marked = self.show_paths() && m.motion_point.is_some();
+    let depth = if marked {
+      let t = self.trails.get(m, &self.preview, reference)?;
+      if !t.marked {
+        return None;
+      }
+      t.point_depth(&self.preview, reference)?
+    } else {
+      sample.point
+    };
+    let where_at = if marked {
+      "marked point"
+    } else {
+      "layer center"
+    };
+    let name = if marked { "Point" } else { "Center" };
     let kind = if sample.spatial { "3D" } else { "2D" };
     let z = format!("Z {}", signed_z(depth.world_z));
     let mut needed = (z.len() as f32 * 6.8 + 2.).max(27.);
     let mut help =
-      format!("{kind} scene · World {z} at the layer center. Temporary spacing is excluded.");
+      format!("{kind} scene · World {z} at the {where_at}. Temporary spacing is excluded.");
     let mut blur = None;
     if depth.behind_eye() {
-      help.push_str(" The center is behind the camera.");
+      help.push_str(" This position is behind the camera.");
       blur = Some("Behind eye".to_string());
     } else {
       if let Some(d) = depth.eye_distance {
@@ -64,7 +79,7 @@ impl Review {
           format!("{:.1} units {direction} the focus plane", delta.abs())
         };
         help.push_str(&format!(
-          " {relation}. Blur radius at the center is {radius:.2} shot pixels."
+          " {relation}. Blur radius at the {where_at} is {radius:.2} shot pixels."
         ));
         blur = Some(if radius < 0.36 {
           "Sharp".to_owned()
@@ -80,14 +95,14 @@ impl Review {
       label = label.child(txt(kind, SOFT, 10.5).flex_none());
       needed += 22.;
     }
-    label = label.child(mono(z, TEXT, 11.).flex_none());
+    label = label.child(mono(z, if marked { 0x75e4ff } else { TEXT }, 11.).flex_none());
     if let Some(value) = blur
       && needed + radius_width <= room
     {
       let color = if depth.behind_eye() { AMBER } else { 0xdba4ff };
       label = label.child(Icon::Focus.draw(color, 12.));
       if needed + radius_width + 39. <= room {
-        label = label.child(txt("Center", SOFT, 10.5).flex_none());
+        label = label.child(txt(name, SOFT, 10.5).flex_none());
         needed += 39.;
       }
       label = label.child(mono(value, color, 11.).flex_none());

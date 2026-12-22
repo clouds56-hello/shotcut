@@ -85,7 +85,62 @@ impl PartNavigation {
   }
 }
 
+/// A local measurement attached to the expanded layer. Preserve the
+/// input ID with the coordinates to reject a replacement on either side.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionPoint {
+  pub input: Id,
+  pub uv: [f64; 2],
+}
+
+impl MotionPoint {
+  fn panel(project: &Project, source: &Id) -> bool {
+    project.get(source).is_ok_and(|entry| match &entry.object {
+      Object::Media(_) | Object::Title(_) | Object::Shot(_) | Object::Clip(_) => true,
+      Object::Geometry(g) => matches!(g.as_ref(), review_core::Geometry::Panel),
+      _ => false,
+    })
+  }
+
+  pub fn matches(&self, project: &Project, layer: &review_core::Layer) -> bool {
+    layer.source == self.input
+      && Self::panel(project, &layer.source)
+      && self.uv.iter().all(|v| (0.0..=1.).contains(v))
+  }
+}
+
 impl Model {
+  pub fn inspect_point(&mut self, scene: Id, layer: Id, uv: [f64; 2]) -> Result<()> {
+    ensure!(
+      self.observing() && !self.reference_only() && self.inspected_scene() == Some(&scene),
+      "inspect this scene from the current picture first"
+    );
+    let part = self
+      .project
+      .get(&scene)?
+      .object
+      .layer(&layer)
+      .context("select a layer in this scene")?;
+    ensure!(
+      uv.iter().all(|v| (0.0..=1.).contains(v)),
+      "use a point inside the picture"
+    );
+    ensure!(
+      MotionPoint::panel(&self.project, &part.source),
+      "choose a picture layer or open the nested scene first"
+    );
+    let mark = MotionPoint {
+      input: part.source.clone(),
+      uv,
+    };
+    self.select_part((scene, layer));
+    self.motion_point = Some(mark);
+    self.motion_trails = true;
+    self.guides = true;
+    Ok(())
+  }
+
   pub fn part_list<'a>(&'a self, scene: &'a Id) -> Option<PartList<'a>> {
     let parts = self.project.scene_parts(scene).ok()?;
     let state = self.navigation.parts.0.get(scene);
@@ -127,6 +182,9 @@ impl Model {
   }
 
   pub fn select_part(&mut self, selection: (Id, Id)) {
+    if self.expanded_layer.as_ref() != Some(&selection) {
+      self.motion_point = None;
+    }
     self.expanded_layer = Some(selection);
     self.reveal_part();
   }

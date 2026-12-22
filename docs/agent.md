@@ -639,6 +639,21 @@ The result includes `from` and `path`. Supply `revision` to examine an older sta
 
 In a comparison of a rebuilt stage, the same shot can retain a part by layer ID and input. Each pane measures its own camera and anchor. An `unmatched` pane has no corresponding selected part. For a shot, its `target` and `exact.point` are null. In a camera-free scene it has no path to compute, so `pending` is false, `samples` is zero and `exact` is null. If the entire source is missing, the pane reading is null and `a_gap` is `no_source`. Repeat a camera-only reading with `camera_only` set to true. A hidden counterpart can still have a measured point with `show_part` false. A layer outside its active span has `exact.point.active` false.
 
+To measure a point in the current Scene, the native socket accepts these view operations.
+
+```json
+{"op":"motion_point","scene":"crossing","layer":"cabin","uv":[0.27,0.4]}
+{"op":"clear_motion_point"}
+```
+
+The first selects a picture layer, enables paths and guides and marks a point on its surface. UV is a pair of numbers in the closed interval from zero to one, measured from the upper left before deformation. Choose a panel, a media or title layer or a filmed picture. Open a nested scene to work inside it. The second clears the mark and keeps the current selection. Both leave the project and the working file untouched.
+
+Read `view.motion_trails.point` for the saved input ID and UV, or null for automatic placement. Each path reports `marked` when using the chosen coordinates. A different input cannot inherit the point. A layer with a mesh uses surface space. A flat layer uses rigid space. Repeat a measurement through `motion_path` with that pane's own `scope`, `target`, `at` and revision. The camera still follows its authored target. A marker on video measures a fixed position on the image even if its content changes.
+
+For an active point with the layer shown, `point_depth` describes its world Z and the available optical distances and radius, using the same units as `view.shown_layer_depth`. The latter always reports the layer center. An inactive, hidden or unmatched point has null `point_depth`. An orbit and temporary spacing affect only the displayed projections.
+
+For a mark visible inside both taking frames of the same shot and scope, `view.motion_trails.offset.normalized` gives `[B.x - A.x, B.y - A.y]` in frame fractions. X increases to the right and Y increases down. The optional `size` and `pixels` give the common shot size and displacement in pixels. Both are null when the two shot sizes differ. The whole offset is null for automatic subjects, gaps, hidden or inactive parts, points outside the frame, unrelated placements and camera-free scenes. These coordinates describe the posed layer, without a new occlusion test at each instant.
+
 The native socket also accepts `{"op":"motion_trails","enabled":true}` in [Scene](review.md#inspect-a-moving-subject). In `view.motion_trails`, A and B report their own scope, sample count and `exact` reading for the current picture. While a new path is pending, avoid using a previous placement's values. `show_part` includes the reviewer's temporary visibility choice. This display state is independent of an edit or export.
 
 ## Focus the taking camera

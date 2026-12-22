@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub(crate) struct ScenePick {
   guides: Arc<Guides>,
   uv: Point,
+  measure: bool,
   project: Arc<Project>,
   reference: Option<Arc<Project>>,
   subject: Subject,
@@ -22,6 +23,7 @@ impl ScenePick {
     guides: Arc<Guides>,
     reference: bool,
     uv: Point,
+    measure: bool,
   ) -> Option<Box<Self>> {
     let m = &v.model;
     let scene = m.inspected_scene()?.clone();
@@ -31,6 +33,7 @@ impl ScenePick {
     Some(Box::new(Self {
       guides,
       uv,
+      measure,
       scene,
       project: m.project.clone(),
       reference: if reference {
@@ -59,6 +62,22 @@ impl ScenePick {
   }
 
   fn resolve(&self, part: (Id, Id)) -> Option<Id> {
+    if self.measure
+      && let Some(a) = &self.reference
+    {
+      let source = &a.get(&part.0).ok()?.object.layer(&part.1)?.source;
+      if self
+        .project
+        .get(&self.scene)
+        .ok()?
+        .object
+        .layer(&part.1)?
+        .source
+        != *source
+      {
+        return None;
+      }
+    }
     let (scene, id) = match &self.reference {
       Some(a) if self.scene != part.0 => {
         crate::preview::matching_layer(a, &self.project, &self.guides.shot, &part)?
@@ -98,13 +117,15 @@ impl Review {
     self.pending_layer_pick = Some(ticket.clone());
     let guides = request.guides.clone();
     let uv = request.uv;
+    let measure = request.measure;
     cx.spawn_in(w, async move |view, cx| {
       let result = cx
         .background_executor()
         .spawn(async move {
-          guides
-            .layer_at(uv)
-            .map(|hit| hit.map(|l| (l.scene.clone(), l.layer.clone())))
+          guides.hit_at(uv).map(|hit|hit.map(|h| {
+            let point = if measure {h.material_uv()} else {None};
+            ((h.layer.scene.clone(),h.layer.layer.clone()),point)
+          }))
         })
         .await;
       let _ = cx.update(|window, cx| {
@@ -118,18 +139,19 @@ impl Review {
             return;
           }
           match result {
-            Ok(Some(hit)) => {
-              if let Some(id) = request.resolve(hit) {
-                v.apply(
-                  Action::LayerDetails {
-                    scene: request.scene,
-                    layer: Some(id),
-                    placement: None,
-                  },
-                  window,
-                  cx,
-                );
-              }
+            Ok(Some((hit, point))) => {
+              let Some(id) = request.resolve(hit) else {return};
+              let action = if measure {
+                let Some(uv)=point else {
+                  v.error=Some("Choose an unfolded picture surface or open the nested scene to inspect a point.".to_owned());
+                  cx.notify();
+                  return;
+                };
+                Action::MotionPoint { scene:request.scene,layer:id,uv }
+              } else {
+                Action::LayerDetails {scene:request.scene,layer:Some(id),placement:None}
+              };
+              v.apply(action,window,cx);
             }
             Ok(None) => {}
             Err(e) => {

@@ -1,5 +1,6 @@
 //! Each pane keeps one inspection for the picture it actually shows.
 //! Orbit, framing the selected part and zoom only reproject the result.
+mod offset;
 pub(super) mod overview;
 use super::{Model, Overlay, Preview};
 use crate::job::Job;
@@ -54,12 +55,19 @@ impl<'a> Selection<'a> {
   }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+  Automatic,
+  Point,
+  Unmatched,
+}
+
 struct Choice<'a> {
   graph: &'a Arc<Project>,
   scope: PathScope,
   target: Option<Anchor>,
   at: Time,
-  unmatched: bool,
+  subject: Subject,
   reading: Option<Arc<Reading>>,
 }
 
@@ -159,7 +167,7 @@ fn at_time(m: &Model, reference: bool, time: Time) -> Option<Selection<'_>> {
       Some((&pos.cut.shot, shot)),
     )
   };
-  let (target, unmatched) = subject(m, reference, graph, owner, filming);
+  let (target, subject) = subject(m, reference, graph, owner, filming);
   if target.is_none() && filming.is_none() {
     return if reference && m.selected_part().is_some() {
       Some(Selection::MissingPart)
@@ -174,14 +182,14 @@ fn at_time(m: &Model, reference: bool, time: Time) -> Option<Selection<'_>> {
     scope,
     target,
     at,
-    unmatched,
+    subject,
     reading: None,
   }))
 }
 
 /// The selected layer can survive a replacement of the shot's stage.
 /// Use the same correspondence as the outline, then measure the
-/// reference's own tracking anchor or artwork center. A missing match
+/// same material point or each camera's own tracking anchor. A missing match
 /// must not silently fall back to an unrelated tracked layer.
 fn subject(
   m: &Model,
@@ -189,40 +197,52 @@ fn subject(
   graph: &Project,
   owner: &review_core::Id,
   filming: Option<(&review_core::Id, &review_core::Shot)>,
-) -> (Option<Anchor>, bool) {
+) -> (Option<Anchor>, Subject) {
   let following = filming
     .and_then(|(_, shot)| shot.tracking.as_ref())
     .map(|t| &t.target);
   let Some(part @ (scene, id)) = m.expanded_layer.as_ref() else {
-    return (following.cloned(), false);
+    return (following.cloned(), Subject::Automatic);
   };
   if scene != owner {
     let Some((shot, _)) = filming
       .filter(|(shot, _)| reference && m.project.shot(shot).is_ok_and(|s| s.source == *scene))
     else {
-      return (following.cloned(), false);
+      return (following.cloned(), Subject::Automatic);
     };
     if super::matching_layer(&m.project, graph, shot, part).is_none() {
-      return (None, true);
+      return (None, Subject::Unmatched);
     }
   }
   let Some(layer) = graph.get(owner).ok().and_then(|e| e.object.layer(id)) else {
-    return (None, true);
+    return (None, Subject::Unmatched);
   };
-  let target = following
-    .filter(|a| a.layer == *id)
-    .cloned()
-    .unwrap_or_else(|| Anchor {
-      layer: id.clone(),
-      depth: 0.5,
-      uv: [0.5; 2],
-      space: if layer.mesh.is_some() {
-        AnchorSpace::Surface
-      } else {
-        AnchorSpace::Rigid
-      },
-    });
-  (Some(target), false)
+  let uv = if let Some(mark) = &m.motion_point {
+    if !mark.matches(graph, layer) {
+      return (None, Subject::Unmatched);
+    }
+    mark.uv
+  } else if let Some(anchor) = following.filter(|a| a.layer == *id) {
+    return (Some(anchor.clone()), Subject::Automatic);
+  } else {
+    [0.5; 2]
+  };
+  let target = Anchor {
+    layer: id.clone(),
+    depth: 0.5,
+    uv,
+    space: if layer.mesh.is_some() {
+      AnchorSpace::Surface
+    } else {
+      AnchorSpace::Rigid
+    },
+  };
+  let kind = if m.motion_point.is_some() {
+    Subject::Point
+  } else {
+    Subject::Automatic
+  };
+  (Some(target), kind)
 }
 
 fn stationary(path: &MotionPath) -> bool {
@@ -302,11 +322,25 @@ pub struct Trail {
   pub at: Time,
   pub show_part: bool,
   pub unmatched: bool,
+  pub marked: bool,
   pub fixed: bool,
   reading: Option<Arc<Reading>>,
 }
 
 impl Trail {
+  /// Optical distance and defocus belong to the actual target and
+  /// taking camera. The observer spacing affects neither value.
+  pub fn point_depth(&self, p: &Preview, reference: bool) -> Option<review_core::PointDepth> {
+    let point = self.exact()?.point.as_ref()?;
+    if !self.show_part || !point.active {
+      return None;
+    }
+    let Overlay::Scene(guides, _) = &p.image(reference)?.as_ref().ok()?.overlay else {
+      return None;
+    };
+    Some(guides.point_depth(point.world))
+  }
+
   pub fn exact(&self) -> Option<&review_core::PathSample> {
     if let Some(value) = &self.reading {
       return Some(&value.sample);
@@ -391,7 +425,8 @@ impl Trails {
       reading: desired.reading,
       fixed: pane.fixed,
       show_part,
-      unmatched: desired.unmatched,
+      unmatched: desired.subject == Subject::Unmatched,
+      marked: desired.subject == Subject::Point,
     })
   }
 
@@ -406,7 +441,7 @@ impl Trails {
           Some(Selection::MissingPart) => {
             return json!({
               "pending":false,"unmatched":true,"show_part":false,"source":m.source,
-              "samples":0,"target":null,"exact":null
+              "samples":0,"target":null,"exact":null,"marked":false,"point_depth":null
             });
           }
           Some(Selection::Path(_)) => {}
@@ -419,8 +454,10 @@ impl Trails {
       let exact = trail.exact();
       json!({"pending":pane.resolving.is_some(),"scope":path.scope,"shot":path.shot,"source":path.source,
         "at":trail.at,"span":path.span,"target":path.target,"show_part":trail.show_part,
-        "unmatched":trail.unmatched,"samples":path.samples.len(),"sparse":path.sparse,"exact":exact})
+        "unmatched":trail.unmatched,"marked":trail.marked,"point_depth":trail.point_depth(p,reference),
+        "samples":path.samples.len(),"sparse":path.sparse,"exact":exact})
     };
-    json!({"enabled":m.motion_trails,"a":side(true),"b":side(false)})
+    json!({"enabled":m.motion_trails,"point":m.motion_point,"offset":self.point_offset(m,p),
+      "a":side(true),"b":side(false)})
   }
 }

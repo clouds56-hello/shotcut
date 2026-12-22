@@ -76,31 +76,56 @@ impl LayerTargets {
   }
 }
 
+/// The frontmost covered layer and the center of its exact sampled pixel.
+pub struct LayerHit<'a> {
+  pub layer: &'a GuideLayer,
+  at: Point,
+}
+
+impl LayerHit<'_> {
+  /// Location on the original picture, before panel motion and mesh pose.
+  /// A solid, a group or an ambiguous fold has no single panel coordinate.
+  pub fn material_uv(&self) -> Option<[f64; 2]> {
+    self.layer.panel_uv(self.at)
+  }
+}
+
 impl Guides {
   /// Frontmost layer with visible coverage in the presented observer
   /// picture. Blocking GPU read of four bytes, for a background task.
   pub fn layer_at(&self, at: Point) -> Result<Option<&GuideLayer>> {
+    Ok(self.hit_at(at)?.map(|hit| hit.layer))
+  }
+
+  /// The returned position uses the ID texture's pixel grid, including
+  /// on a scaled display. Run on the same worker as the layer read.
+  pub fn hit_at(&self, at: Point) -> Result<Option<LayerHit<'_>>> {
     let Some(map) = &self.picks else {
       return Ok(None);
     };
     if !at.into_iter().all(|x| (0. ..1.).contains(&x)) {
       return Ok(None);
     }
-    let slot = map.read(at)?;
+    let (slot, center) = map.read(at)?;
     Ok(
       slot
         .checked_sub(1)
-        .and_then(|n| self.layers.get(n as usize)),
+        .and_then(|n| self.layers.get(n as usize))
+        .map(|layer| LayerHit { layer, at: center }),
     )
   }
 }
 
 impl LayerMap {
-  fn read(&self, [u, v]: Point) -> Result<u32> {
+  fn read(&self, [u, v]: Point) -> Result<(u32, Point)> {
     let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
     let mut texel = self.image.as_image_copy();
     texel.origin.x = (f64::from(u) * f64::from(self.image.width())) as u32;
     texel.origin.y = (f64::from(v) * f64::from(self.image.height())) as u32;
+    let center = [
+      (texel.origin.x as f32 + 0.5) / self.image.width() as f32,
+      (texel.origin.y as f32 + 0.5) / self.image.height() as f32,
+    ];
     let buf = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
       label: Some("scene layer under pointer"),
       size: 4,
@@ -122,6 +147,6 @@ impl LayerMap {
     self
       .gpu
       .download(encoder, &buf)
-      .read(|bytes| Ok(u32::from_le_bytes(bytes.try_into()?)))
+      .read(|bytes| Ok((u32::from_le_bytes(bytes.try_into()?), center)))
   }
 }

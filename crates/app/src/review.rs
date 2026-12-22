@@ -1454,6 +1454,10 @@ impl Review {
     if matches!(
       action,
       LayerDetails { .. }
+        | MotionPoint { .. }
+        | ClearMotionPoint {}
+        | MotionTrails { .. }
+        | Guides { .. }
         | ResetPreview {}
         | InspectTransition { .. }
         | Orbit { .. }
@@ -2086,6 +2090,17 @@ impl Review {
           self.model.guides = true;
         }
       }
+      MotionPoint { scene, layer, uv } => {
+        self.model.inspect_point(scene, layer, uv)?;
+        self.reveal_selected_lane();
+        self.detail_scroll().reveal();
+        self.panel = Panel::Picture;
+        self.show_inspector = true;
+        reframe = self.model.frame_layer;
+      }
+      ClearMotionPoint {} => {
+        self.model.motion_point = None;
+      }
       FrameLayer { enabled } => {
         ensure!(
           !enabled || self.model.observing() && self.model.selected_part().is_some(),
@@ -2156,6 +2171,7 @@ impl Review {
         } else {
           ensure!(placement.is_none(), "a placement requires a layer");
           self.model.expanded_layer = None;
+          self.model.motion_point = None;
           self.model.frame_layer = false;
         }
       }
@@ -2164,6 +2180,7 @@ impl Review {
           self.model.set_shot_loop(false)?;
         }
         self.model.motion_trails = false;
+        self.model.motion_point = None;
         self.model.clip_view = model::ClipView::Original;
         if self.model.framing_pair()
           || self.model.shot_camera_pair()
