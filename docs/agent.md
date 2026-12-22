@@ -674,6 +674,8 @@ Use `apply` with a current token. The following edit works on the `windows` scen
 ]}
 ```
 
+The orange lane reports `view.timeline_speed` and `view.timeline_holding` at the sequence playhead. A hold has zero speed. A single zero tangent need not be a hold. `speed_scale_max` is the upper rate on both rows including the normal speed reference, or null if no shot has a time map. These fields follow the inspected side of a transition or the reference in a removed sequence. `input_timing` switches to the inspected source when you open a shot or filmed clip.
+
 Omit `layer` to target a shot. Include its local ID to target a scene layer or an overlay on a shot or sequence. Pass `"time_map":[]` to clear the mapping. Changes on the same shot or scene layer can be reviewed independently from its motion. Screen overlays participate in the ordered post stack.
 
 - `at` measures time since the start of the shot or layer. `input` measures time from its existing source offset. Both start at zero. Set the last `at` to the authored duration. Output time strictly increases. Input time may advance or stand still.

@@ -311,7 +311,7 @@ impl Model {
     let cuts = self.picture_cuts();
     let overlays = crate::timeline::overlay_rows(project, self.sequence.as_ref(), cuts)?;
     let cameras = crate::timeline::CameraTrack::build(project, cuts);
-    self.speed_rows = crate::timeline::speed_rows(project, cuts);
+    self.speed_track = crate::timeline::SpeedTrack::build(project, cuts);
     self.camera_track = cameras;
     self.overlay_rows = overlays;
     self.update_scene_lanes();

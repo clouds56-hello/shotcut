@@ -208,6 +208,8 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   app.send(json!({"op":"select_sequence","id":"twice"}))?;
   let initial = app.ready()?;
   assert_eq!(initial["camera_keys"], 10);
+  assert_eq!(initial["timeline_speed"], 2.);
+  assert_eq!(initial["speed_scale_max"], 2.);
   let zoom = |v: &Value| v["camera_zoom"].as_f64().expect("timeline camera zoom");
   assert!((zoom(&initial) - 1.8).abs() < 1e-8);
   let range = initial["camera_zoom_range"].clone();
@@ -227,6 +229,8 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   let v = app.click_control("next-camera-key")?;
   assert_eq!(v["at"], json!(time(1000)));
   assert!((zoom(&v) - 2.0).abs() < 1e-8);
+  assert_eq!(v["timeline_holding"], true);
+  assert_eq!(v["timeline_speed"], 0.);
   app.send(seek(3, 2))?;
   assert_eq!(zoom(&app.ready()?), zoom(&v));
   let v = app.click_control("next-camera-key")?;
@@ -237,10 +241,12 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   assert_eq!(v["transition"]["inspecting"], "out");
   // An exclusive key navigates to the last playable frame.
   assert!((zoom(&v) - 2.196).abs() < 1e-8);
+  assert_eq!(v["timeline_speed"], 1.);
   app.send(json!({"op":"inspect_transition","placement":"back"}))?;
   let incoming = app.ready()?;
   assert_eq!(incoming["at"], v["at"]);
   assert!((zoom(&incoming) - 1.892).abs() < 1e-8);
+  assert_eq!(incoming["timeline_speed"], 2.);
   app.send(json!({"op":"inspect_transition","placement":"out"}))?;
   app.ready()?;
   let previous = app.click_control("prev-camera-key")?;
@@ -253,6 +259,8 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   app.send(json!({"op":"timeline","zoom":4.0,"start":0.75}))?;
   app.capture("zoom")?;
   assert_eq!(app.view()?["camera_zoom_range"], range);
+  // Only 1× sections remain visible. Keep the common 2× scale.
+  assert_eq!(app.view()?["speed_scale_max"], 2.);
   assert_eq!(app.view()?["token"], json!(status.token));
   assert_eq!(documents(&project)?, saved);
   let edit = app.send(json!({"op":"apply","token":status.token,

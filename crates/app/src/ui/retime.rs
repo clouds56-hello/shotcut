@@ -1,7 +1,8 @@
 //! Show the input clock independently of camera and layer animation.
 use super::monitor::{path, pos};
 use super::*;
-use review_core::{Layer, TimeMap, Timing};
+use crate::timeline::SpeedProfile;
+use review_core::{Layer, Timing};
 use review_render::Point;
 
 pub(super) fn label(timing: Timing) -> String {
@@ -12,37 +13,8 @@ pub(super) fn label(timing: Timing) -> String {
   }
 }
 
-/// Draw one exact quadratic per interval. Keep speed steps vertical and
-/// retain the two ends of a hold at zero on the common vertical scale.
-#[derive(Default)]
-pub(super) struct Profile {
-  arcs: Vec<[Point; 3]>,
-  pub peak: f32,
-}
-impl Profile {
-  pub fn new(map: &TimeMap, duration: Time) -> Self {
-    let mut curve = Self::default();
-    let end = duration.as_seconds();
-    if end <= 0. {
-      return curve;
-    }
-    curve.arcs.reserve(map.0.len().saturating_sub(1));
-    for section in map.sections() {
-      let a = (section.start.as_seconds() / end) as f32;
-      let b = (section.end.as_seconds() / end) as f32;
-      curve.arcs.push([
-        [a, section.first as f32],
-        [(a + b) * 0.5, section.control() as f32],
-        [b, section.last as f32],
-      ]);
-      curve.peak = curve.peak.max(section.peak() as f32);
-    }
-    curve
-  }
-}
-
 pub(super) fn graph(
-  curve: Profile,
+  curve: SpeedProfile,
   peak: f32,
   marker: Option<f32>,
   accent: u32,
@@ -56,7 +28,7 @@ pub(super) fn graph(
       path(w, rect, [([0., y(1.)], [1., y(1.)])], 0xffffff42, 1.);
       let mut line = PathBuilder::stroke(px(1.8));
       let mut previous = None;
-      for [start, control, end] in &curve.arcs {
+      for [start, control, end] in curve.arcs.iter() {
         if previous.is_none() {
           line.move_to(pos(rect, p(start)));
         } else if previous != Some(start) {
@@ -102,7 +74,7 @@ impl Review {
     } else {
       return div();
     };
-    let curve = Profile::new(map, duration);
+    let curve = SpeedProfile::new(map, duration);
     let peak = curve.peak;
     let progress = (local.as_seconds() / duration.as_seconds()) as f32;
     let keys = &map.0;

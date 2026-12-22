@@ -153,7 +153,7 @@ pub struct Model {
   pub sequence: Option<Id>,
   pub viewport: crate::timeline::Viewport,
   pub cuts: Vec<Cut>,
-  pub speed_rows: Vec<Vec<usize>>,
+  pub speed_track: crate::timeline::SpeedTrack,
   pub camera_track: crate::timeline::CameraTrack,
   pub overlay_rows: Vec<Vec<crate::timeline::LayerStrip>>,
   pub scene_lanes: Option<crate::timeline::SceneLanes>,
@@ -216,7 +216,7 @@ impl Model {
       .unwrap_or_default();
     let overlay_rows = crate::timeline::overlay_rows(&project, sequence.as_ref(), &cuts)?;
     Ok(Self {
-      speed_rows: crate::timeline::speed_rows(&project, &cuts),
+      speed_track: crate::timeline::SpeedTrack::build(&project, &cuts),
       camera_track: crate::timeline::CameraTrack::build(&project, &cuts),
       project,
       overlay_rows,
@@ -426,6 +426,19 @@ impl Model {
       return Some(pair.outgoing);
     }
     self.cut()
+  }
+
+  /// The picture lanes stay on the sequence while a source is open.
+  /// A removed sequence being reviewed uses the reference's own cuts.
+  pub fn timeline_cut(&self) -> Option<&Cut> {
+    if self.reference_only() {
+      self
+        .sequence_project()
+        .cut_at(self.sequence.as_ref()?, self.at)
+        .ok()
+    } else {
+      self.inspected_cut()
+    }
   }
 
   fn retain_transition_side(&mut self) {
@@ -805,15 +818,23 @@ impl Model {
 
   /// Describe the input of the shot being inspected. The incoming placement
   /// can already own the timeline while the outgoing shot is selected.
+  pub fn timeline_timing(&self) -> Option<review_core::InputTiming> {
+    let cut = self.timeline_cut()?;
+    let at = self.at.sample_since(cut.span.start).ok()?;
+    self
+      .sequence_project()
+      .input_timing(&cut.shot, None, at)
+      .ok()
+      .flatten()
+  }
+
   pub fn inspected_timing(&self) -> Option<review_core::InputTiming> {
-    let (shot, at) = if let Some(id) = &self.source {
-      let film = self.project.filmed_input(id)?;
-      (film.id, film.shot_at(self.source_at).ok()?)
-    } else {
-      let cut = self.inspected_cut()?;
-      (&cut.shot, self.at.sample_since(cut.span.start).ok()?)
+    let Some(id) = &self.source else {
+      return self.timeline_timing();
     };
-    self.project.input_timing(shot, None, at).ok().flatten()
+    let film = self.project.filmed_input(id)?;
+    let at = film.shot_at(self.source_at).ok()?;
+    self.project.input_timing(film.id, None, at).ok().flatten()
   }
 
   pub fn inspected_scene(&self) -> Option<&Id> {

@@ -1145,7 +1145,7 @@ impl Review {
       "token":m.status.token,"generation":m.status.generation,"base":m.status.base,"dirty":m.status.dirty,
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
-      "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
+      "input_timing":m.inspected_timing(),"speed_rows":m.speed_track.rows.len(),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
         "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),
@@ -1172,7 +1172,11 @@ impl Review {
       "solo_scope":m.visibility.solo.as_ref().map(|s|s.scope()),
       "solo_frame":{"a":p.solo_frame(true),"b":p.solo_frame(false)},
     });
+    let input = m.timeline_timing();
     let framing = json!({
+      "timeline_speed":input.as_ref().map(|i|i.timing.speed),
+      "timeline_holding":input.is_some_and(|i|i.timing.holding),
+      "speed_scale_max":(!m.speed_track.rows.is_empty()).then_some(m.speed_track.peak),
       "camera_keys":m.camera_track.count,
       "camera_zoom":m.camera_zoom(),
       "camera_zoom_range":m.camera_track.range,

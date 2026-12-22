@@ -26,6 +26,9 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   app.send(seek(3, 1))?;
   let before = app.ready()?;
   assert_eq!(before["speed_rows"], 0);
+  assert!(before["speed_scale_max"].is_null());
+  assert_eq!(before["timeline_speed"], 1.);
+  assert_eq!(before["timeline_holding"], false);
   let starting = app.capture("original")?;
   let edit = app.send(json!({"op":"apply","token":before["token"],"edits":[
     {"op":"set_time_map","id":"split","time_map":[
@@ -46,6 +49,9 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   assert_eq!(view["at"], before["at"]);
   assert_eq!(view["duration"], before["duration"]);
   assert_eq!(view["input_timing"]["speed"], 0.8);
+  assert_eq!(view["timeline_speed"], 0.8);
+  let scale = view["speed_scale_max"].clone();
+  assert!(scale.as_f64().unwrap() > 1.);
   assert_eq!(view["input_timing"]["input"], json!(time(800)));
   assert_eq!(view["speed_rows"], 2);
   let now = app.capture("retimed")?;
@@ -69,6 +75,8 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   );
   let scene = follow(&app, "input")?;
   assert_eq!(scene["source"], "windows");
+  assert_eq!(scene["timeline_speed"], 0.8);
+  assert!(scene["input_timing"].is_null());
   assert_eq!(scene["at"], json!(time(800)));
   app.send(json!({"op":"layer_details","scene":"windows","layer":"ne"}))?;
   app.capture("hold")?;
@@ -78,6 +86,8 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   app.capture("held-use")?;
   let lens = follow(&app, "clip-original")?;
   assert_eq!(lens["source"], "detail");
+  assert_eq!(lens["timeline_speed"], 0.8);
+  assert_eq!(lens["input_timing"]["speed"], 1.);
   assert_eq!(lens["at"], json!(time(750)));
   app.send(json!({"op":"source_back"}))?;
   let back = follow(&app, "first-use")?;
@@ -103,6 +113,8 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   app.send(seek(5, 1))?;
   let paused = app.ready()?;
   assert_eq!(paused["input_timing"]["holding"], true);
+  assert_eq!(paused["timeline_holding"], true);
+  assert_eq!(paused["timeline_speed"], 0.);
   app.capture("ramp")?;
   let out_key = follow(&app, "next-key")?;
   assert_eq!(out_key["at"], json!(time(5250)));
@@ -112,10 +124,16 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   app.send(seek(3, 1))?;
   let undo = app.send(json!({"op":"undo","token":edit["token"]}))?;
   app.wait(|v| v["token"] == undo["token"])?;
-  assert_eq!(app.ready()?["speed_rows"], 0);
+  let reset = app.ready()?;
+  assert_eq!(reset["speed_rows"], 0);
+  assert!(reset["speed_scale_max"].is_null());
+  assert_eq!(reset["timeline_speed"], 1.);
   let redo = app.send(json!({"op":"redo","token":undo["token"]}))?;
   app.wait(|v| v["token"] == redo["token"])?;
-  assert_eq!(app.ready()?["speed_rows"], 2);
+  let restored = app.ready()?;
+  assert_eq!(restored["speed_rows"], 2);
+  assert_eq!(restored["speed_scale_max"], scale);
+  assert_eq!(restored["timeline_speed"], 0.8);
   let saved=app.send(json!({"op":"publish","token":redo["token"],"branch":"main","message":"Hold one car over the valley"}))?;
   app.wait(|v| v["token"] == saved["token"])?;
   app.quit()?;

@@ -234,7 +234,7 @@ impl Review {
     let mut last_marks = Vec::<Marker>::new();
     let mut labels = Vec::new();
     let project = m.sequence_project();
-    let selected = m.timeline_camera();
+    let selected = m.timeline_cut();
     let start = strips.partition_point(|s| cuts[s.index].span.end().is_ok_and(|t| x(t) < 0.));
     for strip in &strips[start..] {
       let cut = &cuts[strip.index];

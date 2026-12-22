@@ -177,6 +177,10 @@ Dropping a valid independent change, silently choosing a side, exposing local pa
 
 The [ordering test](../crates/core/src/reconcile/order.rs) walks all 8,450 ordered pairs drawn from the subsets and permutations of three shared placements plus a fourth addition with a shared or distinct ID. It caught a moved item being restored after a contested deletion in the same gap as a new item. Reversing the two authors and their decisions must preserve the result. The [transaction checks](../crates/store/tests/history.rs) cover concurrent writers, interrupted event insertion, detaching a working file, divergent histories, snapshot-only advances and publication after an update.
 
+### Read the input speed beside the camera
+
+Use V1's distinction between the instantaneous rate and a hold. Resolve both through the shot's own time map. Highlight the inspected side of a transition and keep an unchanged rate at the same height when the highest section scrolls out of view. Compare a layer freeze to the speed of its enclosing shot. Opening another input keeps the sequence values parked. Check a reference-only sequence and an undo that removes the last time map.
+
 ### Read shot zoom across a cut
 
 A reviewer should recognize a push, hold or pullback in the Camera lane and read its factor at the playhead. Keep a shared scale, draw a separate path for every placement and follow the inspected side during a dissolve. Keep V1's summary of the current zoom next to the key controls and its convention of seeking an exclusive end key at the last playable frame. Use the V2 shot evaluator for values between keys, at time map boundaries and under automatic coverage.

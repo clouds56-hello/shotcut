@@ -381,30 +381,10 @@ impl Review {
     let layout = self.layout;
     let left = f64::from(layout.view.start) * duration;
     let mut rows = column().w_full().flex_none().gap(px(2.));
-    let mut peak = 1.0f32;
-    let mut lanes = vec![];
     let cuts = m.picture_cuts();
-    for indices in &m.speed_rows {
-      let first =
-        indices.partition_point(|&i| cuts[i].span.end().is_ok_and(|t| t.as_seconds() <= left));
-      let mut items = vec![];
-      for &i in indices.iter().skip(first) {
-        let cut = &cuts[i];
-        let x = layout.x((cut.span.start.as_seconds() / duration) as f32);
-        if x >= layout.width {
-          break;
-        }
-        let width = layout.scaled() * (cut.span.duration.as_seconds() / duration) as f32;
-        let Ok(shot) = m.sequence_project().shot(&cut.shot) else {
-          continue;
-        };
-        let curve = retime::Profile::new(&shot.time_map, shot.duration);
-        peak = peak.max(curve.peak);
-        items.push((x, width, curve));
-      }
-      lanes.push(items);
-    }
-    for lane in lanes {
+    let selected = m.timeline_cut();
+    let speed = &m.speed_track;
+    for lane in &speed.rows {
       let mut track = div()
         .relative()
         .w_full()
@@ -413,16 +393,42 @@ impl Review {
         .bg(rgb(0x201e1c))
         .rounded(px(4.))
         .overflow_hidden();
-      for (x, width, curve) in lane {
+      let first = lane.partition_point(|s| {
+        cuts[s.index]
+          .span
+          .end()
+          .is_ok_and(|t| t.as_seconds() <= left)
+      });
+      for strip in &lane[first..] {
+        let cut = &cuts[strip.index];
+        let x = layout.x((cut.span.start.as_seconds() / duration) as f32);
+        if x >= layout.width {
+          break;
+        }
+        let width = layout.scaled() * (cut.span.duration.as_seconds() / duration) as f32;
+        if width < 1. {
+          continue;
+        }
+        let active = selected.is_some_and(|s| s.placement == cut.placement);
+        let color = if active { AMBER } else { 0xc79770 };
+        // Leave a gap in the background at the cut. The curve itself
+        // needs its full width to align the speed keys with the ruler.
+        let bg = div()
+          .absolute()
+          .top_0()
+          .left_0()
+          .w(px((width - 2.).max(1.)))
+          .h_full()
+          .bg(rgb(if active { 0x503b2c } else { 0x342a25 }));
         track = track.child(
           div()
             .absolute()
             .left(px(x))
-            .w(px((width - 2.).max(1.)))
+            .w(px(width))
             .h_full()
             .overflow_hidden()
-            .bg(rgb(0x382d27))
-            .child(retime::graph(curve, peak, None, AMBER)),
+            .child(bg)
+            .child(retime::graph(strip.curve.clone(), speed.peak, None, color)),
         );
       }
       rows = rows.child(track);
@@ -603,6 +609,18 @@ impl Review {
         .child(icon.draw(color, 15.))
         .child(strong(text, SOFT, 11.))
     };
+    let value_track =
+      |icon: Icon, name: &'static str, value: Option<String>, height: f32, color: u32| {
+        let line = (height * 0.5).min(12.);
+        let body = column()
+          .child(strong(name, SOFT, 10.5).line_height(px(line)))
+          .child(mono(value.unwrap_or_else(|| "—".to_owned()), color, 11.).line_height(px(line)));
+        row()
+          .h(px(height))
+          .gap_2()
+          .child(icon.draw(color, 15.))
+          .child(body)
+      };
     let has_guides =
       m.source.is_none() && self.framing.report(m).is_some_and(|r| !r.spans.is_empty());
     let show_camera = (m.camera_track.visible() || has_guides) && !self.mixing();
@@ -613,7 +631,7 @@ impl Review {
     let speed_total = if self.mixing() {
       0.
     } else {
-      (m.speed_rows.len() as f32 * (speed_h + 2.) - 2.).max(0.)
+      (m.speed_track.rows.len() as f32 * (speed_h + 2.) - 2.).max(0.)
     };
     let lanes = m.scene_lanes.as_ref().filter(|_| !self.mixing() && !source);
     let (scene_lane_h, max_rows) = scene::lane_dimensions(compact);
@@ -694,33 +712,19 @@ impl Review {
         } else {
           "Camera"
         };
-        let zoom = m
-          .camera_zoom()
-          .map_or_else(|| "—".to_owned(), super::camera::zoom_label);
-        let value = column()
-          .child(strong(label, SOFT, 10.5).line_height(px(12.)))
-          .child(mono(zoom, MINT, 11.).line_height(px(13.)));
-        col.child(
-          row()
-            .h(px(camera_h))
-            .gap_2()
-            .child(Icon::Camera.draw(MINT, 15.))
-            .child(value),
-        )
+        let zoom = m.camera_zoom().map(super::camera::zoom_label);
+        col.child(value_track(Icon::Camera, label, zoom, camera_h, MINT))
       })
       .when(speed_total > 0., |col| {
-        col.child(track(
-          Icon::Clock,
-          if m.reference_only() {
-            "A · Rate"
-          } else if pair {
-            "B · Rate"
-          } else {
-            "Speed"
-          },
-          speed_total,
-          AMBER,
-        ))
+        let label = if m.reference_only() {
+          "A · Rate"
+        } else if pair {
+          "B · Rate"
+        } else {
+          "Speed"
+        };
+        let speed = m.timeline_timing().map(|t| retime::label(t.timing));
+        col.child(value_track(Icon::Clock, label, speed, speed_total, AMBER))
       })
       .when(overlays > 0, |col| {
         let name = if m.reference_only() {

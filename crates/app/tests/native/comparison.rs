@@ -199,6 +199,8 @@ fn a_removed_sequence_plays_from_history_and_restores_the_live_bookmark() -> Res
   assert_eq!(earlier["reference_only"], true);
   assert_eq!(earlier["b_gap"], "no_sequence");
   assert_eq!(earlier["a_placement"], "dawn");
+  assert_eq!(earlier["timeline_speed"], 1.);
+  assert_eq!(earlier["input_timing"]["speed"], earlier["timeline_speed"]);
   assert_eq!(earlier["audition"], "a");
   assert!(
     app
