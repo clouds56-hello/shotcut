@@ -79,6 +79,8 @@ impl Review {
     }
     if self.versions.proposal.is_some() {
       "update-scroll".into()
+    } else if let Some(id) = self.versions.filtered_placement(&self.model) {
+      format!("compare-placement-{id}").into()
     } else if let Some(id) = self.versions.scoped_sequence(&self.model) {
       format!("compare-sequence-{id}").into()
     } else if self.model.reference.is_some() {
@@ -244,7 +246,8 @@ impl Review {
         .child(space())
         .when(v.available_sequence(&self.model).is_none(), |head| {
           head.child(card(v.changes().len().to_string(), SOFT, RAISED))
-        }),
+        })
+        .children(self.shot_filter_button(cx)),
     );
     let Some(u) = update else {
       if let Some(ReferenceSource::Delivery {
@@ -441,6 +444,7 @@ impl Review {
         !selected,
       ),
     ] {
+      let on = on && state.filtered_placement(m).is_none();
       let color = if on { MINT } else { SOFT };
       let cell = clickable(key, hint)
         .min_w_0()
@@ -591,6 +595,9 @@ impl Review {
       .children(self.scope_picker(cx))
       .children(self.compared_shots(cx));
     if rows.len() == 0 {
+      if state.finding_shots() && state.filtered_placement(&self.model).is_some() {
+        return panel.child(section().child(detail("Finding shot changes…")));
+      }
       return panel.child(section().child(detail("No changes to this sequence or its inputs.")));
     }
     let list = gpui::uniform_list(

@@ -2213,6 +2213,14 @@ impl Review {
         self.review_update(target, choices)?;
       }
       ShowCombined { enabled } => self.toggle_combined(enabled)?,
+      FilterShotChanges {
+        sequence,
+        placement,
+      } => {
+        self
+          .versions
+          .filter_shot(&self.model, sequence, placement)?;
+      }
       ChangeScope { scope } => self.versions.set_scope(&self.model, scope)?,
       InspectChange { at } => self.versions.focus(at, &self.model)?,
       VisitChangedShot {
@@ -2229,7 +2237,10 @@ impl Review {
         if dest.active {
           // A second click should leave playback, A/B alignment, lens
           // plots and any selected layer exactly where they are.
-          self.versions.remember_shot(placement, source);
+          self
+            .versions
+            .remember_shot(&self.model, placement, source)?;
+          cx.notify();
           return Ok(None);
         }
         let target = match source {
@@ -2260,7 +2271,9 @@ impl Review {
             cx,
           )?;
         }
-        self.versions.remember_shot(placement, source);
+        self
+          .versions
+          .remember_shot(&self.model, placement, source)?;
         return Ok(None);
       }
       RefreshAlternatives {} => self.alternatives.scan(),

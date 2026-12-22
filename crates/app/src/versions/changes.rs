@@ -141,10 +141,11 @@ impl Versions {
 
   pub fn scoped_sequence<'a>(&self, m: &'a Model) -> Option<&'a Id> {
     let id = self.available_sequence(m)?;
-    let scoped = self.scope.map_or_else(
-      || self.comparison.cuts.len() > 1 && m.source.is_none(),
-      |scope| scope == ChangeScope::Sequence,
-    );
+    let scoped = self.filtered_placement(m).is_some()
+      || self.scope.map_or_else(
+        || self.comparison.cuts.len() > 1 && m.source.is_none(),
+        |scope| scope == ChangeScope::Sequence,
+      );
     scoped.then_some(id)
   }
 
@@ -156,10 +157,16 @@ impl Versions {
   }
 
   pub fn change_list(&self, m: &Model) -> ChangeList<'_> {
-    let order = self
-      .scoped_sequence(m)
-      .and_then(|id| self.comparison.cuts.get(id))
-      .map(Vec::as_slice);
+    let order = if self.filtered_placement(m).is_some() {
+      // During a live refresh keep the pending list empty instead of
+      // briefly displaying components from a different scope.
+      Some(self.filtered_changes(m).unwrap_or_default())
+    } else {
+      self
+        .scoped_sequence(m)
+        .and_then(|id| self.comparison.cuts.get(id))
+        .map(Vec::as_slice)
+    };
     ChangeList {
       rows: self.changes(),
       order,
@@ -176,6 +183,7 @@ impl Versions {
       scope == ChangeScope::Project || self.available_sequence(m).is_some(),
       "Choose a sequence with a loaded comparison"
     );
+    self.drop_shot_filter();
     let was_scoped = self.scoped_sequence(m).is_some();
     self.scope = Some(scope);
     self.focus(None, m)?;
@@ -188,6 +196,9 @@ impl Versions {
   // A tab switch is explicit navigation. An unrelated focused component
   // should not leave the previous film's detail page on the new tab.
   pub fn follow_tab(&mut self, m: &Model) {
+    if self.shot_filter.is_some() && self.filtered_placement(m).is_none() {
+      self.drop_shot_filter();
+    }
     if self.scoped_sequence(m).is_none() {
       return;
     }
@@ -203,6 +214,16 @@ impl Versions {
   // An explicit address can point outside the selected film. Agent
   // requests and a change that outlives its last placement stay visible.
   pub(super) fn reveal_focus(&mut self, m: &Model) {
+    if let Some(focus) = &self.focus
+      && self.filtered_placement(m).is_some()
+    {
+      if self.filtered_changes(m).is_none() {
+        return;
+      }
+      if !self.change_list(m).iter().any(|c| &c.at == focus) {
+        self.drop_shot_filter();
+      }
+    }
     if let Some(focus) = &self.focus
       && self.scoped_sequence(m).is_some()
       && !self.change_list(m).iter().any(|c| &c.at == focus)

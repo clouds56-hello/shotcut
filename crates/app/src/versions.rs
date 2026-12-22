@@ -203,6 +203,7 @@ pub struct Versions {
   compare: Option<Job<Comparison>>,
   comparison: Comparison,
   shots: shots::FilmChanges,
+  shot_filter: Option<shots::ShotFilter>,
   scope: Option<ChangeScope>,
   pub focus: Option<Address>,
   links: Option<Job<Vec<Destination>>>,
@@ -349,6 +350,7 @@ impl Versions {
     self.compare = None;
     self.comparison = Comparison::default();
     self.shots = shots::FilmChanges::default();
+    self.shot_filter = None;
     self.scope = None;
     self.change_scroll = Default::default();
     self.focus = None;
@@ -362,10 +364,12 @@ impl Versions {
     if self.proposal.is_none() {
       let valid = self.pair.as_ref().is_some_and(|p| p.matches(m));
       if !valid && self.pair.is_some() {
+        let filter = self.shot_filter.take();
         let focus = self.focus.take();
         let scope = self.scope;
         let scroll = std::mem::take(&mut self.change_scroll);
         self.reset_pair();
+        self.shot_filter = filter;
         self.change_scroll = scroll;
         self.focus = focus;
         self.scope = scope;
@@ -433,7 +437,7 @@ impl Versions {
       "writing":self.writing.map(Write::label),
       "at_playhead":self.at_playhead(m).map(|[a,b]|json!({"a":a,"b":b})),
       "reference_destinations":self.destinations.iter().filter(|d|d.reference).count(),
-      "scope_sequence":sequence,"list_count":list.len(),
+      "scope_sequence":sequence,"scope_placement":self.filtered_placement(m),"list_count":list.len(),
       "count":self.changes().len(),"focus":self.focus,"destinations":self.destinations.len(),
       "error":self.error.as_ref().or(self.usage_error.as_ref()),"notice":self.notice,
       "target":plan.map(|p|&p.target),"unresolved":plan.map(|p|p.unresolved),

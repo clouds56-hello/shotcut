@@ -277,6 +277,10 @@ pub enum Action {
   ShowCombined {
     enabled: bool,
   },
+  FilterShotChanges {
+    sequence: Id,
+    placement: Option<Id>,
+  },
   ChangeScope {
     scope: crate::versions::ChangeScope,
   },

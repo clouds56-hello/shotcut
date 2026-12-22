@@ -88,6 +88,60 @@ impl Review {
     self.trace_control(key, slot)
   }
 
+  pub(super) fn shot_filter_button(&self, cx: &mut Context<Self>) -> Option<Div> {
+    let m = &self.model;
+    let sequence = m.sequence.clone()?;
+    let pin = self.versions.filtered_placement(m);
+    let link = self.versions.shot_cursor(m)?.target;
+    let key = "filter-shot-changes";
+    let count = link.row.components.len();
+    let number = link.side.number;
+    let who = format!("{} {number:02}", link.source.named());
+    let narrowed = pin.is_some();
+    let title = if narrowed {
+      format!("Clear picture filter for shot {who}")
+    } else {
+      format!(
+        "Only show picture changes for shot {who}    {}",
+        count_label(count, "change")
+      )
+    };
+    let placement = (!narrowed).then(|| link.row.placement.clone());
+    let target = clickable(key, title)
+      .h(px(24.))
+      .px(px(5.))
+      .rounded(px(5.))
+      .gap_1()
+      .when(narrowed, |b| b.bg(rgb(SELECTED)))
+      .hover(|b| b.bg(rgb(HOVER)))
+      .child(Icon::Filter.draw(if narrowed { MINT } else { SOFT }, 14.))
+      .child(mono(
+        if narrowed { count.to_string() } else { who },
+        if narrowed { MINT } else { SOFT },
+        10.5,
+      ))
+      .on_click(cx.listener(move |v, _, w, c| {
+        if Some(&sequence) != v.model.sequence.as_ref()
+          || placement.as_ref().is_some_and(|id| {
+            v.versions
+              .shot_target(&v.model, &sequence, id, None)
+              .is_err()
+          })
+        {
+          return;
+        }
+        v.apply(
+          Action::FilterShotChanges {
+            sequence: sequence.clone(),
+            placement: placement.clone(),
+          },
+          w,
+          c,
+        )
+      }));
+    Some(self.trace_control(key, div().flex_none().child(target)))
+  }
+
   pub(super) fn compared_shots(&self, cx: &mut Context<Self>) -> Option<Div> {
     let m = &self.model;
     self.versions.available_sequence(m)?;

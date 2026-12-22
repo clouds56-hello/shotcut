@@ -325,6 +325,8 @@ Click the shot number beside the amber count to visit an affected picture. With 
 
 The same shots have an amber edge on their filmstrip and a comparison button in **Shot order**. Each placement of a reused shot has its own link. Clicking the picture and the start time on the card keeps their usual destinations. You can follow these links with both revisions visible, use **Shift-0** to fit the shot and **Shift-L** to repeat it.
 
+Click the filter beside **A/B changes** to read just the picture edits in the indicated shot. The shot's own camera and lens come first. The filter shows the matching count. Step through the details or play another part of the film without losing that list. The arrows beside the affected shot take the filter with you. Click the filter again to return to your previous list, or choose the sequence or **All**.
+
 The count follows each shot and its inputs, including hidden layers. It describes the edit graph. An input may be invisible behind another layer or used only for part of the shot. Renaming a shot or layer keeps its entry in the component list without marking its frames. The same applies to notes, quality scores, proposed cameras, sound, sequence-wide finishes and unused assets. Changing a title's visible text marks its frames. Open any component to inspect its exact values and locations.
 
 ### Update a working file from History

@@ -497,6 +497,8 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   let lift = shots::changed(&app, 1)?;
   assert_eq!(target(&lift)["placement"], "only");
   assert_eq!(target(&lift)["shot"], "detail");
+  let filtered = app.click_control("filter-shot-changes")?;
+  assert_eq!(filtered["changes"]["scope_placement"], "only");
   select("film")?;
   let shared = shots::changed(&app, 1)?;
   assert_eq!(target(&shared)["placement"], "passengers");
@@ -504,6 +506,7 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   select("ridge-cut")?;
   let empty = shots::changed(&app, 0)?;
   assert_eq!(empty["changes"]["shots"]["sequence"], "ridge-cut");
+  assert!(empty["changes"]["scope_placement"].is_null());
   assert!(
     app
       .send(json!({"op":"visit_changed_shot","sequence":"film","placement":"passengers"}))

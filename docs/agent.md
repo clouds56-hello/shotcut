@@ -166,6 +166,15 @@ In an ordinary native comparison, wait for `view.changes.pending` to clear. Read
 
 Pass an optional `side` of `"a"` or `"b"` for a specific clock. A jump to a different position on A aligns the monitors by time. An already active target keeps the alignment. The default prefers a retained frame on B and uses A if the affected ranges only survive there. Inactive tabs and placements outside the current comparison are rejected. Opening a comparison or navigating these shots leaves both documents intact.
 
+To limit the native component list to picture edits in one affected placement, send a filter with its stable placement ID. Clear the filter with a null placement. Both commands require the current sequence. Neither action seeks the viewer.
+
+```json
+{"op":"filter_shot_changes","sequence":"film","placement":"passengers"}
+{"op":"filter_shot_changes","sequence":"film","placement":null}
+```
+
+Read `changes.scope_placement`, `changes.scope_sequence` and `changes.list_count` after `changes.pending` clears. The unfiltered count and component addresses remain available. An explicit `visit_changed_shot` takes an existing filter with it. Seeking alone leaves it pinned. An explicit `inspect_change` address outside the shot expands the scope to reveal the requested component.
+
 ### Expand playback in the current window
 
 Send `{"op":"cinema","open":true}` on the native socket. Read `view.cinema` for the expanded state. The visible library and inspector flags become false. The hidden panels keep their choices. Set `open` to false to restore them. Both operations keep the same document, view, clock and any comparison. Finish an active pointer gesture before changing layout. An explicit request to show a panel returns to the editor.

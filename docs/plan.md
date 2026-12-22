@@ -1175,3 +1175,9 @@ Skip names and descriptive fields in the picture index. The component list retai
 Check that unfolding the lens controls and both filmstrips keeps the active order card fully visible. A reader who scrolled away keeps the same top placement.
 
 Test a large edit inside one shot, repeated and trimmed inputs, a hold, moved and removed placements, a transition, a sequence present on one side, an unrelated sound change, unused material and a replacement at the same instant as a removal. Cross-check the headless links with the native buttons and frames. Opening the comparison must preserve the parked frame. Visiting a link must keep the matching frame or land in an affected interval. Recheck small and ordinary windows, tab changes, live edits, the original component details, update proposals and unchanged project bytes.
+
+### Inspect the components of one affected placement
+
+Adapt the V1 practice of reviewing one group of changes at a time. In V2 group by an affected placement on either side of the current sequence. Reuse the same component indices, detail pages and destinations as the full list. Sort the shot's camera and finishing controls ahead of its inputs when building the comparison off the UI thread.
+
+Check that filtering leaves playback alone, that inspecting another part of the film does not replace the list, and that deliberate shot navigation takes a pinned filter along. Exercise removed shots, a live edit to an open lens, the last picture edit disappearing, leaving and returning to a source, explicit addresses outside the filter, a different film using the same placement ID and returning to the full comparison. Confirm that update proposals have no placement filter.

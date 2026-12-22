@@ -154,10 +154,13 @@ fn a_replacement_and_removal_at_one_time_are_both_reachable() -> Result<()> {
   let current = |v: &Value| v["changes"]["shots"]["target"].clone();
   assert_eq!(current(&open)["placement"], "new-shot");
   app.capture("two")?;
+  let filtered = app.click_control("filter-shot-changes")?;
+  assert_eq!(filtered["changes"]["scope_placement"], "new-shot");
   let b = app.click_control("changed-shot")?;
   assert_eq!(current(&b)["side"], "b");
   let a = app.click_control("next-changed-shot")?;
   assert_eq!(current(&a)["placement"], "valley");
+  assert_eq!(a["changes"]["scope_placement"], "valley");
   assert_eq!(current(&a)["side"], "a");
   assert_eq!(a["alignment"], "timeline");
   assert_eq!(a["a_placement"], "valley");
@@ -165,6 +168,7 @@ fn a_replacement_and_removal_at_one_time_are_both_reachable() -> Result<()> {
   app.capture("removed")?;
   let again = app.click_control("previous-changed-shot")?;
   assert_eq!(current(&again)["placement"], "new-shot");
+  assert_eq!(again["changes"]["scope_placement"], "new-shot");
   assert_eq!(again["at"], a["at"]);
   assert_eq!(before, documents(&project)?);
   app.quit()
@@ -233,5 +237,91 @@ fn the_active_shot_survives_a_taller_timeline_without_stealing_a_manual_scroll()
   let resumed = app.click_control("order-start-15")?;
   assert_eq!(resumed["at"], seek(45, 1)["at"]);
   assert_eq!(copy, documents(&project)?);
+  app.quit()
+}
+
+#[test]
+fn pin_a_shot_without_seeking_and_follow_its_camera_during_an_edit() -> Result<()> {
+  let (_dir, project, app) = fixture("shot-filter", 860, 560)?;
+  let first = app.ready()?;
+  let original = app.send(json!({"op":"object","id":"wide"}))?["object"].clone();
+  let edit=app.send(json!({"op":"apply","token":first["token"],"edits":[
+    {"op":"set_post","id":"wide","post":[{"kind":"exposure","stops":0.1}]},
+    {"op":"rename","id":"detail","name":"Close view"},
+    {"op":"set_camera","id":"detail","camera":{"zoom":1.7,"projection":{"kind":"perspective","distance":3000}}},
+    {"op":"set_lens","id":"detail","lens":{"focus_distance":2900,"aperture":30}},
+    {"op":"set_post","id":"detail","post":[{"kind":"exposure","stops":0.35}]},
+    {"op":"set_mix","id":"film","placement":"music","gain":0.6}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let before = documents(&project)?;
+  app.send(seek(1, 1))?;
+  app.send(json!({"op":"history_panel","open":true}))?;
+  app.send(json!({"op":"compare_base"}))?;
+  let initial = changed(&app, 2)?;
+  let pin = |id: &str| json!({"op":"filter_shot_changes","sequence":"film","placement":id});
+  assert_eq!(initial["changes"]["list_count"], 6);
+  assert!(app.send(pin("dawn")).is_err());
+  assert!(app.ready()?["changes"]["scope_placement"].is_null());
+  let one = app.click_control("filter-shot-changes")?;
+  assert_eq!(one["changes"]["scope_placement"], "valley");
+  assert_eq!(one["changes"]["list_count"], 1);
+  assert_eq!(one["at"], initial["at"]);
+  let next = app.click_control("next-changed-shot")?;
+  assert_eq!(next["placement"], "passengers");
+  assert_eq!(next["changes"]["scope_placement"], "passengers");
+  assert_eq!(next["changes"]["list_count"], 3);
+  app.send(seek(4, 1))?;
+  let parked = app.ready()?;
+  assert_eq!(parked["placement"], "valley");
+  assert_eq!(
+    parked["changes"]["shots"]["target"]["placement"],
+    "passengers"
+  );
+  assert_eq!(parked["changes"]["shots"]["target"]["active"], false);
+  app.capture("pinned")?;
+  let camera = app.click_control("first-change")?;
+  assert_eq!(camera["changes"]["focus"]["part"], "camera");
+  let lens = app.click_control("next-change")?;
+  assert_eq!(lens["changes"]["focus"]["part"], "lens");
+  assert_eq!(lens["at"], parked["at"]);
+  assert_eq!(documents(&project)?, before);
+  let changed_again = app.send(json!({"op":"apply","token":edit["token"],"edits":[
+    {"op":"set_lens","id":"detail","lens":{"focus_distance":3000,"aperture":36}}
+  ]}))?;
+  app.wait(|v| v["token"] == changed_again["token"])?;
+  let live = changed(&app, 2)?;
+  assert_eq!(live["changes"]["scope_placement"], "passengers");
+  assert_eq!(live["changes"]["focus"], lens["changes"]["focus"]);
+  let now = documents(&project)?;
+  let back = app.click_control("change-list")?;
+  assert_eq!(back["changes"]["list_count"], 3);
+  let all = app.click_control("filter-shot-changes")?;
+  assert!(all["changes"]["scope_placement"].is_null());
+  assert_eq!(all["changes"]["list_count"], 6);
+  assert_eq!(all["at"], parked["at"]);
+  app.send(pin("passengers"))?;
+  app.send(json!({"op":"inspect_change","at":{"object":"film","part":"gain","item":"music"}}))?;
+  let explicit = app.ready()?;
+  assert_eq!(explicit["changes"]["focus"]["part"], "gain");
+  assert!(explicit["changes"]["scope_placement"].is_null());
+  assert_eq!(explicit["changes"]["list_count"], 6);
+  assert_eq!(now, documents(&project)?);
+
+  app.send(pin("valley"))?;
+  let wide = app.send(json!({"op":"object","id":"wide"}))?["object"].clone();
+  assert_ne!(wide, original);
+  let refresh = app.send(json!({"op":"apply","token":changed_again["token"],"edits":[
+    {"op":"replace","id":"wide","object":original}
+  ]}))?;
+  app.wait(|v| v["token"] == refresh["token"])?;
+  let remaining = changed(&app, 1)?;
+  assert_eq!(remaining["changes"]["list_count"], 5);
+  assert!(remaining["changes"]["scope_placement"].is_null());
+  app.send(pin("passengers"))?;
+  app.send(json!({"op":"compare","revision":null}))?;
+  let closed = app.ready()?;
+  assert!(closed["changes"]["scope_placement"].is_null());
+  assert_eq!(closed["changes"]["list_count"], 0);
   app.quit()
 }
