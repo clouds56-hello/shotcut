@@ -8,6 +8,7 @@ mod visibility;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
+pub(crate) use comparison::{CameraPair, CameraReturn};
 pub use navigation::{Navigation, Viewpoints};
 pub use parts::{PartList, PartRow, part_label, part_name};
 pub use ranges::Occurrences;
@@ -287,10 +288,7 @@ impl Model {
   }
 
   pub fn framing_pair(&self) -> bool {
-    matches!(
-      self.reference.as_ref().map(|r| &r.source),
-      Some(ReferenceSource::ClipFraming { .. })
-    )
+    self.camera_pair() == Some(CameraPair::Clip)
   }
 
   /// The clip's original is the relevant comparison while inspecting its

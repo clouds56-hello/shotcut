@@ -2,6 +2,79 @@
 //! prefetched frames as the UI uses for the playhead, gaps and shot badges.
 use super::*;
 
+/// The three live camera comparisons share the working edit. History,
+/// linked folders and snapshots do not participate in an input return.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CameraPair {
+  Clip,
+  Suggestion,
+  Original,
+}
+
+/// A return link holds only the kind of comparison and its view options.
+/// Recheck the owning clip, shot or sequence in the current project.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CameraReturn {
+  owner: Id,
+  pair: CameraPair,
+  guides: bool,
+}
+
+impl CameraReturn {
+  pub fn capture(m: &Model) -> Option<Self> {
+    let pair = m.camera_pair()?;
+    let owner = m.source.as_ref().or(m.sequence.as_ref())?.clone();
+    Some(Self {
+      owner,
+      pair,
+      guides: m.visible_guides(),
+    })
+  }
+
+  /// A comparison that survives entering the child is still under the
+  /// reviewer's control. Closing it there must also close it on return.
+  pub fn suspended(&self, m: &Model) -> bool {
+    self.pair == CameraPair::Clip || m.shot_pair_expired()
+  }
+
+  pub fn restore(&self, m: &Model) -> Option<ReferenceSource> {
+    if m.reference.is_some()
+      || m.source.as_ref().or(m.sequence.as_ref()) != Some(&self.owner)
+      || m.view_mode() != Mode::Camera
+    {
+      return None;
+    }
+    let guides = self.guides;
+    match self.pair {
+      CameraPair::Original if m.can_compare_shot_original() => {
+        Some(ReferenceSource::ShotOriginal { guides })
+      }
+      CameraPair::Suggestion if m.can_compare_shot_cameras() => {
+        Some(ReferenceSource::ShotCameras { guides })
+      }
+      CameraPair::Clip if m.suggestion().is_some() && m.clip_view != ClipView::Original => {
+        Some(ReferenceSource::ClipFraming {
+          clip: self.owner.clone(),
+        })
+      }
+      _ => None,
+    }
+  }
+}
+
+impl Model {
+  pub fn camera_pair(&self) -> Option<CameraPair> {
+    match &self.reference.as_ref()?.source {
+      ReferenceSource::ShotOriginal { .. } => Some(CameraPair::Original),
+      ReferenceSource::ShotCameras { .. } => Some(CameraPair::Suggestion),
+      ReferenceSource::ClipFraming { .. } => Some(CameraPair::Clip),
+      _ => None,
+    }
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alignment {
@@ -131,17 +204,11 @@ impl Model {
   }
 
   pub fn shot_camera_pair(&self) -> bool {
-    matches!(
-      self.reference.as_ref().map(|r| &r.source),
-      Some(ReferenceSource::ShotCameras { .. })
-    )
+    self.camera_pair() == Some(CameraPair::Suggestion)
   }
 
   pub fn shot_original_pair(&self) -> bool {
-    matches!(
-      self.reference.as_ref().map(|r| &r.source),
-      Some(ReferenceSource::ShotOriginal { .. })
-    )
+    self.camera_pair() == Some(CameraPair::Original)
   }
 
   pub fn can_compare_shot_original(&self) -> bool {

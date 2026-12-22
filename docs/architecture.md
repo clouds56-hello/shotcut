@@ -90,6 +90,8 @@ Use the GPU to reduce opaque progressive 8-bit SDR H.264 and HEVC inputs to a lo
 
 Build movies privately, recheck the recording, working token, folder generation and preview generation, then publish a single index. Store the movie IDs and sampled identities locally. The project carries no proxy paths. Only a viewer engine explicitly supplied with this pool can use it. A changed or missing camera original still fails original validation. A broken local movie falls back to the original. No proxy contains sound.
 
+A source return link can remember a camera comparison that the destination cannot display. Store only its owner, comparison kind and guide setting in the local navigation state. Resolve the parent against the live graph on return, including across a viewer update. A comparison that remains available in the child stays under the reviewer's control. Historical snapshots and their audition settings stay with the revision comparison.
+
 ### Keep the player clock independent of decoding
 
 A decoder thread mixes the requested range into a bounded queue. The device thread owns the sink, meters samples as they pass and reports the playback cursor. It can answer while a slow source read is still in progress. Each play or seek replaces the receiver. A blocked producer wakes up when the previous receiver goes away. At most one source read can still be in progress on that thread. A late block cannot enter the new stream. The device starts after three blocks or at the end of a shorter selection. While playing it aims to schedule six blocks ahead and can finish scheduling a block already started. The mix queue holds at most thirty blocks. Each block contains up to 4,096 stereo sample frames with the output and unclipped meter values.

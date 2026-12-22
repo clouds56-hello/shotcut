@@ -771,3 +771,46 @@ fn handoff_keeps_the_camera_pair_overlay_independent_of_scene_visibility() -> Re
   assert_eq!(before, docs()?);
   Ok(())
 }
+
+#[test]
+fn handoff_keeps_a_suspended_camera_pair_on_its_input_link() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?.join("movie");
+  review_demo::create(&dir)?;
+  let mut view = viewer(&dir)?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(dir.join(name)).unwrap());
+  let before = docs();
+  let path = dir.join("linked.workspace");
+  let m = &mut view.model;
+  m.seek(Time::millis(750));
+  m.guides = false;
+  m.reference = Some(Reference {
+    source: ReferenceSource::ShotOriginal { guides: true },
+    project: m.project.clone(),
+  });
+  view.library.follow(m, id("summit"), Time::millis(750))?;
+  assert!(m.shot_pair_expired());
+  m.reference = None;
+  view.library.follow(m, id("ridge"), Time::seconds(1))?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
+  let mut next = reopen(&path)?;
+  let m = &mut next.model;
+  assert_eq!(m.source, Some(id("ridge")));
+  m.back()?;
+  assert!(next.library.camera_on_return(m).is_none());
+  next.library.reconcile(m);
+  m.back()?;
+  assert_eq!(m.current(), Time::millis(750));
+  assert!(matches!(
+    next.library.camera_on_return(m),
+    Some(ReferenceSource::ShotOriginal { guides: true })
+  ));
+  m.mode = Mode::Canvas;
+  assert!(next.library.camera_on_return(m).is_none());
+  next.library.reconcile(m);
+  m.mode = Mode::Camera;
+  assert!(next.library.camera_on_return(m).is_none());
+  assert_eq!(before, docs());
+  Ok(())
+}

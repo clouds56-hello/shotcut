@@ -77,9 +77,10 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   assert_eq!(restored["source"], "summit");
   assert_eq!(restored["at"], middle["at"]);
   assert_eq!(restored["clip_view"], "framed");
-  assert!(restored["reference"].is_null());
+  assert_eq!(restored["reference"], pair["reference"]);
   app.send(json!({"op":"source_back"}))?;
   let back = app.ready()?;
+  assert!(back["reference"].is_null());
   assert_eq!(back["at"], start["at"]);
   assert!(back["source"].is_null());
   ensure!(before == docs()?, "inspection wrote a document");

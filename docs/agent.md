@@ -323,6 +323,8 @@ The example opens the recording under **Dawn over the ridge** at 0.75 seconds in
 
 The list preserves repeated uses in compositing order, with a separate time for each. A transition includes a shot only while it contributes to the blend. Audio rows describe active placements on the sequence, including silent regions. The displayed sample can still be an earlier one during a seek. The optional `at` on `inspect_frame_input` checks the displayed time of the whole list. The row and ID must agree. Following a row pauses at the displayed time and opens its local sample. These requests do not create edits.
 
+A link opened with `inspect_frame_input` or `inspect_input` can lead to an item where the active camera comparison is unavailable. `source_back` restores the parent's live comparison and guide setting when still applicable. `select_source` with a null ID returns directly to the parked sequence. Pick a different item from the library to start a new path. A revision comparison chosen during inspection takes priority.
+
 ### Inspect the same guide through both cameras
 
 In a shot camera comparison press G or toggle the guide icon to see the inspected placement's measured subject in each output. The pair starts with the overlay off. Its setting is independent of the Canvas and Scene controls.

@@ -2,6 +2,7 @@
 //! list. Going back should recover the previous row, including a partially
 //! scrolled thumbnail. Store identities and offsets, never cloned lists.
 use super::{Group, Library, Model, Scope};
+use crate::model::{CameraReturn, ReferenceSource};
 use gpui::{point, px};
 use review_core::{Id, Time};
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,8 @@ pub(super) struct Departure {
   scope: Scope,
   #[serde(default)]
   frame_offset: f32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  camera: Option<CameraReturn>,
   pub(super) rows: [Option<Anchor>; Scope::ALL.len()],
 }
 
@@ -120,8 +123,9 @@ impl Library {
   }
 
   pub fn follow(&mut self, model: &mut Model, id: Id, at: Time) -> anyhow::Result<()> {
-    let before = Departure {
+    let mut before = Departure {
       owner: model.source.clone(),
+      camera: CameraReturn::capture(model),
       scope: model.scope,
       frame_offset: self.frame_offset(),
       rows: Scope::ALL.map(|s| self.group(s).anchor()),
@@ -131,11 +135,24 @@ impl Library {
       self.frame_scroll = Default::default();
     }
     if before.owner != model.source && before.owner.as_ref() == model.parent_id() {
+      before.camera = before.camera.filter(|camera| camera.suspended(model));
       self.departures.push(before);
     }
     self.reconcile(model);
     self.reveal(model);
     Ok(())
+  }
+
+  /// Resolve after navigating back, before reconcile consumes the link.
+  pub fn camera_on_return(&self, m: &Model) -> Option<ReferenceSource> {
+    self
+      .departures
+      .iter()
+      .rev()
+      .find(|stop| stop.owner == m.source)?
+      .camera
+      .as_ref()?
+      .restore(m)
   }
 
   /// A direct library selection starts a fresh path, leaving the new

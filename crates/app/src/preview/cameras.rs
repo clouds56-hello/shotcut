@@ -3,25 +3,6 @@
 //! input samples, grade stack and both transition clocks stay untouched.
 use super::*;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum CameraPair {
-  None,
-  Clip,
-  Suggestion,
-  Original,
-}
-
-impl CameraPair {
-  pub(super) fn for_view(m: &Model) -> Self {
-    match m.reference.as_ref().map(|r| &r.source) {
-      Some(model::ReferenceSource::ShotOriginal { .. }) => Self::Original,
-      Some(model::ReferenceSource::ShotCameras { .. }) => Self::Suggestion,
-      Some(model::ReferenceSource::ClipFraming { .. }) => Self::Clip,
-      _ => Self::None,
-    }
-  }
-}
-
 /// Preserve the clocks and lens that produced the displayed pair, even
 /// when the playhead has already moved to another side of a transition.
 #[derive(serde::Serialize)]

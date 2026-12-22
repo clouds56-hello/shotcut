@@ -778,6 +778,12 @@ Check the four scopes and the sequence strip with real GPUI event delivery and f
 
 The V1 project switcher in `src/review/projects/switcher.rs` measured the actual viewport before revealing the active tab. Reuse that behavior on selection and resize. V1 `src/review/projects/tabs.rs` kept separate project state for tabs. Here every tab reads the same working project and only parks local review positions. The name and count pattern in `src/review/files/view.rs` applies to four collections in one browser.
 
+### Return to a camera comparison after following an input
+
+Open a comparison on the sequence, follow a shot to a clip, open the clip's own framing comparison and inspect the recording. Back should restore each comparison at its own time with its own guides. Leave the edit documents unchanged. Check the same route with a live camera update, a removed proposal, a deliberate change of comparison and a viewer update halfway through the trip.
+
+V1 recovered an input by its identity after rescanning. Apply that principle to the existing V2 source route. Keep the owner and viewing preference with the parked library position and resolve them against the current working graph.
+
 ### Return to the same place in a large library
 
 A reviewer can scroll past 200 selections, follow the active shot to an input, inspect its original drawing or recording and come back. The clock and the selected part return, but the library is sometimes left on another tab or another part of the list. Keep the state of the original browser while following links. Preserve the distinction between deliberately browsing a different collection and making a temporary trip from the inspector. A direct library pick should still open its neighbours.

@@ -614,6 +614,19 @@ impl Review {
       .to_owned()
   }
 
+  /// Always rebuild a camera comparison from the working graph.
+  fn open_camera_pair(&mut self, source: model::ReferenceSource) {
+    self.alternatives.cancel();
+    self.versions.reset_pair();
+    self.model.alignment = model::Alignment::Placement;
+    self.model.alignment_pinned = false;
+    self.model.reference = Some(model::Reference {
+      source,
+      project: self.model.project.clone(),
+    });
+    self.comparison_changed();
+  }
+
   fn comparison_changed(&mut self) {
     self.drag = None;
     self.folders.follow_comparison(&self.model);
@@ -1300,6 +1313,9 @@ impl Review {
     let scrubbing = matches!(action, Scrub { .. });
     let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
     let inspecting_side = matches!(action, InspectTransition { .. });
+    let returning = self.model.source.is_some()
+      && (matches!(action, SourceBack {} | SelectSource { id: None, .. })
+        || matches!(&action,SelectSequence{id} if self.model.sequence.as_ref()==Some(id)));
     let time_only = matches!(
       action,
       Seek { .. } | Step { .. } | SelectShot { .. } | StepFramingRange { .. }
@@ -1710,15 +1726,7 @@ impl Review {
           );
           model::ReferenceSource::ShotCameras { guides: false }
         };
-        self.alternatives.cancel();
-        self.versions.reset_pair();
-        self.model.alignment = model::Alignment::Placement;
-        self.model.alignment_pinned = false;
-        self.model.reference = Some(model::Reference {
-          source,
-          project: self.model.project.clone(),
-        });
-        self.comparison_changed();
+        self.open_camera_pair(source);
         if !original {
           self.reveal_camera_comparison();
         }
@@ -1734,15 +1742,9 @@ impl Review {
         );
         ensure!(!self.versions.busy(), "Wait for History to finish");
         let clip = self.model.source.clone().context("Select a clip")?;
-        self.alternatives.cancel();
-        self.versions.reset_pair();
         self.model.set_view_mode(model::Mode::Camera)?;
         self.model.clip_view = model::ClipView::Framed;
-        self.model.reference = Some(model::Reference {
-          source: model::ReferenceSource::ClipFraming { clip },
-          project: self.model.project.clone(),
-        });
-        self.comparison_changed();
+        self.open_camera_pair(model::ReferenceSource::ClipFraming { clip });
       }
       Mode { mode } => {
         self.model.set_view_mode(mode)?;
@@ -2333,6 +2335,13 @@ impl Review {
       || self.model.shot_pair_expired()
     {
       self.compare_version(None)?;
+    }
+    if returning
+      && !self.versions.busy()
+      && self.versions.proposal.is_none()
+      && let Some(source) = self.library.camera_on_return(&self.model)
+    {
+      self.open_camera_pair(source);
     }
     let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();
     if new_view {

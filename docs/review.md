@@ -295,6 +295,8 @@ Choose the frame icon in **Library** to see **This frame**. Read down from the s
 
 Click a row to pause and inspect that input at its own time. Use the back arrow to return to the picture you followed. For example, in the First Light sequence at 0.750 seconds the original opens at 1.000 seconds. Click the frame icon again to resume browsing. Existing filters and the search query stay in place in the full library.
 
+If you leave **Original**, **Suggestion** or a clip framing comparison to inspect an input, the input may only have one view. Go back to recover the pair at the previous time. Each step remembers its own comparison. A lens change made while you were away appears when you return. If a linked shot keeps both panes open and you close them with **B**, they stay closed on return.
+
 Moving thumbnails can reuse nearby pictures. Pause to request the exact sample. The list follows enabled inputs, including animated controllers and active sound placements. It does not measure pixel coverage or audibility.
 
 ## Distinguish the input from its placements

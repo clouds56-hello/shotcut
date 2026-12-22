@@ -182,3 +182,115 @@ fn keep_the_source_of_the_displayed_transition_and_show_gaps_for_composites() ->
   assert_eq!(documents(&project)?, saved);
   app.quit()
 }
+
+#[test]
+fn return_through_the_clip_and_original_to_the_paired_timeline() -> Result<()> {
+  let (_tmp, project, app) = fixture("camera-return", 1100, 760)?;
+  let saved = documents(&project)?;
+  app.ready()?;
+  app.send(seek(3, 4))?;
+  app.send(json!({"op":"frame_inputs","open":true}))?;
+  app.send(json!({"op":"compare_shot_original"}))?;
+  let paired = key(&app, "g")?;
+  assert_eq!(paired["guides"], true);
+  let single = app.click_control("frame-input-1")?;
+  assert_eq!(single["source"], "summit");
+  assert!(single["reference"].is_null());
+  app.send(json!({"op":"compare_framing"}))?;
+  let clip = key(&app, "2")?;
+  assert_eq!(clip["clip_view"], "gate");
+  assert_eq!(clip["reference"]["kind"], "clip_framing");
+  let raw = app.click_control("frame-input-1")?;
+  assert_eq!(raw["source"], "ridge");
+  assert_eq!(raw["at"], json!(Time::seconds(1)));
+  assert!(raw["reference"].is_null());
+  app.send(seek(3, 2))?;
+  let parent = app.click_control("frame-back")?;
+  for field in ["at", "source", "reference", "clip_view", "suggested_frame"] {
+    assert_eq!(parent[field], clip[field], "{field}");
+  }
+  let returned = app.click_control("frame-back")?;
+  for field in [
+    "at",
+    "sequence",
+    "placement",
+    "reference",
+    "shown_original",
+    "guides",
+    "token",
+  ] {
+    assert_eq!(paired[field], returned[field], "{field}");
+  }
+  app.capture("back")?;
+
+  // The original pair still works inside the shot. Closing it deliberately
+  // there must not reopen it at the previous stop.
+  let direct = app.click_control("frame-input-0")?;
+  assert_eq!(direct["source"], "opening");
+  assert_eq!(direct["reference"], paired["reference"]);
+  key(&app, "b")?;
+  let closed = app.click_control("frame-back")?;
+  assert!(closed["reference"].is_null());
+
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  let proposed = key(&app, "g")?;
+  app.click_control("frame-input-2")?;
+  let back = key(&app, "escape")?;
+  assert_eq!(back["reference"], proposed["reference"]);
+  assert_eq!(back["shown_shot_cameras"], proposed["shown_shot_cameras"]);
+  assert_eq!(back["guides"], true);
+  assert_eq!(documents(&project)?, saved);
+  app.quit()
+}
+
+#[test]
+fn revalidate_a_return_after_an_edit_and_respect_explicit_navigation() -> Result<()> {
+  let (_tmp, project, app) = fixture("camera-return-live", 1100, 760)?;
+  let start = app.ready()?;
+  app.send(seek(3, 4))?;
+  let open = || -> Result<Value> {
+    app.send(json!({"op":"compare_shot_original"}))?;
+    let paired = app.ready()?;
+    app.send(json!({"op":"inspect_input","id":"ridge","at":{"ticks":1,"scale":1}}))?;
+    assert!(app.ready()?["reference"].is_null());
+    Ok(paired)
+  };
+  let prior = open()?;
+  let result = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"set_camera","id":"opening","camera":{"zoom":1.75,"roll":2.}}]}))?;
+  app.wait(|v| v["token"] == result["token"])?;
+  app.send(json!({"op":"source_back"}))?;
+  let live = app.ready()?;
+  assert_eq!(live["shown_original"]["camera"]["zoom"], 1.75);
+  assert_ne!(
+    live["shown_original"]["outline"],
+    prior["shown_original"]["outline"]
+  );
+  key(&app, "b")?;
+  let saved = documents(&project)?;
+
+  open()?;
+  app.send(json!({"op":"select_source","id":"sky"}))?;
+  app.send(json!({"op":"source_back"}))?;
+  assert!(app.ready()?["reference"].is_null());
+  open()?;
+  app.send(json!({"op":"compare_base"}))?;
+  let history = app.wait(|v| v["reference"]["kind"] == "base" && v["ready"] == true)?;
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["reference"], history["reference"]);
+  key(&app, "b")?;
+  assert_eq!(documents(&project)?, saved);
+
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  app.send(json!({"op":"inspect_input","id":"ridge","at":{"ticks":1,"scale":1}}))?;
+  app.ready()?;
+  let removed = app.send(json!({"op":"apply","token":result["token"],"edits":[
+    {"op":"set_suggested_camera","id":"summit","suggestion":null}]}))?;
+  app.wait(|v| v["token"] == removed["token"])?;
+  app.send(json!({"op":"source_back"}))?;
+  let stale = app.ready()?;
+  assert_eq!(stale["suggested_shots"], 0);
+  assert!(stale["reference"].is_null());
+  app.quit()
+}

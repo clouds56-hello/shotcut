@@ -1,7 +1,7 @@
 //! Latest-frame scheduling. Thumbnail work yields at every picture. The
 //! render worker owns one Metal device and sends retained surfaces to GPUI.
 use crate::{
-  model::{self, Mode, Model, Visibility},
+  model::{self, CameraPair, Mode, Model, Visibility},
   transport::Subject,
 };
 use anyhow::{Context, Result};
@@ -83,7 +83,6 @@ pub struct Still {
 
 mod cameras;
 mod inputs;
-use cameras::CameraPair;
 pub use cameras::ProjectedGuide;
 pub(crate) use inputs::{FrameInput, InputRole};
 mod observer;
@@ -125,7 +124,7 @@ struct Request {
   reference: Option<Arc<Project>>,
   mode: Mode,
   clip_view: model::ClipView,
-  camera_pair: CameraPair,
+  camera_pair: Option<CameraPair>,
   alignment: model::Alignment,
   inspect_outgoing: Option<Id>,
   pose: Observer,
@@ -181,7 +180,7 @@ impl Request {
       || !project.clip(id).is_ok_and(|c| c.suggested_camera.is_some())
     {
       ClipView::Original
-    } else if reference && self.camera_pair == CameraPair::Clip {
+    } else if reference && self.camera_pair == Some(CameraPair::Clip) {
       if self.clip_view == ClipView::Framed {
         ClipView::Gate
       } else {
@@ -274,7 +273,9 @@ impl Request {
       };
       let raw_source = matches!(&self.subject, Subject::Source(id)
         if project.clip(id).is_err() && project.shot(id).is_err());
-      if reference && (self.archived || self.camera_pair == CameraPair::Original) || raw_source {
+      if reference && (self.archived || self.camera_pair == Some(CameraPair::Original))
+        || raw_source
+      {
         engine.with_originals(render)
       } else {
         render(engine)
@@ -391,7 +392,7 @@ impl Request {
         inspection.frame(&picture, &mut pose);
         trails::Reading::capture(project, &picture, &inspection.query)
       });
-    let original = reference && self.camera_pair == CameraPair::Original;
+    let original = reference && self.camera_pair == Some(CameraPair::Original);
     let solo = if original {
       None
     } else {
@@ -795,7 +796,7 @@ fn run(
         valid
       };
       let live = job.pane(false, &current);
-      let (mut other, original) = if job.camera_pair == CameraPair::Original {
+      let (mut other, original) = if job.camera_pair == Some(CameraPair::Original) {
         live
           .as_ref()
           .and_then(|pane| pane.original(job.inspect_outgoing.as_ref()))
@@ -805,7 +806,7 @@ fn run(
       };
       let cameras = other
         .as_mut()
-        .filter(|_| job.camera_pair == CameraPair::Suggestion)
+        .filter(|_| job.camera_pair == Some(CameraPair::Suggestion))
         .map(Pane::preview_cameras)
         .unwrap_or_default();
       let read = incoming.comparison(
@@ -1201,7 +1202,7 @@ impl Preview {
           reference: m.reference.as_ref().map(|r| r.project.clone()),
           alignment: m.alignment,
           clip_view: m.clip_view,
-          camera_pair: CameraPair::for_view(m),
+          camera_pair: m.camera_pair(),
           mode: m.view_mode(),
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.pose(),
