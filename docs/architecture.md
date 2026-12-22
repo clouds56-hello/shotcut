@@ -110,6 +110,8 @@ Before an upcoming cut the render worker can request speculative CPU reads for t
 
 Prefer an exact input match when moving a prepared reader into the active four-cursor cache. After a skipped cut entry of up to 200 ms, allow an already primed reader to decode forward by up to 125 ms of source time. A reader must already support continuous forward selection to that instant. Always sample the requested time. Reject a rewind or a distant request. Compare the current media description, resolved path and file stamp again. A nonblocking receive, a fresh reply channel per cut and an epoch change on invalidation keep seeks independent of outstanding reads. A disconnected, late or failed preparation falls back to normal source resolution. A read already inside the media framework may still finish on the helper. The receiver is discarded on changes to the view or the local media mapping.
 
+A paused Camera seek can reuse that worker for one visible reference input. Resolve both sides and apply visibility before selecting work. Skip gaps, identical media times, active proxies and inputs a cursor can continue to read. The renderer draws the working side while the helper reads the other sample. If the helper is still busy with an old job when the first draw ends, claim this request locally and leave the queued task inert. Otherwise only the render worker waits for this exact sample, checking for cancellation. The usual file and sample checks apply. Unused offers expire with the pair. Both surfaces still come from the same device and reach the viewer together.
+
 ## History and collaboration
 
 | State | Persistence | What changes it |

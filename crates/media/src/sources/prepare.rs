@@ -43,6 +43,18 @@ impl PreparedVideo {
   pub const LIMIT: usize = 2;
   pub const SAMPLE_BUDGET: u64 = 80 * 1024 * 1024;
 
+  fn supported(size: review_core::Size) -> bool {
+    u64::from(size.width) * u64::from(size.height) <= 4096 * 2160
+  }
+
+  /// Reserve two padded BGRA buffers before starting a read. Check
+  /// the actual plane sizes again when the reader changes hands.
+  pub fn fits(size: review_core::Size, remaining: u64) -> bool {
+    let row = (u64::from(size.width) * 4).next_multiple_of(128);
+    let height = u64::from(size.height).next_multiple_of(32);
+    Self::supported(size) && row.saturating_mul(height).saturating_mul(2) <= remaining
+  }
+
   /// The playhead skipped the entry sample. Offer the reader for a
   /// bounded forward decode only. The caller still requests the precise
   /// input time and the ordinary selector owns the returned image.
@@ -107,7 +119,7 @@ impl MediaRoot {
       anyhow::bail!("expected video")
     };
     ensure!(
-      u64::from(size.width) * u64::from(size.height) <= 4096 * 2160,
+      PreparedVideo::supported(size),
       "skip speculative decoding above 4K"
     );
     source.prime(at)?;

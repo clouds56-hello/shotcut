@@ -609,6 +609,57 @@ fn prime_a_local_movie_and_reject_an_original_changed_after_priming() -> Result<
 }
 
 #[test]
+fn a_comparison_offer_expires_with_its_pair_and_preserves_both_frames() -> Result<()> {
+  use review_media::{Engine, MediaRoot};
+  let tmp = tempfile::tempdir()?;
+  recording(&tmp.path().join("pair.mp4"), "320x180")?;
+  let root = MediaRoot::new(tmp.path())?;
+  let (project, id) = proxy_fixture(&root, "pair.mp4")?;
+  let media = root.import("pair.mp4", false)?;
+  let mut engine = Engine::new(root.clone())?;
+  let at = Time::millis;
+  let draw = |engine: &mut Engine, ms| -> Result<()> {
+    let picture = project.source_picture(&id, at(ms))?;
+    let frame = engine.picture(&project, &picture, picture.size)?;
+    let image = engine.renderer.capture(&frame)?;
+    let pixel = image.pixel(140, 90);
+    assert_eq!(pixel[0] > 200, ms < 500);
+    assert_eq!(pixel[2] > 200, ms >= 500);
+    assert_eq!(engine.frame_times(&id).unwrap().current, at(ms));
+    Ok(())
+  };
+  assert!(!engine.can_continue_video(&media, at(600)));
+  let reader = root.prepare_video(&media, at(100), true)?;
+  engine.start_measurement();
+  engine.monitor_frame(|engine| -> Result<()> {
+    draw(engine, 600)?;
+    engine.offer_monitor_video(reader);
+    draw(engine, 100)
+  })?;
+  let used = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(used.cursors, 2);
+  assert_eq!(used.opened, 1);
+  assert_eq!(used.preparation.unwrap().adopted, 1);
+  assert!(engine.can_continue_video(&media, at(200)));
+  assert!(engine.can_continue_video(&media, at(700)));
+  assert!(!engine.can_continue_video(&media, at(0)));
+  let unused = root.prepare_video(&media, at(0), true)?;
+  engine.start_measurement();
+  engine.monitor_frame(|engine| -> Result<()> {
+    draw(engine, 700)?;
+    engine.offer_monitor_video(unused);
+    draw(engine, 200)
+  })?;
+  // A later thumbnail cannot adopt a cancelled reference.
+  draw(&mut engine, 0)?;
+  let cold = engine.finish_measurement().unwrap().inputs;
+  assert_eq!(cold.preparation.unwrap().adopted, 0);
+  assert_eq!(cold.opened, 1);
+  assert_eq!(cold.reader.seeks, 1);
+  Ok(())
+}
+
+#[test]
 fn filmstrips_leave_both_parked_cameras_ready_for_the_next_frame() -> Result<()> {
   use review_core::SampleWindow;
   use review_media::{Engine, MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles};

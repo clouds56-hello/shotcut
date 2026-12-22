@@ -1,6 +1,6 @@
-//! A single worker prepares the first video samples beyond the rolling
-//! window. Only the render worker can adopt a cursor. It never waits for
-//! the result, even during a seek or a change to a directory mapping.
+//! One worker primes approaching cuts during playback or reads the
+//! second visible frame during a paired seek. Rolling playback never
+//! waits for a speculative cut. Only the render worker adopts readers.
 use super::{Mode, Request, Subject, Visibility};
 use review_core::{Cut, Id, MediaKind, Object, Project, Time};
 use review_media::{MediaRoot, PreparedVideo};
@@ -11,8 +11,11 @@ use std::sync::{
   mpsc::{self, Receiver, SyncSender},
 };
 
+mod comparison;
 mod seams;
 use seams::Seams;
+
+type Read = Box<dyn FnOnce() + Send>;
 
 const LEAD_MS: u64 = 900;
 
@@ -45,7 +48,7 @@ impl Drop for Pending {
 
 #[derive(Default)]
 pub(super) struct Incoming {
-  worker: Option<SyncSender<Plan>>,
+  worker: Option<SyncSender<Read>>,
   pending: Option<Pending>,
   seams: Option<Seams>,
 }
@@ -101,11 +104,7 @@ impl Plan {
       };
       let proxy = self.proxies.find(&sample.media, media, sample.at);
       let size = proxy.map_or(size, |file| file.index.size);
-      // Reserve for two padded BGRA frames before asking a decoder for
-      // the second layer. Debit actual plane sizes once they are ready.
-      let row = (u64::from(size.width) * 4).next_multiple_of(128);
-      let height = u64::from(size.height).next_multiple_of(32);
-      if row.saturating_mul(height).saturating_mul(2) > remaining {
+      if !PreparedVideo::fits(size, remaining) {
         continue;
       }
       if last.get(&sample.media).is_some_and(|at| {
@@ -143,13 +142,13 @@ impl Plan {
   }
 }
 
-fn launch() -> Option<SyncSender<Plan>> {
-  let (tx, rx) = mpsc::sync_channel::<Plan>(1);
+fn launch() -> Option<SyncSender<Read>> {
+  let (tx, rx) = mpsc::sync_channel::<Read>(1);
   std::thread::Builder::new()
     .name("incoming video".into())
     .spawn(move || {
-      while let Ok(plan) = rx.recv() {
-        plan.prepare();
+      while let Ok(read) = rx.recv() {
+        read();
       }
     })
     .ok()?;
@@ -157,6 +156,16 @@ fn launch() -> Option<SyncSender<Plan>> {
 }
 
 impl Incoming {
+  fn dispatch(&mut self, read: impl FnOnce() + Send + 'static) -> bool {
+    if self.worker.is_none() {
+      self.worker = launch();
+    }
+    self
+      .worker
+      .as_ref()
+      .is_some_and(|worker| worker.try_send(Box::new(read)).is_ok())
+  }
+
   pub(super) fn cancel(&mut self) {
     self.seams = None;
     self.pending = None;
@@ -247,12 +256,6 @@ impl Incoming {
       let c = previous?;
       Some((c.shot.clone(), t.sample_since(c.span.start).ok()?))
     });
-    if self.worker.is_none() {
-      self.worker = launch();
-    }
-    let Some(worker) = self.worker.as_ref() else {
-      return;
-    };
     let (reply, ready) = mpsc::sync_channel(PreparedVideo::LIMIT);
     let cancelled = Arc::new(AtomicBool::new(false));
     let plan = Plan {
@@ -268,7 +271,7 @@ impl Incoming {
       cancelled: cancelled.clone(),
       reply,
     };
-    if worker.try_send(plan).is_ok() {
+    if self.dispatch(move || plan.prepare()) {
       self.pending = Some(Pending {
         due,
         epoch: job.epoch,

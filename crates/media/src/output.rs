@@ -54,6 +54,18 @@ impl Engine {
     result
   }
 
+  /// Scheduling hint only. A draw still checks the path, file stamp,
+  /// description and sample before borrowing a cursor.
+  pub fn can_continue_video(&self, media: &review_core::Media, at: Time) -> bool {
+    self.sources.can_continue_video(media, at)
+  }
+
+  /// Offer a concurrently decoded input for the second pane of the
+  /// current monitor frame. Unused offers expire at the end of the pair.
+  pub fn offer_monitor_video(&mut self, reader: crate::PreparedVideo) {
+    self.sources.prepare_frame([reader]);
+  }
+
   /// Keep the readers used in this advancing frame, including both
   /// monitors and every layer of a transition. A superseded 4K cursor
   /// can otherwise hold two large surfaces and its own decoder queue

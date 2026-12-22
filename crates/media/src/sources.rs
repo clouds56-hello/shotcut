@@ -406,6 +406,7 @@ impl Sources {
   }
 
   pub(crate) fn end_monitor(&mut self, marker: u64) {
+    self.prepared.clear();
     self.monitor = Some((marker, self.clock));
     self.window.finish(marker);
   }
@@ -414,7 +415,6 @@ impl Sources {
     self.clock
   }
   pub(crate) fn retire_unused(&mut self, marker: u64) {
-    self.prepared.clear();
     self
       .videos
       .retain(|reader| reader.used > marker || self.window.needs(reader.inserted));
@@ -519,6 +519,13 @@ impl Sources {
   // Keep the nearest usable cursor for each advancing stream. If all are
   // far away, recycle the coldest slot. The limit applies across the entire
   // worker, including thumbnails, comparisons and repeated uses in a shot.
+  pub(crate) fn can_continue_video(&self, media: &Media, at: review_core::Time) -> bool {
+    self
+      .videos
+      .iter()
+      .any(|c| &c.media == media && c.source.can_continue(at))
+  }
+
   fn video(
     &mut self,
     path: &Path,

@@ -251,3 +251,67 @@ fn a_slow_scrub_shows_intermediate_pairs_and_discards_stale_coordinates() -> Res
   assert_eq!(app.ready()?["at"], end["at"]);
   app.quit()
 }
+
+#[test]
+fn seek_two_clocks_of_one_recording_and_keep_a_single_complete_pair() -> Result<()> {
+  let (_tmp, project, app) = fixture("pair-seek", 1400, 890)?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  app.ready()?;
+  let run = || -> Result<Value> {
+    app.send(json!({"op":"start_trace","capacity":512}))?;
+    for ms in [2400, 2200, 1900, 1600, 1300, 900, 600, 330, 100] {
+      app.send(seek(ms, 1000))?;
+      let pair = app.ready()?;
+      assert_eq!(pair["sides"], 2);
+      assert_eq!(pair["shown_a_at"], pair["at"]);
+      assert_eq!(pair["shown_b_at"], pair["at"]);
+      assert!(pair["comparison_error"].is_null());
+    }
+    let trace = app.send(json!({"op":"finish_trace"}))?;
+    assert_eq!(trace["loading_paints"], json!({"primary":0,"reference":0}));
+    Ok(trace)
+  };
+  let parallel = |log: &Value| {
+    log["renders"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|r| r["inputs"]["preparation"]["adopted"] == 1)
+      .count()
+  };
+  // One decoded frame supplies both versions when their clocks match.
+  let same = run()?;
+  assert_eq!(parallel(&same), 0);
+  app.send(json!({"op":"compare","revision":null}))?;
+  let before = app.ready()?;
+  let time = review_core::Time::millis;
+  let edit = app.send(json!({"op":"apply","token":before["token"],"edits":[
+    {"op":"set_time_map","id":"opening","time_map":[
+      {"at":time(0),"input":time(0)},{"at":time(2500),"input":time(1250)}
+    ]}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let files = documents(&project)?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  app.ready()?;
+  let different = run()?;
+  ensure!(parallel(&different) > 0, "no independent seek adopted");
+  for render in different["renders"].as_array().unwrap() {
+    assert_eq!(render["failed"], false);
+    assert_eq!(render["presentation"]["surfaces"], 2);
+    assert!(render["inputs"]["cursors"].as_u64().unwrap() <= 4);
+  }
+  // Returning from a different view forces a regular redraw at exactly
+  // the same time. Check the actual pixels of both panes together.
+  app.send(seek(21, 10))?;
+  let moved = app.capture("seek")?;
+  app.send(json!({"op":"mode","mode":"canvas"}))?;
+  app.ready()?;
+  app.send(json!({"op":"mode","mode":"camera"}))?;
+  let drawn = app.capture("redraw")?;
+  ensure!(monitor_distance(&moved, &drawn) < 0.1);
+  assert!(files == documents(&project)?);
+  app.quit()
+}

@@ -12,6 +12,7 @@ use review_media::{
 };
 use review_render::{Guides, Observer};
 use std::{
+  borrow::Cow,
   collections::{BTreeMap, VecDeque},
   sync::{
     Arc,
@@ -133,11 +134,32 @@ struct Request {
 }
 
 enum ViewSample {
-  Sequence(Box<review_core::Frame>),
+  Sequence(Box<review_core::Frame>, Option<model::SoloFrame>),
   Picture(Box<Picture>),
 }
 
+/// A planned pane always carries the project that resolved its clock.
+/// A missing pane is a gap. A failed pane keeps its own error.
+struct Pane<'a> {
+  project: &'a Project,
+  reference: bool,
+  sample: Result<ViewSample>,
+}
+
 impl Request {
+  fn visibility(&self, reference: bool) -> Cow<'_, Visibility> {
+    if reference && self.archived {
+      // An archived picture ignores temporary working-side changes.
+      Cow::Owned(Visibility::default())
+    } else if reference && let Some(pass) = &self.before_grade {
+      let mut before = self.visibility.clone();
+      before.bypassed.insert(pass.clone());
+      Cow::Owned(before)
+    } else {
+      Cow::Borrowed(&self.visibility)
+    }
+  }
+
   fn viewpoints(&self, p: &Project) -> model::Viewpoints {
     match &self.subject {
       Subject::Sequence(_) => model::Viewpoints::Film,
@@ -195,44 +217,57 @@ impl Request {
           let picture = p.picture(&sample.cut.shot, sample.local)?;
           return Ok(Some(ViewSample::Picture(Box::new(picture))));
         }
-        Ok(Some(ViewSample::Sequence(Box::new(
-          p.frame(id, sample.at)?,
-        ))))
+        let mut frame = p.frame(id, sample.at)?;
+        let solo = self.visibility(reference).frame(p, &mut frame);
+        Ok(Some(ViewSample::Sequence(Box::new(frame), solo)))
       }
     }
+  }
+
+  fn pane(&self, reference: bool, current: &dyn Fn() -> bool) -> Option<Pane<'_>> {
+    if !current() {
+      return None;
+    }
+    let project = if reference {
+      self.reference.as_deref()?
+    } else {
+      &self.project
+    };
+    Some(Pane {
+      project,
+      reference,
+      sample: self.resolve(project, reference).transpose()?,
+    })
   }
 
   fn render(
     &self,
     engine: &mut Engine,
     target: &mut MonitorTarget,
-    reference: bool,
+    pane: Option<Pane<'_>>,
     current: &dyn Fn() -> bool,
   ) -> Option<MonitorImage> {
+    let Pane {
+      project,
+      reference,
+      sample,
+    } = pane?;
     if !current() {
       return None;
     }
-    let project = if reference {
-      self.reference.as_ref()?
-    } else {
-      &self.project
-    };
-    self.resolve(project, reference).transpose().map(|sample| {
-      sample
-        .and_then(|sample| {
-          let render = |engine: &mut Engine| {
-            self.render_sample(engine, target, project, sample, reference, current)
-          };
-          let raw_source = matches!(&self.subject, Subject::Source(id)
-            if project.clip(id).is_err() && project.shot(id).is_err());
-          if reference && self.archived || raw_source {
-            engine.with_originals(render)
-          } else {
-            render(engine)
-          }
-        })
-        .map_err(MonitorError::from)
-    })
+    let result = sample.and_then(|sample| {
+      let render = |engine: &mut Engine| {
+        self.render_sample(engine, target, project, sample, reference, current)
+      };
+      let raw_source = matches!(&self.subject, Subject::Source(id)
+        if project.clip(id).is_err() && project.shot(id).is_err());
+      if reference && self.archived || raw_source {
+        engine.with_originals(render)
+      } else {
+        render(engine)
+      }
+    });
+    Some(result.map_err(MonitorError::from))
   }
 
   fn render_sample(
@@ -245,22 +280,8 @@ impl Request {
     current: &dyn Fn() -> bool,
   ) -> Result<Still> {
     let max = self.screen.edge;
-    let mut first;
-    let visibility = if reference && self.archived {
-      // A is an archived picture. The working side can keep its
-      // temporary layer, light and grade overrides throughout comparison.
-      first = Visibility::default();
-      &first
-    } else if reference && let Some(pass) = &self.before_grade {
-      first = self.visibility.clone();
-      first.bypassed.insert(pass.clone());
-      &first
-    } else {
-      &self.visibility
-    };
     let mut picture = match sample {
-      ViewSample::Sequence(mut frame) => {
-        let solo = visibility.frame(project, &mut frame);
+      ViewSample::Sequence(frame, solo) => {
         let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
         anyhow::ensure!(current(), "render superseded");
         let style = if self.warnings {
@@ -338,7 +359,9 @@ impl Request {
         inspection.frame(&picture, &mut pose);
         trails::Reading::capture(project, &picture, &inspection.query)
       });
-    let solo = visibility.picture(project, &mut picture, mode);
+    let solo = self
+      .visibility(reference)
+      .picture(project, &mut picture, mode);
     let framing = if let Subject::Source(id) = &self.subject
       && self.source_view(project, id, reference) == model::ClipView::Gate
     {
@@ -734,11 +757,23 @@ fn run(
         }
         valid
       };
+      let live = job.pane(false, &current);
+      let other = job.pane(true, &current);
+      let read = incoming.comparison(
+        &engine,
+        &job,
+        live.as_ref(),
+        other.as_ref(),
+        &root,
+        &proxies,
+      );
       let render = |engine: &mut Engine| {
-        (
-          job.render(engine, &mut primary, false, &current),
-          job.render(engine, &mut comparison, true, &current),
-        )
+        let image = job.render(engine, &mut primary, live, &current);
+        if let Some(reader) = read.and_then(|read| read.finish(&current)) {
+          engine.offer_monitor_video(reader);
+        }
+        let reference = job.render(engine, &mut comparison, other, &current);
+        (image, reference)
       };
       let (image, reference) = if job.advancing {
         let prepared = incoming.take(job.epoch, job.at);

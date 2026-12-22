@@ -911,6 +911,12 @@ A mouse-up can arrive over a different panel before another move event. [Native 
 
 Run `cargo test --release --locked -p clip-review-v2 --features visual-tests --test native measure_continuous_scrubs -- --ignored --test-threads=1 --nocapture` for a longer sweep in both directions. The [measurement](../crates/app/tests/native/gestures/performance.rs) counts changes submitted by GPUI before the button is released. Physical display timing is outside this test.
 
+### Compare one recording at different speeds
+
+The [paired seek check](../crates/app/tests/native/gestures.rs) starts with identical clocks. Slow one occurrence to half speed, seek both edits backwards, verify adoption of an independent reference reader and compare the two monitor images with a full redraw. The [reader check](../crates/media/tests/video.rs) uses two contrasting frames of a recording. It verifies both timestamps, continuing readers and expiry of an unused offer before a thumbnail samples the same time.
+
+For a longer pass, sweep a minute of two differently ordered sequences in both directions. Alternate builds with no concurrent compilation, count complete pairs before release and measure the time to the exact target. Compare the left and right images separately at fixed times including dissolves and either side ending first. Test source framing and playback independently. A faster seek must never publish one half of a new pair.
+
 ### Drag the observer during playback
 
 The [gesture checks](../crates/app/tests/native/orbit.rs) hold delivery of a Scene picture, move the mouse repeatedly and read the monitor before releasing it. A complete front picture remains available while the worker renders a second picture or pair. One turn can finish while newer input replaces the target angle in the model. The next turn uses the newest target. A different project, input, viewing mode or edit still invalidates incompatible work. Neither quality nor the taking camera changes.
