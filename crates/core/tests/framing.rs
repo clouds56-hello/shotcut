@@ -462,3 +462,45 @@ fn distinguish_source_clearance_from_guide_clearance_in_output_pixels() {
   near(vertical.left, 460.);
   near(vertical.right, 460.);
 }
+
+#[test]
+fn shot_framing_samples_both_lenses_on_the_same_retimed_input() {
+  let mut path = proposal();
+  path["gate"] = json!({"width":360,"height":640});
+  let p = attach(&fixture(), "selection", path).unwrap();
+  let tracked = id("tracked");
+  let original = p.clone();
+  let inspect = |at| p.shot_framing_at(&tracked, at).unwrap().unwrap();
+  let reading = inspect(ms(500));
+  let shot = p.picture(&tracked, ms(500)).unwrap();
+  assert_eq!(reading.authored, shot.camera);
+  assert_eq!(reading.suggested.gate, shot.size);
+  assert_eq!(reading.suggested.at, t(2));
+  assert_eq!(reading.suggested.source_at, t(4));
+  near(reading.authored_guide_margins_px.unwrap().left, 128.);
+  assert_ne!(
+    reading.authored_guide_margins_px,
+    reading.suggested.guide_margins_px
+  );
+  assert_eq!(inspect(ms(1100)).suggested, inspect(ms(1900)).suggested);
+  assert_eq!(inspect(ms(1500)).authored_guide_margins_px, None);
+  assert!(p.shot_framing_at(&tracked, t(4)).is_err());
+  assert!(p.shot_framing_at(&id("selection"), ms(1)).is_err());
+  let outer = edit(
+    &p,
+    json!([
+      {"op":"create","id":"outer","name":"Window","object":{"kind":"shot","source":"repeat",
+        "size":{"width":640,"height":360},"duration":t(4)}}
+    ]),
+  )
+  .unwrap();
+  assert_eq!(outer.shot_framing_at(&id("outer"), ms(500)).unwrap(), None);
+  let copy = apply(&p, "tracked", "selection", false).unwrap();
+  let copied = copy.shot_framing_at(&tracked, ms(500)).unwrap().unwrap();
+  assert_eq!(copied.suggested, reading.suggested);
+  assert_eq!(
+    copied.authored_guide_margins_px,
+    copied.suggested.guide_margins_px
+  );
+  assert_eq!(p, original);
+}

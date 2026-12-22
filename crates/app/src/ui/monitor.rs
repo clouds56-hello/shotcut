@@ -708,6 +708,7 @@ impl Review {
       .items_center();
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
+        (ReferenceSource::ShotCameras, side) => self.shot_camera_label(side),
         (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {
           "Full frame · Gate"
         } else {
@@ -862,20 +863,26 @@ impl Review {
           .when(m.audio_pair(), |row| {
             let side = if reference { Audition::A } else { Audition::B };
             let active = self.audition == side;
+            let key = if reference { "listen-a" } else { "listen-b" };
             row.child(
-              button(
-                cx,
-                if reference { "listen-a" } else { "listen-b" },
-                if active && !self.transport.muted {
-                  Icon::Volume
-                } else {
-                  Icon::Muted
-                },
-                listen,
-                active,
-                Action::Audition { side },
-              )
-              .size(px(25.)),
+              self.trace_control(
+                key,
+                div().flex_none().child(
+                  button(
+                    cx,
+                    key,
+                    if active && !self.transport.muted {
+                      Icon::Volume
+                    } else {
+                      Icon::Muted
+                    },
+                    listen,
+                    active,
+                    Action::Audition { side },
+                  )
+                  .size(px(25.)),
+                ),
+              ),
             )
           }),
       );

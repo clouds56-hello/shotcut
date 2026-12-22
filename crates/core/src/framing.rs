@@ -99,6 +99,67 @@ pub struct SuggestedFrame {
   pub projected_subject: Option<[[f64; 2]; 4]>,
 }
 
+/// Two lenses on the same sample of the shot's direct input. The
+/// proposal uses the shot's output size even when the selection suggests
+/// another aspect. The authored lens includes all evaluated constraints.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ShotFraming {
+  pub shot: Id,
+  pub at: Time,
+  pub authored: Camera,
+  pub suggested: SuggestedFrame,
+  /// No reading when the guide is absent or crosses the projection plane.
+  pub authored_guide_margins_px: Option<FrameMargins>,
+}
+
+fn project_guide(
+  camera: Camera,
+  source: Size,
+  gate: Size,
+  subject: Option<[f64; 4]>,
+) -> Option<[[f64; 2]; 4]> {
+  let mut points = rectangle(subject?);
+  for point in &mut points {
+    let [x, y] = in_pixels(*point, source);
+    *point = camera.project([x, y, 0.], source, gate)?;
+  }
+  Some(points)
+}
+
+impl Project {
+  /// Do not descend into a rendered shot inside a clip. Its camera is
+  /// part of the input image, even when that shot has its own proposal.
+  pub fn shot_has_suggestion(&self, id: &Id) -> bool {
+    self
+      .shot(id)
+      .and_then(|s| self.clip(&s.source))
+      .is_ok_and(|c| c.suggested_camera.is_some())
+  }
+
+  pub fn shot_framing_at(&self, id: &Id, at: Time) -> Result<Option<ShotFraming>, Error> {
+    let shot = self.shot(id)?;
+    if at >= shot.duration {
+      return Err(invalid(id, "time outside the shot"));
+    }
+    if !self.shot_has_suggestion(id) {
+      return Ok(None);
+    }
+    let input = shot.timing(at)?.input;
+    let suggested = self.camera_suggestion_at(&shot.source, input, Some(shot.size))?;
+    let authored = self.camera_at(shot, at)?;
+    let authored_guide_margins_px =
+      project_guide(authored, suggested.size, shot.size, suggested.subject)
+        .map(|corners| FrameMargins::measure(corners, shot.size));
+    Ok(Some(ShotFraming {
+      shot: id.clone(),
+      at,
+      authored,
+      suggested,
+      authored_guide_margins_px,
+    }))
+  }
+}
+
 fn unit(v: f64) -> bool {
   (0.0..=1.0).contains(&v)
 }
@@ -304,14 +365,7 @@ impl Project {
     });
     let source_margins_px = FrameMargins::measure(corners, size);
     let subject = path.subject(at);
-    let projected_subject = subject.map(|rect| {
-      rectangle(rect).map(|uv| {
-        let [x, y] = in_pixels(uv, size);
-        camera
-          .project([x, y, 0.], size, gate)
-          .expect("flat image at the camera pivot")
-      })
-    });
+    let projected_subject = project_guide(camera, size, gate, subject);
     Ok(SuggestedFrame {
       clip: id.clone(),
       at,

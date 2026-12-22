@@ -1,10 +1,6 @@
 //! The system picker grants a local folder. The application still asks
 //! before remembering that folder or changing which originals it supplies.
-use crate::{
-  media_files::Group,
-  model::{Model, ReferenceSource},
-  review::Review,
-};
+use crate::{media_files::Group, model::Model, review::Review};
 use anyhow::{Context as _, Result, ensure};
 use gpui::Context;
 use review_agent::{FolderCheck, FolderSummary, Folders, Session};
@@ -103,12 +99,11 @@ impl Panel {
   /// Generated image comparisons use the same original inputs. A
   /// candidate file is provisional and cannot authorize a replacement.
   pub fn follow_comparison(&mut self, m: &Model) -> bool {
-    let next = m.reference.as_ref().and_then(|r| match r.source {
-      ReferenceSource::Candidate { .. }
-      | ReferenceSource::BeforeGrade { .. }
-      | ReferenceSource::ClipFraming { .. } => None,
-      _ => Some(&r.project),
-    });
+    let next = m
+      .reference
+      .as_ref()
+      .filter(|r| !r.source.is_preview())
+      .map(|r| &r.project);
     if self.matches(next) {
       return false;
     }

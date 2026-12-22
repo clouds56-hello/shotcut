@@ -79,6 +79,7 @@ pub struct Still {
   pub overlay: Overlay,
 }
 
+mod cameras;
 mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
@@ -119,6 +120,7 @@ struct Request {
   mode: Mode,
   clip_view: model::ClipView,
   original_on_a: bool,
+  suggested_on_a: bool,
   alignment: model::Alignment,
   inspect_outgoing: Option<Id>,
   pose: Observer,
@@ -640,6 +642,7 @@ struct Displayed {
   latency: Duration,
   image: Option<MonitorImage>,
   reference: Option<MonitorImage>,
+  cameras: Box<[cameras::CameraSample]>,
 }
 
 enum Ready {
@@ -761,7 +764,12 @@ fn run(
         valid
       };
       let live = job.pane(false, &current);
-      let other = job.pane(true, &current);
+      let mut other = job.pane(true, &current);
+      let cameras = other
+        .as_mut()
+        .filter(|_| job.suggested_on_a)
+        .map(Pane::preview_cameras)
+        .unwrap_or_default();
       let read = incoming.comparison(
         &engine,
         &job,
@@ -819,6 +827,7 @@ fn run(
         Instant::now() + SEEK_SETTLE
       };
       Ready::Frame(Displayed {
+        cameras,
         observer: (job.mode == Mode::Scene).then(|| job.pose.into()),
         cost,
         prefetched: false,
@@ -1153,6 +1162,7 @@ impl Preview {
           alignment: m.alignment,
           clip_view: m.clip_view,
           original_on_a: m.framing_pair(),
+          suggested_on_a: m.shot_camera_pair(),
           mode: m.view_mode(),
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.pose(),

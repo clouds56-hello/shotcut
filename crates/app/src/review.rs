@@ -1108,6 +1108,8 @@ impl Review {
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
       "camera_keys":m.camera_track.count,
+      "suggested_shots":m.suggested_shots(),
+      "shown_shot_cameras":p.shown_cameras(),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
         "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),
@@ -1599,6 +1601,26 @@ impl Review {
           reframe = true;
         }
       }
+      CompareShotCameras {} => {
+        ensure!(
+          self.model.reference.is_none(),
+          "Finish the current comparison first"
+        );
+        ensure!(!self.versions.busy(), "Wait for History to finish");
+        ensure!(
+          self.model.can_compare_shot_cameras(),
+          "Open a shot or sequence with suggested cameras in Camera view"
+        );
+        self.alternatives.cancel();
+        self.versions.reset_pair();
+        self.model.alignment = model::Alignment::Placement;
+        self.model.alignment_pinned = false;
+        self.model.reference = Some(model::Reference {
+          source: model::ReferenceSource::ShotCameras,
+          project: self.model.project.clone(),
+        });
+        self.comparison_changed();
+      }
       CompareFraming {} => {
         ensure!(
           self.model.suggestion().is_some(),
@@ -1824,7 +1846,7 @@ impl Review {
       ResetPreview {} => {
         self.model.motion_trails = false;
         self.model.clip_view = model::ClipView::Original;
-        if self.model.framing_pair() {
+        if self.model.framing_pair() || self.model.shot_camera_pair() {
           self.compare_version(None)?;
         }
         self.show_warnings = false;
@@ -1891,8 +1913,7 @@ impl Review {
           self.model.source.is_none()
             && self.model.reference_cuts().is_some()
             && !self.model.reference_only()
-            && self.model.candidate().is_none()
-            && self.model.grade_comparison().is_none(),
+            && !self.model.preview_pair(),
           "Open a sequence present on both sides to choose alignment"
         );
         self.model.alignment_pinned = true;
@@ -2188,7 +2209,9 @@ impl Review {
     {
       self.leave_comment(window, cx);
     }
-    if self.model.framing_pair() && prior_subject != self.model.subject() {
+    if (self.model.framing_pair() && prior_subject != self.model.subject())
+      || (self.model.shot_camera_pair() && !self.model.can_compare_shot_cameras())
+    {
       self.compare_version(None)?;
     }
     let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();

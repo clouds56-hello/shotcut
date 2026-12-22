@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub struct CameraTrack {
   pub count: usize,
+  /// Number of placements supported by a direct clip framing.
+  pub suggested: usize,
   pub strips: Vec<CameraStrip>,
   by_shot: BTreeMap<Id, Arc<[Time]>>,
 }
@@ -22,6 +24,7 @@ impl CameraTrack {
   pub fn build(project: &Project, cuts: &[Cut]) -> Self {
     let mut track = Self::default();
     for (index, cut) in cuts.iter().enumerate() {
+      track.suggested += usize::from(project.shot_has_suggestion(&cut.shot));
       let keys = track
         .by_shot
         .entry(cut.shot.clone())

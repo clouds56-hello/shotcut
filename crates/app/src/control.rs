@@ -84,6 +84,7 @@ pub enum Action {
     mode: crate::model::ClipView,
   },
   CompareFraming {},
+  CompareShotCameras {},
   MonitorZoom {
     scale: crate::magnify::Scale,
     center: Option<[f32; 2]>,

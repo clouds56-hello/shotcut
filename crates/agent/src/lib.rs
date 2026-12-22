@@ -264,6 +264,11 @@ pub enum Request {
     id: Id,
     revision: Option<Uuid>,
   },
+  ShotFramingAt {
+    id: Id,
+    at: Time,
+    revision: Option<Uuid>,
+  },
   CameraSuggestionAt {
     id: Id,
     at: Time,
@@ -723,6 +728,9 @@ impl Session {
           .input_timing(&id, layer.as_ref(), at)?,
       ),
       CameraKeys { id, revision } => value(self.snapshot(revision)?.camera_keys(&id)?),
+      ShotFramingAt { id, at, revision } => {
+        value(self.snapshot(revision)?.shot_framing_at(&id, at)?)
+      }
       CameraSuggestionAt {
         id,
         at,

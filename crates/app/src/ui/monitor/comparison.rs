@@ -3,10 +3,7 @@ use super::*;
 
 pub(super) fn badge(source: &ReferenceSource, reference: bool, compact: bool) -> &'static str {
   match source {
-    ReferenceSource::Candidate { .. }
-    | ReferenceSource::ClipFraming { .. }
-    | ReferenceSource::BeforeGrade { .. }
-    | ReferenceSource::Update { .. } => {
+    _ if source.is_preview() || matches!(source, ReferenceSource::Update { .. }) => {
       if reference {
         "A"
       } else {
@@ -23,6 +20,34 @@ pub(super) fn badge(source: &ReferenceSource, reference: bool, compact: bool) ->
 }
 
 impl Review {
+  pub(super) fn shot_camera_label(&self, reference: bool) -> String {
+    let default = if reference { "Suggested" } else { "In edit" };
+    let Some(shown) = self.preview.shown_cameras() else {
+      return default.into();
+    };
+    let count = shown
+      .iter()
+      .filter(|sample| sample.framing.is_some())
+      .count();
+    if reference && count == 0 {
+      return "No suggestion".into();
+    }
+    if let [sample] = shown
+      && let Some(pair) = &sample.framing
+    {
+      let zoom = if reference {
+        pair.suggested.camera.zoom
+      } else {
+        pair.authored.zoom
+      };
+      return format!("{default} · {zoom:.2}×");
+    }
+    if reference && count < shown.len() {
+      return format!("Suggested · {count}/{}", shown.len());
+    }
+    default.into()
+  }
+
   pub(super) fn gap_panel(&self, gap: Gap, reference: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let color = if reference { BLUE } else { MINT };

@@ -110,6 +110,57 @@ impl Model {
       }
     }
   }
+  pub fn preview_pair(&self) -> bool {
+    self
+      .reference
+      .as_ref()
+      .is_some_and(|pair| pair.source.is_preview())
+  }
+
+  pub fn shot_camera_pair(&self) -> bool {
+    matches!(
+      self.reference.as_ref().map(|r| &r.source),
+      Some(ReferenceSource::ShotCameras)
+    )
+  }
+
+  pub fn suggested_shots(&self) -> usize {
+    if let Some(id) = &self.source {
+      usize::from(self.project.shot_has_suggestion(id))
+    } else {
+      self.camera_track.suggested
+    }
+  }
+
+  pub fn can_compare_shot_cameras(&self) -> bool {
+    self.view_mode() == Mode::Camera && self.suggested_shots() > 0 && !self.reference_only()
+  }
+
+  /// Keep proposals live only in their own lens comparison. They must
+  /// never invalidate the authored film, its sound or its thumbnails.
+  pub(super) fn refresh_shot_cameras(&mut self, old: &Project) -> bool {
+    if !self.shot_camera_pair() {
+      return false;
+    }
+    if !self.can_compare_shot_cameras() {
+      self.reference = None;
+      return true;
+    }
+    fn path<'a>(p: &'a Project, id: &Id) -> Option<&'a review_core::CameraSuggestion> {
+      let shot = p.shot(id).ok()?;
+      p.clip(&shot.source).ok()?.suggested_camera.as_ref()
+    }
+    let changed = |id: &Id| path(&self.project, id) != path(old, id);
+    if let Some(pair) = &mut self.reference {
+      pair.project = self.project.clone();
+    }
+    if let Some(id) = &self.source {
+      changed(id)
+    } else {
+      self.cuts.iter().any(|c| changed(&c.shot))
+    }
+  }
+
   pub fn reference_only(&self) -> bool {
     self.parked.is_some()
   }

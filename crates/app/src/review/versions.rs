@@ -446,14 +446,11 @@ impl Review {
           prev.prior
         } else {
           self.versions.reset_pair();
-          self.model.reference.take().filter(|r| {
-            !matches!(
-              r.source,
-              ReferenceSource::Candidate { .. }
-                | ReferenceSource::BeforeGrade { .. }
-                | ReferenceSource::ClipFraming { .. }
-            )
-          })
+          self
+            .model
+            .reference
+            .take()
+            .filter(|r| !r.source.is_preview())
         };
         let proposal = Proposal::new(*plan, prior);
         self.model.reference = Some(proposal.reference());

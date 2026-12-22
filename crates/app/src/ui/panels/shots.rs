@@ -634,6 +634,97 @@ impl Review {
       .child(self.trace_control("open-shot", div().w_full().flex_none().child(open)))
   }
 
+  fn shot_camera_control(&self, id: &Id, cx: &mut Context<Self>) -> Option<Div> {
+    let m = &self.model;
+    let active = m.shot_camera_pair();
+    if !m.can_compare_shot_cameras() || (m.reference.is_some() && !active) {
+      return None;
+    }
+    let has = m.project.shot_has_suggestion(id);
+    let key = "compare-shot-cameras";
+    let (name, help, action) = if active {
+      (
+        "End camera comparison",
+        "Return to the authored camera    B".to_owned(),
+        Action::Compare { revision: None },
+      )
+    } else {
+      let help = if m.source.is_some() {
+        "Compare the suggested and authored cameras at the same input time".to_owned()
+      } else {
+        format!(
+          "Compare suggested and authored cameras · {} of {} shots",
+          m.suggested_shots(),
+          m.cuts.len()
+        )
+      };
+      (
+        if has {
+          "Compare suggestion"
+        } else {
+          "Compare other shots"
+        },
+        help,
+        Action::CompareShotCameras {},
+      )
+    };
+    let color = if active { MINT } else { BLUE };
+    let control = clickable(key, help)
+      .h(px(25.))
+      .gap_1()
+      .px_1()
+      .rounded(px(4.))
+      .w_full()
+      .bg(rgb(if active { SELECTED } else { RAISED }))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(Icon::Compare.draw(color, 15.))
+      .child(strong(name, color, 11.5))
+      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+    let mut panel = column()
+      .flex_none()
+      .child(self.trace_control(key, div().w_full().flex_none().child(control)));
+    if active && let Some(shown) = self.preview.shown_cameras() {
+      let placement = m
+        .inspected_cut()
+        .filter(|_| m.source.is_none())
+        .map(|cut| &cut.placement);
+      if let Some(sample) = shown
+        .iter()
+        .find(|s| &s.shot == id && s.placement.as_ref() == placement)
+      {
+        if let Some(pair) = &sample.framing {
+          let suggested = &pair.suggested;
+          panel = panel.child(
+            row()
+              .py(px(3.))
+              .gap_1()
+              .child(txt("Clip time", SOFT, 11.5))
+              .child(space())
+              .child(mono(elapsed(suggested.at), TEXT, 11.)),
+          );
+          if suggested.subject.is_some() {
+            panel = panel
+              .child(inputs::framing_margin(
+                "shot-guide-a",
+                "A guide",
+                suggested.guide_margins_px,
+                AMBER,
+              ))
+              .child(inputs::framing_margin(
+                "shot-guide-b",
+                "B guide",
+                pair.authored_guide_margins_px,
+                AMBER,
+              ));
+          }
+        } else {
+          panel = panel.child(detail("No suggestion for this shot."));
+        }
+      }
+    }
+    Some(panel)
+  }
+
   pub(super) fn take_details(
     &self,
     id: &Id,
@@ -789,6 +880,7 @@ impl Review {
     let camera = section()
       .py(px(if expanded { 9. } else { 4. }))
       .child(header)
+      .when_some(self.shot_camera_control(id, cx), |el, c| el.child(c))
       .when(expanded, |el| el.child(camera));
     body = body.child(self.camera_panel(camera));
     if shot.motion.is_some() {

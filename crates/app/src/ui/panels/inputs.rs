@@ -1,7 +1,7 @@
 mod selections;
 use super::*;
 use review_core::Alignment;
-fn framing_margin(
+pub(super) fn framing_margin(
   key: &'static str,
   label: &'static str,
   margins: Option<review_core::FrameMargins>,

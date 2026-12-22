@@ -44,6 +44,7 @@ fn compare_and_copy_a_recorded_proposal_before_assembly() -> Result<()> {
     json!({"op":"apply","token":start["token"],"edits":[
       {"op":"create","id":"still","name":"Photo","object":{"kind":"media","media":{"kind":"image","size":size},"path":"slope.png"}},
       {"op":"create","id":"detail","name":"Pass","object":{"kind":"clip","source":"still","span":{"start":t(0),"duration":t(2)}}},
+      {"op":"create","id":"long","name":"Long view","object":{"kind":"shot","source":"detail","size":size,"offset":Time::millis(250),"duration":t(1)}},
       {"op":"set_suggested_camera","id":"detail","suggestion":{"gate":gate,"note":"Watch the treeline",
         "keys":[{"at":t(0),"center":[0.4,0.5],"zoom":2.2},{"at":t(2),"center":[0.6,0.5],"zoom":2.6,"roll":8.}]}}
     ]}),
@@ -66,6 +67,13 @@ fn compare_and_copy_a_recorded_proposal_before_assembly() -> Result<()> {
   )?;
   assert_eq!(wide["gate"], size);
   assert_ne!(wide["corners"], sample["corners"]);
+  let reading = json!({"op":"shot_framing_at","id":"long","at":Time::millis(500)});
+  let mut prior = reading.clone();
+  prior["revision"] = published["base"].clone();
+  let pair = run(&session, reading.clone())?;
+  assert_eq!(pair["suggested"], wide);
+  assert_eq!(pair["authored"]["zoom"], 1.);
+  assert_eq!(pair, run(&session, prior.clone())?);
   let original = json!({"op":"render_source","id":"detail","at":at,"from":revision});
   let proposed =
     json!({"op":"render_source","id":"detail","at":at,"from":revision,"suggested":true});
@@ -95,6 +103,8 @@ fn compare_and_copy_a_recorded_proposal_before_assembly() -> Result<()> {
     ]}),
   )?;
   let before = docs()?;
+  assert!(run(&session, reading)?.is_null());
+  assert_eq!(pair, run(&session, prior)?);
   let historical = run(
     &session,
     json!({"op":"camera_suggestion_at","id":"detail","at":at,"revision":published["base"]}),

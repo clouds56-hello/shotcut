@@ -236,3 +236,153 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   assert_eq!(app.ready()?["at"], json!(time(6500)));
   app.quit()
 }
+
+/// In a join, both cameras must sample their own input clocks. Only the
+/// reference image borrows a proposal. Other shots stay visible in sync.
+#[test]
+fn compare_shot_cameras_through_a_hold_and_both_sides_of_a_join() -> Result<()> {
+  let (_tmp, project, app) = fixture("shot-camera-pair", 1400, 890)?;
+  let start = app.ready()?;
+  let t = review_core::Time::millis;
+  let size = json!({"width":1280,"height":720});
+  let edits = json!([
+    {"op":"create","id":"hold","name":"Stay with the peak","object":{"kind":"shot","source":"summit",
+      "size":size,"offset":t(200),"duration":t(1400),
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(400),"input":t(600)},{"at":t(1400),"input":t(600)}]}},
+    {"op":"create","id":"pair","name":"Two framings","object":{"kind":"sequence","size":size,
+      "frame_duration":t(40),"shots":[{"id":"out","shot":"hold"},{"id":"in","shot":"opening"},{"id":"other","shot":"wide"}]}},
+    {"op":"set_transition","id":"pair","placement":"in","transition":{"from":"out","duration":t(600)}},
+    {"op":"set_transition","id":"pair","placement":"other","transition":{"from":"in","duration":t(400)}}
+  ]);
+  let edited = app.send(json!({"op":"apply","token":start["token"],"edits":edits}))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  let snapshot = documents(&project)?;
+  let select = |id: &str| app.send(json!({"op":"select_sequence","id":id}));
+  let goto = |at| -> Result<Value> {
+    app.send(json!({"op":"seek","at":t(at)}))?;
+    app.ready()
+  };
+  select("pair")?;
+  let single = goto(400)?;
+  assert_eq!(single["suggested_shots"], 2);
+  assert!(single["shown_shot_cameras"].is_null());
+  let paired = app.click_control("compare-shot-cameras")?;
+  assert_eq!(paired["reference"]["kind"], "shot_cameras");
+  assert_eq!(paired["sides"], 2);
+  assert_eq!(paired["at"], single["at"]);
+  assert_eq!(paired["shown_a_at"], paired["shown_b_at"]);
+  assert_eq!(paired["reference_strip"], 0);
+  assert!(
+    app
+      .send(json!({"op":"compare_by","mode":"timeline"}))
+      .is_err()
+  );
+  let held = goto(800)?;
+  assert_eq!(held["shown_shot_cameras"].as_array().unwrap().len(), 1);
+  assert_eq!(held["shown_shot_cameras"][0]["placement"], "out");
+  let join = goto(1100)?;
+  app.capture("both")?;
+  let samples = join["shown_shot_cameras"].as_array().unwrap();
+  assert_eq!(samples.len(), 2);
+  for (index, placement, shot, local, clip) in [
+    (0, "out", "hold", 1100, 800),
+    (1, "in", "opening", 300, 300),
+  ] {
+    let r = &samples[index];
+    assert_eq!(r["placement"], placement);
+    let query = app.send(json!({"op":"shot_framing_at","id":shot,"at":t(local)}))?;
+    assert_eq!(r["framing"], query);
+    assert_eq!(r["framing"]["suggested"]["at"], json!(t(clip)));
+    let actual = app.send(json!({"op":"picture","shot":shot,"at":t(local)}))?;
+    assert_eq!(r["framing"]["authored"], actual["camera"]);
+  }
+  app.send(json!({"op":"inspect_transition","placement":"out"}))?;
+  let inspected = app.ready()?;
+  assert_eq!(inspected["shown_shot_cameras"], join["shown_shot_cameras"]);
+  let partial = goto(3100)?;
+  assert_eq!(partial["shown_shot_cameras"][0]["placement"], "in");
+  assert!(partial["shown_shot_cameras"][1]["framing"].is_null());
+  app.capture("one")?;
+  let other = goto(3600)?;
+  assert_eq!(other["shown_a_at"], other["shown_b_at"]);
+  assert_eq!(other["shown_shot_cameras"][0]["placement"], "other");
+  assert!(other["shown_shot_cameras"][0]["framing"].is_null());
+  app.capture("neither")?;
+  select("film")?;
+  let first = goto(600)?;
+  assert_eq!(first["reference"]["kind"], "shot_cameras");
+  assert_eq!(first["suggested_shots"], 1);
+  app.send(json!({"op":"select_source","id":"opening","at":t(475)}))?;
+  let source = app.ready()?;
+  assert_eq!(source["reference"]["kind"], "shot_cameras");
+  assert!(source["shown_shot_cameras"][0]["placement"].is_null());
+  assert_eq!(
+    source["shown_shot_cameras"][0]["framing"]["suggested"]["at"],
+    json!(t(475))
+  );
+  app.send(json!({"op":"mode","mode":"canvas"}))?;
+  let canvas = app.ready()?;
+  assert!(canvas["reference"].is_null() && canvas["shown_shot_cameras"].is_null());
+  assert_eq!(canvas["at"], source["at"]);
+  assert!(app.send(json!({"op":"compare_shot_cameras"})).is_err());
+  app.send(json!({"op":"source_back"}))?;
+  let returned = app.ready()?;
+  assert_eq!(returned["at"], first["at"]);
+  assert_eq!(documents(&project)?, snapshot);
+  app.quit()
+}
+
+#[test]
+fn refresh_a_suggestion_in_the_visible_pair_without_changing_the_shot() -> Result<()> {
+  let (_tmp, project, app) = fixture("shot-camera-live", 860, 560)?;
+  let t = review_core::Time::millis;
+  app.ready()?;
+  app.send(seek(3, 4))?;
+  let before = app.ready()?;
+  let pair = app.click_control("compare-shot-cameras")?;
+  let sample = |v: &Value| v["shown_shot_cameras"][0]["framing"].clone();
+  let original = sample(&pair);
+  let previous = app.capture("opening")?;
+  let change = |token: &Value, suggestion: Value| -> Result<Value> {
+    let reply = app.send(json!({"op":"apply","token":token,"edits":[
+      {"op":"set_suggested_camera","id":"summit","suggestion":suggestion}
+    ]}))?;
+    app.wait(|v| v["token"] == reply["token"])?;
+    app.ready()
+  };
+  let updated = change(
+    &before["token"],
+    json!({
+      "gate":{"width":640,"height":1280},"keys":[{"at":t(0),"center":[0.72,0.6],"zoom":2.3}]
+    }),
+  )?;
+  assert_eq!(updated["at"], before["at"]);
+  assert_eq!(sample(&updated)["authored"], original["authored"]);
+  assert_eq!(
+    sample(&updated)["suggested"]["gate"],
+    original["suggested"]["gate"]
+  );
+  assert_eq!(sample(&updated)["suggested"]["camera"]["zoom"], 2.3);
+  let after = app.capture("update")?;
+  let pixels = |im: &image::RgbImage, x| image::imageops::crop_imm(im, x, 160, 160, 74).to_image();
+  assert!(pixels(&previous, 220) != pixels(&after, 220));
+  assert!(pixels(&previous, 445) == pixels(&after, 445));
+  let removed = change(&updated["token"], Value::Null)?;
+  assert!(removed["reference"].is_null() && removed["shown_shot_cameras"].is_null());
+  assert_eq!(removed["sides"], 1);
+  assert_eq!(removed["at"], before["at"]);
+  assert!(app.send(json!({"op":"compare_shot_cameras"})).is_err());
+  let undo = app.send(json!({"op":"undo","token":removed["token"]}))?;
+  app.wait(|v| v["token"] == undo["token"])?;
+  let snapshot = documents(&project)?;
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  let resumed = app.ready()?;
+  assert_eq!(sample(&resumed), sample(&updated));
+  app.click_control("compare-shot-cameras")?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.wait(|v| v["sides"] == 2 && v["ready"] == true)?;
+  assert!(app.send(json!({"op":"compare_shot_cameras"})).is_err());
+  assert_eq!(app.ready()?["reference"]["kind"], "base");
+  assert_eq!(documents(&project)?, snapshot);
+  app.quit()
+}

@@ -57,6 +57,7 @@ pub enum ClipView {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReferenceSource {
+  ShotCameras,
   ClipFraming {
     clip: Id,
   },
@@ -94,6 +95,20 @@ pub enum ReferenceSource {
     folder: Option<Id>,
     path: String,
   },
+}
+
+impl ReferenceSource {
+  /// A monitor variant derived from the working edit has no history
+  /// of its own and cannot supply a separate sequence or folder list.
+  pub fn is_preview(&self) -> bool {
+    matches!(
+      self,
+      Self::Candidate { .. }
+        | Self::BeforeGrade { .. }
+        | Self::ClipFraming { .. }
+        | Self::ShotCameras
+    )
+  }
 }
 
 pub struct Reference {
@@ -477,8 +492,7 @@ impl Model {
     let anchor = self.anchor();
     // A live edit may remove the film while its earlier cut is playing.
     // Keep A and its time. Park the next available live sequence for exit.
-    let immutable =
-      self.candidate().is_none() && self.grade_comparison().is_none() && !self.framing_pair();
+    let immutable = !self.preview_pair();
     let inspecting_reference = (self.reference_only()
       || (shared && immutable && self.source.is_none()))
       && self.reference_cuts().is_some()
@@ -577,6 +591,7 @@ impl Model {
       self.restore_anchor(anchor, self.at);
     }
     self.reconcile_navigation()?;
+    let cameras_changed = self.refresh_shot_cameras(&old);
     self.retain_transition_side();
     self.map_occurrences();
     if self.source.is_some() && self.current() >= self.duration() {
@@ -640,6 +655,7 @@ impl Model {
     };
     Ok(Refresh {
       picture: candidate_closed
+        || cameras_changed
         || proposal_changed
         || remapped
         || if self.source.is_some() {

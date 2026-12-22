@@ -76,6 +76,8 @@ This is a working map of the product. The starting review was based on `c3621da`
 
 ### Recent product review
 
+The [camera comparison](agent.md#compare-the-suggested-camera-with-the-shot-in-the-cut) follows the direct proposal of each placement on a shared clock. [Native inspection](../crates/app/tests/native/framing.rs) covers a held sample, both sides of a join, an unchanged shot, live changes to a proposal and returning to one picture. The [version workflow](../crates/app/tests/native/source_views.rs) distinguishes an absent input or shorter source from a reader failure. It can follow a common input at the displayed instant and return to the parked cut.
+
 The [browser workflow](../crates/app/tests/native/shortlist.rs) separates trims of a recording from authored uses, including uses through nested inputs. The project count remains visible on used inputs. A check indicates a route in the selected sequence. Switching tabs updates the check without filtering out alternatives. The same cues follow a trim back to its recording. Arrangement, ratings and timed observations remain independent. Counts arrive in the background and unavailable walks leave their values unknown.
 
 The [framing workflow](../crates/app/tests/native/framing.rs) distinguishes a measured guide extending beyond a suggested gate from a gate crossing the source image. Distances use the pixels of the relevant image. Sparse marks preserve their actual span and gaps. [Source inspection](../crates/app/tests/native/source_views.rs) and [history comparison](../crates/app/tests/native/comparison.rs) exercise returning from a nested view, independent edits on the same clock and the active sequence during review.

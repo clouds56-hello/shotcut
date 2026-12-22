@@ -496,10 +496,7 @@ impl Review {
         .get(id)
         .map_or_else(|_| id.to_string(), |e| e.name.clone());
       header = header.child(txt(name, SOFT, 12.)).child(rule());
-      if let Some(cuts) = m
-        .reference_cuts()
-        .filter(|_| !source && m.candidate().is_none() && m.grade_comparison().is_none())
-      {
+      if let Some(cuts) = m.reference_cuts().filter(|_| !source && !m.preview_pair()) {
         header = header.child(txt(
           format!("A · {}", count_label(cuts.len(), "shot")),
           BLUE,
@@ -555,12 +552,7 @@ impl Review {
         .child(txt("Source open", AMBER, 11.));
     }
     header = header.child(space());
-    if !source
-      && m.reference_cuts().is_some()
-      && !m.reference_only()
-      && m.candidate().is_none()
-      && m.grade_comparison().is_none()
-    {
+    if !source && m.reference_cuts().is_some() && !m.reference_only() && !m.preview_pair() {
       header = header.child(self.alignment_picker(cx)).child(space());
     }
     let grid = crate::timeline::sequence_grid(m, m.reference_only());

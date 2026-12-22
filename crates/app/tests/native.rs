@@ -674,12 +674,9 @@ fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
   let missing = app.ready()?;
   assert_eq!(missing["sides"], 2);
   assert_eq!(missing["audition"], Value::Null);
-  ensure!(
-    missing["comparison_error"]
-      .as_str()
-      .unwrap()
-      .contains("absent")
-  );
+  assert_eq!(missing["a_gap"], "no_source");
+  assert!(missing["comparison_error"].is_null() && missing["shown_a_at"].is_null());
+  assert_eq!(missing["shown_compare_input"]["id"], "bells");
   ensure!(app.send(json!({"op":"audition","side":"a"})).is_err());
   app.capture("absent-audio")?;
   app.send(json!({"op":"compare","revision":saved["base"]}))?;
@@ -689,6 +686,9 @@ fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
   assert_eq!(wave["audition"], "b");
   assert_eq!(wave["source_waveform"], 1100);
   assert_eq!(wave["reference_waveform"], 1100);
+  assert_eq!(wave["a_gap"], "end");
+  assert!(wave["comparison_error"].is_null() && wave["shown_a_at"].is_null());
+  assert_eq!(wave["shown_b_at"], wave["at"]);
   let paired = app.capture("compare-audio")?;
   let blue = |x| {
     image::imageops::crop_imm(&paired, x, 175, 105, 320)
@@ -701,7 +701,7 @@ fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
     blue(293) > 800 && blue(526) < 10 && blue(950) > 800,
     "waveform lengths do not match"
   );
-  app.send(json!({"op":"pointer_test","from":[520,123]}))?;
+  app.click_control("listen-a")?;
   ensure!(app.view()?["audition"] == "a", "speaker control missed");
   app.send(json!({"op":"play"}))?;
   let quiet = app.wait(|v| v["audio_clock"] == true && v["at"] != wave["at"])?;

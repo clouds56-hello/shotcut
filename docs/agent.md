@@ -49,6 +49,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
 | `camera_keys` | shot `id`, optional `revision` | Shot-local camera times, authored times and grouped properties, including terminal keys |
+| `shot_framing_at` | `id`, `at` and optional `revision` | Compare the authored and suggested lenses on the same retimed shot input |
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
@@ -69,7 +70,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `locate_source`, `cuts`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `locate_source`, `cuts`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 Each `occurrences` row includes an `input_window` on the requested source clock. The window has `start`, `end` and `includes_end`. Ordinary intervals exclude their end. A final hold can include it, and a freeze can reduce the whole use to one instant. Untimed inputs and routes outside the playable input clock have a null window. Disabled routes retain this information. The original `span` stays on the sequence clock.
 
@@ -241,6 +242,21 @@ Read a filmed input's camera cues in shot-local time. The result groups simultan
 ```
 
 Camera diamonds use the same cue times as the inspector's previous and next key controls. At a join, each row keeps its own side of the blend. Close keys share a marker until you zoom in. Click a group again to cycle its keys. The inspector arrows can also step through individual keys. Navigating a camera key never changes the project or working token.
+
+### Compare the suggested camera with the shot in the cut
+
+In Camera view, open a shot or a sequence and choose **Compare suggestion** in the inspector's Camera section. Each placement uses its own input time, including the trim offset, retiming and holds. The left image previews the suggested lens on the shot's output size. The right keeps the authored camera and its constraints. Both use the same source samples, overlays, grades and transitions. At a dissolve each contributing shot resolves its own lens before compositing. A shot without a direct suggestion keeps its existing camera on both sides. A clip containing a rendered shot is a flat image for this comparison. Its internal camera stays intact.
+
+```json
+{"op":"shot_framing_at","id":"opening","at":{"ticks":3,"scale":4}}
+{"op":"compare_shot_cameras"}
+{"op":"view"}
+{"op":"compare","revision":null}
+```
+
+The first request is a read-only project query. It accepts a shot and shot-local time, optionally in a saved revision. It returns null for a valid shot without a direct proposal. Otherwise `authored` is the evaluated camera, `suggested` includes the clip clock and original source time, and `authored_guide_margins_px` measures the same guide through the authored lens. The latter is null if no guide is available or it cannot be projected. Both margin readings use the shot's output pixels. The preview uses the raw suggestion. Copying motion onto an existing camera can give a different result if, for example, the shot forces all edges to stay covered.
+
+The other requests use the native connection. The `suggested_shots` count includes repeated placements. When `reference.kind` is `shot_cameras`, the two panes share one timeline and one soundtrack. Wait for `ready`. The `shown_shot_cameras` array describes the actual left image in compositing order. Each entry has a nullable `placement`, a `shot`, local `at` and a `framing` result. A null `framing` identifies a shot using its own lens. The whole array is null when no comparison image is displayed. The comparison follows other eligible shots and sequence tabs. Leaving Camera view or opening an input without a proposal ends it. None of these requests copies or edits a path.
 
 ## Animate a subject and track a point
 
