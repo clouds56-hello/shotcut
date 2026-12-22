@@ -249,3 +249,99 @@ fn browsing_a_long_cut_preserves_the_top_placement_and_can_rejoin_playback() -> 
   assert_eq!(documents(&project)?, docs);
   app.quit()
 }
+
+#[test]
+fn guide_links_resolve_the_worst_in_each_use_of_a_repeated_shot() -> Result<()> {
+  let (_tmp, project, app) = fixture("ordered-peaks", 860, 560)?;
+  app.ready()?;
+  let t = Time::millis;
+  let size = json!({"width":1280,"height":720});
+  let cut = |first: &str, last: &str| {
+    json!({"kind":"sequence","size":size,"frame_duration":t(40),"shots":[
+    {"id":first,"shot":"close"},
+    {"id":"middle","shot":"opening"},
+    {"id":last,"shot":"close","transition":{"from":"middle","duration":t(300)}}]})
+  };
+  update(
+    &app,
+    json!([
+      {"op":"create","id":"close","name":"Close view","object":{"kind":"shot","source":"summit",
+        "size":size,"duration":t(1400),"camera":{"zoom":2.}}},
+      {"op":"create","id":"passes","name":"Study","object":cut("early","late")},
+      {"op":"set_suggested_camera","id":"summit","suggestion":{
+        "keys":[{"at":t(0),"zoom":1.,"center":[0.5,0.5]}],
+        "guides":[
+          {"at":t(0),"bounds":[0.4,0.4,0.6,0.6]},
+          {"at":t(80),"bounds":[0.21,0.4,0.6,0.6]},
+          {"at":t(280),"bounds":[0.4,0.4,0.6,0.6]},
+          {"at":t(680),"bounds":[0.06,0.4,0.6,0.6]},
+          {"at":t(840),"bounds":[0.4,0.4,0.6,0.6]},
+          {"at":t(1160),"bounds":[0.06,0.4,0.6,0.6]},
+          {"at":t(1320),"bounds":[0.4,0.4,0.6,0.6]}]}}
+    ]),
+  )?;
+  app.send(json!({"op":"select_sequence","id":"passes"}))?;
+  app.ready()?;
+  let before = documents(&project)?;
+  let plain = app.click_control("order-b")?;
+  assert!(placement(&plain, "early")["outside"].is_null());
+  let visit = |sequence: &str, id: &str| {
+    app.send(json!({"op":"visit_framing_peak","sequence":sequence,"placement":id}))
+  };
+  assert!(visit("passes", "early").is_err());
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  let ready = || {
+    app.wait(|v| {
+      v["ready"] == true
+        && v["framing_review"]["state"] == "ready"
+        && v["framing_review"]["id"] == "passes"
+    })
+  };
+  let comparison = ready()?;
+  assert_eq!(comparison["framing_review"]["ranges"], 6);
+  assert!(placement(&comparison, "middle")["outside"].is_null());
+  assert!(!comparison["inspector_rows"]["links"]["order-peak-1"].is_array());
+  let early = &placement(&comparison, "early")["outside"];
+  assert_eq!(early["count"], 3);
+  assert_eq!(early["peak"]["peak_at"], json!(t(680)));
+  let first = app.click_control("order-peak-0")?;
+  assert_eq!(first["at"], early["peak"]["peak_at"]);
+  assert_eq!(first["framing_review"]["current"], 2);
+  app.capture("compact")?;
+  assert!(visit("film", "early").is_err());
+  assert!(visit("passes", "middle").is_err());
+  assert_eq!(app.view()?["at"], first["at"]);
+  app.send(json!({"op":"play"}))?;
+  let late = visit("passes", "late")?;
+  assert_eq!(late["playing"], false);
+  let hit = app.ready()?;
+  assert_eq!(hit["at"], json!(t(4280)));
+  assert_eq!(hit["shot_order"]["active"], "late");
+  assert_eq!(documents(&project)?, before);
+  update(
+    &app,
+    json!([{"op":"replace","id":"passes","object":cut("late","early")}]),
+  )?;
+  let reordered = ready()?;
+  assert_eq!(
+    placement(&reordered, "late")["outside"]["peak"]["peak_at"],
+    json!(t(680))
+  );
+  let after = documents(&project)?;
+  let last = app.click_control("order-peak-2")?;
+  assert_eq!(last["shot_order"]["active"], "early");
+  assert_eq!(last["at"], json!(t(4280)));
+  app.capture("reordered")?;
+  let poster = app.click_control("order-picture-2")?;
+  assert_eq!(poster["at"], placement(&last, "early")["at"]);
+  assert_ne!(poster["at"], last["at"]);
+  let start = app.click_control("order-start-2")?;
+  assert_eq!(start["at"], json!(t(3600)));
+  assert_eq!(start["transition"]["inspecting"], "early");
+  app.send(json!({"op":"compare","revision":null}))?;
+  let closed = app.ready()?;
+  assert!(placement(&closed, "early")["outside"].is_null());
+  assert!(visit("passes", "early").is_err());
+  assert_eq!(documents(&project)?, after);
+  app.quit()
+}

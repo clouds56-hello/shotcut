@@ -3,6 +3,7 @@
 use crate::{job::Job, model::Model};
 use review_core::{FramingRange, FramingRanges, Id, Project, Time};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::{
   Arc, Weak,
   atomic::{AtomicBool, Ordering},
@@ -31,6 +32,18 @@ pub struct Report {
   pub data: FramingRanges,
   /// Timeline paint only. Retain both active placements in data.
   pub spans: Vec<(Time, Time)>,
+  placements: BTreeMap<Id, Worst>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Outside<'a> {
+  pub count: usize,
+  pub peak: &'a FramingRange,
+}
+
+struct Worst {
+  count: usize,
+  index: usize,
 }
 
 impl Report {
@@ -47,10 +60,35 @@ impl Report {
         merged.push((start, end));
       }
     }
+    // One peak per placement for the ordered review. Repeated
+    // uses have independent intervals. At equal distances keep the
+    // earliest reading on the output clock.
+    let mut placements = BTreeMap::<Id, Worst>::new();
+    for (index, range) in data.ranges.iter().enumerate() {
+      let Some(id) = &range.placement else {
+        continue;
+      };
+      let hit = placements
+        .entry(id.clone())
+        .or_insert(Worst { count: 0, index });
+      hit.count += 1;
+      if range.pixels > data.ranges[hit.index].pixels {
+        hit.index = index;
+      }
+    }
     Self {
       data,
       spans: merged,
+      placements,
     }
+  }
+
+  pub fn worst(&self, placement: &Id) -> Option<Outside<'_>> {
+    let hit = self.placements.get(placement)?;
+    Some(Outside {
+      count: hit.count,
+      peak: &self.data.ranges[hit.index],
+    })
   }
 
   pub fn nearby(&self, m: &Model) -> Nearby<'_> {

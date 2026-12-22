@@ -171,6 +171,63 @@ impl Review {
       .child(body)
   }
 
+  fn order_peak(
+    &self,
+    list: &ShotList<'_>,
+    i: usize,
+    width: f32,
+    cx: &mut Context<Self>,
+  ) -> Option<Div> {
+    if list.side != ShotSide::B {
+      return None;
+    }
+    let id = &list.cuts[i].placement;
+    let outside = self.order_guide(list.sequence, id)?;
+    let hit = outside.peak;
+    let selected = hit.peak_at == self.model.at && list.active == Some(i);
+    let time = elapsed(hit.peak_at);
+    let count = count_label(outside.count, "interval");
+    let title = format!(
+      "Inspect guide at {time}    {count} · largest distance {:.1} px past {}",
+      hit.pixels, hit.edge
+    );
+    let pixels = if hit.pixels < 1. {
+      "<1px".to_owned()
+    } else {
+      format!("{:.0}px", hit.pixels)
+    };
+    let show_value = width >= 230. && pixels.len() <= 7;
+    let sequence = list.sequence.clone();
+    let placement = id.clone();
+    let target = clickable(SharedString::from(format!("guide-peak-{id}")), title)
+      .h(px(21.))
+      .min_w(px(23.))
+      .px(px(4.))
+      .gap(px(3.))
+      .justify_center()
+      .rounded(px(4.))
+      .bg(rgb(if selected { 0x664525 } else { 0x382b22 }))
+      .hover(|s| s.bg(rgb(0x584027)))
+      .child(Icon::FrameAlert.draw(AMBER, 14.))
+      .when(show_value, |s| {
+        s.child(mono(pixels, AMBER, 10.5).flex_none())
+      })
+      .on_click(cx.listener(move |v, _, w, c| {
+        // The guide scan can be replaced while the pointer is down.
+        if v.order_guide(&sequence, &placement).is_some() {
+          v.apply(
+            Action::VisitFramingPeak {
+              sequence: sequence.clone(),
+              placement: placement.clone(),
+            },
+            w,
+            c,
+          );
+        }
+      }));
+    Some(self.trace_control(format!("order-peak-{i}"), div().flex_none().child(target)))
+  }
+
   fn order_card(
     &self,
     list: &ShotList<'_>,
@@ -323,7 +380,16 @@ impl Review {
             s.bg(rgb(if reference { 0x22314a } else { SELECTED }))
           })
           .child(self.trace_control(format!("order-picture-{i}"), div().w_full().child(summary)))
-          .child(self.trace_control(format!("order-start-{i}"), div().w_full().child(start))),
+          .child(
+            row()
+              .w_full()
+              .gap(px(4.))
+              .child(self.trace_control(
+                format!("order-start-{i}"),
+                div().min_w_0().flex_1().child(start),
+              ))
+              .when_some(self.order_peak(list, i, width, cx), |s, peek| s.child(peek)),
+          ),
       ),
     )
   }

@@ -128,6 +128,8 @@ All shots in a sequence share one scale. At a dissolve select **Outgoing** or **
 
 In Camera, choose **Suggestion** or **Compare suggestion** in the inspector. Both sides show the same edit. The left uses the proposed lens where available and the right keeps the shot camera. Press **G** to show the recorded subject mark in both pictures. A mint mark fits inside the frame. Amber means some of the mark extends beyond an edge. For a narrow measurement the dashes indicate its span and short caps mark its visible ends. No line appears in a gap between measurements.
 
+With **Suggestion** open, click **Shots** to see which shots have recorded guides outside the frame. An amber frame icon jumps to the largest excursion within that use of the shot and pauses playback. Wider cards include the distance in output pixels. Hover for the edge, time and number of intervals. A missing mark can also mean there is no guide for that shot. The thumbnail and the start time keep their own destinations.
+
 The arrows beside **Guide outside** visit the largest overrun in each marked interval. During a dissolve choose a shot in the inspector to see its own mark. The measurement comes from the clip and can be approximate. Judge the composition by the pictures. Press **B** to return. Nothing here changes the edit or appears in an export.
 
 ## Inspect a speed change

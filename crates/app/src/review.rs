@@ -1081,10 +1081,46 @@ impl Review {
     None
   }
 
+  pub(crate) fn order_guide(
+    &self,
+    sequence: &review_core::Id,
+    placement: &review_core::Id,
+  ) -> Option<framing::Outside<'_>> {
+    if self.model.source.is_some() || self.model.sequence.as_ref() != Some(sequence) {
+      return None;
+    }
+    self.framing.report(&self.model)?.worst(placement)
+  }
+
+  fn seek_guide_peak(&mut self, at: Time, placement: Option<review_core::Id>) -> Result<()> {
+    self.transport.stop();
+    self.model.seek(at);
+    if let Some(placement) = placement
+      && self.model.overlap().is_some()
+    {
+      self.model.inspect_side(placement)?;
+    }
+    self.reveal_camera_comparison();
+    Ok(())
+  }
+
   fn order_status(&self) -> Option<Value> {
     let list = ShotList::open(&self.model, self.showing_order()?)?;
     let order = &self.library.order;
-    let rows: Vec<_> = order.visible.clone().filter_map(|i| list.card(i)).collect();
+    let rows: Vec<_> = order
+      .visible
+      .clone()
+      .filter_map(|i| list.card(i))
+      .map(|card| {
+        let mut row = json!(card);
+        if list.side == ShotSide::B
+          && let Some(outside) = self.order_guide(list.sequence, card.placement)
+        {
+          row["outside"] = json!(outside);
+        }
+        row
+      })
+      .collect();
     Some(json!({
       "side":list.side, "sequence":list.sequence, "count":list.cuts.len(),
       "following":!order.manual,
@@ -1362,7 +1398,11 @@ impl Review {
         || matches!(&action,SelectSequence{id} if self.model.sequence.as_ref()==Some(id)));
     let time_only = matches!(
       action,
-      Seek { .. } | Step { .. } | SelectShot { .. } | StepFramingRange { .. }
+      Seek { .. }
+        | Step { .. }
+        | SelectShot { .. }
+        | StepFramingRange { .. }
+        | VisitFramingPeak { .. }
     );
     let prior_overlap = self.model.inspect_outgoing.clone();
     let prior_mode = self.model.view_mode();
@@ -1740,14 +1780,17 @@ impl Review {
           nearby.previous
         }
         .context("No further guide outside the frame")?;
-        self.transport.stop();
-        self.model.seek(range.peak_at);
-        if let Some(placement) = &range.placement
-          && self.model.overlap().is_some()
-        {
-          self.model.inspect_side(placement.clone())?;
-        }
-        self.reveal_camera_comparison();
+        self.seek_guide_peak(range.peak_at, range.placement.clone())?;
+        reposition = true;
+      }
+      VisitFramingPeak {
+        sequence,
+        placement,
+      } => {
+        let outside = self
+          .order_guide(&sequence, &placement)
+          .context("No recorded guide outside this placement in the current camera comparison")?;
+        self.seek_guide_peak(outside.peak.peak_at, Some(placement))?;
         reposition = true;
       }
       CompareShotCameras {} | CompareShotOriginal {} => {

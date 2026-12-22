@@ -294,6 +294,10 @@ Use `framing_ranges` to check a sequence on its output clock or a standalone sho
 - Each range belongs to one placement. Its `start`, exclusive `end` and `peak_at` use the requested clock. The peak is the first sample with the largest distance past any edge of the authored frame, measured in shot pixels before compositing. `shot_at` and `clip_at` give both local times at that peak. A standalone shot has a null placement. Ranges are ordered by peak time.
 - Page boundaries split continuous runs. Join touching fragments of the same placement, keeping the larger `pixels` reading and its local times. Keep the earlier peak on a tie.
 
+In the native viewer, while comparing a sequence with its suggested cameras, an affected row of `view.shot_order.rows` includes `outside`. Its `count` is the number of intervals on this placement. The `peak` field is the interval with the largest overrun. Ties use the earliest sample. Wait for `view.framing_review.state` to be `ready`. A row without this field may also lack measured guides.
+
+Send `{"op":"visit_framing_peak","sequence":"film","placement":"dawn"}` to pause on the current peak for that placement. The list can be closed. The operation requires an active camera comparison of that sequence, rejects a missing measurement and preserves the correct side of a blend. A standalone shot still uses `step_framing_range`.
+
 In Camera view, choose **Suggestion** or **Compare suggestion**. Amber marks on the Camera track or the open shot's seek bar show those intervals. The two arrows beside **Guide outside** pause playback and visit each peak. At a shared time the inspector can switch sides of a dissolve without moving the playhead. The shot's camera note gives context for the measurement.
 
 ```jsonl

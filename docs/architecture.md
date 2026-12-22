@@ -45,6 +45,8 @@ A library shot is a reusable project object. The reader for a sequence projects 
 
 Choose a picture between the incoming and outgoing transitions. Prefer a frame on the film's grid. Short inserts may require an exact subframe time. Use the same sequence instant for the composed thumbnail and its link. Evaluate the camera and input clock on that placement's shot-local time. Only visible thumbnails enter the existing preview queue.
 
+During a suggested-camera comparison the existing background scan also indexes its ranges by placement. The index records the count and the strongest peak per placement. Lookup is independent of how many intervals overlap the visible rows. A link validates the active sequence and uses the current scan when pressed. Keep the time of this peak separate from both the sample time of the card and the start of the placement.
+
 ### Separate camera proposals from shots
 
 A selection can hold a `suggested_camera`. Its keys and optional subject measurements use time since the start of that selection. Their normalized positions refer to the decoded, upright image with the origin at the upper left. A measured subject is independent of the composition. A missing measurement interval must stay empty. The camera may deliberately lead a subject or reveal the edge of the artwork. The projection check reports the four corresponding corners in the input and whether any edge lies outside. The proposal defaults to the source dimensions. A caller can use the actual output dimensions to check a different shape.

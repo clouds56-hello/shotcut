@@ -549,6 +549,23 @@ fn visit_both_guide_peaks_at_one_output_time_and_refresh_after_an_edit() -> Resu
   assert!(d["previous"].is_null() && d["current"].is_null());
   assert!(step(false).is_err());
   app.capture("before")?;
+  let order = app.click_control("order-b")?;
+  for i in 0..2 {
+    let outside = &order["shot_order"]["rows"][i]["outside"];
+    assert_eq!(outside["count"], 1);
+    assert_eq!(outside["peak"], query["ranges"][i]);
+  }
+  let outgoing = app.click_control("order-peak-0")?;
+  let incoming = app.click_control("order-peak-1")?;
+  assert_eq!(outgoing["at"], json!(t(840)));
+  assert_eq!(incoming["at"], outgoing["at"]);
+  assert_eq!(outgoing["transition"]["inspecting"], "first");
+  assert_eq!(incoming["transition"]["inspecting"], "second");
+  assert_eq!(outgoing["shown_zoom"], incoming["shown_zoom"]);
+  assert_eq!(incoming["framing_review"]["current"], 2);
+  app.capture("ordered")?;
+  app.send(seek(0, 1))?;
+  app.ready()?;
   let first = app.click_control("next-guide-range")?;
   assert_eq!(first["at"], json!(t(840)));
   assert_eq!(first["transition"]["inspecting"], "first");
@@ -569,6 +586,12 @@ fn visit_both_guide_peaks_at_one_output_time_and_refresh_after_an_edit() -> Resu
   app.send(json!({"op":"select_source","id":"left","at":t(0)}))?;
   let left = ready("left")?;
   assert_eq!(left["framing_review"]["ranges"], 1);
+  assert!(left["shot_order"]["rows"][0]["outside"].is_null());
+  assert!(
+    app
+      .send(json!({"op":"visit_framing_peak","sequence":"pair","placement":"first"}))
+      .is_err()
+  );
   assert!(left["framing_review"]["next"]["placement"].is_null());
   step(true)?;
   let moved = app.ready()?;
@@ -588,12 +611,24 @@ fn visit_both_guide_peaks_at_one_output_time_and_refresh_after_an_edit() -> Resu
   app.wait(|v| v["token"] == cleared["token"])?;
   let empty = ready("pair")?;
   assert_eq!(empty["framing_review"]["measured"], 0);
+  assert!(empty["shot_order"]["rows"][0]["outside"].is_null());
+  assert!(
+    app
+      .send(json!({"op":"visit_framing_peak","sequence":"pair","placement":"first"}))
+      .is_err()
+  );
+  assert_eq!(app.view()?["at"], empty["at"]);
   assert_eq!(empty["framing_review"]["ranges"], 0);
   assert!(step(true).is_err() && step(false).is_err());
   app.capture("empty")?;
   let undo = app.send(json!({"op":"undo","token":cleared["token"]}))?;
   app.wait(|v| v["token"] == undo["token"])?;
-  assert_eq!(ready("pair")?["framing_review"]["ranges"], 2);
+  let restored = ready("pair")?;
+  assert_eq!(restored["framing_review"]["ranges"], 2);
+  assert_eq!(
+    restored["shot_order"]["rows"][0]["outside"]["peak"],
+    query["ranges"][0]
+  );
   app.send(json!({"op":"compare","revision":null}))?;
   assert!(app.ready()?["framing_review"].is_null());
   assert!(step(true).is_err());
