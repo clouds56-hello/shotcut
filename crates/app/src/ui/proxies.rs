@@ -86,7 +86,7 @@ impl Review {
         && current.is_some()
         && !panel.local.summary.pieces.is_empty()
         && (width > 690. || width > 560. && self.model.source.is_none() && !self.model.observing())
-        && self.model.overlap().is_none(),
+        && !self.preview.showing_transition(),
       |b| b.child(strong(label, color, 11.)),
     )
     .on_click(cx.listener(|v, _, _, c| {

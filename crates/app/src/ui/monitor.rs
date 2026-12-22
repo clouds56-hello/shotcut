@@ -4,6 +4,7 @@ mod framing;
 mod scopes;
 mod selections;
 mod trails;
+mod transitions;
 mod transport;
 use crate::magnify::{Frame, Pan, Scale, Zoom};
 use std::{cell::Cell, rc::Rc};
@@ -381,9 +382,14 @@ impl Review {
     let m = &self.model;
     let views = m.viewpoints();
     let multiple = views.modes().len() > 1;
+    let near_join = self.preview.showing_transition();
     let narrow = width
       < if m.source.is_some() && multiple {
         890.
+      } else if m.reference.is_some() {
+        // Leave room for two different blends without changing the
+        // size of the view buttons as playback crosses a cut.
+        if m.observing() { 736. } else { 640. }
       } else if m.observing() {
         585.
       } else {
@@ -483,24 +489,8 @@ impl Review {
         );
       }
       bar = bar.child(tabs);
-      if m.source.is_none()
-        && let Some(pair) = m.timeline_overlap()
-        && width > if m.observing() { 736. } else { 654. }
-      {
-        let text = if m.mode == Mode::Camera {
-          format!(
-            "{}   {}",
-            blend_name(pair.transition.blend),
-            blend_progress(pair.progress)
-          )
-        } else if m.inspect_outgoing.is_some() {
-          format!("Outgoing · {}", m.timeline_label(&pair.outgoing.shot))
-        } else {
-          format!("Incoming · {}", m.timeline_label(&pair.incoming.shot))
-        };
-        bar = bar
-          .child(Icon::Blend.draw(BLUE, 15.))
-          .child(txt(text, BLUE, 12.));
+      if near_join {
+        bar = self.transition_bar(bar, width);
       }
     }
     if multiple
@@ -651,7 +641,7 @@ impl Review {
         .bg(rgb(SELECTED))
         .hover(|s| s.bg(rgb(HOVER)))
         .child(Icon::Solo.draw(color, 15.))
-        .when(show_name && m.timeline_overlap().is_none(), |b| {
+        .when(show_name && !near_join, |b| {
           b.child(txt(name, color, 11.).max_w(px(101.)))
             .when(notice.is_none(), |b| b.child(txt(context, SOFT, 10.)))
         })
@@ -676,7 +666,7 @@ impl Review {
       if overrides
         && m.visibility.solo.is_none()
         && width > 730.
-        && m.timeline_overlap().is_none()
+        && !near_join
         && m.source.is_none()
       {
         bar = bar.child(txt("Preview only", AMBER, 11.));
@@ -749,8 +739,7 @@ impl Review {
       .justify_center()
       .items_center();
     let scene_caption = pair_width.is_some() && m.observing();
-    let lens = pair_width
-      .and_then(|_| comparison::LensLabel::from_values(self.preview.shown_zoom(reference)));
+    let lens = pair_width.and_then(|_| self.lens_label(reference));
     let reading = |value: &comparison::LensLabel| {
       let key = if reference {
         "monitor-zoom-a"

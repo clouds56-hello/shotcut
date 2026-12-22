@@ -108,6 +108,10 @@ Build movies privately, recheck the recording, working token, folder generation 
 
 A source return link can remember a camera comparison that the destination cannot display. Store only its owner, comparison kind and guide setting in the local navigation state. Resolve the parent against the live graph on return, including across a viewer update. A comparison that remains available in the child stays under the reviewer's control. Historical snapshots and their audition settings stay with the revision comparison.
 
+### Identify the transition on each monitor
+
+Keep the resolved blend, eased progress and placement IDs with a completed surface. An isolated shot in Canvas or Scene uses its own resolved sequence time and placement. A source, missing image or failed decode carries no join. The working and reference monitors each own a reading. Share a caption only for matching transitions. A seek can update the inspector and playhead immediately while the previous caption remains with the retained image.
+
 ### Read the curves without seeking
 
 A pointer over the sequence curves carries only a window coordinate. Use the same timeline geometry and time conversion as a free scrub. Resolve up to two adjacent placements on the timeline being inspected, even while the monitor shows a source. Each placement evaluates the effective camera and input rate at its own local time. A key keeps its exact authored target. Keep these readings out of playback, thumbnail requests, project history and workspace restoration.

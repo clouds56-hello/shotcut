@@ -42,11 +42,7 @@ impl Lenses {
 
 impl Preview {
   pub(crate) fn shown_zoom(&self, reference: bool) -> &[f64] {
-    let details = self
-      .image(reference)
-      .and_then(|image| image.as_ref().ok())
-      .and_then(|still| still.details.as_deref());
-    match details.map(|d| &d.lenses) {
+    match self.details(reference).map(|d| &d.lenses) {
       Some(Lenses::One(value)) => std::slice::from_ref(value),
       Some(Lenses::Pair(values)) => values,
       _ => &[],
@@ -82,7 +78,7 @@ impl ViewSample {
           .max_by_key(|(id, _)| Some(*id) == outgoing)?;
         Some((Some(placement), picture))
       }
-      Self::Picture(picture, placement) => Some((placement.as_ref(), picture)),
+      Self::Picture(picture, placement) => Some((placement.as_ref().map(|p| &p.id), picture)),
     }
   }
 }
@@ -173,7 +169,7 @@ impl ViewSample {
         .collect(),
       Self::Picture(picture, placement) => Ok(Box::new([CameraSample::preview(
         project,
-        placement.clone(),
+        placement.as_ref().map(|p| p.id.clone()),
         picture,
       )?])),
     }

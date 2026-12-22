@@ -36,6 +36,7 @@ pub(crate) enum InputRole {
 /// needs neither an input walk nor a grade trace.
 pub(super) struct FrameDetails {
   pub(super) lenses: cameras::Lenses,
+  pub(super) transition: Option<Box<ShownTransition>>,
   rows: Vec<FrameInput>,
   grades: Vec<review_core::GradeUse>,
 }
@@ -47,6 +48,10 @@ impl Still {
 }
 
 impl Preview {
+  pub(super) fn details(&self, reference: bool) -> Option<&FrameDetails> {
+    self.image(reference)?.as_ref().ok()?.details.as_deref()
+  }
+
   pub(crate) fn frame_inputs<'a>(&'a self, m: &Model) -> Cow<'a, [FrameInput]> {
     // Audio and animation plots have their own clock and no video surface.
     if let Some(id) = m.plot_source() {
@@ -60,12 +65,7 @@ impl Preview {
       }
       return Cow::Owned(inputs.rows);
     }
-    let rows = self
-      .image(false)
-      .and_then(|im| im.as_ref().ok())
-      .and_then(|s| s.details.as_deref())
-      .map(|d| d.rows.as_slice());
-    Cow::Borrowed(rows.unwrap_or_default())
+    Cow::Borrowed(self.details(false).map_or(&[], |d| d.rows.as_slice()))
   }
 }
 
@@ -73,10 +73,12 @@ impl FrameDetails {
   pub(super) fn frame(p: &Project, frame: &Frame, reference: bool) -> Self {
     let grades = frame.grade_uses();
     let lenses = cameras::Lenses::frame(frame);
+    let transition = ShownTransition::frame(frame);
     if reference {
       return Self {
         rows: Vec::new(),
         lenses,
+        transition,
         grades,
       };
     }
@@ -103,6 +105,7 @@ impl FrameDetails {
     Self {
       rows: walk.rows,
       lenses,
+      transition,
       grades,
     }
   }
@@ -111,14 +114,16 @@ impl FrameDetails {
     p: &Project,
     req: &Request,
     picture: &Picture,
-    placement: Option<Id>,
+    placement: Option<transitions::Inspected>,
     reference: bool,
     lenses: cameras::Lenses,
   ) -> Self {
+    let transition = ShownTransition::picture(p, req, placement.as_ref());
     if reference {
       return Self {
         rows: Vec::new(),
         grades: Vec::new(),
+        transition,
         lenses,
       };
     }
@@ -131,11 +136,12 @@ impl FrameDetails {
       }
       _ => None,
     };
-    let role = placement.map_or(InputRole::Source, |placement| InputRole::Shot { placement });
+    let role = placement.map_or(InputRole::Source, |p| InputRole::Shot { placement: p.id });
     walk.picture(picture, parent, role);
     Self {
       rows: walk.rows,
       lenses,
+      transition,
       grades: Vec::new(),
     }
   }

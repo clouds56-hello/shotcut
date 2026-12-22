@@ -152,3 +152,136 @@ fn inspect_both_halves_of_a_moving_overlap_without_retiming_the_view() -> Result
   small.capture("compact-zoom")?;
   small.quit()
 }
+
+/// The playhead and inspector can already be at a wipe while the
+/// monitor is still showing a dissolve on a previous pair of lenses.
+#[test]
+fn the_monitor_keeps_its_displayed_blend_when_a_seek_crosses_a_cut() -> Result<()> {
+  let (_tmp, project, app) = fixture("held-join", 1400, 803)?;
+  let edited = app.send(overlap(&app.ready()?["token"]))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  let saved = documents(&project)?;
+  app.send(seek(2, 1))?;
+  let first = app.ready()?;
+  let label = &first["shown_transition"]["b"];
+  assert_eq!(label["blend"]["kind"], "dissolve");
+  assert_eq!(label["from"], "dawn");
+  assert_eq!(label["to"], "valley");
+  assert_eq!(label["progress"], 0.5);
+  assert!(label["inspecting"].is_null());
+  let reference = app.capture("dissolve")?;
+  let delay = |blocked| app.send(json!({"op":"delay_video_test","paused":true,"blocked":blocked}));
+  delay(true)?;
+  app.send(seek(19, 4))?;
+  let held = app.view()?;
+  assert_eq!(held["ready"], false);
+  assert_eq!(held["transition"]["blend"]["kind"], "wipe");
+  assert_eq!(held["shown_transition"], first["shown_transition"]);
+  assert_eq!(held["shown_zoom"], first["shown_zoom"]);
+  let pending = app.readback("held")?;
+  // Include the resolution and proxy controls. They make room for the shown join.
+  let bar = |img: &image::RgbImage| image::imageops::crop_imm(img, 253, 54, 866, 36).to_image();
+  assert!(bar(&reference) == bar(&pending));
+  delay(false)?;
+  let wipe = app.ready()?;
+  assert_eq!(wipe["shown_transition"]["b"]["blend"]["kind"], "wipe");
+  assert_eq!(wipe["shown_transition"]["b"]["from"], "valley");
+  let new_frame = app.capture("wipe")?;
+  assert!(bar(&reference) != bar(&new_frame));
+  delay(true)?;
+  app.send(seek(3, 1))?;
+  let leaving = app.view()?;
+  assert!(leaving["transition"].is_null());
+  assert_eq!(leaving["shown_transition"], wipe["shown_transition"]);
+  assert!(bar(&new_frame) == bar(&app.readback("leaving")?));
+  delay(false)?;
+  let clear = app.ready()?;
+  assert!(clear["shown_transition"]["b"].is_null());
+  let clean_frame = app.capture("clear")?;
+  delay(true)?;
+  app.send(seek(2, 1))?;
+  let entering = app.view()?;
+  assert!(entering["transition"].is_object());
+  assert_eq!(entering["shown_transition"], clear["shown_transition"]);
+  assert!(bar(&clean_frame) == bar(&app.readback("entering")?));
+  delay(false)?;
+  app.ready()?;
+  app.send(json!({"op":"inspect_transition","placement":"dawn"}))?;
+  app.send(json!({"op":"compare_shot_original"}))?;
+  let original = app.ready()?;
+  assert_eq!(original["sides"], 2);
+  assert_eq!(original["shown_original"]["placement"], "dawn");
+  assert!(original["shown_transition"]["a"].is_null());
+  assert_eq!(&original["shown_transition"]["b"], label);
+  app.capture("original")?;
+  assert_eq!(saved, documents(&project)?);
+  app.quit()
+}
+
+#[test]
+fn distinguish_two_displayed_joins_and_the_isolated_placements() -> Result<()> {
+  let (_tmp, project, app) = fixture("two-joins", 860, 580)?;
+  let edited = app.send(overlap(&app.ready()?["token"]))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  let published = app.send(json!({"op":"publish","token":edited["token"],
+    "branch":"main","message":"Dissolve into the valley"}))?;
+  app.wait(|v| v["token"] == published["token"])?;
+  let changes = app.send(json!({"op":"apply","token":published["token"],"edits":[
+    {"op":"set_transition","id":"film","placement":"valley","transition":{
+      "from":"dawn","duration":{"ticks":1,"scale":1},"blend":{"kind":"wipe","direction":"left"}}}
+  ]}))?;
+  app.wait(|v| v["token"] == changes["token"])?;
+  let saved = documents(&project)?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  app.send(seek(7, 4))?;
+  let compact = app.ready()?;
+  let pair = &compact["shown_transition"];
+  assert_eq!(pair["a"]["blend"]["kind"], "dissolve");
+  assert_eq!(pair["b"]["blend"]["kind"], "wipe");
+  assert_eq!(pair["b"]["progress"], 0.25);
+  assert_ne!(pair["a"]["progress"], pair["b"]["progress"]);
+  app.capture("compact")?;
+  let narrow = app.view()?;
+  let links = &narrow["inspector_rows"]["links"];
+  let x = |id: &str| links[id][0].as_f64().unwrap();
+  assert!(x("view-3") < x("monitor-transition-a"));
+  assert!(x("monitor-transition-a") < x("monitor-transition-b"));
+  assert!(x("monitor-transition-b") < x("proxy-menu"));
+  let expanded = app.click_control("cinema")?;
+  assert_eq!(&expanded["shown_transition"], pair);
+  app.capture("pair")?;
+  let labels = app.view()?;
+  for side in ["a", "b"] {
+    let links = &labels["inspector_rows"]["links"];
+    assert!(links[format!("monitor-transition-{side}")].is_array());
+    assert!(links[format!("monitor-zoom-{side}")].is_array());
+  }
+  for mode in ["canvas", "scene"] {
+    app.send(json!({"op":"mode","mode":mode}))?;
+    for placement in ["valley", "dawn"] {
+      app.send(json!({"op":"inspect_transition","placement":placement}))?;
+      let v = app.ready()?;
+      for pane in ["a", "b"] {
+        assert_eq!(v["shown_transition"][pane]["inspecting"], placement);
+        assert_eq!(
+          v["shown_transition"][pane]["progress"],
+          pair[pane]["progress"]
+        );
+      }
+    }
+    app.capture(mode)?;
+  }
+  app.send(json!({"op":"mode","mode":"camera"}))?;
+  app.send(seek(19, 4))?;
+  app.ready()?;
+  app.capture("shared")?;
+  let common = app.view()?;
+  assert_eq!(
+    common["shown_transition"]["a"],
+    common["shown_transition"]["b"]
+  );
+  assert!(common["inspector_rows"]["links"]["monitor-transition"].is_array());
+  assert_eq!(saved, documents(&project)?);
+  app.quit()
+}

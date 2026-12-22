@@ -80,6 +80,15 @@ impl LensLabel {
 }
 
 impl Review {
+  pub(super) fn lens_label(&self, reference: bool) -> Option<LensLabel> {
+    let mut value = LensLabel::from_values(self.preview.shown_zoom(reference))?;
+    if let Some(join) = self.preview.shown_transition(reference) {
+      value.help.push_str("    ");
+      value.help.push_str(&self.transition_help(reference, join));
+    }
+    Some(value)
+  }
+
   pub(super) fn original_label(&self, reference: bool) -> String {
     if !reference {
       return if self.model.source.is_some() {

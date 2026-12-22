@@ -250,6 +250,8 @@ The Camera line plots the zoom of each shot. `view.camera_zoom` gives its multip
 
 Read `view.shown_zoom.a` and `view.shown_zoom.b` for the visible surfaces. Each array holds one factor per contributing camera in compositing order, outgoing first. A zero-weight side contributes no value. An empty array indicates that no filmed picture or framed proposal is visible on that pane. Both arrays stay with the retained surfaces while a new request is pending. Canvas and Scene report the taking lens before the monitor expands the gate or places the observer. The timeline continues to report the requested position through `camera_zoom`.
 
+Read `view.shown_transition.a` and `.b` alongside those lenses. On each surface a join gives `from` and `to` placement IDs, `blend` and the eased video `progress`. In Canvas and Scene `inspecting` identifies the isolated placement. It is null for the completed mix. The whole entry is null outside a join, on raw inputs and without an image. `view.transition` follows the requested timeline position during a seek.
+
 Camera diamonds use the same cue times as the inspector's previous and next key controls. At a join each camera path keeps its own side of the blend. Close keys share a marker anchored to the first key. Click repeatedly at the same position to cycle through the group. Magnifying the paused timeline reveals individual values for the selected placement where they fit. The inspector arrows can also step through individual keys. Navigating a camera key never changes the project or working token.
 
 ### Follow the recording used by the edit

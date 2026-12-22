@@ -66,7 +66,7 @@ impl Review {
       !magnified
         && width > 640.
         && self.model.source.is_none()
-        && self.model.overlap().is_none()
+        && !self.preview.showing_transition()
         && !self.model.observing()
         && actual.as_ref().is_some_and(|v| v.len() < 18),
       |b| b.child(mono(caption.to_owned(), color, 11.)),

@@ -83,8 +83,10 @@ pub struct Still {
 
 mod cameras;
 mod inputs;
+mod transitions;
 pub use cameras::ProjectedGuide;
 pub(crate) use inputs::{FrameInput, InputRole};
+pub(crate) use transitions::ShownTransition;
 mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
@@ -141,7 +143,7 @@ struct Request {
 
 enum ViewSample {
   Sequence(Box<review_core::Frame>, Option<model::SoloFrame>),
-  Picture(Box<Picture>, Option<Id>),
+  Picture(Box<Picture>, Option<transitions::Inspected>),
 }
 
 /// A planned pane always carries the project that resolved its clock.
@@ -226,7 +228,10 @@ impl Request {
           let picture = p.picture(&sample.cut.shot, sample.local)?;
           return Ok(Some(ViewSample::Picture(
             Box::new(picture),
-            Some(sample.cut.placement.clone()),
+            Some(transitions::Inspected {
+              id: sample.cut.placement.clone(),
+              at: sample.at,
+            }),
           )));
         }
         let mut frame = p.frame(id, sample.at)?;

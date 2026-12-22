@@ -99,7 +99,7 @@ impl Review {
     }
     if self.cinema
       && m.reference.is_none()
-      && let Some(lens) = comparison::LensLabel::from_values(self.preview.shown_zoom(false))
+      && let Some(lens) = self.lens_label(false)
     {
       // Use the lens of the displayed frame, including a held frame
       // during a seek. The screen magnification is a separate control.

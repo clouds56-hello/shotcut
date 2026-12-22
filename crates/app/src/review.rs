@@ -1289,6 +1289,7 @@ impl Review {
       "camera_zoom_range":m.camera_track.range,
       "suggested_shots":m.suggested_shots(),
       "shown_zoom":{"a":p.shown_zoom(true),"b":p.shown_zoom(false)},
+      "shown_transition":{"a":p.shown_transition(true),"b":p.shown_transition(false)},
       "shown_shot_cameras":p.shown_cameras(),
       "can_compare_shot_original":m.can_compare_shot_original(),
       "shown_original":p.shown_original(),
