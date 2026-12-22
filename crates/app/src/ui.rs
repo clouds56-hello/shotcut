@@ -83,6 +83,18 @@ fn card(label: impl Into<SharedString>, color: u32, bg: u32) -> Div {
     .py(px(2.))
     .flex_none()
 }
+// Keep the two endpoints unambiguous when the last frame is just
+// inside a transition and both cameras still contribute.
+fn blend_progress(progress: f64) -> String {
+  if progress > 0. && progress < 0.01 {
+    "<1%".into()
+  } else if progress > 0.99 && progress < 1. {
+    ">99%".into()
+  } else {
+    format!("{:.0}%", progress * 100.)
+  }
+}
+
 fn blend_name(blend: review_core::Blend) -> &'static str {
   use review_core::{Blend, Direction};
   match blend {
@@ -582,6 +594,21 @@ impl Render for Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn transition_endpoints_mean_only_one_shot_contributes() {
+    for (fraction, label) in [
+      (0., "0%"),
+      (1. / 900., "<1%"),
+      (0.01, "1%"),
+      (0.614, "61%"),
+      (0.99, "99%"),
+      (899. / 900., ">99%"),
+      (1., "100%"),
+    ] {
+      assert_eq!(blend_progress(fraction), label);
+    }
+  }
+
   #[test]
   fn sequence_length_and_pointer_share_one_ruler() {
     let step = Time::new(1, 30).unwrap();

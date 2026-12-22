@@ -19,6 +19,66 @@ pub(super) fn badge(source: &ReferenceSource, reference: bool, compact: bool) ->
   }
 }
 
+/// The timeline follows the request. A/B labels belong to the two
+/// complete pictures that are on screen, including a held pair.
+pub(super) struct LensLabel {
+  value: String,
+  pub help: String,
+}
+
+impl LensLabel {
+  pub(super) fn from_values(values: &[f64]) -> Option<Self> {
+    let zoom = camera::zoom_label;
+    let (value, help) = match *values {
+      [z] => (zoom(z), format!("Camera zoom · {}", zoom(z))),
+      [from, to] => (
+        format!("{} → {}", zoom(from), zoom(to)),
+        format!("Outgoing · {}    Incoming · {}", zoom(from), zoom(to)),
+      ),
+      _ => return None,
+    };
+    Some(Self { value, help })
+  }
+
+  pub(super) fn fits(
+    &self,
+    width: f32,
+    audio: bool,
+    proxy: bool,
+    compact: bool,
+    badge: &str,
+  ) -> bool {
+    // Reserve room for the side badge, the name and the clock. Never
+    // take away an audio control to fit a second magnification.
+    // A camera comparison uses a single letter. Its shorter badge
+    // leaves room for both lenses even with a narrow inspector.
+    let fixed = match (compact, badge.len() == 1) {
+      (true, true) => 148.,
+      (true, false) => 176.,
+      (false, true) => 184.,
+      (false, false) => 237.,
+    };
+    let controls = if audio { 34. } else { 0. } + if proxy { 42. } else { 0. };
+    width >= fixed + controls + 24. + self.value.chars().count() as f32 * 6.5
+  }
+
+  pub(super) fn draw(&self, reference: bool) -> Div {
+    let tint = if reference { BLUE } else { MINT };
+    let key = if reference { "lens-a" } else { "lens-b" };
+    div().flex_none().child(
+      icons::hinted(
+        row()
+          .gap(px(3.))
+          .child(Icon::Camera.draw(tint, 12.))
+          .child(mono(self.value.clone(), tint, 10.5)),
+        key,
+        self.help.clone(),
+      )
+      .aria_label(self.help.clone()),
+    )
+  }
+}
+
 impl Review {
   pub(super) fn original_label(&self, reference: bool) -> String {
     if !reference {
@@ -50,16 +110,6 @@ impl Review {
       .count();
     if reference && count == 0 {
       return "No suggestion".into();
-    }
-    if let [sample] = shown
-      && let Some(pair) = &sample.framing
-    {
-      let zoom = if reference {
-        pair.suggested.camera.zoom
-      } else {
-        pair.authored.zoom
-      };
-      return format!("{default} · {zoom:.2}×");
     }
     if reference && count < shown.len() {
       return format!("Suggested · {count}/{}", shown.len());

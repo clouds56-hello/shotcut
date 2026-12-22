@@ -260,6 +260,9 @@ fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
     ))
   };
   let saved = files()?;
+  let taking = app.send(json!({"op":"picture","shot":"wide","at":t(1375)}))?;
+  let expected_lens = json!({"a":[],"b":[taking["camera"]["zoom"]]});
+  assert_eq!(app.ready()?["shown_zoom"], expected_lens);
   app.send(json!({"op":"mode","mode":"scene"}))?;
   app.send(json!({"op":"motion_trails","enabled":true}))?;
   let held = app.wait(path_ready)?;
@@ -267,6 +270,7 @@ fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
   assert_eq!(held["at"], json!(t(875)));
   assert!(held["shown_filming"]["a"].is_null() && held["motion_trails"]["a"].is_null());
   assert_eq!(held["shown_filming"]["b"]["at"], json!(t(1375)));
+  assert_eq!(held["shown_zoom"], expected_lens);
   assert_eq!(held["input_timing"]["holding"], true);
   assert_eq!(held["input_timing"]["input"], json!(t(2000)));
   let live = app.capture("comparison")?;
@@ -305,6 +309,22 @@ fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
     a < 4. && b > 10.,
     "unexpected differences in A {a} or B {b}"
   );
+  // Hiding motion on B must not move or rescale the recording on A.
+  app.send(json!({"op":"guides","visible":false}))?;
+  let plain = app.capture("plain")?;
+  assert_eq!(top(&plain)?, line);
+  assert!(app.ready()?["inspector_rows"]["links"]["monitor-zoom-b"].is_array());
+  for y in line + 3..line + 227 {
+    for x in 275..645 {
+      assert_eq!(
+        live.get_pixel(x, y),
+        plain.get_pixel(x, y),
+        "reference shifted at {x}, {y}"
+      );
+    }
+  }
+  app.send(json!({"op":"guides","visible":true}))?;
+  app.wait(path_ready)?;
   let prev = app.click_control("prev-key")?;
   assert_eq!(prev["at"], json!(t(750)));
   let next = app.click_control("next-key")?;

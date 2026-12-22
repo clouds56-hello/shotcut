@@ -106,6 +106,8 @@ Press **G** to see the shot boundary on the original. Mint shows a frame inside 
 
 ### Read zoom on the Camera line
 
+During A/B review, check the camera symbol beside each timecode. The number belongs to the picture on that side. Two values show the outgoing and incoming cameras in order during a visible overlap. In a narrow window, hover the timecode or the title to read them. In Scene they sit below each picture so the path can appear or disappear without shifting either side. A raw recording has no shot zoom. Canvas and Scene use the taking camera's factor even when you pull back to inspect the surroundings. While a seek is pending the numbers stay with the displayed pictures, and the Camera line moves with the playhead. The transition percentage shows <1% or >99% near the edges while both shots contribute.
+
 The number under **Camera** shows the zoom at the sequence playhead. The Camera header in the inspector shows the zoom of the shot you are looking at, even when its settings are collapsed. When you open a shot from the library the inspector follows that shot and the timeline keeps its place.
 
 A rising line means the shot zooms in. A flat line can still contain a pan or a roll. Hover a diamond to read the zoom at a key. Click to visit it. A hollow diamond represents several nearby keys. Keep clicking it to step through them. Pause and zoom into the timeline to read values next to individual diamonds where space allows. An end key takes you to the last playable frame, so its target may differ slightly from the current value.

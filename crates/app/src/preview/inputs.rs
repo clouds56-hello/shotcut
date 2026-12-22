@@ -35,6 +35,7 @@ pub(crate) enum InputRole {
 /// Retain one immutable report on a monitor surface. A thumbnail
 /// needs neither an input walk nor a grade trace.
 pub(super) struct FrameDetails {
+  pub(super) lenses: cameras::Lenses,
   rows: Vec<FrameInput>,
   grades: Vec<review_core::GradeUse>,
 }
@@ -71,9 +72,11 @@ impl Preview {
 impl FrameDetails {
   pub(super) fn frame(p: &Project, frame: &Frame, reference: bool) -> Self {
     let grades = frame.grade_uses();
+    let lenses = cameras::Lenses::frame(frame);
     if reference {
       return Self {
         rows: Vec::new(),
+        lenses,
         grades,
       };
     }
@@ -99,6 +102,7 @@ impl FrameDetails {
     }
     Self {
       rows: walk.rows,
+      lenses,
       grades,
     }
   }
@@ -108,7 +112,16 @@ impl FrameDetails {
     req: &Request,
     picture: &Picture,
     placement: Option<Id>,
+    reference: bool,
+    lenses: cameras::Lenses,
   ) -> Self {
+    if reference {
+      return Self {
+        rows: Vec::new(),
+        grades: Vec::new(),
+        lenses,
+      };
+    }
     let mut walk = Walk::new(p);
     // Canvas and Scene can see through a filmed clip. Keep the selected
     // clip as a parent in that view, along with its independent clock.
@@ -122,6 +135,7 @@ impl FrameDetails {
     walk.picture(picture, parent, role);
     Self {
       rows: walk.rows,
+      lenses,
       grades: Vec::new(),
     }
   }

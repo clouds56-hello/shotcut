@@ -3,6 +3,57 @@
 //! input samples, grade stack and both transition clocks stay untouched.
 use super::*;
 
+/// The taking lenses travel with their surfaces. The playhead can
+/// already be on a new shot or a different side of the overlap.
+pub(super) enum Lenses {
+  None,
+  One(f64),
+  Pair([f64; 2]),
+}
+
+impl Lenses {
+  pub(super) fn frame(frame: &review_core::Frame) -> Self {
+    let mut values = frame.pictures().map(|(_, p)| p.camera.zoom);
+    match (values.next(), values.next()) {
+      (Some(a), Some(b)) => Self::Pair([a, b]),
+      (Some(a), None) => Self::One(a),
+      _ => Self::None,
+    }
+  }
+
+  pub(super) fn picture(p: &Project, req: &Request, picture: &Picture, reference: bool) -> Self {
+    if p.shot(&picture.shot).is_ok() {
+      return Self::One(picture.camera.zoom);
+    }
+    if let Subject::Source(id) = &req.subject
+      && id == &picture.shot
+      && req.source_view(p, id, reference) == model::ClipView::Framed
+    {
+      return Self::One(picture.camera.zoom);
+    }
+    // A filmed clip wraps the selected shot in a neutral picture
+    // for normal playback. Its own camera is inside that wrapper.
+    if let review_core::Content::Filmed { picture, .. } = &picture.content {
+      return Self::One(picture.camera.zoom);
+    }
+    Self::None
+  }
+}
+
+impl Preview {
+  pub(crate) fn shown_zoom(&self, reference: bool) -> &[f64] {
+    let details = self
+      .image(reference)
+      .and_then(|image| image.as_ref().ok())
+      .and_then(|still| still.details.as_deref());
+    match details.map(|d| &d.lenses) {
+      Some(Lenses::One(value)) => std::slice::from_ref(value),
+      Some(Lenses::Pair(values)) => values,
+      _ => &[],
+    }
+  }
+}
+
 /// Preserve the clocks and lens that produced the displayed pair, even
 /// when the playhead has already moved to another side of a transition.
 #[derive(serde::Serialize)]

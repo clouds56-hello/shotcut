@@ -39,6 +39,7 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   let original = app.capture("original")?;
   let gate = app.click_control("clip-gate")?;
   assert_eq!(gate["clip_view"], "gate");
+  assert_eq!(gate["shown_zoom"], json!({"a":[],"b":[]}));
   assert_eq!(gate["at"], selected["at"]);
   let overlay = app.capture("gate")?;
   ensure!(monitor_distance(&original, &overlay) > 8.);
@@ -63,6 +64,7 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   assert_eq!(middle["at"], json!({"ticks":19,"scale":20}));
   assert_eq!(middle["a_at"], middle["at"]);
   assert_eq!(middle["suggested_frame"]["camera"]["zoom"], 1.46);
+  assert_eq!(middle["shown_zoom"], json!({"a":[],"b":[1.46]}));
   app.capture("middle")?;
   assert_eq!(key(&app, "2")?["clip_view"], "gate");
   app.capture("gate-pair")?;
@@ -360,6 +362,8 @@ fn compare_shot_cameras_through_a_hold_and_both_sides_of_a_join() -> Result<()> 
   let held = goto(800)?;
   assert_eq!(held["shown_shot_cameras"].as_array().unwrap().len(), 1);
   assert_eq!(held["shown_shot_cameras"][0]["placement"], "out");
+  assert_eq!(held["shown_zoom"]["a"].as_array().unwrap().len(), 1);
+  assert_eq!(held["shown_zoom"]["b"].as_array().unwrap().len(), 1);
   let join = goto(1100)?;
   app.capture("both")?;
   let samples = join["shown_shot_cameras"].as_array().unwrap();
@@ -375,6 +379,11 @@ fn compare_shot_cameras_through_a_hold_and_both_sides_of_a_join() -> Result<()> 
     assert_eq!(r["framing"]["suggested"]["at"], json!(t(clip)));
     let actual = app.send(json!({"op":"picture","shot":shot,"at":t(local)}))?;
     assert_eq!(r["framing"]["authored"], actual["camera"]);
+    assert_eq!(join["shown_zoom"]["b"][index], actual["camera"]["zoom"]);
+    assert_eq!(
+      join["shown_zoom"]["a"][index],
+      r["framing"]["suggested"]["camera"]["zoom"]
+    );
   }
   app.send(json!({"op":"guides","visible":true}))?;
   assert_eq!(app.ready()?["shown_guide"]["placement"], "in");
@@ -384,16 +393,22 @@ fn compare_shot_cameras_through_a_hold_and_both_sides_of_a_join() -> Result<()> 
   assert_eq!(inspected["presented"], join["presented"]);
   assert_eq!(inspected["shown_guide"]["at"], json!(t(1100)));
   assert_eq!(inspected["shown_shot_cameras"], join["shown_shot_cameras"]);
+  assert_eq!(inspected["shown_zoom"], join["shown_zoom"]);
+  for key in ["monitor-zoom-a", "monitor-zoom-b"] {
+    assert!(inspected["inspector_rows"]["links"][key].is_array());
+  }
   app.send(json!({"op":"delay_video_test","blocked":true,"paused":true}))?;
   app.send(json!({"op":"seek","at":t(3100)}))?;
   let late = app.view()?;
   assert_eq!(late["ready"], false);
   assert_eq!(late["shown_guide"], inspected["shown_guide"]);
   assert_eq!(late["shown_shot_cameras"], inspected["shown_shot_cameras"]);
+  assert_eq!(late["shown_zoom"], join["shown_zoom"]);
   app.send(json!({"op":"delay_video_test","blocked":false,"paused":true}))?;
   let partial = app.ready()?;
   assert_eq!(partial["shown_shot_cameras"][0]["placement"], "in");
   assert!(partial["shown_shot_cameras"][1]["framing"].is_null());
+  assert_eq!(partial["shown_zoom"]["a"][1], partial["shown_zoom"]["b"][1]);
   app.capture("one")?;
   assert!(partial["shown_guide"].is_null());
   let other = goto(3600)?;

@@ -4,6 +4,8 @@ use super::*;
 use crate::preview::Trail;
 use review_render::Guides;
 
+pub(super) const READING_HEIGHT: f32 = 21.;
+
 const PART: u32 = 0x75e4ff;
 const LENS: u32 = 0xffbe72;
 
@@ -198,7 +200,8 @@ impl Review {
   pub(super) fn path_reading(&self, reference: bool, width: f32) -> Div {
     let m = &self.model;
     let display = row()
-      .h(px(21.))
+      .max_w(px(width))
+      .h(px(READING_HEIGHT))
       .justify_center()
       .gap_2()
       .overflow_hidden()
@@ -261,8 +264,10 @@ impl Review {
           .child(mono(format!("X {:.1}%  Y {:.1}%", x * 100., y * 100.), SOFT, 11.).flex_none())
       })
       .when_some(camera.filter(|_| t.data.target.is_none()), |b, c| {
-        b.child(mono(format!("{:.2}×", c.zoom), LENS, 11.))
-          .when(t.fixed, |b| b.child(txt("Fixed position", SOFT, 11.)))
+        b.when(m.reference.is_none(), |b| {
+          b.child(mono(camera::zoom_label(c.zoom), LENS, 11.))
+        })
+        .when(t.fixed, |b| b.child(txt("Fixed position", SOFT, 11.)))
       })
       .when(t.data.sparse && width > 375., |b| {
         b.child(txt("Sampled", DIM, 10.))

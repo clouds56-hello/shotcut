@@ -487,9 +487,9 @@ impl Review {
       {
         let text = if m.mode == Mode::Camera {
           format!(
-            "{}   {:.0}%",
+            "{}   {}",
             blend_name(pair.transition.blend),
-            100. * pair.progress
+            blend_progress(pair.progress)
           )
         } else if m.inspect_outgoing.is_some() {
           format!("Outgoing · {}", m.timeline_label(&pair.outgoing.shot))
@@ -740,6 +740,17 @@ impl Review {
       .overflow_hidden()
       .justify_center()
       .items_center();
+    let scene_caption = pair_width.is_some() && m.observing();
+    let lens = pair_width
+      .and_then(|_| comparison::LensLabel::from_values(self.preview.shown_zoom(reference)));
+    let reading = |value: &comparison::LensLabel| {
+      let key = if reference {
+        "monitor-zoom-a"
+      } else {
+        "monitor-zoom-b"
+      };
+      self.trace_control(key, value.draw(reference))
+    };
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
         (ReferenceSource::ShotCameras { .. }, side) => self.shot_camera_label(side),
@@ -869,10 +880,26 @@ impl Review {
       let compact = width < 650.;
       let role = comparison::badge(&other.source, reference, false);
       let listen = format!("Listen to {role} · {choice}");
-      let help = match notice {
+      let mut help = match notice {
         Some(reason) => format!("{choice}  ·  {reason}"),
         None => choice,
       };
+      let proxy = self.proxy_label(reference);
+      if let Some(reading) = &lens {
+        help.push_str("    ");
+        help.push_str(&reading.help);
+      }
+      let badge = comparison::badge(&other.source, reference, compact);
+      let visible = lens.as_ref().filter(|value| {
+        !scene_caption
+          && value.fits(
+            pair_width.unwrap_or_default(),
+            m.audio_pair(),
+            proxy.is_some(),
+            compact,
+            badge,
+          )
+      });
       pane = pane.child(
         row()
           .flex_none()
@@ -881,7 +908,7 @@ impl Review {
           .h(px(30.))
           .gap(px(if compact { 4. } else { 8. }))
           .child(card(
-            comparison::badge(&other.source, reference, compact),
+            badge,
             if reference { BLUE } else { MINT },
             if reference { 0x2c3a55 } else { SELECTED },
           ))
@@ -894,14 +921,30 @@ impl Review {
             title_id,
             help,
           ))
-          .when_some(self.proxy_label(reference), |row, label| row.child(label))
+          .when_some(proxy, |row, label| row.child(label))
+          .when_some(visible, |row, value| row.child(reading(value)))
           .when_some(time, |row, at| {
             let label = if let Some((_, local)) = self.preview.shown_filming(m, reference) {
               format!("Shot {}", elapsed(local))
             } else {
               elapsed(at)
             };
-            row.child(mono(label, SOFT, 10.5).flex_none())
+            let time = mono(label, SOFT, 10.5).flex_none();
+            if let Some(reading) = lens
+              .as_ref()
+              .filter(|_| !scene_caption && visible.is_none())
+            {
+              let id = if reference {
+                "clock-zoom-a"
+              } else {
+                "clock-zoom-b"
+              };
+              row.child(
+                icons::hinted(time, id, reading.help.clone()).aria_label(reading.help.clone()),
+              )
+            } else {
+              row.child(time)
+            }
           })
           .when(m.audio_pair(), |row| {
             let side = if reference { Audition::A } else { Audition::B };
@@ -1100,8 +1143,23 @@ impl Review {
     }
     pane
       .child(surface)
-      .when(m.reference.is_some() && self.show_paths(), |b| {
-        b.child(self.path_reading(reference, width * 0.5 - 16.))
+      .when(scene_caption, |b| {
+        // The reading stays below the picture with guides on or off.
+        // Both sides keep their image bounds when a path appears.
+        let available = pair_width.unwrap_or_default() - if lens.is_some() { 70. } else { 0. };
+        b.child(
+          row()
+            .h(px(trails::READING_HEIGHT))
+            .flex_none()
+            .w_full()
+            .overflow_hidden()
+            .justify_center()
+            .gap_2()
+            .when_some(lens.as_ref(), |r, value| r.child(reading(value)))
+            .when(self.show_paths(), |r| {
+              r.child(self.path_reading(reference, available.max(0.)))
+            }),
+        )
       })
       .when(self.coloring() && self.scopes_open, |parent| {
         parent.child(self.scope_chart(reference))
@@ -1483,13 +1541,21 @@ impl Review {
         .floor()
         .max(0.)
     });
+    // In a Scene comparison spend the vertical margin on the per-pane
+    // reading before reducing the image. Preserve horizontal registration.
+    let vertical = if pair_width.is_some() && observing {
+      (inset - 0.5 * trails::READING_HEIGHT).max(0.).floor()
+    } else {
+      inset
+    };
     let mut display = row()
       .w_full()
       .justify_center()
       .flex_1()
       .min_h_0()
       .items_stretch()
-      .p(px(inset))
+      .px(px(inset))
+      .py(px(vertical))
       .gap(px(gap))
       .overflow_hidden();
     if pair_width.is_some() {

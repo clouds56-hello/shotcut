@@ -408,6 +408,8 @@ impl Request {
     } else {
       Overlay::None
     };
+    // The taking lens is independent of the Canvas fit and Scene orbit.
+    let lenses = cameras::Lenses::picture(project, self, &picture, reference);
     let (frame, overlay) = match mode {
       Mode::Canvas if !pose.include_camera => (
         engine.picture_while(project, &picture, fit(picture.size, max), current)?,
@@ -478,11 +480,9 @@ impl Request {
     Ok(Still {
       solo,
       inputs: engine.preview_inputs(),
-      details: (!reference).then(|| {
-        Arc::new(inputs::FrameDetails::picture(
-          project, self, &picture, placement,
-        ))
-      }),
+      details: Some(Arc::new(inputs::FrameDetails::picture(
+        project, self, &picture, placement, reference, lenses,
+      ))),
       color,
       timing,
       surface,

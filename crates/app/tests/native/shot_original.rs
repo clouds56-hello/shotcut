@@ -78,6 +78,7 @@ fn match_the_original_and_the_full_edit_across_a_live_camera_and_grade_change() 
   let changed = app.wait(|r| r["token"] == update["token"] && r["ready"] == true)?;
   assert_eq!(changed["shown_original"]["source_at"], src["source_at"]);
   assert_eq!(changed["shown_original"]["camera"]["zoom"], 1.25);
+  assert_eq!(changed["shown_zoom"], json!({"a":[],"b":[1.25]}));
   assert_ne!(changed["shown_original"]["outline"], src["outline"]);
   let after = app.capture("revised")?;
   assert!(pane(&after, true) == reference);

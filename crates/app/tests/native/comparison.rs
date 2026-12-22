@@ -36,6 +36,8 @@ fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()>
   app.send(seek(4, 1))?;
   let added = app.ready()?;
   assert_eq!(added["a_gap"], "no_placement");
+  assert_eq!(added["shown_zoom"]["a"], json!([]));
+  assert_eq!(added["shown_zoom"]["b"].as_array().unwrap().len(), 1);
   assert!(added["comparison_error"].is_null());
   app.send(json!({"op":"start_trace","capacity":4}))?;
   app.capture("new-placement")?;
@@ -78,6 +80,8 @@ fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()>
     let tail = app.ready()?;
     assert!(tail["placement"].is_null() && tail["shot"].is_null());
     assert_eq!(tail["b_gap"], "end");
+    assert_eq!(tail["shown_zoom"]["b"], json!([]));
+    assert_eq!(tail["shown_zoom"]["a"].as_array().unwrap().len(), 1);
     assert_eq!(tail["a_placement"], "pull-back");
     assert!(tail["comparison_error"].is_null());
   }
@@ -555,6 +559,7 @@ fn inspect_both_clocks_in_a_dissolve_that_only_exists_in_history() -> Result<()>
   assert_eq!(incoming["camera_zoom"], 1.2);
   assert_eq!(incoming["timeline_speed"], 1.5);
   assert_eq!(incoming["b_gap"], "no_sequence");
+  assert_eq!(incoming["shown_zoom"], json!({"a":[1.5,1.2],"b":[]}));
   app.capture("incoming")?;
   let first = app.click_control("timeline-outgoing")?;
   assert_eq!(first["transition"]["inspecting"], "leave");
@@ -563,6 +568,7 @@ fn inspect_both_clocks_in_a_dissolve_that_only_exists_in_history() -> Result<()>
   assert_eq!(first["timeline_speed"], 0.5);
   assert_eq!(first["input_timing"]["speed"], 0.5);
   assert_eq!(first["input_timing"]["input"], json!(t(1875)));
+  assert_eq!(first["shown_zoom"], incoming["shown_zoom"]);
   assert_eq!(first["at"], incoming["at"]);
   app.capture("outgoing")?;
   for mode in ["canvas", "scene", "camera"] {
@@ -572,6 +578,9 @@ fn inspect_both_clocks_in_a_dissolve_that_only_exists_in_history() -> Result<()>
     assert_eq!(view["camera_zoom"], 1.5);
     if mode != "camera" {
       assert_eq!(view["a_placement"], "leave");
+      assert_eq!(view["shown_zoom"], json!({"a":[1.5],"b":[]}));
+    } else {
+      assert_eq!(view["shown_zoom"], incoming["shown_zoom"]);
     }
     app.capture(mode)?;
   }
@@ -589,6 +598,18 @@ fn inspect_both_clocks_in_a_dissolve_that_only_exists_in_history() -> Result<()>
   let head = app.click_control("prev-shot")?;
   assert_eq!(head["at"], json!(t(3500)));
   assert_eq!(head["transition"]["inspecting"], "arrive");
+  assert_eq!(head["camera_zoom"], 1.2);
+  assert_eq!(head["shown_zoom"], json!({"a":[1.5],"b":[]}));
+  app.send(seek(3501, 1000))?;
+  let tiny = app.ready()?;
+  assert_eq!(tiny["shown_zoom"], incoming["shown_zoom"]);
+  app.capture("first-blend")?;
+  app.send(seek(3999, 1000))?;
+  let last = app.ready()?;
+  assert_eq!(last["shown_zoom"], incoming["shown_zoom"]);
+  app.capture("last-blend")?;
+  app.send(seek(7, 2))?;
+  app.ready()?;
   let first = app.click_control("prev-shot")?;
   assert_eq!(first["at"], json!(t(0)));
   assert_eq!(first["camera_zoom"], 1.5);
