@@ -1012,12 +1012,28 @@ impl Review {
       }
     }
     if let Some(lens) = cam.lens {
+      let focus = field("Focus distance", camera::FOCUS.format(lens.focus_distance));
+      let focus = if m.source.is_none() && m.camera_track.optics.available && !self.mixing() {
+        let open = m.lens_open();
+        let toggle = button(
+          cx,
+          "lens-toggle",
+          Icon::Curves,
+          camera::lens_hint(open),
+          open,
+          Action::LensCurves { open: !open },
+        )
+        .size(px(22.));
+        row()
+          .gap_1()
+          .child(focus.flex_1())
+          .child(self.trace_control("inspector-lens-curves", div().flex_none().child(toggle)))
+      } else {
+        focus
+      };
       camera = camera
-        .child(field(
-          "Focus distance",
-          format!("{:.1}", lens.focus_distance),
-        ))
-        .child(field("Aperture", format!("{:.1}", lens.aperture)));
+        .child(focus)
+        .child(field("Aperture", camera::PUPIL.format(lens.aperture)));
       if let Some(target) = &shot.focus_target {
         camera = camera
           .child(self.related_layer(

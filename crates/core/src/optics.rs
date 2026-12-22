@@ -1,6 +1,6 @@
 //! Shot optics are evaluated in the same physical space as the subject.
 //! The focus distance starts at the eye, along the optical axis.
-use crate::{Anchor, Camera, Error, Id, Project, Projection, Property, Shot, Size, invalid};
+use crate::{Anchor, Camera, Error, Id, Project, Projection, Property, Shot, Size, Time, invalid};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -15,6 +15,27 @@ pub struct Lens {
 impl Lens {
   pub fn valid(self) -> bool {
     (0.001..=1e7).contains(&self.focus_distance) && (0.0..=1e7).contains(&self.aperture)
+  }
+}
+
+impl Project {
+  /// An aperture key may lie exactly on the exclusive out point, where
+  /// a bound subject has no pose. Pupil diameter only uses local motion.
+  pub fn camera_aperture_at(&self, shot: &Shot, at: Time) -> Result<Option<f64>, Error> {
+    Ok(self.local_camera(shot, at)?.lens.map(|lens| lens.aperture))
+  }
+
+  /// Tracking slides parallel to the gate. Only a focus target needs
+  /// the posed scene when reading the lens independently of the image.
+  pub fn camera_lens_at(&self, shot: &Shot, at: Time) -> Result<Option<Lens>, Error> {
+    if shot.camera.lens.is_none() {
+      return Ok(None);
+    }
+    if shot.focus_target.is_some() {
+      Ok(self.camera_at(shot, at)?.lens)
+    } else {
+      Ok(self.local_camera(shot, at)?.lens)
+    }
   }
 }
 

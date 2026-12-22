@@ -171,6 +171,9 @@ pub enum Action {
     scene: Option<Id>,
     branch: Option<Id>,
   },
+  LensCurves {
+    open: bool,
+  },
   FitShot {},
   Timeline {
     zoom: f32,

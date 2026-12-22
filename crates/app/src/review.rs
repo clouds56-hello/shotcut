@@ -1067,6 +1067,7 @@ impl Review {
       .trails
       .poll(&self.model, &mut self.preview, self.transport.playing());
     changed |= self.framing.poll(&self.model);
+    changed |= self.model.poll_lens_curves();
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
     changed |= self.reference_wave.poll();
@@ -1298,9 +1299,10 @@ impl Review {
       "timeline_speed":input.as_ref().map(|i|i.timing.speed),
       "timeline_holding":input.is_some_and(|i|i.timing.holding),
       "speed_scale_max":(!m.speed_track.rows.is_empty()).then_some(m.speed_track.peak),
-      "camera_keys":m.camera_track.count,
+      "camera_keys":m.camera_track.zoom.count,
       "camera_zoom":m.camera_zoom(),
-      "camera_zoom_range":m.camera_track.range,
+      "camera_zoom_range":m.camera_track.zoom.range,
+      "lens_curves":m.lens_status(),
       "suggested_shots":m.suggested_shots(),
       "shown_zoom":{"a":p.shown_zoom(true),"b":p.shown_zoom(false)},
       "shown_transition":{"a":p.shown_transition(true),"b":p.shown_transition(false)},
@@ -1795,8 +1797,18 @@ impl Review {
       }
       SceneLanes { scene, branch } => {
         self.model.pin_scene(scene, branch)?;
+        thumbs = true;
         self.scene_scroll = Default::default();
         self.reveal_selected_lane();
+      }
+      LensCurves { open } => {
+        ensure!(
+          !open || self.model.camera_track.optics.available,
+          "This sequence has no shot lens"
+        );
+        self.model.navigation.lens_curves = open;
+        thumbs = true;
+        self.model.poll_lens_curves();
       }
       Timeline { .. } | FitShot {} => {
         let view = if let Timeline { zoom, start } = action {

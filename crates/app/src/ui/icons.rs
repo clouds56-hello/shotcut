@@ -27,6 +27,9 @@ pub(super) enum Icon {
   PanelLeft,
   PanelRight,
   Camera,
+  Focus,
+  Aperture,
+  Curves,
   Cinema,
   RestoreLayout,
   Monitor,
@@ -165,6 +168,13 @@ impl Icon {
       Self::Guides => glyph!(
         "M3 3h14v14H3z M8 1v4 M12 1v4 M8 15v4 M12 15v4 M1 8h4 M15 8h4 M1 12h4 M15 12h4 M8 10h4 M10 8v4"
       ),
+      Self::Focus => {
+        glyph!("M2 7V3h5m6 0h5v4m0 6v4h-5m-6 0H2v-4M6.5 10a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0")
+      }
+      Self::Aperture => glyph!(
+        "M10 2a8 8 0 1 1 0 16 8 8 0 1 1 0-16M10 2l4.5 8M17 6H8M17 14l-4.5-8M10 18l-4.5-8M3 14h9M3 6l4.5 8"
+      ),
+      Self::Curves => glyph!("M2 3v14h16M4 13c6 0 4-9 12-9M7 9l2-2 2 2-2 2z"),
       Self::Camera => glyph!("M2 5h10v10H2z M12 8l6-3v10l-6-3z"),
       Self::Play => glyph!("M5 3l11 7-11 7z"),
       Self::Pause => glyph!("M7 4v12 M13 4v12"),

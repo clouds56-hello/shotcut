@@ -1,15 +1,21 @@
-//! Cache the lens path once per shot. Placement, playback and timeline
-//! magnification never change the local curve or its shared vertical scale.
+//! The camera and lens rows share horizontal placement geometry. Each
+//! physical quantity uses its own vertical scale across cuts and joins.
 use super::*;
-use review_core::{Cut, Motion, Project};
+use review_core::{Cut, Motion, Project, Shot};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
 pub struct CameraTrack {
-  pub count: usize,
   /// Number of placements supported by a direct clip framing.
   pub suggested: usize,
   pub originals: usize,
+  pub zoom: CurveTrack,
+  pub optics: LensReview,
+}
+
+#[derive(Default)]
+pub struct CurveTrack {
+  pub count: usize,
   pub strips: Vec<CameraStrip>,
   pub range: Option<[f64; 2]>,
   by_shot: BTreeMap<Id, Arc<CameraCurve>>,
@@ -22,55 +28,55 @@ pub struct CameraStrip {
 
 pub struct CameraCurve {
   pub keys: Arc<[Time]>,
-  pub points: Vec<ZoomPoint>,
+  pub points: Vec<CurvePoint>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct ZoomPoint {
+pub struct CurvePoint {
   pub at: Time,
-  pub zoom: f64,
+  pub value: f64,
 }
 
 impl CameraCurve {
-  fn new(project: &Project, id: &Id) -> Self {
-    let keys = CameraTrack::times(project, id);
+  pub(super) fn sample(
+    shot: &Shot,
+    keys: Arc<[Time]>,
+    sample: impl Fn(Time) -> Option<f64>,
+  ) -> Self {
     let mut points = Vec::new();
-    if let Ok(shot) = project.shot(id) {
-      let sample = |at| project.camera_zoom_at(shot, at).ok();
-      let mut stops = keys.to_vec();
-      stops.extend([Time::ZERO, shot.duration]);
-      if matches!(shot.motion, Some(Motion::Input { .. })) {
-        // A hold can end between two camera keys.
-        stops.extend(shot.time_map.0.iter().map(|k| k.at));
+    let mut stops = keys.to_vec();
+    stops.extend([Time::ZERO, shot.duration]);
+    if matches!(shot.motion, Some(Motion::Input { .. })) {
+      // A hold can end between two camera keys.
+      stops.extend(shot.time_map.0.iter().map(|k| k.at));
+    }
+    stops.sort_unstable();
+    stops.dedup();
+    for (i, &at) in stops.iter().enumerate() {
+      if i > 0 && shot.motion.is_some() {
+        sample_interval(&mut points, stops[i - 1], at, &sample);
       }
-      stops.sort_unstable();
-      stops.dedup();
-      for (i, &at) in stops.iter().enumerate() {
-        if i > 0 && shot.motion.is_some() {
-          sample_interval(&mut points, stops[i - 1], at, sample);
-        }
-        if let Some(zoom) = sample(at) {
-          points.push(ZoomPoint { at, zoom });
-        }
+      if let Some(value) = sample(at) {
+        points.push(CurvePoint { at, value });
       }
     }
     Self { keys, points }
   }
 
-  pub fn key_zoom(&self, at: Time) -> Option<f64> {
+  pub fn key_value(&self, at: Time) -> Option<f64> {
     let i = self.points.partition_point(|p| p.at <= at);
     self
       .points
       .get(i.checked_sub(1)?)
       .filter(|p| p.at == at)
-      .map(|p| p.zoom)
+      .map(|p| p.value)
   }
 }
 
 /// Only the drawing is sampled. Keys and the playhead always use an exact
 /// camera evaluation. Include the left limit so a held key ends vertically.
 fn sample_interval(
-  points: &mut Vec<ZoomPoint>,
+  points: &mut Vec<CurvePoint>,
   start: Time,
   end: Time,
   sample: impl Fn(Time) -> Option<f64>,
@@ -103,60 +109,85 @@ fn sample_interval(
     if at <= prev.at || at >= end {
       continue;
     }
-    let Some(zoom) = sample(at) else { continue };
-    if (zoom - prev.zoom).abs() > 1e-8 {
+    let Some(value) = sample(at) else { continue };
+    if (value - prev.value).abs() > 1e-8 {
       if flat && prev.at > first.at {
         points.push(prev);
       }
-      points.push(ZoomPoint { at, zoom });
+      points.push(CurvePoint { at, value });
       flat = false;
     } else {
       flat = true;
     }
-    prev = ZoomPoint { at, zoom };
+    prev = CurvePoint { at, value };
   }
-  if flat && prev.at > first.at && sample(end).is_some_and(|z| (z - prev.zoom).abs() > 1e-8) {
+  if flat && prev.at > first.at && sample(end).is_some_and(|z| (z - prev.value).abs() > 1e-8) {
     points.push(prev);
   }
 }
 
+impl CurveTrack {
+  pub(super) fn add(
+    &mut self,
+    index: usize,
+    shot: &Id,
+    build: impl FnOnce() -> Result<CameraCurve>,
+  ) -> Result<()> {
+    let curve = match self.by_shot.entry(shot.clone()) {
+      std::collections::btree_map::Entry::Occupied(existing) => existing.into_mut(),
+      std::collections::btree_map::Entry::Vacant(slot) => {
+        let curve = build()?;
+        for point in &curve.points {
+          let range = self.range.get_or_insert([point.value; 2]);
+          range[0] = range[0].min(point.value);
+          range[1] = range[1].max(point.value);
+        }
+        slot.insert(Arc::new(curve))
+      }
+    };
+    self.count += curve.keys.len();
+    self.strips.push(CameraStrip {
+      index,
+      curve: curve.clone(),
+    });
+    Ok(())
+  }
+
+  fn has_zoom_range(&self) -> bool {
+    self
+      .range
+      .is_some_and(|limits| limits.iter().any(|v| (v - 1.).abs() > 1e-8))
+  }
+
+  /// Keep one scale for every shot, including both sides of a join.
+  pub fn y(&self, value: f64, height: f32) -> f32 {
+    let [lo, hi] = self.range.unwrap_or([value; 2]);
+    let span = (hi - lo).max(0.10);
+    let offset = (0.5 * (hi + lo) - value) / span;
+    height * 0.5 + (height - 10.) * offset.clamp(-0.5, 0.5) as f32
+  }
+}
+
 impl CameraTrack {
-  pub fn build(project: &Project, cuts: &[Cut]) -> Self {
+  pub fn build(project: &Project, cuts: &[Cut]) -> Result<Self> {
     let mut track = Self::default();
     for (index, cut) in cuts.iter().enumerate() {
       track.originals += usize::from(project.shot_original(&cut.shot).is_some());
       track.suggested += usize::from(project.shot_has_suggestion(&cut.shot));
-      let curve = track.by_shot.entry(cut.shot.clone()).or_insert_with(|| {
-        let curve = CameraCurve::new(project, &cut.shot);
-        for point in &curve.points {
-          let range = track.range.get_or_insert([point.zoom; 2]);
-          range[0] = range[0].min(point.zoom);
-          range[1] = range[1].max(point.zoom);
-        }
-        Arc::new(curve)
-      });
-      track.count += curve.keys.len();
-      track.strips.push(CameraStrip {
-        index,
-        curve: curve.clone(),
-      });
+      let shot = project.shot(&cut.shot)?;
+      track.optics.available |= shot.camera.lens.is_some();
+      track.zoom.add(index, &cut.shot, || {
+        let keys = Self::times(project, &cut.shot);
+        Ok(CameraCurve::sample(shot, keys, |at| {
+          project.camera_zoom_at(shot, at).ok()
+        }))
+      })?;
     }
-    track
+    Ok(track)
   }
 
   pub fn visible(&self) -> bool {
-    self.count > 0
-      || self
-        .range
-        .is_some_and(|limits| limits.iter().any(|v| (v - 1.).abs() > 1e-8))
-  }
-
-  /// Keep one scale for every shot, including both sides of a join.
-  pub fn y(&self, zoom: f64, height: f32) -> f32 {
-    let [lo, hi] = self.range.unwrap_or([zoom; 2]);
-    let span = (hi - lo).max(0.10);
-    let offset = (0.5 * (hi + lo) - zoom) / span;
-    height * 0.5 + (height - 10.) * offset.clamp(-0.5, 0.5) as f32
+    self.zoom.count > 0 || self.zoom.has_zoom_range() || self.optics.available
   }
 
   fn times(project: &Project, id: &Id) -> Arc<[Time]> {
@@ -170,6 +201,7 @@ impl CameraTrack {
 
   pub fn keys(&self, project: &Project, id: &Id) -> Arc<[Time]> {
     self
+      .zoom
       .by_shot
       .get(id)
       .map(|curve| curve.keys.clone())
@@ -200,17 +232,17 @@ mod tests {
 
   #[test]
   fn a_step_stays_flat_until_the_next_zoom_key() {
-    let first = ZoomPoint {
+    let first = CurvePoint {
       at: Time::ZERO,
-      zoom: 1.25,
+      value: 1.25,
     };
     let end = Time::seconds(4);
     let mut points = vec![first];
     sample_interval(&mut points, first.at, end, |at| {
-      Some(if at < end { first.zoom } else { 1.8 })
+      Some(if at < end { first.value } else { 1.8 })
     });
     assert_eq!(points.len(), 2);
-    assert_eq!(points[1].zoom, first.zoom);
+    assert_eq!(points[1].value, first.value);
     assert!(points[1].at < end);
     assert!(end.minus(points[1].at).unwrap() < Time::millis(1));
   }
@@ -219,9 +251,9 @@ mod tests {
   fn curved_intervals_keep_fine_input_clocks_and_a_common_scale() {
     let start = Time::new(1_000_000_001, 3_528_000_000).unwrap();
     let end = start.plus(Time::seconds(2)).unwrap();
-    let mut points = vec![ZoomPoint {
+    let mut points = vec![CurvePoint {
       at: start,
-      zoom: 1.,
+      value: 1.,
     }];
     sample_interval(&mut points, start, end, |at| {
       let t = at.sample_since(start).ok()?.as_seconds() / 2.;
@@ -230,14 +262,14 @@ mod tests {
     assert!(
       points
         .windows(2)
-        .all(|p| p[0].at < p[1].at && p[0].zoom < p[1].zoom)
+        .all(|p| p[0].at < p[1].at && p[0].value < p[1].value)
     );
-    assert!(points.iter().any(|p| (p.zoom - 1.25).abs() < 1e-7));
-    let track = CameraTrack {
+    assert!(points.iter().any(|p| (p.value - 1.25).abs() < 1e-7));
+    let track = CurveTrack {
       range: Some([1., 2.]),
       ..Default::default()
     };
-    assert!(track.visible());
+    assert!(track.has_zoom_range());
     for h in [28., 34.] {
       assert_eq!(track.y(1.5, h), h * 0.5);
       assert!(track.y(1., h) > track.y(1.25, h));

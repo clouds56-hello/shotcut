@@ -609,7 +609,7 @@ impl Render for Review {
     if self.library_visible() {
       split = split.child(self.browser(left, compact, cx));
     }
-    split = split.child(self.monitor(left, w - left - right, compact, cx));
+    split = split.child(self.monitor(left, w - left - right, cx));
     if self.inspector_visible() {
       split = split.child(self.inspector(right, cx));
     }
@@ -644,9 +644,7 @@ impl Render for Review {
             .child(txt(msg.clone(), AMBER, 12.)),
         )
       })
-      .when(!self.cinema, |parent| {
-        parent.child(self.timeline(compact, cx))
-      })
+      .when(!self.cinema, |parent| parent.child(self.timeline(cx)))
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
       .when(self.proxies.open, |el| {
         el.child(self.proxy_choices(right, cx))

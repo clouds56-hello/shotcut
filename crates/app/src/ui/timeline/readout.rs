@@ -17,7 +17,8 @@ fn label_width(text: &str) -> f32 {
 
 struct Reading {
   number: usize,
-  lens: Option<f64>,
+  zoom: Option<f64>,
+  lens: Option<review_core::Lens>,
   speed: Option<Timing>,
 }
 
@@ -39,7 +40,10 @@ fn placements(cuts: &[Cut], at: Time) -> std::ops::Range<usize> {
 impl Reading {
   fn at(m: &Model, index: usize, at: Time, camera: bool) -> Self {
     let cut = &m.picture_cuts()[index];
-    let lens = camera.then(|| m.cut_zoom_at(cut, at)).flatten();
+    let zoom = camera.then(|| m.cut_zoom_at(cut, at)).flatten();
+    let lens = (camera && m.lens_open())
+      .then(|| m.cut_lens_at(cut, at))
+      .flatten();
     let speed = if m.speed_track.rows.is_empty() {
       None
     } else {
@@ -48,6 +52,7 @@ impl Reading {
     };
     Self {
       number: index + 1,
+      zoom,
       lens,
       speed,
     }
@@ -59,8 +64,22 @@ impl Reading {
     let mut part = row().gap(px(7.)).child(mono(number, SOFT, 11.));
     for (icon, tint, text) in [
       self
-        .lens
+        .zoom
         .map(|z| (Icon::Camera, MINT, camera::zoom_label(z))),
+      self.lens.map(|l| {
+        (
+          Icon::Focus,
+          camera::FOCUS.tint,
+          camera::FOCUS.format(l.focus_distance),
+        )
+      }),
+      self.lens.map(|l| {
+        (
+          Icon::Aperture,
+          camera::PUPIL.tint,
+          camera::PUPIL.format(l.aperture),
+        )
+      }),
       self.speed.map(|t| (Icon::Clock, AMBER, retime::label(t))),
     ]
     .into_iter()
@@ -130,7 +149,7 @@ impl Review {
     let at = drag::at_x(mouse, layout.origin(), layout.scaled(), m.total(), grid);
     let values = placements(m.picture_cuts(), at)
       .map(|index| Reading::at(m, index, at, camera))
-      .filter(|r| r.lens.is_some() || r.speed.is_some())
+      .filter(|r| r.zoom.is_some() || r.speed.is_some())
       .collect::<Vec<_>>();
     (!values.is_empty()).then_some((x, at, values))
   }
@@ -216,9 +235,13 @@ impl Review {
     let shots = values
       .iter()
       .map(|r| {
-        serde_json::json!({
-          "number":r.number,"zoom":r.lens,"speed":r.speed.map(retime::label),
-        })
+        let mut value = serde_json::json!({
+          "number":r.number,"zoom":r.zoom,"speed":r.speed.map(retime::label),
+        });
+        if let Some(lens) = r.lens {
+          value["lens"] = serde_json::json!(lens);
+        }
+        value
       })
       .collect::<Vec<_>>();
     Some(serde_json::json!({"x":x,"at":at,"shots":shots}))

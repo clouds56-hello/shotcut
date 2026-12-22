@@ -283,7 +283,7 @@ impl Review {
       .child(self.cinema_button(cx));
     row()
       .flex_none()
-      .h(px(46.))
+      .h(px(self.layout.heights(m).transport()))
       .px(px(12.))
       .gap(px(3.))
       .bg(rgb(PANEL))

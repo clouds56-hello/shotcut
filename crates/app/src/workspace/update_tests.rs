@@ -247,6 +247,8 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   });
   m.visit_reference(id("film"), Time::millis(2725))?;
   m.inspect_side(id("one"))?;
+  m.set_shot_loop(true)?;
+  m.navigation.lens_curves = true;
   m.mode = Mode::Canvas;
   m.observer.yaw = -15.;
   m.viewport = Viewport::default();
@@ -256,11 +258,14 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   assert!(copy.reference_only());
   assert_eq!(copy.sequence, Some(id("film")));
   assert_eq!(copy.at, Time::millis(2725));
+  assert!(copy.navigation.lens_curves);
+  assert_eq!(copy.shot_loop().unwrap().placement, id("one"));
   assert_eq!(copy.timeline_cut().unwrap().placement, id("one"));
   assert!(copy.inspected_cut().is_none());
   copy.reference = None;
   assert!(copy.constrain_comparison()?);
   assert_eq!(copy.sequence, Some(id("live")));
+  assert!(copy.shot_loop().is_none());
   assert_eq!(copy.at, Time::millis(6250));
   assert_eq!(copy.mode, Mode::Scene);
   assert_eq!(copy.observer.yaw, 43.);

@@ -144,6 +144,17 @@ A ring marks the value on the current curve. Move across **Camera** or **Speed**
 
 All shots in a sequence share one scale. At a dissolve select **Outgoing** or **Incoming** in the inspector to highlight that camera and read its value. Zooming the timeline or magnifying the monitor leaves the shot zoom unchanged.
 
+### Follow the focus through a shot
+
+The **Camera** line can stay at 1.00× while the sharp plane travels between layers. If the sequence has a lens, click the chevron beside **Camera** to unfold **Focus** and **Aperture**. You can also use the curve button beside **Focus distance** in the inspector. Click again to fold both lines. Use **Shift-0** for more space on the ruler.
+
+- The violet curve shows the distance along the camera axis to the plane in focus. Larger values place the plane farther from the eye.
+- The amber curve shows the pupil diameter in scene units. A larger opening softens objects away from the focus plane more strongly. Zero keeps the whole image sharp.
+
+The multiplier remains on the Camera line. Repeated labels are omitted when a value stays constant. With a short window, the filmstrip and gaps shrink and the layer list shows fewer rows. Scroll that list to inspect the other layers.
+
+Each line has its own scale across the sequence. A gap means the shot has no lens. A diamond is an authored key you can visit. A focus target can move the plane without any distance keys. Hover to read a frame without moving the playhead. In a transition the readout includes both shots and the labels follow the inspected side.
+
 ### Check a shot against the proposed lens
 
 In Camera, choose **Suggestion** or **Compare suggestion** in the inspector. Both sides show the same edit. The left uses the proposed lens where available and the right keeps the shot camera. Press **G** to show the recorded subject mark in both pictures. A mint mark fits inside the frame. Amber means some of the mark extends beyond an edge. For a narrow measurement the dashes indicate its span and short caps mark its visible ends. No line appears in a gap between measurements.

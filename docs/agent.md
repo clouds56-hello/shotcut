@@ -589,6 +589,10 @@ The native socket also accepts `{"op":"motion_trails","enabled":true}` in [Scene
 
 A lens belongs to a perspective shot. Use `set_lens` to change its entrance pupil diameter and focal plane while preserving the existing pan, projection, zoom and roll. Both inputs use scene units. The distance starts at the eye and increases away from the camera. Aperture zero disables softening. A shot with no lens keeps its original sharp rendering.
 
+To inspect a lens in the native timeline, send `{"op":"lens_curves","open":true}` when `view.lens_curves.available` is true. Check `open`, `pending` and `error`. The response reports `current.focus_distance` and `current.aperture` at the sequence playhead, including the chosen side of an overlap. The value of `current` is null while folded or over a shot with no lens.
+
+`focus_keys` and `aperture_keys` count authored cues in each placement. A bound target contributes no focus keys. The sampled `focus_range` and `aperture_range` are the plot limits. For a precise value at another time, request a frame and read `picture.camera.lens`. Close the rows with `{"op":"lens_curves","open":false}`. Opening and closing them leaves the camera settings and playback clock alone.
+
 Try this edit on the wide shot of the [layered cut](../README.md#inspect-a-layered-cut). It keeps the chosen layer in focus as either the layer or the camera moves. Framing may follow a different layer. Both resolve the same scene pose at the trimmed input time.
 
 ```json

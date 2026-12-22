@@ -24,7 +24,7 @@ fn balance(value: f64) -> String {
 
 impl Review {
   fn tight_mix(&self) -> bool {
-    self.layout.height < 60. || self.model.shared_timeline()
+    self.layout.heights(&self.model).compact || self.model.shared_timeline()
   }
   pub(super) fn mix_details(&self, cx: &mut Context<Self>) -> Div {
     let Some(view) = self.mix_view() else {

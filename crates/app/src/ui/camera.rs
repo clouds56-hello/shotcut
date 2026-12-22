@@ -34,11 +34,91 @@ fn diamond(color: u32, clustered: bool) -> impl IntoElement {
 
 const KEYS: &str = "shot-camera";
 
+pub(super) fn lens_hint(open: bool) -> &'static str {
+  if open {
+    "Hide focus and aperture curves"
+  } else {
+    "Show focus and aperture curves on the timeline"
+  }
+}
+
 pub(super) fn zoom_label(zoom: f64) -> String {
   if zoom < 0.01 {
     format!("{zoom:.4}×")
   } else {
     format!("{zoom:.2}×")
+  }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CameraRow {
+  name: &'static str,
+  lane: &'static str,
+  key: &'static str,
+  point: &'static str,
+  pub tint: u32,
+  inactive: u32,
+  label_color: u32,
+  base: u32,
+  selected: u32,
+  pub property: Option<review_core::Property>,
+}
+
+pub(super) const ZOOM: CameraRow = CameraRow {
+  name: "Camera",
+  lane: "timeline-camera",
+  key: "timeline-camera-key",
+  point: "camera-point",
+  tint: MINT,
+  inactive: 0x73ada6,
+  label_color: 0xabdad4,
+  base: 0x1e3133,
+  selected: SELECTED,
+  property: None,
+};
+pub(super) const FOCUS: CameraRow = CameraRow {
+  name: "Focus distance",
+  lane: "timeline-focus",
+  key: "timeline-focus-key",
+  point: "focus-point",
+  tint: 0xd1adff,
+  inactive: 0x967eb6,
+  label_color: 0xd9c1f5,
+  base: 0x2d2838,
+  selected: 0x382f48,
+  property: Some(review_core::Property::FocusDistance),
+};
+pub(super) const PUPIL: CameraRow = CameraRow {
+  name: "Aperture",
+  lane: "timeline-aperture",
+  key: "timeline-aperture-key",
+  point: "aperture-point",
+  tint: 0xf9bb91,
+  inactive: 0xba8969,
+  label_color: 0xffd0ac,
+  base: 0x332927,
+  selected: 0x44312c,
+  property: Some(review_core::Property::Aperture),
+};
+
+impl CameraRow {
+  pub fn format(self, value: f64) -> String {
+    if self.property.is_none() {
+      zoom_label(value)
+    } else if value != 0. && value.abs() < 0.1 {
+      format!("{value:.4}")
+    } else {
+      format!("{value:.1}")
+    }
+  }
+
+  fn track(self, camera: &crate::timeline::CameraTrack) -> Option<&crate::timeline::CurveTrack> {
+    match self.property {
+      None => Some(&camera.zoom),
+      Some(review_core::Property::FocusDistance) => Some(&camera.optics.plots()?.focus),
+      Some(review_core::Property::Aperture) => Some(&camera.optics.plots()?.aperture),
+      _ => None,
+    }
   }
 }
 
@@ -208,7 +288,13 @@ impl Review {
     )
   }
 
-  pub(super) fn camera_lane(&self, height: f32, zoom: Option<f64>, cx: &mut Context<Self>) -> Div {
+  pub(super) fn camera_lane(
+    &self,
+    row: CameraRow,
+    height: f32,
+    current: Option<f64>,
+    cx: &mut Context<Self>,
+  ) -> Div {
     let layout = self.layout;
     let m = &self.model;
     let total = m.total().as_seconds();
@@ -225,7 +311,18 @@ impl Review {
       return lane;
     }
     let x = |time: Time| layout.x((time.as_seconds() / total) as f32);
-    let track = &m.camera_track;
+    let Some(track) = row.track(&m.camera_track) else {
+      let (label, color) = m
+        .camera_track
+        .optics
+        .error()
+        .map_or(("Resolving lens…", DIM), |error| (error, AMBER));
+      return lane
+        .flex()
+        .items_center()
+        .px_2()
+        .child(txt(label.to_owned(), color, 11.));
+    };
     let strips = &track.strips;
     let mut curves = Vec::new();
     let mut marks = Vec::new();
@@ -250,7 +347,7 @@ impl Review {
       let label = project
         .get(&cut.shot)
         .map_or_else(|_| cut.shot.as_str(), |e| e.name.as_str());
-      let color = if selected { MINT } else { 0x73ada6 };
+      let color = if selected { row.tint } else { row.inactive };
       lane = lane.child(
         div()
           .absolute()
@@ -259,7 +356,7 @@ impl Review {
           .w(px((shown - 2.).max(1.)))
           .h(px(height))
           .rounded(px(3.))
-          .bg(rgb(if selected { SELECTED } else { 0x1e3133 })),
+          .bg(rgb(if selected { row.selected } else { row.base })),
       );
       let place = |at: Time| left + w * (at.as_seconds() / cut.span.duration.as_seconds()) as f32;
       let samples = &strip.curve.points;
@@ -270,7 +367,7 @@ impl Review {
       let b = (samples.partition_point(|p| place(p.at) <= layout.width) + 1).min(samples.len());
       let points = samples[a..b]
         .iter()
-        .map(|p| (place(p.at), track.y(p.zoom, height)))
+        .map(|p| (place(p.at), track.y(p.value, height)))
         .collect::<Vec<_>>();
       let keys = &strip.curve.keys;
       let mut this_marks = Vec::new();
@@ -278,14 +375,14 @@ impl Review {
       for key in layout.key_targets(m, cut, selected, keys, |at| at) {
         let first = key.first;
         let at = key.at;
-        let Some(zoom) = strip.curve.key_zoom(keys[key.index]) else {
+        let Some(value) = strip.curve.key_value(keys[key.index]) else {
           continue;
         };
-        let anchor = strip.curve.key_zoom(keys[first]).unwrap_or(zoom);
+        let anchor = strip.curve.key_value(keys[first]).unwrap_or(value);
         let y = track.y(anchor, height);
         let mut center = key.x;
         // Only move a colliding hit target horizontally. Both cameras
-        // keep the same zoom scale through a dissolve.
+        // keep the same vertical scale through a dissolve.
         let near = last_marks.partition_point(|p| p.x < center - 7.);
         if let Some(other) = last_marks[near..]
           .iter()
@@ -300,9 +397,10 @@ impl Review {
         this_marks.push(Marker {
           x: center,
           y,
-          zoom: (key.count == 1).then_some(zoom),
+          value: (key.count == 1).then_some(value),
         });
-        let value = zoom_label(zoom);
+        let value = row.format(value);
+        let name = row.name;
         let end = if keys[key.index] == cut.span.duration {
           "End key · Last frame "
         } else {
@@ -310,7 +408,7 @@ impl Review {
         };
         let title = if key.count > 1 {
           format!(
-            "{} camera keys · Show {} of {} · {value} · {end}{}",
+            "{} {name} keys · Show {} of {} · {value} · {end}{}",
             key.count,
             key.index - first + 1,
             key.count,
@@ -318,14 +416,14 @@ impl Review {
           )
         } else {
           format!(
-            "Camera key {} · {} · {value} · {end}{}",
+            "{name} key {} · {} · {value} · {end}{}",
             first + 1,
             label,
             elapsed(at)
           )
         };
         let mark = timeline::key_button(
-          format!("camera-{}-{first}", cut.placement),
+          format!("{}-{}-{first}", row.lane, cut.placement),
           title,
           &cut.placement,
           at,
@@ -339,8 +437,9 @@ impl Review {
           .left(px(center - 4.5))
           .size(px(9.))
           .child(mark);
-        marks.push(if selected && first == 1 {
-          self.trace_control("timeline-camera-key", hit)
+        let test_key = if row.property.is_none() { 1 } else { 0 };
+        marks.push(if selected && first == test_key {
+          self.trace_control(row.key, hit)
         } else {
           hit
         });
@@ -363,7 +462,7 @@ impl Review {
           height,
           playhead: x(m.at),
         }
-        .draw();
+        .draw(row);
       }
       curves.push((selected, color, points));
       last_marks = this_marks;
@@ -372,7 +471,7 @@ impl Review {
     // outgoing lens. Draw each placement separately, including hard cuts.
     let normal = track
       .range
-      .filter(|[lo, hi]| *lo < 1. && *hi > 1.)
+      .filter(|[lo, hi]| row.property.is_none() && *lo < 1. && *hi > 1.)
       .map(|_| track.y(1., height));
     let lines = canvas(
       |_, _, _| (),
@@ -406,15 +505,16 @@ impl Review {
     .top_0()
     .left_0()
     .size_full();
-    let point = zoom.and_then(|z| self.curve_point(track.y(z, height), MINT, "camera-point"));
+    let point =
+      current.and_then(|value| self.curve_point(track.y(value, height), row.tint, row.point));
     lane = lane
       .child(lines)
       .children(labels)
       .children(point)
       .children(marks);
-    if m.source.is_none() {
+    if row.property.is_none() && m.source.is_none() {
       lane = self.guide_marks(lane, x, layout.width, height - 2.);
     }
-    self.trace_control("timeline-camera", lane)
+    self.trace_control(row.lane, lane)
   }
 }

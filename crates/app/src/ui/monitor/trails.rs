@@ -4,8 +4,6 @@ use super::*;
 use crate::preview::Trail;
 use review_render::Guides;
 
-pub(super) const READING_HEIGHT: f32 = 21.;
-
 const PART: u32 = 0x75e4ff;
 const LENS: u32 = 0xffbe72;
 
@@ -204,7 +202,7 @@ impl Review {
     let m = &self.model;
     let display = row()
       .max_w(px(width))
-      .h(px(READING_HEIGHT))
+      .h(px(crate::timeline::Heights::READING))
       .justify_center()
       .gap_2()
       .overflow_hidden()
@@ -282,7 +280,7 @@ impl Review {
     let pose = self.displayed_angle();
     let pair = m.reference.is_some();
     row()
-      .h(px(24.))
+      .h(px(self.layout.heights(m).legend()))
       .px_2()
       .gap_2()
       .justify_center()

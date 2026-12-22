@@ -79,6 +79,9 @@ fn focus_and_framing_can_follow_different_parts_with_a_trimmed_scene_clock() {
     assert_eq!(p1.target, Some([-60., 0., -400.]));
     let target = 850. - n as f64 * 100.;
     let cam = p1.camera;
+    let take = p.shot(&id("take")).unwrap();
+    assert_eq!(p.camera_lens_at(take, at).unwrap(), cam.lens);
+    assert_eq!(p.camera_aperture_at(take, at).unwrap(), Some(120.));
     assert_eq!(cam.lens.unwrap().focus_distance, target);
     assert_eq!(
       cam.blur_radius(1000. - target, p1.content.size(), p1.size),
@@ -118,6 +121,15 @@ fn focus_rack_runs_in_shot_time_and_rejects_ambiguous_drivers() {
       .camera
       .lens
       .unwrap();
+    let shot = rack.shot(&id("take")).unwrap();
+    assert_eq!(
+      rack.camera_lens_at(shot, Time::seconds(i)).unwrap(),
+      Some(actual)
+    );
+    assert_eq!(
+      rack.camera_aperture_at(shot, Time::seconds(i)).unwrap(),
+      Some(diameter)
+    );
     assert_eq!(
       actual,
       Lens {
@@ -148,4 +160,28 @@ fn focus_rack_runs_in_shot_time_and_rejects_ambiguous_drivers() {
     let err = p.edit(&edits(cmd)).unwrap_err().to_string();
     assert!(err.contains(reason), "{err}");
   }
+}
+
+#[test]
+fn the_exclusive_aperture_key_remains_readable_after_the_pose_clock_ends() {
+  let base = scene();
+  let end = Time::seconds(3);
+  let shot = base.shot(&id("take")).unwrap();
+  assert_eq!(base.camera_lens_at(shot, Time::ZERO).unwrap(), None);
+  let p = base.edit(&edits(json!([
+    {"op":"set_lens","id":"take","lens":lens(),"target":{"layer":"near"}},
+    {"op":"set_motion","id":"take","motion":{"kind":"inline","animation":{"duration":end,"channels":[
+      {"property":"aperture","keys":[{"at":Time::ZERO,"value":4},{"at":end,"value":16}]}
+    ]}}}
+  ]))).unwrap();
+  let shot = p.shot(&id("take")).unwrap();
+  assert!(p.camera_at(shot, end).is_err());
+  assert_eq!(p.camera_aperture_at(shot, end).unwrap(), Some(16.));
+  assert_eq!(
+    p.camera_lens_at(shot, Time::seconds(1))
+      .unwrap()
+      .unwrap()
+      .aperture,
+    8.
+  );
 }

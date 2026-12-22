@@ -1,4 +1,4 @@
-//! Place numeric zoom values in the open part of a magnified Camera
+//! Place numeric camera values in the open part of a magnified Camera
 //! lane. Keep the line and the actual diamond free of text.
 use super::*;
 use std::ops::Range;
@@ -7,7 +7,7 @@ pub(super) struct Marker {
   pub x: f32,
   pub y: f32,
   /// A group has several values and uses its cycling tooltip instead.
-  pub zoom: Option<f64>,
+  pub value: Option<f64>,
 }
 
 pub(super) struct Labels<'a> {
@@ -21,17 +21,24 @@ pub(super) struct Labels<'a> {
 impl Labels<'_> {
   /// Prefer the right of a diamond. Flip near the end of a shot, or if
   /// that side would run into the playhead. Clip against both clocks at a join.
-  pub fn draw(&self) -> Vec<Div> {
+  pub fn draw(&self, row: CameraRow) -> Vec<Div> {
     let mut labels = Vec::new();
     let mut reserved = self.visible.start + 3.;
+    let mut previous = None;
     for (i, key) in self.keys.iter().enumerate() {
-      let Some(zoom) = key.zoom else {
+      let Some(value) = key.value else {
         continue;
       };
       if !self.visible.contains(&key.x) {
         continue;
       }
-      let value = zoom_label(zoom);
+      let value = row.format(value);
+      // A pan or focus pull may have dozens of camera keys while
+      // magnification stays fixed. Keep a label only when the displayed
+      // value changes. Failed placements never consume the next label.
+      if previous.as_ref() == Some(&value) {
+        continue;
+      }
       let width = value.chars().count() as f32 * 6.2 + 2.;
       let left = if i > 0 {
         reserved.max(self.keys[i - 1].x + 6.)
@@ -50,8 +57,9 @@ impl Labels<'_> {
       }) else {
         continue;
       };
+      previous = Some(value.clone());
       labels.push(
-        mono(value, 0xabdad4, 10.)
+        mono(value, row.label_color, 10.)
           .absolute()
           .top(px(y))
           .left(px(x))
@@ -80,5 +88,38 @@ impl Labels<'_> {
     } else {
       below.or(above)
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_plateau_gets_one_readable_label_inside_the_viewport() {
+    let keys = [1., 1.001, 1., 1.24, 1.]
+      .into_iter()
+      .enumerate()
+      .map(|(i, value)| Marker {
+        x: 16. + 100. * i as f32,
+        y: 18.,
+        value: Some(value),
+      })
+      .collect::<Vec<_>>();
+    let mut labels = Labels {
+      points: &[(0., 18.), (500., 18.)],
+      keys: &keys,
+      visible: 0. ..500.,
+      height: 38.,
+      playhead: -10.,
+    };
+    assert_eq!(labels.draw(ZOOM).len(), 3);
+    // The first key is clipped and its neighbor has no room on
+    // either side. The remaining value must still be shown.
+    labels.visible = 105. ..300.;
+    labels.playhead = 130.;
+    assert_eq!(labels.draw(ZOOM).len(), 1);
+    labels.visible.end = 194.;
+    assert!(labels.draw(ZOOM).is_empty());
   }
 }

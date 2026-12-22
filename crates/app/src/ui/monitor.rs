@@ -401,7 +401,7 @@ impl Review {
       };
     let mut bar = row()
       .flex_none()
-      .h(px(45.))
+      .h(px(self.layout.heights(m).toolbar()))
       .px(px(if narrow { 7. } else { 12. }))
       .gap(px(if narrow { 4. } else { 8. }))
       .bg(rgb(PANEL))
@@ -909,7 +909,7 @@ impl Review {
           .flex_none()
           .w_full()
           .justify_center()
-          .h(px(30.))
+          .h(px(self.layout.heights(m).comparison()))
           .gap(px(if compact { 4. } else { 8. }))
           .child(card(
             badge,
@@ -1183,7 +1183,7 @@ impl Review {
         let available = pair_width.unwrap_or_default() - if lens.is_some() { 70. } else { 0. };
         b.child(
           row()
-            .h(px(trails::READING_HEIGHT))
+            .h(px(crate::timeline::Heights::READING))
             .flex_none()
             .w_full()
             .overflow_hidden()
@@ -1336,20 +1336,15 @@ impl Review {
       .unwrap_or_else(|| self.model.pose().into())
   }
 
-  pub(super) fn monitor(
-    &self,
-    left: f32,
-    width: f32,
-    compact: bool,
-    cx: &mut Context<Self>,
-  ) -> Div {
+  pub(super) fn monitor(&self, left: f32, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
+    let sizes = self.layout.heights(m);
     let observing = m.observing();
     let mut monitor = column()
       .flex_1()
       .bg(rgb(DARK))
       .child(self.view_toolbar(width, cx));
-    let inset = if compact { 6. } else { 13. };
+    let inset = sizes.inset();
     let gap = 5.;
     let divider = 1.;
     // Each pane must start at the same subpixel phase. Sharing a
@@ -1362,11 +1357,7 @@ impl Review {
     });
     // In a Scene comparison spend the vertical margin on the per-pane
     // reading before reducing the image. Preserve horizontal registration.
-    let vertical = if pair_width.is_some() && observing {
-      (inset - 0.5 * trails::READING_HEIGHT).max(0.).floor()
-    } else {
-      inset
-    };
+    let vertical = sizes.vertical_inset(pair_width.is_some() && observing);
     let mut display = row()
       .w_full()
       .justify_center()
@@ -1420,7 +1411,7 @@ impl Review {
       monitor = monitor.child(
         row()
           .flex_none()
-          .h(px(24.))
+          .h(px(sizes.legend()))
           .gap_2()
           .justify_center()
           .when(!pose.include_camera, |b| {

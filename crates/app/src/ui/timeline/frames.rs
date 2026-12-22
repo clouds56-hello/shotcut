@@ -89,12 +89,11 @@ fn anchor(width: f32, photo: f32, group: f32, visible: Range<f32>, viewport: f32
 }
 
 impl Review {
-  pub(super) fn shot_pictures(&self, project: &Project, cell: &Cell) -> Div {
+  pub(super) fn shot_pictures(&self, project: &Project, cell: &Cell, h: f32) -> Div {
     let mut pictures = row().w_full().flex_1().overflow_hidden().relative();
     if cell.width <= 5. {
       return pictures;
     }
-    let h = self.layout.track_height(&self.model) - 25.;
     let height = if cell.overlap { (h - 1.) * 0.5 } else { h };
     for tile in &cell.tiles {
       let width = (tile.width - 1.).max(1.);

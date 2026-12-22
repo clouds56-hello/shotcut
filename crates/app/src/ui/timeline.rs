@@ -190,7 +190,8 @@ fn ruler(
 impl Review {
   fn shot_strip(&self, reference: bool) -> Div {
     let m = &self.model;
-    let height = self.layout.track_height(m);
+    let sizes = self.layout.heights(m);
+    let height = sizes.shot;
     let (project, cuts, accent) = if reference && let Some(a) = &m.reference {
       (&a.project, m.reference_cuts().unwrap_or_default(), BLUE)
     } else {
@@ -249,7 +250,7 @@ impl Review {
         .map_or_else(|_| cut.shot.as_str(), |e| e.name.as_str());
       let mut caption = row()
         .flex_none()
-        .h(px(22.))
+        .h(px(sizes.caption))
         .px(px(if room < 57. { 1. } else { 5. }))
         .gap(px(5.))
         .ml(px(indent))
@@ -321,7 +322,7 @@ impl Review {
         }
       }
       item = item.child(caption);
-      let pictures = self.shot_pictures(project, &cell);
+      let pictures = self.shot_pictures(project, &cell, sizes.picture());
       let (tag, hint) = if cell.overlap {
         let join = cut.transition.as_ref().unwrap();
         (
@@ -516,12 +517,15 @@ impl Review {
         || (m.source.is_none() && self.framing.report(m).is_some_and(|r| !r.spans.is_empty())))
   }
 
-  pub(super) fn timeline(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+  pub(super) fn timeline(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let source = m.source.is_some();
-    let audio_h = if compact { 30. } else { 40. };
     let layout = self.layout;
-    let shot_h = layout.track_height(m);
+    let sizes = layout.heights(m);
+    let compact = sizes.compact;
+    let gap = sizes.gap;
+    let audio_h = sizes.audio;
+    let shot_h = sizes.shot;
     let pair = m.shared_timeline();
     let listen_a = m.time_compare() && self.audition == Audition::A;
     let label = layout.label;
@@ -530,7 +534,7 @@ impl Review {
     let duration = m.total();
     let mut header = row()
       .w_full()
-      .h(px(if compact { 30. } else { 36. }))
+      .h(px(sizes.header()))
       .flex_none()
       .gap_2()
       .child(Icon::Video.draw(MINT, 16.))
@@ -559,7 +563,7 @@ impl Review {
       }
     }
     if !source && !self.mixing() && !m.reference_only() {
-      header = header.child(self.scene_header(compact || width < 960., compact, cx));
+      header = header.child(self.scene_header(compact || width < 960., cx));
     }
     let alignment =
       !source && m.reference_cuts().is_some() && !m.reference_only() && !m.preview_pair();
@@ -628,29 +632,31 @@ impl Review {
           .child(body)
       };
     let show_camera = self.show_camera_lane();
-    let lens = show_camera.then(|| m.camera_zoom()).flatten();
-    let camera_h = if compact { 28. } else { 34. };
-    let speed_h = if compact { 22. } else { 30. };
+    let zoom = show_camera.then(|| m.camera_zoom()).flatten();
+    let show_lens = show_camera && m.lens_open();
+    let lens = show_lens.then(|| m.timeline_lens()).flatten();
+    let camera_h = sizes.camera;
+    let speed_h = sizes.speed;
     let audio_rows = self.mix_rows(compact);
     let lane_h = if compact { 24. } else { 30. };
     let speed_total = if self.mixing() {
       0.
     } else {
-      (m.speed_track.rows.len() as f32 * (speed_h + 2.) - 2.).max(0.)
+      sizes.speed_height(m.speed_track.rows.len())
     };
     let timing = (speed_total > 0.)
       .then(|| m.timeline_timing())
       .flatten()
       .map(|i| i.timing);
     let lanes = m.scene_lanes.as_ref().filter(|_| !self.mixing() && !source);
-    let (scene_lane_h, max_rows) = scene::lane_dimensions(compact);
+    let (scene_lane_h, max_rows) = self.scene_lane_dimensions();
     let scene_h = lanes.map_or(0, |l| l.rows.len().min(max_rows)) as f32 * scene_lane_h;
     let overlays = if self.mixing() || lanes.is_some() {
       0
     } else {
-      m.overlay_rows.len().min(if compact { 2 } else { 3 })
+      m.overlay_rows.len().min(sizes.layers)
     };
-    let overlay_lane_h = if compact { 30. } else { 36. };
+    let overlay_lane_h = sizes.overlay();
     let overlay_h = overlays as f32 * overlay_lane_h;
     let view = self.mix_view();
     let solo = view
@@ -703,7 +709,7 @@ impl Review {
       .flex_none()
       .w(px(label))
       .pt(px(23.))
-      .gap(px(5.))
+      .gap(px(gap))
       .when(pair, |col| {
         col.child(self.order_track(ShotSide::A, "A · Shots", shot_h, cx))
       })
@@ -721,8 +727,61 @@ impl Review {
         } else {
           "Camera"
         };
-        let zoom = lens.map(super::camera::zoom_label);
-        col.child(value_track(Icon::Camera, label, zoom, camera_h, MINT))
+        let title = value_track(
+          Icon::Camera,
+          label,
+          zoom.map(camera::zoom_label),
+          camera_h,
+          MINT,
+        );
+        if !m.camera_track.optics.available {
+          return col.child(title);
+        }
+        let toggle = clickable("lens-curves", camera::lens_hint(show_lens))
+          .h(px(camera_h))
+          .w(px(layout.label - 2.))
+          .rounded(px(4.))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(title.gap(px(4.)))
+          .child(space())
+          .child(
+            if show_lens { Icon::Down } else { Icon::Arrow }
+              .draw(if show_lens { MINT } else { SOFT }, 13.),
+          )
+          .on_click(
+            cx.listener(move |v, _, w, c| v.apply(Action::LensCurves { open: !show_lens }, w, c)),
+          );
+        col.child(self.trace_control("lens-curves", div().flex_none().child(toggle)))
+      })
+      .when(show_lens, |col| {
+        let focus = lens.map(|lens| camera::FOCUS.format(lens.focus_distance));
+        let aperture = lens.map(|lens| camera::PUPIL.format(lens.aperture));
+        let focus_title = if m
+          .timeline_cut()
+          .and_then(|cut| m.sequence_project().shot(&cut.shot).ok())
+          .is_some_and(|shot| shot.focus_target.is_some())
+        {
+          "Focus distance in scene units · Following a target"
+        } else {
+          "Focus distance from the camera in scene units"
+        };
+        col
+          .child(icons::hinted(
+            value_track(Icon::Focus, "Focus", focus, camera_h, camera::FOCUS.tint),
+            "timeline-focus-title",
+            focus_title,
+          ))
+          .child(icons::hinted(
+            value_track(
+              Icon::Aperture,
+              "Aperture",
+              aperture,
+              camera_h,
+              camera::PUPIL.tint,
+            ),
+            "timeline-aperture-title",
+            "Pupil diameter in scene units · Zero disables defocus",
+          ))
       })
       .when(speed_total > 0., |col| {
         let label = if m.reference_only() {
@@ -751,7 +810,7 @@ impl Review {
             column()
               .h(px(overlay_h))
               .justify_center()
-              .gap(px(4.))
+              .gap(px(if overlays == 1 { 0. } else { 4. }))
               .child(track(Icon::Layers, name, 16., 0xdbc1ff))
               .child(mono(
                 format!("{}–{} / {}", start + 1, start + overlays, total),
@@ -837,7 +896,7 @@ impl Review {
       .w(px(width))
       .flex_none()
       .overflow_hidden()
-      .gap(px(5.))
+      .gap(px(gap))
       .child(self.trace_control(
         "timeline-ruler",
         div().w_full().flex_none().child(ruler(
@@ -854,9 +913,13 @@ impl Review {
         let lanes = column()
           .w_full()
           .flex_none()
-          .gap(px(5.))
+          .gap(px(gap))
           .when(show_camera, |c| {
-            c.child(self.camera_lane(camera_h, lens, cx))
+            c.child(self.camera_lane(camera::ZOOM, camera_h, zoom, cx))
+          })
+          .when(show_lens, |c| {
+            c.child(self.camera_lane(camera::FOCUS, camera_h, lens.map(|l| l.focus_distance), cx))
+              .child(self.camera_lane(camera::PUPIL, camera_h, lens.map(|l| l.aperture), cx))
           })
           .when(speed_total > 0., |c| {
             c.child(self.speed_tracks(speed_h, timing.map(|t| t.speed as f32), cx))
@@ -935,7 +998,7 @@ impl Review {
       .border_t_1()
       .border_color(rgb(EDGE))
       .px(px(Layout::MARGIN))
-      .pb(px(if compact { 9. } else { 14. }))
+      .pb(px(sizes.bottom))
       .child(header)
       .child(
         row()
@@ -950,7 +1013,7 @@ impl Review {
               div()
                 .absolute()
                 .left_0()
-                .bottom(px(audio_h + 5.))
+                .bottom(px(audio_h + gap))
                 .w_full()
                 .h(px(scene_h))
                 .when(lanes.is_some_and(|l| l.rows.len() > max_rows), |d| {

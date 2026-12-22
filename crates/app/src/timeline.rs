@@ -4,8 +4,12 @@ use anyhow::{Result, ensure};
 use gpui::Window;
 use review_core::{Id, Time};
 mod camera;
+mod height;
+pub use height::Heights;
 mod keys;
-pub use camera::CameraTrack;
+mod optics;
+pub use camera::{CameraTrack, CurveTrack};
+pub use optics::LensReview;
 mod speed;
 pub use speed::{SpeedProfile, SpeedTrack};
 mod scene;
@@ -76,7 +80,7 @@ pub struct Layout {
   pub view: Viewport,
   pub label: f32,
   pub width: f32,
-  pub height: f32,
+  pub window_height: f32,
 }
 pub struct Cell {
   pub index: usize,
@@ -213,11 +217,7 @@ impl Layout {
       view: Viewport::default(),
       label,
       width: (f32::from(size.width) - label - 2. * Self::MARGIN).max(1.),
-      height: if f32::from(size.height) < 730. {
-        57.
-      } else {
-        74.
-      },
+      window_height: size.height.into(),
     }
   }
   pub fn scaled(self) -> f32 {
@@ -240,13 +240,10 @@ impl Layout {
     Viewport::new(zoom, left).unwrap_or(self.view)
   }
 
-  pub fn track_height(&self, m: &Model) -> f32 {
-    if m.shared_timeline() {
-      (self.height * 0.76).max(48.)
-    } else {
-      self.height
-    }
+  pub fn heights(self, m: &Model) -> Heights {
+    Heights::from_window(self.window_height, m)
   }
+
   pub fn cells(&self, m: &Model, reference: bool) -> Vec<Cell> {
     let cuts = if reference {
       m.reference_cuts().unwrap_or_default()
@@ -258,6 +255,7 @@ impl Layout {
     if total <= 0. || self.width <= 0. {
       return out;
     }
+    let picture_height = self.heights(m).picture();
     let first = cuts.partition_point(|cut| {
       cut
         .span
@@ -292,7 +290,7 @@ impl Layout {
         if x + width < 0. || x >= self.width {
           continue;
         }
-        let tile_height = (self.track_height(m) - 25.) / if overlap { 2. } else { 1. };
+        let tile_height = picture_height / if overlap { 2. } else { 1. };
         let mut tiles = vec![];
         let previous = overlap.then(|| &cuts[index - 1]);
         let origin = cut.span.start.sample_plus(offset).unwrap_or(cut.span.start);

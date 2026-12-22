@@ -135,6 +135,7 @@ struct Parent {
 #[serde(default, deny_unknown_fields)]
 pub struct Navigation {
   pub(super) parts: super::parts::PartNavigation,
+  pub lens_curves: bool,
   poses: BTreeMap<Id, [f64; 3]>,
   modes: BTreeMap<Id, Mode>,
   parents: Vec<Parent>,
@@ -161,7 +162,9 @@ struct TabPosition {
 
 impl Navigation {
   pub fn same_tabs(&self, other: &Self) -> bool {
-    self.tabs == other.tabs && self.shot_loops == other.shot_loops
+    self.tabs == other.tabs
+      && self.shot_loops == other.shot_loops
+      && self.lens_curves == other.lens_curves
   }
 }
 

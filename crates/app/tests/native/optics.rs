@@ -105,13 +105,202 @@ fn compare_a_focus_pull_and_refocus_while_listening() -> Result<()> {
   let saved = app.send(json!({"op":"publish","token":locked["token"],"branch":"main","message":"Keep focus on the gondola"}))?;
   app.wait(|v| v["token"] == saved["token"])?;
   app.quit()?;
-  let small = Hidden::open(&dir, &project, 860, 580, &out)?;
+  let small = Hidden::open(&dir, &project, 860, 560, &out)?;
   small.send(seek(25, 4))?;
   small.send(json!({"op":"key_test","key":"3"}))?;
   small.capture("compact")?;
   small.send(json!({"op":"scroll_test","at":[794,333],"delta":-380.}))?;
   small.capture("compact-layers")?;
+  small.send(json!({"op":"lens_curves","open":true}))?;
+  let bound = lens_ready(&small)?;
+  assert_eq!(bound["lens_curves"]["focus_keys"], 0);
+  assert_eq!(bound["lens_curves"]["aperture_keys"], 0);
+  assert_eq!(
+    bound["lens_curves"]["current"],
+    json!({"focus_distance":3600.,"aperture":800.})
+  );
+  assert!(bound["inspector_rows"]["links"]["timeline-focus-key"].is_null());
+  small.capture("compact-lens")?;
   let shot = small.send(json!({"op":"object","id":"detail"}))?;
   assert_eq!(shot["object"]["focus_target"]["layer"], "cabin");
+  let original = files()?;
+  small.send(json!({"op":"compare","revision":old["base"]}))?;
+  small.ready()?;
+  small.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  small.send(json!({"op":"scene_lanes","scene":"crossing"}))?;
+  check_both_pictures(&small)?;
+  assert_eq!(original, files()?);
   small.quit()
+}
+
+#[test]
+fn two_retimed_shots_do_not_squeeze_the_compared_scenes_out_of_the_window() -> Result<()> {
+  let (_dir, project, app) = fixture("paired-rates", 1100, 740)?;
+  let t = review_core::Time::millis;
+  let token = app.view()?["token"].clone();
+  let edited=app.send(json!({"op":"apply","token":token,"edits":[
+    {"op":"set_audio","id":"film","audio":[{"id":"music","source":"bells","span":{"start":t(0),"duration":t(8500)}}]},
+    {"op":"set_transition","id":"film","placement":"passengers","transition":{"from":"valley","duration":t(500)}},
+    {"op":"set_lens","id":"detail","lens":{"focus_distance":3600,"aperture":48}},
+    {"op":"set_time_map","id":"wide","time_map":[{"at":t(0),"input":t(0)},{"at":t(3500),"input":t(3000)}]},
+    {"op":"set_time_map","id":"detail","time_map":[{"at":t(0),"input":t(0)},{"at":t(3000),"input":t(2500)}]}
+  ]}))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  let before = documents(&project)?;
+  app.send(seek(27, 4))?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  app.ready()?;
+  app.send(json!({"op":"compare_by","mode":"timeline"}))?;
+  app.send(json!({"op":"scene_lanes","scene":"crossing"}))?;
+  app.send(json!({"op":"lens_curves","open":true}))?;
+  check_both_pictures(&app)?;
+  assert_eq!(before, documents(&project)?);
+  app.quit()
+}
+
+fn check_both_pictures(small: &Hidden) -> Result<()> {
+  let both = lens_ready(small)?;
+  assert_eq!(both["sides"], 2);
+  let left = small.capture("compact-pair")?;
+  small.send(json!({"op":"orbit","yaw":42.,"pitch":-12.,"zoom":1.14}))?;
+  let right = small.capture("compact-turn")?;
+  // A crowded timeline used to leave only a twenty-pixel sliver for
+  // each picture. Check actual changes in both rendered scenes.
+  let link = |id: &str, axis: usize| -> Result<u32> {
+    let pos = both["inspector_rows"]["links"][id][axis]
+      .as_f64()
+      .with_context(|| format!("missing {id}"))?;
+    let scale = f64::from(left.width()) / both["width"].as_f64().context("width")?;
+    Ok((pos * scale).round() as u32)
+  };
+  let first = link("view-3", 1)?;
+  let half = (link("monitor-zoom-b", 0)? - link("monitor-zoom-a", 0)?) / 2;
+  for id in ["monitor-zoom-a", "monitor-zoom-b"] {
+    let center = link(id, 0)?;
+    let changed = (first..link(id, 1)?)
+      .filter(|&y| {
+        (center - half..center + half).any(|x| left.get_pixel(x, y) != right.get_pixel(x, y))
+      })
+      .count();
+    ensure!(
+      changed >= 50,
+      "{id} only updated {changed} rows of the Scene picture"
+    );
+  }
+  Ok(())
+}
+
+fn lens_ready(app: &Hidden) -> Result<Value> {
+  let view = app.wait(|v| {
+    v["lens_curves"]["error"].is_string()
+      || (v["ready"] == true
+        && v["lens_curves"]["pending"] == false
+        && v["inspector_rows"]["links"]["timeline-focus"].is_array()
+        && v["inspector_rows"]["links"]["timeline-aperture"].is_array())
+  })?;
+  ensure!(view["lens_curves"]["error"].is_null(), "lens review failed");
+  Ok(view)
+}
+
+#[test]
+fn opening_lens_curves_keeps_the_camera_clock_and_shows_only_authored_lens_keys() -> Result<()> {
+  let (_tmp, project, app) = fixture("lens-lanes", 1400, 855)?;
+  let t = review_core::Time::millis;
+  app.send(seek(7, 1))?;
+  let flat = app.ready()?;
+  assert_eq!(flat["lens_curves"]["available"], false);
+  assert!(app.send(json!({"op":"lens_curves","open":true})).is_err());
+  let lens = json!({"focus_distance":3600,"aperture":24});
+  let edited = app.send(json!({"op":"apply","token":flat["token"],"edits":[
+    {"op":"set_lens","id":"detail","lens":lens},
+    {"op":"set_motion","id":"detail","motion":{"kind":"inline","animation":{
+      "duration":t(3000),"channels":[
+        {"property":"focus_distance","keys":[
+          {"at":t(500),"value":4000,"easing":"smooth"},{"at":t(1500),"value":3200}
+        ]},
+        {"property":"aperture","keys":[{"at":t(0),"value":24},{"at":t(3000),"value":0}]},
+        {"property":"x","keys":[{"at":t(750),"value":12},{"at":t(1300),"value":14}]}
+      ]}}}
+  ]}))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"fit_shot"}))?;
+  let base = app.ready()?;
+  let untouched = documents(&project)?;
+  assert_eq!(base["sides"], 2);
+  assert_eq!(base["lens_curves"]["available"], true);
+  assert_eq!(base["lens_curves"]["open"], false);
+  app.press_control("lens-curves")?;
+  let open = lens_ready(&app)?;
+  let plots = &open["lens_curves"];
+  assert_eq!(plots["focus_range"], json!([3200., 4000.]));
+  assert_eq!(plots["aperture_range"], json!([0., 24.]));
+  assert_eq!(plots["focus_keys"], 2);
+  assert_eq!(plots["aperture_keys"], 2);
+  assert_eq!(
+    plots["current"],
+    json!({"focus_distance":3600.,"aperture":16.})
+  );
+  for name in [
+    "at",
+    "shown_at",
+    "clock_generation",
+    "token",
+    "camera_zoom",
+    "camera_keys",
+    "compare",
+    "zoom",
+    "timeline_start",
+  ] {
+    assert_eq!(open[name], base[name], "{name}");
+  }
+  let links = &open["inspector_rows"]["links"];
+  for id in ["camera-point", "focus-point", "aperture-point"] {
+    assert!(links[id].is_array(), "{id}");
+  }
+  app.capture("focus-rack")?;
+  let x = links["timeline-focus"][0].as_f64().context("focus x")?;
+  let y = links["timeline-focus"][1].as_f64().context("focus y")?;
+  app.send(json!({"op":"pointer_test","phase":"hover","from":[x,y-8.]}))?;
+  let reading = app.wait(|v| v["curve_reading"]["shots"][0]["lens"].is_object())?;
+  assert_eq!(reading["at"], open["at"]);
+  let exact =
+    app.send(json!({"op":"frame","sequence":"film","at":reading["curve_reading"]["at"]}))?;
+  assert_eq!(
+    reading["curve_reading"]["shots"][0]["lens"],
+    exact["picture"]["camera"]["lens"]
+  );
+  assert_ne!(plots["current"], exact["picture"]["camera"]["lens"]);
+  let keyed = app.click_control("timeline-focus-key")?;
+  assert_eq!(keyed["at"], json!(t(6500)));
+  assert_eq!(keyed["lens_curves"]["current"]["focus_distance"], 4000.);
+  app.click_inspector("inspector-lens-curves")?;
+  assert_eq!(app.view()?["lens_curves"]["open"], false);
+  app.send(seek(11, 2))?;
+  app.send(json!({"op":"play"}))?;
+  let clock = app.wait(|v| v["playing"] == true && v["audio_clock"] == true)?;
+  app.send(json!({"op":"lens_curves","open":true}))?;
+  let playing = app.wait(|v| v["lens_curves"]["current"].is_object())?;
+  assert_eq!(playing["playing"], true);
+  assert_eq!(playing["clock_generation"], clock["clock_generation"]);
+  app.send(json!({"op":"pause"}))?;
+  app.send(seek(5, 1))?;
+  let earlier = app.ready()?;
+  assert!(earlier["lens_curves"]["current"].is_null());
+  assert_eq!(earlier["lens_curves"]["open"], true);
+  assert_eq!(untouched, documents(&project)?);
+
+  let undo = app.send(json!({"op":"undo","token":edited["token"]}))?;
+  let no_lens = app.wait(|v| v["token"] == undo["token"] && v["ready"] == true)?;
+  assert_eq!(no_lens["lens_curves"]["available"], false);
+  assert_eq!(no_lens["lens_curves"]["open"], false);
+  assert!(no_lens["lens_curves"]["focus_range"].is_null());
+  let redo = app.send(json!({"op":"redo","token":undo["token"]}))?;
+  app.wait(|v| v["token"] == redo["token"])?;
+  assert_eq!(
+    lens_ready(&app)?["lens_curves"]["focus_range"],
+    plots["focus_range"]
+  );
+  app.quit()
 }

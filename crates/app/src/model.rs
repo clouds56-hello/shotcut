@@ -218,7 +218,7 @@ impl Model {
     let overlay_rows = crate::timeline::overlay_rows(&project, sequence.as_ref(), &cuts)?;
     Ok(Self {
       speed_track: crate::timeline::SpeedTrack::build(&project, &cuts),
-      camera_track: crate::timeline::CameraTrack::build(&project, &cuts),
+      camera_track: crate::timeline::CameraTrack::build(&project, &cuts)?,
       project,
       overlay_rows,
       scene_lanes: None,

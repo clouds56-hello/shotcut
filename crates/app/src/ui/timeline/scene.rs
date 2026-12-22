@@ -111,8 +111,11 @@ pub(super) fn marks(
   )
 }
 
-pub(super) fn lane_dimensions(compact: bool) -> (f32, usize) {
-  if compact { (39., 2) } else { (42., 3) }
+impl Review {
+  pub(super) fn scene_lane_dimensions(&self) -> (f32, usize) {
+    let sizes = self.layout.heights(&self.model);
+    (sizes.scene, sizes.layers)
+  }
 }
 
 impl Review {
@@ -432,7 +435,7 @@ impl Review {
     self.trace_control(key, div().flex_none().child(control))
   }
 
-  pub(super) fn scene_header(&self, compact: bool, short: bool, cx: &mut Context<Self>) -> Div {
+  pub(super) fn scene_header(&self, compact: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let mut group = row().gap(px(4.)).flex_none();
     let pinned = m.scene_lanes.as_ref().map(|l| &l.tracks.scene);
@@ -485,7 +488,7 @@ impl Review {
       }
       group = group.child(self.scene_button("scene-unpin", scene, false, cx));
       let count = lanes.rows.len();
-      let (height, shown) = lane_dimensions(short);
+      let (height, shown) = self.scene_lane_dimensions();
       if count > shown {
         let offset = f32::from(self.scene_scroll.0.borrow().base_handle.offset().y);
         let n = ((-offset / height).round() as usize).min(count - shown);

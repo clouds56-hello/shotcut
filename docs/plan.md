@@ -1157,3 +1157,11 @@ Check overlapping translucent layers in both blend spaces, a cutout exposing the
 A reviewer following a brief movement needs the full shot on the ruler and a bounded playback clock in the same window. Resolve the placement at the inspected side of the join. Use its entire span, including its transitions, for the monitor queue, the audio device and silent playback. Keep the existing alignment between edits. A shot can appear more than once, so each tab stores a placement ID and resolves its limits after updates. Transfer temporary loops when replacing the app and clear them on normal close.
 
 Verify a pair of monitors at the smallest window width, fit and reset shortcuts, first and last cuts, a dissolve, a source detour, two uses of one shot, tab changes, a reorder and a deletion. Check both file contents and the playhead. Include a manual audio sink and observe a wrap without presenting a pure picture or playing a sample from the next cut.
+
+### Read a focus pull with constant zoom
+
+Keep the Camera multiplier visible when inspecting optical changes. Expand focus distance and aperture independently of the monitor layout. Use separate scales and per-property keys with no connecting stroke across cuts. Resolve moving targets on demand with the trajectory solver. Keep the playhead, pointer and key readouts on the camera evaluator. Drop obsolete work on a new graph or a closed track.
+
+Exercise manual focus, bound focus without keys, a held and trimmed input, a closed pupil at the out point, repeated shots, gaps, joins, undo and redo, and a replacement window. Compare the readouts against evaluated pictures. Check playback, navigation and both documents with the rows folded and open, including in a narrow A/B layout.
+
+The smallest window should still show useful pictures with both plots open. Adapt the V1 track height budget to the native ruler, filmstrip captions, overlay lists, scene rows and monitor controls. Compute both thumbnail scheduling and the drawn picture size from the same dimensions. Check Camera, Canvas and Scene, both comparison alignments, the pinned layer list and the return from a source. Give consecutive identical camera values a single readable label and keep every key accessible.

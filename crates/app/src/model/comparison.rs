@@ -289,7 +289,7 @@ impl Model {
   pub fn reference_only(&self) -> bool {
     self.parked.is_some()
   }
-  pub fn sequence_project(&self) -> &Project {
+  pub fn sequence_project(&self) -> &Arc<Project> {
     if self.reference_only()
       && let Some(a) = &self.reference
     {
@@ -310,7 +310,7 @@ impl Model {
     let project = self.sequence_project();
     let cuts = self.picture_cuts();
     let overlays = crate::timeline::overlay_rows(project, self.sequence.as_ref(), cuts)?;
-    let cameras = crate::timeline::CameraTrack::build(project, cuts);
+    let cameras = crate::timeline::CameraTrack::build(project, cuts)?;
     self.speed_track = crate::timeline::SpeedTrack::build(project, cuts);
     self.camera_track = cameras;
     self.overlay_rows = overlays;
