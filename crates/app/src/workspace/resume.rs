@@ -57,6 +57,10 @@ pub(super) struct Resume {
   token: Uuid,
   sequence: Option<Id>,
   sequence_at: Time,
+  /// The saved tab belongs to the working edit, so an archived
+  /// transition needs its own transient side for the replacement.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  reference_outgoing: Option<Id>,
   visibility: Visibility,
   clip_view: ClipView,
   table_space: TableSpace,
@@ -96,6 +100,11 @@ impl Resume {
       token: m.status.token,
       sequence: m.sequence.clone(),
       sequence_at: m.at,
+      reference_outgoing: if m.reference_only() {
+        m.inspect_outgoing.clone()
+      } else {
+        None
+      },
       visibility: m.visibility.clone(),
       clip_view: m.clip_view,
       table_space: m.table_space,
@@ -186,12 +195,24 @@ impl Resume {
     if let Some(sequence) = self.sequence
       && m.sequence.as_ref() != Some(&sequence)
     {
-      m.visit_reference(sequence, self.sequence_at)?;
+      m.position_reference(sequence, self.sequence_at)?;
     }
     m.alignment = self.alignment;
     m.alignment_pinned = self.alignment_pinned;
     m.at = self.sequence_at;
     m.constrain_comparison()?;
+    if let Some(outgoing) = self.reference_outgoing {
+      ensure!(
+        m.reference_only()
+          && m
+            .timeline_overlap()
+            .is_some_and(|p| p.outgoing.placement == outgoing),
+        "Changed reference transition"
+      );
+      // A library source can be in front of this parked join. Its
+      // own time and inspector must not be disturbed by the restore.
+      m.inspect_outgoing = Some(outgoing);
+    }
     m.visibility = self.visibility;
     m.visibility.reconcile(&m.project);
     m.clip_view = self.clip_view;
@@ -212,6 +233,8 @@ impl Resume {
       && r.status.token == self.token
       && r.sequence == self.sequence
       && r.at == self.sequence_at
+      && r.reference_only() == m.reference_only()
+      && (!m.reference_only() || r.inspect_outgoing == m.inspect_outgoing)
       && r.navigation.same_tabs(&m.navigation)
       && r.current() == m.current()
       && r.source == m.source

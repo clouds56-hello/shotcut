@@ -318,6 +318,16 @@ impl Model {
     Ok(())
   }
   pub fn visit_reference(&mut self, id: Id, at: Time) -> Result<()> {
+    self.position_reference(id, at)?;
+    if self.reference_only() {
+      self.select_source(None)?;
+    }
+    Ok(())
+  }
+
+  /// A visit enters the film. Restoring its tab underneath an open
+  /// source must keep that source, its clock and its parent links.
+  pub(crate) fn position_reference(&mut self, id: Id, at: Time) -> Result<()> {
     let a = self
       .reference
       .as_ref()
@@ -337,11 +347,11 @@ impl Model {
       self.sequence = Some(id);
       self.cuts.clear();
       self.rebuild_tracks()?;
-      self.select_source(None)?;
     }
     self.alignment = Alignment::Timeline;
     self.inspect_outgoing = None;
-    self.seek(at);
+    // cut_at already checked this instant on the reference clock.
+    self.at = at;
     Ok(())
   }
   pub fn reference_cuts(&self) -> Option<&[Cut]> {

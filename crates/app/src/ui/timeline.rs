@@ -2,6 +2,7 @@ mod comments;
 mod frames;
 mod overlays;
 mod scene;
+mod speed;
 
 use super::*;
 use crate::model::{Alignment, Audition};
@@ -25,6 +26,28 @@ fn shot_caption<'a>(title: &'a str, sequence: Option<&Id>, number: usize) -> &'a
   } else {
     title
   }
+}
+
+/// Clicks on lane keys seek authored instants. Keep their pointer
+/// events out of the free scrub handler on the parent track.
+pub(super) fn key_button(
+  id: String,
+  title: String,
+  placement: &Id,
+  at: Time,
+  section: SharedString,
+  cx: &mut Context<Review>,
+) -> Stateful<Div> {
+  let placement = placement.clone();
+  clickable(SharedString::from(id), title)
+    .size(px(9.))
+    .rounded(px(3.))
+    .hover(|el| el.bg(rgb(HOVER)))
+    .on_mouse_down(MouseButton::Left, |_, _, c| c.stop_propagation())
+    .on_click(cx.listener(move |v, _, win, c| {
+      v.focus_timeline(win, c);
+      v.seek_key(at, Some(placement.clone()), section.clone(), win, c);
+    }))
 }
 
 fn timeline(view: Viewport) -> Action {
@@ -148,12 +171,12 @@ impl Review {
       .h(px(height))
       .relative()
       .overflow_hidden();
-    let selected = if reference {
+    let selected = if reference && !m.reference_only() {
       m.sequence
         .as_ref()
         .and_then(|id| project.cut_at(id, m.at).ok())
     } else {
-      m.inspected_cut()
+      m.timeline_cut()
     }
     .map(|c| &c.placement);
     for cell in self.layout.cells(m, reference) {
@@ -338,65 +361,80 @@ impl Review {
     )
   }
 
-  fn speed_tracks(&self, height: f32) -> Div {
-    let m = &self.model;
-    let duration = m.total().as_seconds();
-    let layout = self.layout;
-    let left = f64::from(layout.view.start) * duration;
-    let mut rows = column().w_full().flex_none().gap(px(2.));
-    let cuts = m.picture_cuts();
-    let selected = m.timeline_cut();
-    let speed = &m.speed_track;
-    for lane in &speed.rows {
-      let mut track = div()
-        .relative()
-        .w_full()
-        .h(px(height))
-        .flex_none()
-        .bg(rgb(0x201e1c))
-        .rounded(px(4.))
-        .overflow_hidden();
-      let first = lane.partition_point(|s| {
-        cuts[s.index]
-          .span
-          .end()
-          .is_ok_and(|t| t.as_seconds() <= left)
-      });
-      for strip in &lane[first..] {
-        let cut = &cuts[strip.index];
-        let x = layout.x((cut.span.start.as_seconds() / duration) as f32);
-        if x >= layout.width {
-          break;
-        }
-        let width = layout.scaled() * (cut.span.duration.as_seconds() / duration) as f32;
-        if width < 1. {
-          continue;
-        }
-        let active = selected.is_some_and(|s| s.placement == cut.placement);
-        let color = if active { AMBER } else { 0xc79770 };
-        // Leave a gap in the background at the cut. The curve itself
-        // needs its full width to align the speed keys with the ruler.
-        let bg = div()
-          .absolute()
-          .top_0()
-          .left_0()
-          .w(px((width - 2.).max(1.)))
-          .h_full()
-          .bg(rgb(if active { 0x503b2c } else { 0x342a25 }));
-        track = track.child(
-          div()
-            .absolute()
-            .left(px(x))
-            .w(px(width))
-            .h_full()
-            .overflow_hidden()
-            .child(bg)
-            .child(retime::graph(strip.curve.clone(), speed.peak, None, color)),
-        );
-      }
-      rows = rows.child(track);
+  fn focus_timeline(&mut self, w: &mut Window, c: &mut Context<Self>) {
+    if self.model.source.is_some() {
+      self.apply(
+        Action::SelectSource {
+          layer: None,
+          at: None,
+          id: None,
+        },
+        w,
+        c,
+      );
     }
-    rows
+  }
+
+  /// Keep the inspected placement visible when the inspector is
+  /// scrolled to a camera or speed key, or the whole panel is closed.
+  fn transition_sides(
+    &self,
+    pair: crate::model::Overlap<'_>,
+    room: f32,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let m = &self.model;
+    let ordinal = m
+      .picture_cuts()
+      .partition_point(|cut| cut.span.start <= m.at);
+    let show_zoom = room >= 730. && m.camera_track.visible();
+    let blend = blend_name(pair.transition.blend);
+    let mut selector = row()
+      .flex_none()
+      .gap(px(4.))
+      .child(Icon::Blend.draw(BLUE, 15.))
+      .when(room >= 890., |r| r.child(txt(blend, BLUE, 11.).mr(px(4.))));
+    let selected = m.timeline_cut().map(|cut| &cut.placement);
+    for outgoing in [true, false] {
+      let (key, label, number, side) = if outgoing {
+        ("timeline-outgoing", "outgoing", ordinal - 1, pair.outgoing)
+      } else {
+        selector = selector.child(Icon::Arrow.draw(SOFT, 12.));
+        ("timeline-incoming", "incoming", ordinal, pair.incoming)
+      };
+      let name = m.timeline_label(&side.shot);
+      let active = selected == Some(&side.placement);
+      let tint = if active { MINT } else { SOFT };
+      let zoom = m.cut_zoom(side).map(camera::zoom_label);
+      let mut help = format!("Inspect {label} shot {number:02} · {name}    {blend}");
+      if let Some(value) = &zoom {
+        help.push_str(&format!(" · Camera {value}"));
+      }
+      let placement = side.placement.clone();
+      let button = clickable(key, help)
+        .h(px(22.))
+        .px(px(6.))
+        .gap(px(4.))
+        .rounded(px(4.))
+        .bg(rgb(if active { SELECTED } else { DARK }))
+        .hover(|b| b.bg(rgb(HOVER)))
+        .child(mono(format!("{number:02}"), tint, 11.))
+        .when_some(zoom.filter(|_| show_zoom), |b, value| {
+          b.child(Icon::Camera.draw(tint, 12.))
+            .child(mono(value, tint, 10.5))
+        })
+        .on_click(cx.listener(move |v, _, w, c| {
+          v.apply(
+            Action::InspectTransition {
+              placement: placement.clone(),
+            },
+            w,
+            c,
+          );
+        }));
+      selector = selector.child(self.trace_control(key, div().flex_none().child(button)));
+    }
+    selector
   }
 
   fn alignment_picker(&self, cx: &mut Context<Self>) -> Div {
@@ -479,30 +517,23 @@ impl Review {
           ));
         }
       } else {
-        header = header.child(txt(count_label(m.cuts.len(), "shot"), SOFT, 11.));
+        header = header.child(txt(count_label(m.picture_cuts().len(), "shot"), SOFT, 11.));
       }
     }
     if !source && !self.mixing() && !m.reference_only() {
       header = header.child(self.scene_header(compact || width < 960., compact, cx));
     }
-    if let Some(t) = m
-      .overlap()
-      .filter(|_| !source && width > if m.scene_lanes.is_some() { 1060. } else { 830. })
-    {
-      header = header
-        .child(rule())
-        .child(Icon::Blend.draw(BLUE, 15.))
-        .child(txt(
-          format!(
-            "{}  ·  {:02} → {:02}",
-            blend_name(t.transition.blend),
-            m.cuts
-              .partition_point(|c| c.span.start < t.incoming.span.start),
-            m.cuts.partition_point(|c| c.span.start <= m.at)
-          ),
-          BLUE,
-          11.,
-        ));
+    let alignment =
+      !source && m.reference_cuts().is_some() && !m.reference_only() && !m.preview_pair();
+    if !source && let Some(pair) = m.timeline_overlap() {
+      let reserved =
+        if m.scene_lanes.is_some() { 270. } else { 0. } + if alignment { 155. } else { 0. };
+      let room = width - reserved;
+      if room >= 570. {
+        header = header
+          .child(rule())
+          .child(self.transition_sides(pair, room, cx));
+      }
     }
     if source {
       header = header
@@ -521,7 +552,7 @@ impl Review {
         .child(txt("Source open", AMBER, 11.));
     }
     header = header.child(space());
-    if !source && m.reference_cuts().is_some() && !m.reference_only() && !m.preview_pair() {
+    if alignment {
       header = header.child(self.alignment_picker(cx)).child(space());
     }
     let grid = crate::timeline::sequence_grid(m, m.reference_only());
@@ -806,7 +837,7 @@ impl Review {
         col.child(self.camera_lane(layout, camera_h, cx))
       })
       .when(speed_total > 0., |col| {
-        col.child(self.speed_tracks(speed_h))
+        col.child(self.speed_tracks(speed_h, cx))
       })
       .when(overlays > 0, |col| {
         let group = div()
@@ -864,17 +895,7 @@ impl Review {
         .on_mouse_down(
           MouseButton::Left,
           cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
-            if v.model.source.is_some() {
-              v.apply(
-                Action::SelectSource {
-                  layer: None,
-                  at: None,
-                  id: None,
-                },
-                w,
-                c,
-              );
-            }
+            v.focus_timeline(w, c);
             v.start_scrub(e.position.x, x0, layout.scaled(), w, c);
           }),
         );

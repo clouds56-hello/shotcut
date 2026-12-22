@@ -107,8 +107,13 @@ impl Review {
       format!("grades/{id}").into()
     } else if let Some(source) = &m.source {
       format!("input/{source}").into()
-    } else if let (Some(sequence), Some(cut)) = (&m.sequence, m.inspected_cut()) {
-      format!("shot/{sequence}/{}", cut.placement).into()
+    } else if let (Some(sequence), Some(cut)) = (&m.sequence, m.timeline_cut()) {
+      let side = if m.reference_only() {
+        "reference"
+      } else {
+        "shot"
+      };
+      format!("{side}/{sequence}/{}", cut.placement).into()
     } else {
       "no-active-shot".into()
     }
@@ -277,9 +282,18 @@ impl Review {
   }
 
   fn detail_tile(&self, mut tile: Tile, width: f32, height: f32) -> Div {
-    let moving = !tile.reference
-      && (self.transport.playing() || matches!(self.drag, Some(Drag::Scrub { .. })))
-      && self.model.project.sequence(&tile.id).is_err();
+    // History links to a fixed sequence instant need their exact sample
+    // even while the playhead moves. A transition follows it on either side.
+    let moving = (self.transport.playing() || matches!(self.drag, Some(Drag::Scrub { .. })))
+      && if tile.reference {
+        self
+          .model
+          .reference
+          .as_ref()
+          .is_some_and(|r| r.project.shot(&tile.id).is_ok())
+      } else {
+        self.model.project.sequence(&tile.id).is_err()
+      };
     let still = if moving {
       if let Some((key, image)) = self.preview.nearest(&tile) {
         // Keep this instance in the working set until the exact sample
@@ -318,7 +332,9 @@ impl Review {
     let content = match still {
       Some(Ok(still)) => base.child(monitor::still(still.clone())),
       Some(Err(_)) => base.child(Icon::Hidden.draw(AMBER, 13.)),
-      None if moving && tile.layer.is_none() => self.thumbnail(&tile.id, width, height),
+      None if moving && !tile.reference && tile.layer.is_none() => {
+        self.thumbnail(&tile.id, width, height)
+      }
       None => base.child(space()),
     };
     if moving && tile.layer.is_none() {

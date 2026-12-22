@@ -120,6 +120,17 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   assert_eq!(out_key["at"], json!(time(5250)));
   let in_key = follow(&app, "prev-key")?;
   assert_eq!(in_key["at"], json!(time(4750)));
+  let start = app.click_control("timeline-speed-start")?;
+  assert_eq!(start["at"], json!(time(3500)));
+  assert_eq!(start["transition"]["inspecting"], "valley");
+  let direct = app.click_control("timeline-speed-key")?;
+  assert_eq!(direct["at"], in_key["at"]);
+  assert_eq!(direct["timeline_holding"], true);
+  let end = app.click_control("timeline-speed-end")?;
+  assert_eq!(end["at"], json!(Time::new(167, 24)?));
+  assert_eq!(end["transition"]["inspecting"], "valley");
+  assert_eq!(end["playing"], false);
+  app.capture("outgoing-key")?;
   assert!(docs()? == files);
   app.send(seek(3, 1))?;
   let undo = app.send(json!({"op":"undo","token":edit["token"]}))?;
@@ -142,4 +153,83 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   assert_eq!(small.ready()?["base"], saved["base"]);
   small.capture("compact")?;
   small.quit()
+}
+
+/// The first square remains stationary as the requested rate changes.
+/// The source clock must not absorb a click on the parked sequence.
+#[test]
+fn inspect_dense_speed_keys_and_return_from_an_open_source() -> Result<()> {
+  let (_tmp, project, app) = fixture("speed-keys", 1020, 690)?;
+  let initial = app.ready()?;
+  let t = Time::millis;
+  let size = json!({"width":640,"height":360});
+  let keys = [
+    (0, 0),
+    (1000, 1000),
+    (1010, 1000),
+    (1025, 1030),
+    (2100, 2105),
+    (8990, 8990),
+    (9000, 9000),
+  ]
+  .map(|(local, input)| json!({"at":t(local),"input":t(input)}));
+  let change = app.send(json!({"op":"apply","token":initial["token"],"edits":[
+    {"op":"create","id":"selection","name":"Selection","object":{
+      "kind":"clip","source":"sky","span":{"start":t(0),"duration":t(9000)}
+    }},
+    {"op":"create","id":"move","name":"Move","object":{
+      "kind":"shot","source":"selection","size":size,"duration":t(9000),"time_map":keys
+    }},
+    {"op":"create","id":"timing","name":"Inspect beats","object":{
+      "kind":"sequence","size":size,"frame_duration":t(20),
+      "shots":[{"id":"pass","shot":"move"}]
+    }}
+  ]}))?;
+  app.wait(|v| v["token"] == change["token"])?;
+  let saved = documents(&project)?;
+  app.send(json!({"op":"select_sequence","id":"timing"}))?;
+  app.capture("overview")?;
+  let point = |v: &Value| v["inspector_rows"]["links"]["timeline-speed-key"].clone();
+  let target = point(&app.view()?);
+  assert!(target.is_array());
+  for (ms, rate, held) in [
+    (1000, 0., true),
+    (1010, 2., false),
+    (1025, 1., false),
+    (1000, 0., true),
+  ] {
+    app.send(json!({"op":"pointer_test","from":target}))?;
+    let v = app.ready()?;
+    assert_eq!(v["at"], json!(t(ms)));
+    assert_eq!(v["timeline_speed"], rate);
+    assert_eq!(v["timeline_holding"], held);
+    assert_eq!(point(&v), target);
+    assert_eq!(v["playing"], false);
+  }
+  let stepped = app.click_control("next-key")?;
+  assert_eq!(stepped["at"], json!(t(1010)));
+  app.send(json!({"op":"select_source","id":"selection","at":t(3800)}))?;
+  assert_eq!(app.ready()?["source"], "selection");
+  let returned = app.click_control("timeline-speed-key")?;
+  assert!(returned["source"].is_null());
+  assert_eq!(returned["at"], json!(t(1025)));
+  app.send(json!({"op":"timeline","zoom":90.,"start":0.1085}))?;
+  app.capture("spaced")?;
+  let individual = app.click_control("timeline-speed-key")?;
+  assert_eq!(individual["at"], json!(t(1000)));
+  assert_eq!(individual["timeline_holding"], true);
+  assert_eq!(individual["token"], change["token"]);
+  app.send(json!({"op":"timeline","zoom":1.,"start":0.}))?;
+  app.send(seek(21, 10))?;
+  app.ready()?;
+  for (key, ms) in [
+    ("next-key", 8980),
+    ("next-key", 8990),
+    ("prev-key", 8980),
+    ("prev-key", 2100),
+  ] {
+    assert_eq!(app.click_control(key)?["at"], json!(t(ms)));
+  }
+  assert_eq!(documents(&project)?, saved);
+  app.quit()
 }

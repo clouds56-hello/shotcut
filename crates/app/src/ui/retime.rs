@@ -13,17 +13,25 @@ pub(super) fn label(timing: Timing) -> String {
   }
 }
 
+pub(super) fn section(owner: &Id, layer: Option<&Layer>) -> SharedString {
+  let suffix = layer.map_or("", |l| l.id.as_str());
+  format!("timing/{owner}/{suffix}").into()
+}
+
+pub(super) fn rate_y(speed: f32, peak: f32) -> f32 {
+  0.88 - 0.76 * speed / peak.max(1.)
+}
+
 pub(super) fn graph(
   curve: SpeedProfile,
   peak: f32,
   marker: Option<f32>,
   accent: u32,
 ) -> impl IntoElement {
-  let top = peak.max(1.);
   canvas(
     |_, _, _| (),
     move |rect, _, w, _| {
-      let y = |v: f32| 0.88 - 0.76 * v / top;
+      let y = |v: f32| rate_y(v, peak);
       let p = |v: &Point| [v[0], y(v[1])];
       path(w, rect, [([0., y(1.)], [1., y(1.)])], 0xffffff42, 1.);
       let mut line = PathBuilder::stroke(px(1.8));
@@ -42,14 +50,16 @@ pub(super) fn graph(
       {
         w.paint_path(stroke, rgb(accent));
       }
-      for key in curve.arcs.iter().map(|a| &a[0]).chain(previous) {
-        let center = pos(rect, p(key));
-        w.paint_quad(fill(
-          Bounds::new(center - point(px(2.), px(2.)), size(px(4.), px(4.))),
-          rgb(accent),
-        ));
-      }
+      // The inspector draws its own points. The sequence uses
+      // interactive squares at these same heights.
       if let Some(x) = marker {
+        for key in curve.arcs.iter().map(|a| &a[0]).chain(previous) {
+          let center = pos(rect, p(key));
+          w.paint_quad(fill(
+            Bounds::new(center - point(px(2.), px(2.)), size(px(4.), px(4.))),
+            rgb(accent),
+          ));
+        }
         path(w, rect, [([x, 0.], [x, 1.])], (RED << 8) | 0xff, 1.5);
       }
     },
@@ -83,32 +93,20 @@ impl Review {
       _ => format!("Speed · {}", label(timing)),
     };
     let suffix = layer.map_or("", |l| l.id.as_str());
-    let section = SharedString::from(format!("timing/{owner}/{suffix}"));
+    let section = section(owner, layer);
+    let span = review_core::Span { start, duration };
+    let steps = m.key_steps(owner, span, local, keys, |key| key.at);
     let step = |next: bool, cx: &mut Context<Self>| {
-      let (key, glyph, direction, tag) = if next {
-        (
-          keys.get(keys.partition_point(|k| k.at <= local)),
-          Icon::StepForward,
-          "Next",
-          "next-key",
-        )
+      let (target, glyph, direction, tag) = if next {
+        (steps.next.clone(), Icon::StepForward, "Next", "next-key")
       } else {
-        let pos = keys.partition_point(|k| k.at < local);
         (
-          pos.checked_sub(1).and_then(|i| keys.get(i)),
+          steps.previous.clone(),
           Icon::StepBack,
           "Previous",
           "prev-key",
         )
       };
-      let target = key.and_then(|key| {
-        let (at, placement) =
-          m.key_position(owner, start.plus(key.at).ok()?, key.at == duration)?;
-        if (next && at <= m.current()) || (!next && at >= m.current()) {
-          return None;
-        }
-        Some((at, placement))
-      });
       let id = SharedString::from(format!("{tag}/{section}"));
       let section = section.clone();
       let text = match &target {

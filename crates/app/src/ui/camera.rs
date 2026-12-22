@@ -55,9 +55,12 @@ impl Review {
     self.transport.stop();
     self.apply(Action::Seek { at }, w, cx);
     if let Some(placement) = placement
-      && self.model.overlap().is_some()
+      && self.model.timeline_overlap().is_some()
     {
       self.apply(Action::InspectTransition { placement }, w, cx);
+    }
+    if self.model.reference_only() {
+      return;
     }
     let inspector = self.detail_scroll();
     if section.as_ref() == KEYS {
@@ -121,27 +124,22 @@ impl Review {
     if keys.is_empty() {
       return buttons;
     }
-    let current = keys.partition_point(|t| *t <= local);
-    let next = |forward: bool| {
-      let i = if forward {
-        current
-      } else {
-        keys.partition_point(|t| *t < local).checked_sub(1)?
-      };
-      let at = *keys.get(i)?;
-      let target = m.key_position(owner, at, at == shot.duration)?;
-      ((forward && target.0 > m.current()) || (!forward && target.0 < m.current()))
-        .then_some(target)
+    let span = review_core::Span {
+      start: Time::ZERO,
+      duration: shot.duration,
     };
-    let terminal =
-      keys.last() == Some(&shot.duration) && next(true).is_none() && current + 1 == keys.len();
-    let n = current + usize::from(terminal);
-    buttons = buttons.child(mono(format!("{n}/{}", keys.len()), MINT, 10.5).ml(px(5.)));
-    for (forward, step, direction, tag) in [
-      (false, Icon::StepBack, "Previous", "prev-camera-key"),
-      (true, Icon::StepForward, "Next", "next-camera-key"),
+    let steps = m.key_steps(owner, span, local, &keys, |t| *t);
+    buttons =
+      buttons.child(mono(format!("{}/{}", steps.reached, keys.len()), MINT, 10.5).ml(px(5.)));
+    for (target, step, direction, tag) in [
+      (
+        steps.previous,
+        Icon::StepBack,
+        "Previous",
+        "prev-camera-key",
+      ),
+      (steps.next, Icon::StepForward, "Next", "next-camera-key"),
     ] {
-      let target = next(forward);
       let title = match &target {
         Some((at, _)) => format!("{direction} camera key · {}", elapsed(*at)),
         None => format!("{direction} camera key outside this view"),
@@ -276,40 +274,16 @@ impl Review {
         .collect::<Vec<_>>();
       let keys = &strip.curve.keys;
       let mut this_marks = Vec::new();
-      // Group dense keys at screen resolution. Zoom reveals individual
-      // diamonds. Arrow controls still reach every authored time.
-      let mut first = keys.partition_point(|&t| place(t) < -0.01);
       let pad = (w * 0.5).min(4.);
-      while first < keys.len() {
-        let x = place(keys[first]);
-        if x > layout.width + 0.01 {
-          break;
-        }
-        let end = first + keys[first..].partition_point(|&t| place(t) < x + 7.);
-        let group = &keys[first..end];
-        let index = if selected && group.len() > 1 {
-          group.partition_point(|&t| m.camera_position(cut, t) <= m.at) % group.len()
-        } else {
-          0
-        };
-        let local = group[index];
-        let at = m.camera_position(cut, local);
-        let Some(zoom) = strip.curve.key_zoom(local) else {
-          first = end;
+      for key in layout.key_targets(m, cut, selected, keys, |at| at) {
+        let first = key.first;
+        let at = key.at;
+        let Some(zoom) = strip.curve.key_zoom(keys[key.index]) else {
           continue;
         };
-        // The hollow diamond belongs to the whole group. Keep its hit
-        // target on the first cue as successive clicks visit other keys.
-        let anchor = if index == 0 {
-          zoom
-        } else {
-          strip.curve.key_zoom(group[0]).unwrap_or(zoom)
-        };
+        let anchor = strip.curve.key_zoom(keys[first]).unwrap_or(zoom);
         let y = track.y(anchor, height);
-        let mut center = (left + pad)
-          .max(x)
-          .min(left + w - pad)
-          .clamp(4., (layout.width - 4.).max(4.));
+        let mut center = key.x;
         // Only move a colliding hit target horizontally. Both cameras
         // keep the same zoom scale through a dissolve.
         let near = last_marks.partition_point(|p| p.x < center - 7.);
@@ -326,49 +300,39 @@ impl Review {
         this_marks.push(Marker {
           x: center,
           y,
-          zoom: (group.len() == 1).then_some(zoom),
+          zoom: (key.count == 1).then_some(zoom),
         });
         let value = zoom_label(zoom);
-        let title = if group.len() > 1 {
+        let end = if keys[key.index] == cut.span.duration {
+          "End key · Last frame "
+        } else {
+          ""
+        };
+        let title = if key.count > 1 {
           format!(
-            "{} camera keys · Show {} of {} · {value} · {}",
-            group.len(),
-            index + 1,
-            group.len(),
+            "{} camera keys · Show {} of {} · {value} · {end}{}",
+            key.count,
+            key.index - first + 1,
+            key.count,
             elapsed(at)
           )
         } else {
           format!(
-            "Camera key {} · {} · {value} · {}",
+            "Camera key {} · {} · {value} · {end}{}",
             first + 1,
             label,
             elapsed(at)
           )
         };
-        let placement = cut.placement.clone();
-        let mark = clickable(
-          SharedString::from(format!("camera-{placement}-{first}")),
+        let mark = timeline::key_button(
+          format!("camera-{}-{first}", cut.placement),
           title,
+          &cut.placement,
+          at,
+          KEYS.into(),
+          cx,
         )
-        .size(px(9.))
-        .rounded(px(3.))
-        .hover(|el| el.bg(rgb(HOVER)))
-        .on_mouse_down(MouseButton::Left, |_, _, c| c.stop_propagation())
-        .on_click(cx.listener(move |v, _, win, c| {
-          if v.model.source.is_some() {
-            v.apply(
-              Action::SelectSource {
-                id: None,
-                layer: None,
-                at: None,
-              },
-              win,
-              c,
-            );
-          }
-          v.seek_key(at, Some(placement.clone()), KEYS.into(), win, c);
-        }))
-        .child(diamond(color, group.len() > 1));
+        .child(diamond(color, key.count > 1));
         let hit = div()
           .absolute()
           .top(px(y - 4.5))
@@ -380,7 +344,6 @@ impl Review {
         } else {
           hit
         });
-        first = end;
       }
       if selected && layout.view.zoom > 1. && !self.transport.playing() {
         // A label must fit inside this placement's non-overlapping part.

@@ -481,40 +481,55 @@ impl Review {
     }
   }
 
+  fn reference_shot(&self, cut: &review_core::Cut, local: Time) -> Div {
+    let m = &self.model;
+    let Some(a) = &m.reference else {
+      return section();
+    };
+    let Ok(shot) = a.project.get(&cut.shot) else {
+      return section();
+    };
+    let mut panel = section()
+      .child(heading(Icon::Shot, "Reference shot"))
+      .child(strong(shot.name.clone(), TEXT, 14.))
+      .child(field("In shot", seconds(local)))
+      .child(field("Duration", seconds(cut.span.duration)));
+    if let Ok(s) = a.project.shot(&cut.shot)
+      && let Ok(e) = a.project.get(&s.source)
+    {
+      panel = panel.child(field("Input", e.name.clone()));
+      if let Ok(zoom) = a.project.camera_zoom_at(s, local) {
+        panel = panel.child(field("Camera", camera::zoom_label(zoom)));
+      }
+      if !s.time_map.is_empty()
+        && let Ok(clock) = s.timing(local)
+      {
+        panel = panel.child(field("Speed", retime::label(clock)));
+      }
+    }
+    panel.child(detail(if m.reference_only() {
+      "This sequence is only in the reference."
+    } else if matches!(
+      m.reference.as_ref().map(|r| &r.source),
+      Some(ReferenceSource::Update { .. })
+    ) {
+      "The working copy has ended."
+    } else {
+      "The current edit has ended."
+    }))
+  }
+
   pub(super) fn shot_details(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    let Some(cut) = m.inspected_cut() else {
-      if let Some(Ok(p)) = m.position(true)
-        && let Some(a) = &m.reference
-        && let Ok(shot) = a.project.get(&p.cut.shot)
-      {
-        let mut panel = section()
-          .child(heading(Icon::Shot, "Reference shot"))
-          .child(strong(shot.name.clone(), TEXT, 14.))
-          .child(field("In shot", seconds(p.local)))
-          .child(field("Duration", seconds(p.cut.span.duration)));
-        if let Ok(s) = a.project.shot(&p.cut.shot)
-          && let Ok(e) = a.project.get(&s.source)
-        {
-          panel = panel.child(field("Input", e.name.clone()));
-        }
-        return panel.child(detail(if m.reference_only() {
-          "This sequence is only in the reference."
-        } else if matches!(
-          m.reference.as_ref().map(|r| &r.source),
-          Some(ReferenceSource::Update { .. })
-        ) {
-          "The working copy has ended."
-        } else {
-          "The current edit has ended."
-        }));
+    let Some(cut) = m.timeline_cut() else {
+      if let Some(Ok(p)) = m.position(true) {
+        return self.reference_shot(p.cut, p.local);
       }
       return section().child(detail("No shot at this time."));
     };
-    let n = m.cuts.partition_point(|c| c.span.start <= cut.span.start);
     let local = m.at.sample_since(cut.span.start).unwrap_or_default();
     let mut body = column().flex_none();
-    if let Some(pair) = m.overlap() {
+    if let Some(pair) = m.timeline_overlap() {
       let name = blend_name(pair.transition.blend);
       let mut info = section()
         .gap_1()
@@ -544,9 +559,9 @@ impl Review {
       {
         let selected = side.placement == cut.placement;
         let placement = side.placement.clone();
-        let title = m.label(&side.shot);
+        let title = m.timeline_label(&side.shot);
         let time = m.at.sample_since(side.span.start).unwrap_or_default();
-        let thumb = self.sample_thumbnail(&side.shot, time, 48., 27.);
+        let thumb = self.side_thumbnail(&side.shot, time, 48., 27., m.reference_only());
         info = info.child(
           clickable(
             ("transition-side", i),
@@ -586,6 +601,10 @@ impl Review {
       }
       body = body.child(info);
     }
+    if m.reference_only() {
+      return body.child(self.reference_shot(cut, local));
+    }
+    let n = m.cuts.partition_point(|c| c.span.start <= cut.span.start);
     let title = self.take_title(&cut.shot, local, format!("SHOT {n:02}"), cx);
     body.child(self.take_details(&cut.shot, local, title, cx))
   }

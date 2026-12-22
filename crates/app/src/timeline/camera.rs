@@ -179,7 +179,10 @@ impl CameraTrack {
 
 impl Model {
   pub fn camera_zoom(&self) -> Option<f64> {
-    let cut = self.timeline_cut()?;
+    self.cut_zoom(self.timeline_cut()?)
+  }
+
+  pub fn cut_zoom(&self, cut: &Cut) -> Option<f64> {
     let project = self.sequence_project();
     let shot = project.shot(&cut.shot).ok()?;
     let local = self.at.sample_since(cut.span.start).ok()?;

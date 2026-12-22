@@ -203,7 +203,27 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   let dir = tmp.path().canonicalize()?;
   let (h, w, _) = fixture(&dir)?;
   let path = dir.join("current.workspace");
-  let revision = w.status()?.base;
+  let joined = w.apply(
+    w.status()?.token,
+    Actor::Agent,
+    &[Edit::SetTransition {
+      id: id("film"),
+      placement: id("two"),
+      transition: Some(serde_json::from_value(
+        serde_json::json!({"from":"one","duration":Time::seconds(1)}),
+      )?),
+    }],
+  )?;
+  let revision = w
+    .publish(
+      joined.status.token,
+      &h,
+      &id("main"),
+      Actor::Agent,
+      "Dissolve",
+    )?
+    .status
+    .base;
   let (_, project) = h.snapshot(revision)?;
   let mut new = super::tests::fixture()?.pop().unwrap();
   let Edit::Create { id: key, .. } = &mut new else {
@@ -225,7 +245,8 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
     project: project.into(),
     source: ReferenceSource::Revision { revision },
   });
-  m.visit_reference(id("film"), Time::millis(4725))?;
+  m.visit_reference(id("film"), Time::millis(2725))?;
+  m.inspect_side(id("one"))?;
   m.mode = Mode::Canvas;
   m.observer.yaw = -15.;
   m.viewport = Viewport::default();
@@ -234,7 +255,9 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   let mut copy = read(&path)?.0.model;
   assert!(copy.reference_only());
   assert_eq!(copy.sequence, Some(id("film")));
-  assert_eq!(copy.at, Time::millis(4725));
+  assert_eq!(copy.at, Time::millis(2725));
+  assert_eq!(copy.timeline_cut().unwrap().placement, id("one"));
+  assert!(copy.inspected_cut().is_none());
   copy.reference = None;
   assert!(copy.constrain_comparison()?);
   assert_eq!(copy.sequence, Some(id("live")));
@@ -242,6 +265,43 @@ fn handoff_preserves_an_earlier_film_and_its_parked_position() -> Result<()> {
   assert_eq!(copy.mode, Mode::Scene);
   assert_eq!(copy.observer.yaw, 43.);
   assert_eq!(copy.viewport, Viewport::new(4., 0.58)?);
+
+  // Leave an input in front of the archived film. A live edit and
+  // the application handoff must each preserve all three clocks.
+  let m = &mut view.model;
+  m.select_source(Some(id("shot")))?;
+  m.seek(Time::millis(1425));
+  m.inspect_input(id("art"), Time::ZERO)?;
+  m.refresh(w.apply(
+    m.status.token,
+    Actor::Agent,
+    &[Edit::Rename {
+      id: id("shot"),
+      name: "New title".into(),
+    }],
+  )?)?;
+  assert_eq!(m.timeline_cut().unwrap().placement, id("one"));
+  let token = m.status.token;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
+  let mut input = read(&path)?.0.model;
+  assert_eq!(input.source, Some(id("art")));
+  assert_eq!(input.current(), Time::ZERO);
+  assert!(input.inspect_side(id("two")).is_err());
+  input.back()?;
+  assert_eq!(input.source, Some(id("shot")));
+  assert_eq!(input.current(), Time::millis(1425));
+  input.back()?;
+  assert!(input.source.is_none() && input.reference_only());
+  assert_eq!(input.current(), Time::millis(2725));
+  assert_eq!(input.timeline_cut().unwrap().placement, id("one"));
+  assert_eq!(input.timeline_label(&id("shot")), "Shot");
+  input.reference = None;
+  assert!(input.constrain_comparison()?);
+  assert_eq!(input.sequence, Some(id("live")));
+  assert_eq!(input.at, Time::millis(6250));
+  assert_eq!(input.timeline_label(&id("shot")), "New title");
+  assert_eq!(input.observer.yaw, 43.);
+  assert_eq!(w.status()?.token, token);
   Ok(())
 }
 

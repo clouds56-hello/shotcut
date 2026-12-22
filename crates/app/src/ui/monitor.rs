@@ -482,7 +482,7 @@ impl Review {
       }
       bar = bar.child(tabs);
       if m.source.is_none()
-        && let Some(pair) = m.overlap()
+        && let Some(pair) = m.timeline_overlap()
         && width > if m.observing() { 736. } else { 654. }
       {
         let text = if m.mode == Mode::Camera {
@@ -492,9 +492,9 @@ impl Review {
             100. * pair.progress
           )
         } else if m.inspect_outgoing.is_some() {
-          format!("Outgoing · {}", m.label(&pair.outgoing.shot))
+          format!("Outgoing · {}", m.timeline_label(&pair.outgoing.shot))
         } else {
-          format!("Incoming · {}", m.label(&pair.incoming.shot))
+          format!("Incoming · {}", m.timeline_label(&pair.incoming.shot))
         };
         bar = bar
           .child(Icon::Blend.draw(BLUE, 15.))
@@ -643,7 +643,7 @@ impl Review {
         .bg(rgb(SELECTED))
         .hover(|s| s.bg(rgb(HOVER)))
         .child(Icon::Solo.draw(color, 15.))
-        .when(show_name && m.overlap().is_none(), |b| {
+        .when(show_name && m.timeline_overlap().is_none(), |b| {
           b.child(txt(name, color, 11.).max_w(px(101.)))
             .when(notice.is_none(), |b| b.child(txt(context, SOFT, 10.)))
         })
@@ -668,7 +668,7 @@ impl Review {
       if overrides
         && m.visibility.solo.is_none()
         && width > 730.
-        && m.overlap().is_none()
+        && m.timeline_overlap().is_none()
         && m.source.is_none()
       {
         bar = bar.child(txt("Preview only", AMBER, 11.));
@@ -1073,7 +1073,7 @@ impl Review {
         None => {
           let caption = if let Some(error) = &self.preview.error {
             txt(error.clone(), SOFT, 13.)
-          } else if m.cuts.is_empty() && m.source.is_none() {
+          } else if m.picture_cuts().is_empty() && m.source.is_none() {
             txt("Choose a source or add a shot", SOFT, 13.)
           } else {
             txt("Loading frame…", SOFT, 13.).when_some(
@@ -1204,11 +1204,14 @@ impl Review {
       m.source.is_some() && uses.has_ranges() && width > if filming.is_some() { 590. } else { 428. }
     });
     let nav = |forward: bool, cx: &mut Context<Review>| {
-      let action = if let Some(cut) = if forward {
-        m.cuts.iter().find(|c| c.span.start > m.at)
+      let cuts = m.picture_cuts();
+      let adjacent = if forward {
+        cuts.get(cuts.partition_point(|c| c.span.start <= m.at))
       } else {
-        m.cuts.iter().rev().find(|c| c.span.start < m.at)
-      } {
+        let before = cuts.partition_point(|c| c.span.start < m.at);
+        cuts[..before].last()
+      };
+      let action = if let Some(cut) = adjacent {
         Action::SelectShot {
           placement: cut.placement.clone(),
         }
@@ -1217,11 +1220,17 @@ impl Review {
           at: if forward { m.duration() } else { Time::ZERO },
         }
       };
-      if forward {
-        button(cx, "next-shot", Icon::Next, "Next shot", false, action)
+      let (id, icon, title) = if forward {
+        ("next-shot", Icon::Next, "Next shot")
       } else {
-        button(cx, "prev-shot", Icon::Prev, "Previous cut", false, action)
-      }
+        ("prev-shot", Icon::Prev, "Previous cut")
+      };
+      self.trace_control(
+        id,
+        div()
+          .flex_none()
+          .child(button(cx, id, icon, title, false, action)),
+      )
     };
     if m.source.is_none() && width > 428. {
       bar = bar.child(nav(false, cx));

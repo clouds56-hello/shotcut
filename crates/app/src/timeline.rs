@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use gpui::Window;
 use review_core::{Id, Time};
 mod camera;
+mod keys;
 pub use camera::CameraTrack;
 mod speed;
 pub use speed::{SpeedProfile, SpeedTrack};

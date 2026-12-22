@@ -504,3 +504,122 @@ fn identical_panes_stay_registered_as_the_available_width_changes() -> Result<()
   assert_eq!(documents(&project)?, snapshot);
   app.quit()
 }
+
+/// A and the live edit reuse both shot IDs, but name different lenses.
+/// Selecting an archived key must never inspect the working shot.
+#[test]
+fn inspect_both_clocks_in_a_dissolve_that_only_exists_in_history() -> Result<()> {
+  let (_tmp, project, app) = fixture("reference-keys", 1400, 890)?;
+  let start = app.ready()?;
+  let t = review_core::Time::millis;
+  let size = json!({"width":640,"height":360});
+  let take = |id: &str, name: &str, zoom: f64, extent: u64| {
+    json!({
+    "op":"create","id":id,"name":name,"object":{
+      "kind":"shot","source":"selection","duration":t(4000),"size":size,"camera":{"zoom":zoom},
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(1000),"input":t(extent/4)},
+        {"at":t(4000),"input":t(extent)}]
+    }})
+  };
+  let added = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"create","id":"selection","name":"Lift","object":{
+      "kind":"clip","source":"cabin","span":{"start":t(0),"duration":t(6000)}
+    }},
+    take("slow","Approach",1.5,2000),
+    take("fast","Departure",1.2,6000),
+    {"op":"create","id":"earlier","name":"Earlier cut","object":{
+      "kind":"sequence","size":size,"frame_duration":t(40),
+      "shots":[{"id":"leave","shot":"slow"},
+        {"id":"arrive","shot":"fast","transition":{"from":"leave","duration":t(500)}}]
+    }}
+  ]}))?;
+  let saved = app
+    .send(json!({"op":"publish","token":added["token"],"branch":"main","message":"Two clocks"}))?;
+  let edit = app.send(json!({"op":"apply","token":saved["token"],"edits":[
+    {"op":"remove","id":"earlier"},
+    {"op":"rename","id":"slow","name":"Working shot"},
+    {"op":"set_camera","id":"slow","camera":{"zoom":1.05}},
+    {"op":"set_time_map","id":"slow","time_map":[]}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  app.send(json!({"op":"select_sequence","id":"film"}))?;
+  app.send(seek(7, 2))?;
+  let live = app.ready()?;
+  let files = documents(&project)?;
+  app.send(json!({"op":"compare_base"}))?;
+  app.send(json!({"op":"visit_reference","sequence":"earlier","at":t(3750)}))?;
+  app.send(json!({"op":"history_panel","open":false}))?;
+  let incoming = app.ready()?;
+  assert_eq!(incoming["reference_only"], true);
+  assert_eq!(incoming["transition"]["inspecting"], "arrive");
+  assert_eq!(incoming["camera_zoom"], 1.2);
+  assert_eq!(incoming["timeline_speed"], 1.5);
+  assert_eq!(incoming["b_gap"], "no_sequence");
+  app.capture("incoming")?;
+  let first = app.click_control("timeline-outgoing")?;
+  assert_eq!(first["transition"]["inspecting"], "leave");
+  app.wait(|v| v["transition"]["samples_ready"] == true)?;
+  assert_eq!(first["camera_zoom"], 1.5);
+  assert_eq!(first["timeline_speed"], 0.5);
+  assert_eq!(first["input_timing"]["speed"], 0.5);
+  assert_eq!(first["input_timing"]["input"], json!(t(1875)));
+  assert_eq!(first["at"], incoming["at"]);
+  app.capture("outgoing")?;
+  for mode in ["canvas", "scene", "camera"] {
+    app.send(json!({"op":"mode","mode":mode}))?;
+    let view = app.ready()?;
+    assert_eq!(view["transition"]["inspecting"], "leave");
+    assert_eq!(view["camera_zoom"], 1.5);
+    if mode != "camera" {
+      assert_eq!(view["a_placement"], "leave");
+    }
+    app.capture(mode)?;
+  }
+  let end = app.click_control("timeline-speed-end")?;
+  assert_eq!(end["at"], json!(t(3960)));
+  assert_eq!(end["transition"]["inspecting"], "leave");
+  assert_eq!(end["timeline_speed"], 0.5);
+  let switched = app.click_control("timeline-incoming")?;
+  assert_eq!(switched["at"], end["at"]);
+  assert_eq!(switched["timeline_speed"], 1.5);
+  assert_eq!(switched["camera_zoom"], 1.2);
+
+  // Navigate A when B is absent. A fresh jump to the start of a
+  // dissolve inspects the incoming placement, including at zero weight.
+  let head = app.click_control("prev-shot")?;
+  assert_eq!(head["at"], json!(t(3500)));
+  assert_eq!(head["transition"]["inspecting"], "arrive");
+  let first = app.click_control("prev-shot")?;
+  assert_eq!(first["at"], json!(t(0)));
+  assert_eq!(first["camera_zoom"], 1.5);
+  let next = app.click_control("next-shot")?;
+  assert_eq!(next["at"], head["at"]);
+  assert_eq!(next["camera_zoom"], 1.2);
+  // The 7.5 second cut ends halfway through frame 187 at 25 fps.
+  assert_eq!(app.click_control("next-shot")?["at"], json!(t(7480)));
+  app.send(json!({"op":"select_source","id":"slow","at":t(275)}))?;
+  let open = app.ready()?;
+  assert_eq!(open["source"], "slow");
+  assert_eq!(open["at"], json!(t(275)));
+  app.capture("source")?;
+  assert!(
+    app
+      .send(json!({"op":"select_shot","placement":"unknown"}))
+      .is_err()
+  );
+  assert_eq!(app.ready()?["source"], "slow");
+  app.send(json!({"op":"select_shot","placement":"leave"}))?;
+  let jumped = app.ready()?;
+  assert!(jumped["source"].is_null());
+  assert_eq!(jumped["at"], first["at"]);
+  assert_eq!(jumped["reference_only"], true);
+  assert_eq!(jumped["camera_zoom"], first["camera_zoom"]);
+  assert_eq!(documents(&project)?, files);
+  app.send(json!({"op":"compare","revision":null}))?;
+  let returned = app.ready()?;
+  assert_eq!(returned["sequence"], live["sequence"]);
+  assert_eq!(returned["at"], live["at"]);
+  assert_eq!(returned["token"], live["token"]);
+  assert_eq!(documents(&project)?, files);
+  app.quit()
+}

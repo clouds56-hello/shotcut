@@ -1091,16 +1091,19 @@ impl Review {
     let t = &self.transport;
     let p = &self.preview;
     let cut = m.cut();
-    let transition = m.overlap().filter(|_|m.source.is_none()).map(|pair|{
+    let transition = m.timeline_overlap().filter(|_|m.source.is_none()).map(|pair|{
       let samples_ready = [pair.outgoing, pair.incoming].iter().all(|cut| {
-        m.at.sample_since(cut.span.start).is_ok_and(|at| matches!(p.tile(&Tile::live(cut.shot.clone(), Some(at))),Some(Ok(_))))
+        m.at.sample_since(cut.span.start).is_ok_and(|at| {
+          let tile=Tile {reference:m.reference_only(), ..Tile::live(cut.shot.clone(),Some(at))};
+          matches!(p.tile(&tile),Some(Ok(_)))
+        })
       });
       json!({
         "from":pair.outgoing.placement,"to":pair.incoming.placement,
         "outgoing":pair.outgoing.shot,"incoming":pair.incoming.shot,
         "outgoing_at":m.at.sample_since(pair.outgoing.span.start).ok(),"incoming_at":m.at.sample_since(pair.incoming.span.start).ok(),
         "duration":pair.transition.duration,"progress":pair.progress,"blend":pair.transition.blend,
-        "inspecting":m.inspected_cut().map(|cut|&cut.placement),"samples_ready":samples_ready
+        "inspecting":m.timeline_cut().map(|cut|&cut.placement),"samples_ready":samples_ready
       })
     });
     let plot = m.plot_source().is_some();

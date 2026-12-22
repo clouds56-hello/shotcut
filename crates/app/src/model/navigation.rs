@@ -6,8 +6,15 @@ use std::collections::BTreeMap;
 
 const MAX_PARENTS: usize = 64;
 
+pub struct KeySteps {
+  pub reached: usize,
+  pub previous: Option<(Time, Option<Id>)>,
+  pub next: Option<(Time, Option<Id>)>,
+}
+
 impl Model {
-  pub fn camera_position(&self, cut: &Cut, local: Time) -> Time {
+  /// Resolve an authored shot key on the parked sequence clock.
+  pub fn timeline_key_at(&self, cut: &Cut, local: Time) -> Time {
     let end = cut.span.end().unwrap_or(cut.span.start);
     let at = cut.span.start.boundary_plus(local).unwrap_or(end);
     if at >= end {
@@ -17,10 +24,52 @@ impl Model {
     }
   }
 
+  /// The terminal key can land earlier than a subframe key. Search
+  /// the ordered prefix and merge the terminal visit on the view clock.
+  /// This also keeps an endpoint outside a filmed trim out of the count.
+  pub fn key_steps<K>(
+    &self,
+    owner: &Id,
+    span: review_core::Span,
+    local: Time,
+    keys: &[K],
+    at: impl Fn(&K) -> Time,
+  ) -> KeySteps {
+    let terminal = keys.last().filter(|key| at(key) == span.duration);
+    let ordered = &keys[..keys.len() - usize::from(terminal.is_some())];
+    let left = ordered.partition_point(|key| at(key) < local);
+    let mut reached = ordered.partition_point(|key| at(key) <= local);
+    let current = self.current();
+    let resolve = |key: &K, exclusive| {
+      self.key_position(owner, span.start.boundary_plus(at(key)).ok()?, exclusive)
+    };
+    let mut previous = left
+      .checked_sub(1)
+      .and_then(|i| resolve(&ordered[i], false))
+      .filter(|(t, _)| *t < current);
+    let mut next = ordered
+      .get(reached)
+      .and_then(|key| resolve(key, false))
+      .filter(|(t, _)| *t > current);
+    if let Some(end) = terminal.and_then(|key| resolve(key, true)) {
+      reached += usize::from(end.0 <= current);
+      if end.0 < current && previous.as_ref().is_none_or(|p| p.0 < end.0) {
+        previous = Some(end);
+      } else if end.0 > current && next.as_ref().is_none_or(|p| end.0 < p.0) {
+        next = Some(end);
+      }
+    }
+    KeySteps {
+      reached,
+      previous,
+      next,
+    }
+  }
+
   /// Resolve an authored key in the current inspector. Scene layers live on
   /// the shot's input clock, whereas its camera and overlays use local time.
   /// Stop at the last playable sample when the final key is exclusive.
-  pub fn key_position(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
+  fn key_position(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
     let film = self
       .source
       .as_ref()

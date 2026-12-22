@@ -404,13 +404,22 @@ impl Model {
     self.project.cut_at(self.sequence.as_ref()?, self.at).ok()
   }
   pub fn overlap(&self) -> Option<Overlap<'_>> {
-    let current = self
-      .cuts
+    self.overlap_in(&self.cuts)
+  }
+
+  /// An archived film has its own placements. Keep reference selection
+  /// separate from live-only operations such as editing a layer.
+  pub fn timeline_overlap(&self) -> Option<Overlap<'_>> {
+    self.overlap_in(self.picture_cuts())
+  }
+
+  fn overlap_in<'a>(&self, cuts: &'a [Cut]) -> Option<Overlap<'a>> {
+    let current = cuts
       .partition_point(|c| c.span.start <= self.at)
       .checked_sub(1)?;
-    let incoming = self.cuts.get(current)?;
+    let incoming = cuts.get(current)?;
     let (transition, progress) = incoming.transition_at(self.at)?;
-    let outgoing = self.cuts.get(current.checked_sub(1)?)?;
+    let outgoing = cuts.get(current.checked_sub(1)?)?;
     Some(Overlap {
       outgoing,
       incoming,
@@ -419,32 +428,40 @@ impl Model {
     })
   }
 
+  /// The live inspector never receives an object from the other edit.
   pub fn inspected_cut(&self) -> Option<&Cut> {
-    if let Some(pair) = self.overlap()
-      && self.inspect_outgoing.as_ref() == Some(&pair.outgoing.placement)
-    {
-      return Some(pair.outgoing);
+    if self.reference_only() {
+      None
+    } else {
+      self.timeline_cut()
     }
-    self.cut()
   }
 
   /// The picture lanes stay on the sequence while a source is open.
   /// A removed sequence being reviewed uses the reference's own cuts.
   pub fn timeline_cut(&self) -> Option<&Cut> {
-    if self.reference_only() {
-      self
-        .sequence_project()
-        .cut_at(self.sequence.as_ref()?, self.at)
-        .ok()
-    } else {
-      self.inspected_cut()
+    if let Some(pair) = self.timeline_overlap()
+      && self.inspect_outgoing.as_ref() == Some(&pair.outgoing.placement)
+    {
+      return Some(pair.outgoing);
     }
+    self
+      .sequence_project()
+      .cut_at(self.sequence.as_ref()?, self.at)
+      .ok()
+  }
+
+  pub fn timeline_label(&self, id: &Id) -> String {
+    self
+      .sequence_project()
+      .get(id)
+      .map_or_else(|_| id.to_string(), |e| e.name.clone())
   }
 
   fn retain_transition_side(&mut self) {
     if let Some(id) = &self.inspect_outgoing
       && self
-        .overlap()
+        .timeline_overlap()
         .is_none_or(|pair| &pair.outgoing.placement != id)
     {
       self.inspect_outgoing = None;
@@ -456,7 +473,9 @@ impl Model {
       self.source.is_none(),
       "return to the sequence to inspect a transition"
     );
-    let pair = self.overlap().context("no transition at the playhead")?;
+    let pair = self
+      .timeline_overlap()
+      .context("no transition at the playhead")?;
     ensure!(
       placement == pair.incoming.placement || placement == pair.outgoing.placement,
       "expected one of the two active placements"
@@ -466,12 +485,12 @@ impl Model {
   }
 
   pub fn select_shot(&mut self, placement: &Id) -> Result<()> {
-    let cut = self
-      .cuts
-      .iter()
-      .find(|c| &c.placement == placement)
-      .context("unknown shot placement")?;
-    self.at = cut.span.start;
+    let sequence = self.sequence.as_ref().context("no sequence selected")?;
+    self.at = self
+      .sequence_project()
+      .placement(sequence, placement)?
+      .span
+      .start;
     self.inspect_outgoing = None;
     self.select_source(None)
   }

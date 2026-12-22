@@ -79,6 +79,16 @@ fn inspect_both_halves_of_a_moving_overlap_without_retiming_the_view() -> Result
     difference(&composed, &app.capture("outgoing")?) < 0.5,
     "inspector changed final output"
   );
+  app.send(json!({"op":"inspector_panel","open":false}))?;
+  let after = app.click_control("timeline-incoming")?;
+  assert_eq!(after["transition"]["inspecting"], "valley");
+  assert_eq!(after["at"], active["at"]);
+  app.capture("header-only")?;
+  let again = app.click_control("timeline-outgoing")?;
+  assert_eq!(again["transition"]["inspecting"], "dawn");
+  assert_eq!(again["at"], active["at"]);
+  assert_eq!(again["clock_generation"], after["clock_generation"]);
+  app.send(json!({"op":"inspector_panel","open":true}))?;
   key("2")?;
   let gate = app.capture("outgoing-gate")?;
   click(1220, 218)?;
