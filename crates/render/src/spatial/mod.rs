@@ -2,6 +2,7 @@
 //! vertex buffers or depth attachments.
 mod peel;
 mod shape;
+use crate::observer::picking::{self, LayerTarget};
 use crate::{
   Gpu, Input,
   fullscreen::Fullscreen,
@@ -67,9 +68,19 @@ struct Raster<'a> {
 }
 impl Raster<'_> {
   fn pipeline(&self, entry: &str, write: bool, order: bool) -> wgpu::RenderPipeline {
+    self.with_format(entry, write, order, LINEAR)
+  }
+
+  fn with_format(
+    &self,
+    entry: &str,
+    write: bool,
+    order: bool,
+    format: Format,
+  ) -> wgpu::RenderPipeline {
     let targets = [
       Some(wgpu::ColorTargetState {
-        format: LINEAR,
+        format,
         blend: (!write).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         write_mask: wgpu::ColorWrites::ALL,
       }),
@@ -177,7 +188,14 @@ impl Pipelines {
   }
 }
 
+pub(super) struct Outputs<'a> {
+  pub color: &'a wgpu::Texture,
+  pub layers: Option<LayerTarget>,
+}
+
 pub(super) struct Spatial {
+  pick: wgpu::RenderPipeline,
+  pick_depth: Option<(Size, wgpu::TextureView)>,
   layout: wgpu::BindGroupLayout,
   single: Pipelines,
   aa: Pipelines,
@@ -242,6 +260,14 @@ impl Spatial {
       bind_group_layouts: &[Some(&layout)],
       immediate_size: 0,
     });
+    let pick = Raster {
+      gpu,
+      shader: &shader,
+      layout: &pipeline_layout,
+      count: 1,
+      vertex: "vertex",
+    }
+    .with_format("identify", true, false, picking::FORMAT);
     let single = Pipelines::new(gpu, &shader, &pipeline_layout, 1);
     let aa = Pipelines::new(gpu, &shader, &pipeline_layout, 4);
     let plus = wgpu::BlendComponent {
@@ -275,6 +301,8 @@ impl Spatial {
     )?;
     Ok(Self {
       layout,
+      pick,
+      pick_depth: None,
       single,
       aa,
       integrate,
@@ -318,7 +346,7 @@ impl Spatial {
       ],
       lens,
       ambient: [r, g, b, 0.],
-      primitive: [primitive, 0, 0, 0],
+      primitive: [primitive, s.slot, 0, 0],
       lamps: [Lamp {
         source: [0.; 4],
         energy: [0.; 4],
@@ -396,15 +424,49 @@ impl Spatial {
     Ok(())
   }
 
+  fn identify(
+    &mut self,
+    gpu: &Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &LayerTarget,
+    size: Size,
+    items: &[Item],
+  ) -> Result<()> {
+    if self.pick_depth.as_ref().is_none_or(|(s, _)| *s != size) {
+      let texture = gpu.texture(size, DEPTH, Uses::RENDER_ATTACHMENT)?;
+      self.pick_depth = Some((size, texture.create_view(&Default::default())));
+    }
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+      label: Some("visible spatial layers"),
+      color_attachments: &[Some(target.attachment())],
+      depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+        view: &self.pick_depth.as_ref().unwrap().1,
+        depth_ops: Some(wgpu::Operations {
+          load: wgpu::LoadOp::Clear(0.),
+          store: wgpu::StoreOp::Discard,
+        }),
+        stencil_ops: None,
+      }),
+      ..Default::default()
+    });
+    pass.set_pipeline(&self.pick);
+    for item in items {
+      pass.set_bind_group(0, &item.group, &[]);
+      item.shape.draw(&mut pass, 0);
+    }
+    Ok(())
+  }
+
   pub fn draw<'a>(
     &mut self,
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     pool: &Pool,
-    target: &wgpu::Texture,
+    outputs: Outputs<'_>,
     scene: &StagePass,
     input: impl Fn(usize) -> &'a Input,
   ) -> Result<usize> {
+    let target = outputs.color;
     let lens = scene.lens[3] > 0.;
     let samples = if lens { PUPIL_SAMPLES } else { 1 };
     // Bound MSAA color and depth storage to 128 MiB. Multiple lens
@@ -437,6 +499,9 @@ impl Spatial {
         .checked_add(item.shape.triangles())
         .ok_or_else(|| anyhow::anyhow!("too many spatial triangles"))?;
       items.push(item);
+    }
+    if let Some(target) = outputs.layers {
+      self.identify(gpu, encoder, &target, scene.size, &items)?;
     }
     let intermediate = lens.then(|| pool.take(gpu, scene.size)).transpose()?;
     let output = intermediate

@@ -1143,3 +1143,11 @@ Select a small drawing on one side of a large transparent shot, then press F. Th
 The V1 observer used a stable distance over a shot. Keep that principle for context and use the evaluated V2 scene for each selected subject. Check the result on the GPU for a flat stack, a tilted card and a large layer in a wide window. Include off-camera parts, an empty shot and an off-center pivot. Review the same transition in the native application.
 
 For a shot restaged between revisions, outline and follow the same part in both panes when its ID and source match. Evaluate each pose independently and keep the other overview when no such part exists. Check an unrelated layer reusing the same local ID and confirm that each shot still owns its own visibility and motion settings.
+
+### Select a layer from the displayed Scene
+
+Click a visible piece to reveal its root instance in the existing inspector. Keep the click tied to the presented picture during playback, queued renders, comparison and temporary spacing. Match a shared layer from a reference using its own shot and scene. Preserve the selection on empty space or an unmatched reference. A drag that returns to its initial position still belongs to the observer.
+
+V1 distinguished clicks from orbit drags and tested projected rectangles. The V2 renderer records the outer instance at each visible pixel while drawing the observer. It uses the same texture orientation, deformation, transparency, paint order, surface depth and facing as the displayed picture. Coverage below eight percent passes through. Keep these IDs on the GPU with their frame and read one texel on a background task after a click. Avoid probing video files again, reading full frames into the UI, or adding this target to film output.
+
+Check overlapping translucent layers in both blend spaces, a cutout exposing the far plane, nested instances, two intersecting surfaces, an expanded stack and a late click against an earlier frame. Verify selection in an inactive native window during playback and with guides hidden, including tiny pointer motion and an orbit returning to its origin. Check the audio clock, working token and both files.

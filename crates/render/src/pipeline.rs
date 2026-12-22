@@ -1,3 +1,4 @@
+use crate::observer::picking::{self, LayerTarget};
 use crate::{
   Gpu, Input,
   gpu::{LINEAR, SRGB},
@@ -20,11 +21,17 @@ struct Params {
 pub(crate) struct Pipeline {
   pipeline: wgpu::RenderPipeline,
   screen: Option<wgpu::RenderPipeline>,
+  pick: std::sync::OnceLock<wgpu::RenderPipeline>,
+  shader: wgpu::ShaderModule,
   sampler: wgpu::Sampler,
   output: bool,
   neutral: wgpu::Buffer,
 }
 
+fn vertices(mesh: Option<&Mesh>) -> std::ops::Range<u32> {
+  let cells = mesh.map_or(1, |m| u32::from(m.columns - 1) * u32::from(m.rows - 1));
+  0..6 * cells
+}
 impl Pipeline {
   pub fn new(gpu: &Gpu, output: bool) -> Self {
     let device = &gpu.device;
@@ -42,36 +49,7 @@ impl Pipeline {
       min_filter: wgpu::FilterMode::Linear,
       ..Default::default()
     });
-    let build = |label, blend| {
-      device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
-        layout: None,
-        vertex: wgpu::VertexState {
-          module: &shader,
-          entry_point: Some("vertex"),
-          compilation_options: Default::default(),
-          buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState {
-          topology: wgpu::PrimitiveTopology::TriangleList,
-          ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-          module: &shader,
-          entry_point: Some("fragment"),
-          compilation_options: Default::default(),
-          targets: &[Some(wgpu::ColorTargetState {
-            format,
-            blend,
-            write_mask: wgpu::ColorWrites::ALL,
-          })],
-        }),
-        multiview_mask: None,
-        cache: None,
-      })
-    };
+    let build = |label, blend| Self::build(device, &shader, label, format, blend, "fragment");
     let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
     let pipeline = build("composite", (!output).then_some(over));
     // In premultiplied linear RGB, screen is S + D * (1 - S).
@@ -92,6 +70,8 @@ impl Pipeline {
     Self {
       pipeline,
       screen,
+      pick: Default::default(),
+      shader,
       sampler,
       output,
       neutral: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -100,6 +80,44 @@ impl Pipeline {
         usage: wgpu::BufferUsages::STORAGE,
       }),
     }
+  }
+
+  fn build(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    format: Format,
+    blend: Option<wgpu::BlendState>,
+    entry: &str,
+  ) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+      label: Some(label),
+      layout: None,
+      vertex: wgpu::VertexState {
+        module: shader,
+        entry_point: Some("vertex"),
+        compilation_options: Default::default(),
+        buffers: &[],
+      },
+      primitive: wgpu::PrimitiveState {
+        topology: wgpu::PrimitiveTopology::TriangleList,
+        ..Default::default()
+      },
+      depth_stencil: None,
+      multisample: Default::default(),
+      fragment: Some(wgpu::FragmentState {
+        module: shader,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        targets: &[Some(wgpu::ColorTargetState {
+          format,
+          blend,
+          write_mask: wgpu::ColorWrites::ALL,
+        })],
+      }),
+      multiview_mask: None,
+      cache: None,
+    })
   }
 
   fn for_mode(&self, mode: BlendMode) -> &wgpu::RenderPipeline {
@@ -116,6 +134,7 @@ impl Pipeline {
     q: Quad,
     effect: Option<[f32; 3]>,
     mesh: Option<&Mesh>,
+    pipeline: &wgpu::RenderPipeline,
   ) -> wgpu::BindGroup {
     let [exposure, saturation, contrast] = effect.unwrap_or([1.; 3]);
     let post = [
@@ -163,7 +182,7 @@ impl Pipeline {
     });
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
       label: None,
-      layout: &self.for_mode(q.blend).get_bind_group_layout(0),
+      layout: &pipeline.get_bind_group_layout(0),
       entries: &[
         wgpu::BindGroupEntry {
           binding: 0,
@@ -187,6 +206,39 @@ impl Pipeline {
         },
       ],
     })
+  }
+
+  /// A separate target lets coverage affect selection without changing
+  /// color, blend space or the alpha of fine details in the picture.
+  pub fn identify<'a>(
+    &self,
+    gpu: &Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &LayerTarget,
+    items: impl Iterator<Item = (&'a Input, &'a crate::graph::Draw)>,
+  ) {
+    let pipeline = self.pick.get_or_init(|| {
+      Self::build(
+        &gpu.device,
+        &self.shader,
+        "select artwork",
+        picking::FORMAT,
+        None,
+        "identify",
+      )
+    });
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+      label: Some("visible scene layers"),
+      color_attachments: &[Some(target.attachment())],
+      ..Default::default()
+    });
+    pass.set_pipeline(pipeline);
+    for (input, item) in items {
+      let mesh = item.mesh.as_ref();
+      let group = self.group(gpu, input, item.quad, None, mesh, pipeline);
+      pass.set_bind_group(0, &group, &[]);
+      pass.draw(vertices(mesh), item.slot..item.slot + 1);
+    }
   }
 
   pub fn draw<'a>(
@@ -216,10 +268,9 @@ impl Pipeline {
         pass.set_pipeline(self.for_mode(quad.blend));
         current = Some(quad.blend);
       }
-      let group = self.group(gpu, input, quad, effect, mesh);
+      let group = self.group(gpu, input, quad, effect, mesh, self.for_mode(quad.blend));
       pass.set_bind_group(0, &group, &[]);
-      let cells = mesh.map_or(1, |m| u32::from(m.columns - 1) * u32::from(m.rows - 1));
-      pass.draw(0..6 * cells, 0..1);
+      pass.draw(vertices(mesh), 0..1);
     }
   }
 }

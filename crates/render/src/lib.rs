@@ -36,6 +36,7 @@ pub struct Renderer {
   meter: Option<scopes::Meter>,
   export: Pipeline,
   targets: Pool,
+  layer_targets: observer::picking::LayerTargets,
   spatial: Option<spatial::Spatial>,
 }
 
@@ -73,6 +74,7 @@ impl Renderer {
       meter: None,
       export,
       targets: Pool::default(),
+      layer_targets: Default::default(),
       spatial: None,
     })
   }
@@ -103,7 +105,7 @@ impl Renderer {
     size: Size,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
   ) -> Result<Rendered> {
-    self.execute(Graph::build(picture, transition, size)?, size, source)
+    self.execute(Graph::build(picture, transition, size)?, size, source, None)
   }
 
   /// Render the delivered frame, including sequence processing after joins.
@@ -113,7 +115,7 @@ impl Renderer {
     size: Size,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
   ) -> Result<Rendered> {
-    self.execute(Graph::frame(frame, size)?, size, source)
+    self.execute(Graph::frame(frame, size)?, size, source, None)
   }
 
   pub fn observe(
@@ -136,8 +138,11 @@ impl Renderer {
     observer: Observer,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
   ) -> Result<(Rendered, Guides)> {
-    let (graph, guides) = Graph::observe(picture, size, observer, project)?;
-    Ok((self.execute(graph, size, source)?, guides))
+    let (graph, mut guides) = Graph::observe(picture, size, observer, project)?;
+    Ok((
+      self.execute(graph, size, source, Some(&mut guides))?,
+      guides,
+    ))
   }
 
   fn execute(
@@ -145,6 +150,7 @@ impl Renderer {
     graph: Graph,
     size: Size,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+    mut observer: Option<&mut Guides>,
   ) -> Result<Rendered> {
     let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
     let mut results: Vec<Option<Image>> = Vec::with_capacity(graph.passes.len());
@@ -167,11 +173,22 @@ impl Renderer {
           if self.spatial.is_none() {
             self.spatial = Some(spatial::Spatial::new(&self.gpu)?);
           }
+          let layers = if let Some(guides) = observer.as_deref_mut()
+            && scene.surfaces.iter().any(|s| s.slot != 0)
+          {
+            passes += 1;
+            Some(self.layer_targets.begin(&self.gpu, scene.size, guides)?)
+          } else {
+            None
+          };
           passes += self.spatial.as_mut().expect("created pipeline").draw(
             &self.gpu,
             &mut encoder,
             &self.targets,
-            &output.input.texture,
+            spatial::Outputs {
+              color: &output.input.texture,
+              layers,
+            },
             scene,
             get,
           )?;
@@ -186,14 +203,31 @@ impl Renderer {
           let output = self.targets.take(&self.gpu, *size)?;
           let texture = &output.input.texture;
           match pass {
-            Pass::Composite { draws, .. } => self.compose.draw(
-              &self.gpu,
-              &mut encoder,
-              texture,
-              draws
-                .iter()
-                .map(|draw| (get(draw.input), draw.quad, None, draw.mesh.as_ref())),
-            ),
+            Pass::Composite { draws, .. } => {
+              self.compose.draw(
+                &self.gpu,
+                &mut encoder,
+                texture,
+                draws
+                  .iter()
+                  .map(|draw| (get(draw.input), draw.quad, None, draw.mesh.as_ref())),
+              );
+              if let Some(guides) = observer.as_deref_mut()
+                && draws.iter().any(|d| d.slot != 0)
+              {
+                let target = self.layer_targets.begin(&self.gpu, *size, guides)?;
+                self.compose.identify(
+                  &self.gpu,
+                  &mut encoder,
+                  &target,
+                  draws
+                    .iter()
+                    .filter(|draw| draw.slot != 0)
+                    .map(|draw| (get(draw.input), draw)),
+                );
+                passes += 1;
+              }
+            }
             Pass::Transition {
               inputs,
               blend,

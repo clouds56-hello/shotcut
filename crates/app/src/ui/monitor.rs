@@ -1,6 +1,8 @@
 mod cinema;
 mod comparison;
 mod framing;
+mod picking;
+pub(crate) use picking::ScenePick;
 mod scopes;
 mod selections;
 mod spacing;
@@ -1044,14 +1046,33 @@ impl Review {
           } else if !m.guides && !matches!(&image.overlay, Overlay::Framing(_)) {
             image.overlay = Overlay::None;
           }
-          let hit: Option<PointerFrame> = self.can_zoom_monitor().then(Default::default);
-          if let Some(hit) = hit.clone() {
+          let mut hit: Option<PointerFrame> = None;
+          if m.observing()
+            && let Overlay::Scene(guides, _) = &frame.overlay
+          {
+            let layout = PointerFrame::default();
+            let guides = guides.clone();
+            hit = Some(layout.clone());
+            surface = surface.on_mouse_down(
+              MouseButton::Left,
+              cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                let pick = layout
+                  .get()
+                  .and_then(|f| f.subject(e.position))
+                  .and_then(|uv| ScenePick::new(v, guides.clone(), reference, uv));
+                v.start_orbit(e.position, pick);
+                cx.stop_propagation();
+              }),
+            );
+          } else if self.can_zoom_monitor() {
+            let layout = PointerFrame::default();
+            hit = Some(layout.clone());
             surface = surface
               .when(self.image_zoom.scale != Scale::Fit, |s| s.cursor_grab())
               .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
-                  let Some(layout) = hit.get() else {
+                  let Some(layout) = layout.get() else {
                     return;
                   };
                   let Some(center) = layout.subject(e.position) else {
@@ -1368,12 +1389,7 @@ impl Review {
         .on_mouse_down(
           MouseButton::Left,
           cx.listener(|v, e: &gpui::MouseDownEvent, _, _| {
-            let Observer { yaw, pitch, .. } = v.model.pose();
-            v.drag = Some(Drag::Orbit {
-              start: e.position,
-              yaw,
-              pitch,
-            })
+            v.start_orbit(e.position, None);
           }),
         )
         .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
@@ -1438,7 +1454,16 @@ impl Review {
             },
           )
           .when(width > 555., |b| {
-            b.child(txt("Drag to orbit  ·  Scroll to zoom", DIM, 11.))
+            let hint = if m.inspected_scene().is_some() {
+              if width >= 780. && m.expanded_layer.is_none() {
+                "Click a layer  ·  Drag to orbit  ·  Scroll to zoom"
+              } else {
+                "Click a layer  ·  Drag to orbit"
+              }
+            } else {
+              "Drag to orbit  ·  Scroll to zoom"
+            };
+            b.child(txt(hint, DIM, 11.))
           }),
       );
     }

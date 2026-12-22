@@ -97,3 +97,8 @@ fn surface(in:Corner, front:bool)->vec4<f32>{
 @fragment fn coverage(in:Corner, @builtin(front_facing) front:bool) -> @location(0) vec4<f32>{
   return shade(in,false,front);
 }
+
+@fragment fn identify(in:Corner, @builtin(front_facing) front:bool) -> @location(0) u32 {
+  if(surface(in,front).a<0.08){discard;}
+  return p.primitive.y;
+}

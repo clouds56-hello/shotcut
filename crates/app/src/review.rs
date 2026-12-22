@@ -98,6 +98,7 @@ pub struct Review {
   pub error: Option<String>,
   pub document_error: Option<String>,
   pub drag: Option<crate::ui::Drag>,
+  pub pending_layer_pick: Option<std::rc::Rc<()>>,
   pub curve_x: Option<gpui::Pixels>,
   pub layout: crate::timeline::Layout,
   pub sequence_menu: bool,
@@ -256,6 +257,7 @@ impl Review {
       error: None,
       document_error: None,
       drag: None,
+      pending_layer_pick: None,
       curve_x: None,
       layout: Default::default(),
       sequence_menu: false,
@@ -1279,7 +1281,7 @@ impl Review {
       "alternatives_error":self.alternatives.error,
       "motion_trails":self.trails.status(m,p),
       "frame_layer":m.frame_layer && m.selected_part().is_some() && m.observing(),
-      "layer_browser":m.part_status(),"expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"hidden_branches":m.visibility.hidden_branches,
+      "layer_pick_pending":self.pending_layer_pick.is_some(),"layer_browser":m.part_status(),"expanded_layer":m.expanded_layer,"hidden":m.visibility.hidden,"bypassed_grades":m.visibility.bypassed,"disabled_lights":m.visibility.unlit,"hidden_branches":m.visibility.hidden_branches,
       "solo":m.visibility.solo.as_ref().map(|s|s.key()),
       "solo_scope":m.visibility.solo.as_ref().map(|s|s.scope()),
       "solo_frame":{"a":p.solo_frame(true),"b":p.solo_frame(false)},
@@ -1428,6 +1430,20 @@ impl Review {
   ) -> Result<Option<control::Reply>> {
     use Action::*;
     let payload = |data| Some(control::Reply::Data(data));
+    if matches!(
+      action,
+      LayerDetails { .. }
+        | ResetPreview {}
+        | InspectTransition { .. }
+        | Orbit { .. }
+        | SpreadLayers { .. }
+        | Seek { .. }
+        | Scrub { .. }
+        | Mode { .. }
+        | FrameLayer { .. }
+    ) {
+      self.pending_layer_pick = None;
+    }
     let mut reframe = false;
     let mut reposition = false;
     let mut sources = false;

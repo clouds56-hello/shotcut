@@ -6,6 +6,7 @@ use review_core::{Id, LinkKind, Picture, Projection, Size, Transform};
 
 mod artwork;
 mod framing;
+pub(crate) mod picking;
 mod stack;
 use framing::CameraShape;
 pub use framing::Overview;
@@ -56,6 +57,7 @@ impl Observer {
 /// rectangle illustrates the beam. Perspective rays meet at the eye.
 #[derive(Clone, Debug)]
 pub struct Guides {
+  picks: Option<picking::LayerMap>,
   /// Identity of the picture on screen, including during a delayed comparison.
   pub shot: Id,
   map: Orbit,
@@ -278,6 +280,7 @@ impl Orbit {
     map.scale = [scale / tw, scale / th];
     let target = p.target.map(|at| map.point(stack.tracked(at)));
     let guides = Guides {
+      picks: None,
       shot: p.shot.clone(),
       map,
       stack,

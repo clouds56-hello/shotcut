@@ -6,6 +6,7 @@ use wgpu::{Texture, TextureFormat as Format, TextureUsages as Uses};
 pub(crate) const LINEAR: Format = Format::Rgba16Float;
 pub(crate) const SRGB: Format = Format::Rgba8UnormSrgb;
 
+#[derive(Clone, Debug)]
 pub struct Gpu {
   pub device: wgpu::Device,
   pub queue: wgpu::Queue,

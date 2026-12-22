@@ -1,0 +1,153 @@
+use super::*;
+
+const SIZE: Size = Size {
+  width: 512,
+  height: 256,
+};
+
+fn load(gpu: &Gpu, s: &Sample) -> Result<Input> {
+  if s.media.as_str() != "window" {
+    return colors(gpu, s);
+  }
+  let mask: Vec<u8> = (0..32)
+    .flat_map(|n| [20, 40, 255, if n % 8 < 4 { 0 } else { 255 }])
+    .collect();
+  gpu.upload(
+    Size {
+      width: 8,
+      height: 4,
+    },
+    &mask,
+  )
+}
+
+fn facing() -> Observer {
+  Observer {
+    yaw: 0.,
+    pitch: 0.,
+    include_camera: false,
+    ..Default::default()
+  }
+}
+
+fn selected(g: &Guides, p: [f32; 2]) -> Result<Option<&str>> {
+  Ok(g.layer_at(p)?.map(|layer| layer.layer.as_str()))
+}
+
+fn cutout(spatial: bool) -> Picture {
+  let mut p = room();
+  let Content::Scene {
+    lighting, layers, ..
+  } = &mut p.content
+  else {
+    unreachable!()
+  };
+  *lighting = spatial.then(Lighting::default);
+  *layers = vec![plane("red", 0., 0., 8.), plane("window", 0., 2., 8.)];
+  p
+}
+
+#[test]
+fn hits_use_coverage_and_depth_of_the_exact_presented_frame() -> Result<()> {
+  let mut r = Renderer::new()?;
+  for spatial in [false, true] {
+    let mut p = cutout(spatial);
+    if !spatial {
+      let Content::Scene { layers, .. } = &mut p.content else {
+        unreachable!()
+      };
+      // Keep the IDs across both transfer conversions. A faint glow
+      // overlays the artwork without stealing the hit.
+      layers[1].blend_space = BlendSpace::Srgb;
+      let mut glow = plane("glow", 0., 3., 16.);
+      glow.opacity = 0.035;
+      layers.push(glow);
+    }
+    let (out, first) = r.observe(&p, SIZE, facing(), &mut load)?;
+    let left = first.project([-2., 0., 0.]);
+    let right = first.project([2., 0., 0.]);
+    assert_eq!(selected(&first, left)?, Some("red"));
+    assert_eq!(selected(&first, right)?, Some("window"));
+    for miss in [[0.02, 0.5], [1., 0.], [-0.1, 0.4], [f32::NAN, 0.]] {
+      assert_eq!(selected(&first, miss)?, None);
+    }
+    let pixel = r.capture(&out)?;
+    assert!(pixel.pixel((left[0] * 512.) as u32, 128)[0] > 232);
+    assert!(pixel.pixel((right[0] * 512.) as u32, 128)[2] > 232);
+    let Content::Scene { layers, .. } = &mut p.content else {
+      unreachable!()
+    };
+    layers[1].transform.z = -2.;
+    for _ in 0..5 {
+      let (_, newer) = r.observe(&p, SIZE, facing(), &mut load)?;
+      assert_eq!(selected(&newer, right)?, Some("red"));
+    }
+    // A background read may arrive several ticks late.
+    assert_eq!(selected(&first, right)?, Some("window"));
+  }
+  Ok(())
+}
+
+#[test]
+fn picking_tracks_the_mesh_and_expanded_owner_inside_a_group() -> Result<()> {
+  let mut r = Renderer::new()?;
+  for spatial in [false, true] {
+    let mut p = cutout(spatial);
+    let Content::Scene { layers, .. } = &mut p.content else {
+      unreachable!()
+    };
+    layers[1].mesh = Some(Mesh {
+      columns: 2,
+      rows: 2,
+      amount: 1.,
+      offsets: vec![[0.25, 0.]; 4].into(),
+    });
+    let (_, bent) = r.observe(&p, SIZE, facing(), &mut load)?;
+    assert_eq!(selected(&bent, bent.project([1., 0., 0.]))?, Some("red"));
+    assert_eq!(selected(&bent, bent.project([5., 0., 0.]))?, Some("window"));
+    let mut outer = room();
+    let Content::Scene {
+      lighting, layers, ..
+    } = &mut outer.content
+    else {
+      unreachable!()
+    };
+    *lighting = spatial.then(Lighting::default);
+    let mut panel = plane("group", 0., 0., 16.);
+    panel.transform.height = 8.;
+    if spatial {
+      panel.transform.depth = 1.;
+    }
+    if let Content::Scene { scene, .. } = &mut p.content {
+      *scene = id("inside");
+    }
+    panel.content = p.content;
+    *layers = vec![plane("aside", -6., 0., 1.), panel];
+    let pose = Observer {
+      spread: 1.,
+      yaw: -25.,
+      ..facing()
+    };
+    let (_, g) = r.observe(&outer, SIZE, pose, &mut load)?;
+    let point = g.project_layer(&id("group"), [-1., 0., 0.]);
+    assert_eq!(selected(&g, point)?, Some("group"));
+    assert_eq!(g.layer_at(point)?.unwrap().scene, id("stage"));
+  }
+  Ok(())
+}
+
+#[test]
+fn a_tilted_intersection_picks_the_nearer_surface_on_each_side() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = cutout(true);
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  *layers = vec![plane("red", 0., 0., 12.), plane("blue", 0., 0., 12.)];
+  layers[0].transform.yaw = 25.;
+  layers[1].transform.yaw = -25.;
+  let (_, g) = r.observe(&p, SIZE, facing(), &mut load)?;
+  assert_eq!(selected(&g, g.project([-2., 0., 0.]))?, Some("red"));
+  assert_eq!(selected(&g, g.project([2., 0., 0.]))?, Some("blue"));
+  Ok(())
+}

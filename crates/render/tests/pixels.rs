@@ -741,6 +741,9 @@ mod spacing;
 #[path = "pixels/framing.rs"]
 mod framing;
 
+#[path = "pixels/picking.rs"]
+mod picking;
+
 #[path = "pixels/spatial.rs"]
 mod spatial;
 

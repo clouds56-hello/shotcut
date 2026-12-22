@@ -349,6 +349,10 @@ A still image has dimensions and project uses. A clip of that same image has an 
 
 Open the [two-skier project](../README.md#follow-an-articulated-subject). At seven seconds, inspect the tracking target and the actual screen coordinate in Camera. Choose Canvas to see an amber diamond at the sampled point inside the expanded framing view. Choose Scene to see the taking camera, its frame, the connection to the target and the articulated parts.
 
+Click the artwork in **Scene** to open its layer in the inspector. The pointer goes through holes and faint glows. For a filmed clip or a nested group, the outer layer is selected first. Open its input to inspect the parts. Clicking a matching layer in A reveals the corresponding layer in B. An empty area or an unmatched reference leaves the selection alone.
+
+Drag to orbit and scroll to zoom. Press **X** to separate the layers of a flat scene for inspection. Scroll over the layer spacing control to adjust the gap. Press **X** again to close it. A spatial scene always shows its authored depth. You can select parts with the guides hidden.
+
 For an articulated scene, **Layers** starts with the roots of the attachments. Use the arrow beside a group to show or fold its children. Its thumbnail shows the connected artwork. The hierarchy button beside the heading switches to the full layer stack and back. Choose a name to inspect its pose. Choose the thumbnail to open that part's input, including the original drawing at the root of a folded group. The blue hierarchy link in a part's details opens its root. Folding a branch during follow keeps the same framing. Use the **Selected** link on the folded branch to reveal the tracked part again.
 
 Under **Motion**, expand **lead-turns** and choose **grip**. Review reveals the glove on the leading skier. Follow its parent back to the skis. Open **echo-turns** and choose **grip** again. The second skier's glove uses the same curves with a different offset. A layer under an IK shoulder can reach for a goal in a different branch. Follow the links under its pose to check both ends of the constraint.

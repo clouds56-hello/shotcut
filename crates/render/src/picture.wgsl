@@ -17,9 +17,10 @@ struct Params {
 struct Corner {
   @builtin(position) position:vec4<f32>,
   @location(0) uv:vec2<f32>,
+  @location(1) @interpolate(flat) slot:u32,
 }
 
-@vertex fn vertex(@builtin(vertex_index) i:u32) -> Corner {
+@vertex fn vertex(@builtin(vertex_index) i:u32, @builtin(instance_index) slot:u32) -> Corner {
   let cells=vec2<u32>(p.grid.xy)-1u;
   let square=i/6u;
   let base=vec2<u32>(square%cells.x,square/cells.x);
@@ -31,7 +32,7 @@ struct Corner {
   let pos = center + (point.x - 0.5) * p.axes.xy + (point.y - 0.5) * p.axes.zw;
   let q=uv-0.5;
   let sample_uv=vec2<f32>(dot(p.orientation.xy,q),dot(p.orientation.zw,q))+0.5;
-  return Corner(vec4<f32>(pos,0.,1.), sample_uv);
+  return Corner(vec4<f32>(pos,0.,1.), sample_uv, slot);
 }
 
 @fragment fn fragment(in:Corner) -> @location(0) vec4<f32> {
@@ -55,4 +56,11 @@ struct Corner {
   let saturated=mix(vec3<f32>(luma),rgb,p.post.y);
   let pivot=0.18*value.a;
   return vec4<f32>((saturated-pivot)*p.post.z+pivot,value.a);
+}
+
+@fragment fn identify(in:Corner) -> @location(0) u32 {
+  let alpha=read_input(in.uv, p.center_opacity_straight.w).a*p.center_opacity_straight.z;
+  // Let faint glows and barely visible edges fall through to the drawing.
+  if (alpha < 0.08) { discard; }
+  return in.slot;
 }

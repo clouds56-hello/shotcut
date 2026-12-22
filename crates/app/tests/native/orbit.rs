@@ -5,6 +5,9 @@ use super::*;
 #[path = "orbit/performance.rs"]
 mod performance;
 
+#[path = "orbit/picking.rs"]
+mod picking;
+
 #[path = "orbit/spacing.rs"]
 mod spacing;
 

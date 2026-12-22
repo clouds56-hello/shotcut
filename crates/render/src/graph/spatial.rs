@@ -18,6 +18,7 @@ pub(crate) struct StagePass {
   pub lens: [f32; 4],
 }
 pub(crate) struct Surface {
+  pub slot: u32,
   pub input: Option<usize>,
   pub geometry: Arc<Geometry>,
   pub grid: Option<Mesh>,
@@ -377,6 +378,13 @@ impl Visit<'_> {
     );
     let input = texture.map(|t| self.graph.flat_input(t)).transpose()?;
     self.surfaces.push(Surface {
+      // Only root layers create guides. All faces of a nested room
+      // belong to the same selectable instance.
+      slot: if self.view.orbit.is_some() {
+        self.graph.layers.len().try_into()?
+      } else {
+        0
+      },
       input,
       geometry,
       grid: grid.cloned(),

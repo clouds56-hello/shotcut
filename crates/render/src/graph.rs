@@ -27,6 +27,8 @@ pub fn fitted_gate(size: Size, target: Size) -> Result<Size> {
 
 #[derive(Clone, Copy, Debug)]
 struct Space {
+  // The root instance selected by a hit inside a nested drawing.
+  slot: u32,
   blend_space: review_core::BlendSpace,
   center: [f64; 2],
   x: [f64; 2],
@@ -39,6 +41,7 @@ struct Space {
 
 impl Space {
   const ROOT: Self = Self {
+    slot: 0,
     blend_space: review_core::BlendSpace::Linear,
     center: [0., 0.],
     x: [1., 0.],
@@ -74,6 +77,7 @@ impl Space {
       x: self.vector(c * w, s * w),
       y: self.vector(-s * h, c * h),
       z: self.z + t.z,
+      slot: self.slot,
       display_z: self.display_z,
       opacity: self.opacity * plane.opacity,
       blend: plane.blend,
@@ -205,6 +209,7 @@ impl View<'_> {
 }
 
 pub(crate) struct Draw {
+  pub slot: u32,
   z: f64,
   pub input: usize,
   pub quad: Quad,
@@ -359,6 +364,7 @@ impl Graph {
       Ok(self.add(Pass::Composite {
         size: target,
         draws: vec![Draw {
+          slot: 0,
           z: 0.,
           input,
           quad,
@@ -433,6 +439,7 @@ impl Graph {
 
   fn full(input: usize) -> Draw {
     Draw {
+      slot: 0,
       z: 0.,
       input,
       quad: Quad::FULL,
@@ -648,7 +655,7 @@ impl Graph {
           space.center[1] += dy;
           space.display_z += dz;
         }
-        let child = space.child(layer);
+        let mut child = space.child(layer);
         if let Some(orbit) = view.orbit {
           let outline = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
             .map(|uv| orbit.point(space.point(layer.transform.point(uv))));
@@ -663,6 +670,9 @@ impl Graph {
             back: None,
             mesh: layer.mesh.clone(),
           });
+          if child.slot == 0 {
+            child.slot = self.layers.len().try_into()?;
+          }
         }
         self.walk(&layer.content, layer.mesh.as_ref(), child, view, draws)?;
       }
@@ -674,6 +684,7 @@ impl Graph {
     };
     let input = self.flat_input(content)?;
     draws.push(Draw {
+      slot: space.slot,
       z: space.z,
       input,
       quad,

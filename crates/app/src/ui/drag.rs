@@ -4,12 +4,12 @@ use super::{Action, Context, Pixels, Review, Time, Window};
 use crate::magnify::Pan;
 use gpui::{MouseMoveEvent, MouseUpEvent, Point};
 
-#[derive(Clone, Copy)]
 pub(crate) enum Drag {
   Orbit {
     start: Point<Pixels>,
     yaw: f64,
     pitch: f64,
+    pick: Option<Box<super::monitor::ScenePick>>,
   },
   Pan(Pan),
   Scrub {
@@ -108,9 +108,22 @@ impl Review {
           c.notify();
         }
       }
-      Some(Drag::Orbit { start, yaw, pitch }) => {
+      Some(Drag::Orbit {
+        start,
+        yaw,
+        pitch,
+        ref mut pick,
+      }) => {
         let dx = f64::from(f32::from(position.x - start.x));
         let dy = f64::from(f32::from(position.y - start.y));
+        if pick.is_some() {
+          if dx * dx + dy * dy < 9. {
+            return;
+          }
+          // Crossing the threshold owns the whole gesture, even on a
+          // return to the initial coordinate before mouse-up.
+          *pick = None;
+        }
         let yaw = if dx == 0. {
           yaw
         } else {
@@ -159,6 +172,11 @@ impl Review {
     c: &mut Context<Self>,
   ) {
     self.move_drag(e.position, w, c);
+    if let Some(Drag::Orbit { pick, .. }) = &mut self.drag
+      && let Some(request) = pick.take()
+    {
+      self.select_at(*request, w, c);
+    }
     self.finish_drag(c);
   }
 }
