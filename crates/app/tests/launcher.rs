@@ -22,6 +22,50 @@ fn run(script: &str) -> String {
 }
 
 #[test]
+fn a_slow_status_read_never_authorizes_a_duplicate_launch() {
+  run(
+    r#"
+    review_control_state() { printf '%s\n' "$lease"; }
+    read_viewer() {
+      echo read >>log
+      if [ "$(wc -l <log)" -le "$miss" ]; then return 1; fi
+      printf '%s\n' "$reply"
+    }
+    lease=occupied
+    miss=2
+    reply='{"process_id":3,"offscreen":false,"build":"one"}'
+    [ "$(read_review_owner | jq -r .build)" = one ]
+    [ "$(wc -l <log)" -eq 3 ]
+    miss=4
+    [ "$(read_review_view | jq -r .process_id)" = 3 ]
+    [ "$(wc -l <log)" -eq 5 ]
+    first=$(jq -c '.+{update_instance:"before",update_supported:true}' <<<"$reply")
+    next=$(jq -c '.at={ticks:1,scale:1}|.token="new"' <<<"$first")
+    same_review_owner "$first" "$next"
+    for change in '.update_instance="after"' '.update_instance=null' '.process_id=4' \
+      '.build="two"' '.update_supported=false' '.offscreen=true'; do
+      if same_review_owner "$first" "$(jq -c "$change" <<<"$next")"; then exit 1; fi
+    done
+    miss=100
+    if read_review_owner; then exit 1; fi
+    [ "$(wc -l <log)" -eq 8 ]
+    lease=available
+    owner=$(read_review_owner)
+    [ -z "$owner" ]
+    [ "$(wc -l <log)" -eq 8 ]
+    lease=unknown
+    if read_review_owner; then exit 1; fi
+    lease=occupied
+    miss=0
+    for reply in '{}' '{"offscreen":true,"process_id":3,"build":"one"}' \
+      '{"offscreen":false,"process_id":1,"build":"one"}'; do
+      if read_review_owner; then exit 1; fi
+    done
+  "#,
+  );
+}
+
+#[test]
 fn reject_incomplete_or_unrelated_acknowledgements() {
   run(
     r#"

@@ -84,16 +84,32 @@ fn only_the_installed_app_can_reclaim_its_abandoned_socket() -> anyhow::Result<(
   let path = tmp.path().canonicalize()?;
   fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
   let socket = path.join("review.sock");
-
+  let check = || -> anyhow::Result<bool> {
+    let out = Command::new(env!("CARGO_BIN_EXE_review-agent"))
+      .arg("--check-control")
+      .arg(&path)
+      .output()?;
+    let response: Value = serde_json::from_slice(&out.stdout)?;
+    anyhow::ensure!(out.status.success() && response["ok"] == true);
+    Ok(response["data"]["available"].as_bool().unwrap())
+  };
+  assert!(check()?);
   let lease = InstalledEndpoint::claim(&path)?;
+  // The application owns the directory before the window can answer.
+  assert!(!check()?);
+  assert!(!socket.exists());
   assert_eq!(lease.path(), socket);
   assert!(InstalledEndpoint::claim(&path).is_err());
   let listener = UnixListener::bind(&socket)?;
   fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+  assert!(!check()?);
   drop(lease);
+  assert!(check().is_err());
   assert!(InstalledEndpoint::claim(&path).is_err());
   assert!(socket.exists());
   drop(listener);
+  assert!(check()?);
+  assert!(socket.exists());
   assert!(Server::bind(&socket, |_| unreachable!()).is_err());
   fs::set_permissions(&socket, fs::Permissions::from_mode(0o660))?;
   assert!(InstalledEndpoint::claim(&path).is_err());
@@ -105,6 +121,7 @@ fn only_the_installed_app_can_reclaim_its_abandoned_socket() -> anyhow::Result<(
   drop(server);
   drop(lease);
   fs::write(&socket, b"preserve")?;
+  assert!(check().is_err());
   assert!(InstalledEndpoint::claim(&path).is_err());
   assert_eq!(fs::read(&socket)?, b"preserve");
   Ok(())

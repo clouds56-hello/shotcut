@@ -1,4 +1,44 @@
 #!/bin/bash
+# A busy window can miss a read while the private directory remains
+# leased. Only repeat a status read. Handoffs have their own receipt.
+read_review_view() {
+  local attempt view
+  for attempt in 1 2 3; do
+    if view=$(read_viewer); then
+      jq -ce 'select(.offscreen == false and
+        (.process_id | type == "number" and floor == . and . > 1) and
+        (.build | type == "string" and length > 0))' <<<"$view"
+      return $?
+    fi
+    if [ "$attempt" -lt 3 ]; then
+      printf '%s\n' 'Waiting for the running reviewer to answer.' >&2
+      sleep 0.5
+    fi
+  done
+  return 1
+}
+
+# Empty success means the installer verified the directory is free.
+# A failed read of a leased endpoint must never take that path.
+read_review_owner() {
+  local state
+  state=$(review_control_state) || return 1
+  case "$state" in
+    available) return 0 ;;
+    occupied) read_review_view ;;
+    *) return 1 ;;
+  esac
+}
+
+# Re-read after the isolated check. Titles, times and working tokens
+# can change during review. The instance that owns the window cannot.
+same_review_owner() {
+  jq -e --argjson earlier "$1" '.process_id == $earlier.process_id and
+    .build == $earlier.build and .update_instance == $earlier.update_instance and
+    (.update_instance | type == "string" and length > 0) and
+    .offscreen == false and .update_supported == true' <<<"$2" >/dev/null
+}
+
 # Only a verified acknowledgement lets the launcher stop asking for a
 # handoff. Playback can advance between the view and the acknowledgement.
 read_review_handoff() {

@@ -166,17 +166,25 @@ pub struct InstalledEndpoint {
   _lease: File,
 }
 
-impl InstalledEndpoint {
-  pub fn claim(private_dir: &Path) -> io::Result<Self> {
+/// Inspect the reserved endpoint under the same lock as startup. The
+/// installer can check for a live owner even before its socket answers.
+/// Only claim() may remove a verified abandoned socket.
+struct LaunchSlot {
+  location: Location,
+  abandoned: Option<Stat>,
+}
+
+impl LaunchSlot {
+  fn reserve(private_dir: &Path) -> io::Result<Option<Self>> {
     let path = private_dir.join("review.sock");
     let location = Location::check(&path)?;
-    location.dir.try_lock().map_err(|e| {
-      io::Error::other(format!(
-        "Cannot claim the installed editor's control directory: {e}"
-      ))
-    })?;
-    match fs::statat(&location.dir, &location.name, AtFlags::SYMLINK_NOFOLLOW) {
-      Err(Errno::NOENT) => {}
+    match location.dir.try_lock() {
+      Ok(()) => {}
+      Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+      Err(std::fs::TryLockError::Error(e)) => return Err(e),
+    }
+    let abandoned = match fs::statat(&location.dir, &location.name, AtFlags::SYMLINK_NOFOLLOW) {
+      Err(Errno::NOENT) => None,
       Err(e) => return Err(e.into()),
       Ok(_) => {
         let old = location.socket()?;
@@ -186,20 +194,46 @@ impl InstalledEndpoint {
           ));
         }
         match UnixStream::connect(&path) {
-          Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {}
+          Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Some(old),
           Err(e) => return Err(e),
           Ok(_) => return Err(io::Error::other("The editor is already connected.")),
         }
-        if !same_socket(&old, &location.socket()?) {
-          return Err(io::Error::other(
-            "The editor socket changed during startup.",
-          ));
-        }
-        fs::unlinkat(&location.dir, &location.name, AtFlags::empty())?;
       }
+    };
+    Ok(Some(Self {
+      location,
+      abandoned,
+    }))
+  }
+}
+
+impl InstalledEndpoint {
+  /// A point-in-time check for the launcher. Starting the viewer still
+  /// requires an exclusive claim and a new socket identity check.
+  pub fn available(private_dir: &Path) -> io::Result<bool> {
+    Ok(LaunchSlot::reserve(private_dir)?.is_some())
+  }
+
+  pub fn claim(private_dir: &Path) -> io::Result<Self> {
+    let Some(LaunchSlot {
+      location,
+      abandoned,
+    }) = LaunchSlot::reserve(private_dir)?
+    else {
+      return Err(io::Error::other(
+        "The installed editor already owns the control directory.",
+      ));
+    };
+    if let Some(old) = abandoned {
+      if !same_socket(&old, &location.socket()?) {
+        return Err(io::Error::other(
+          "The editor socket changed during startup.",
+        ));
+      }
+      fs::unlinkat(&location.dir, &location.name, AtFlags::empty())?;
     }
     Ok(Self {
-      path,
+      path: private_dir.join(location.name),
       _lease: location.dir,
     })
   }

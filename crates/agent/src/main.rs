@@ -34,12 +34,23 @@ struct Args {
   #[cfg(target_os = "macos")]
   #[arg(long,conflicts_with_all=["project","working","media_root","output","locations","source_folder","movie"])]
   socket: Option<PathBuf>,
+  /// Check whether the installed viewer's private control directory is free.
+  #[cfg(target_os = "macos")]
+  #[arg(long, exclusive = true)]
+  check_control: Option<PathBuf>,
   /// One JSON request. Omit to read it from standard input.
   request: Option<String>,
 }
 
 fn main() -> ExitCode {
   let args = Args::parse();
+  #[cfg(target_os = "macos")]
+  if let Some(path) = &args.check_control {
+    let status = review_agent::transport::InstalledEndpoint::available(path)
+      .map(|available| serde_json::json!({"available":available}))
+      .map_err(Error::Io);
+    return write_response(Response::from(status));
+  }
   let session = Session {
     project: args.project,
     working: args.working,
@@ -69,6 +80,10 @@ fn main() -> ExitCode {
       Err(e) => Response::from(Err(Error::Io(e))),
     }
   };
+  write_response(response)
+}
+
+fn write_response(response: Response) -> ExitCode {
   let mut out = io::stdout().lock();
   if serde_json::to_writer(&mut out, &response).is_err() || writeln!(out).is_err() || !response.ok {
     return ExitCode::FAILURE;

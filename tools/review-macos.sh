@@ -55,16 +55,16 @@ read_viewer() {
       width,height,working_id,project_id,token,at,sequence,source,mode,zoom,timeline_start}'
 }
 
-# A stale socket is reclaimed only by the installed endpoint's owner,
-# with its directory lease. Never unlink it in the installer.
-prior=
-if [ -e "$socket" ]; then
-  [ -S "$socket" ] || fail_review "Unexpected file at the control socket."
-  prior=$(read_viewer) || prior=
-fi
+# A stale socket is reclaimed only by the installed endpoint's owner.
+# Check the lease independently of the window's ability to respond.
+review_control_state() {
+  "$bin/review-agent" --check-control "$control" | jq -er '
+    select(.ok == true) | .data.available |
+    if . == true then "available" elif . == false then "occupied" else empty end'
+}
+prior=$(read_review_owner) ||
+  fail_review "Cannot confirm the installed viewer's state. Left the current window alone."
 if [ -n "$prior" ]; then
-  jq -e '.offscreen == false and (.process_id | type == "number" and . > 1)' <<<"$prior" >/dev/null ||
-    fail_review "Cannot identify the working viewer."
   if jq -e --arg build "$revision" '.build == $build' <<<"$prior" >/dev/null; then
     printf 'Already running Clip Review V2 (%s). Kept the same process.\n' "$revision"
     exit 0
@@ -82,15 +82,12 @@ if [ -n "$prior" ]; then
   previous=$(jq -r .process_id <<<"$prior")
   previous_view=$prior
   for ((attempt=0; attempt<180; attempt++)); do
-    if ! latest=$(read_viewer); then
+    if ! latest=$(read_review_view); then
       if ! kill -0 "$previous" 2>/dev/null; then break; fi
       fail_review "Lost contact with the running viewer."
     fi
     previous_view=$latest
-    jq -e --argjson earlier "$prior" '.process_id == $earlier.process_id and
-      .build == $earlier.build and .update_instance == $earlier.update_instance and
-      .offscreen == false and .update_supported == true' \
-      <<<"$previous_view" >/dev/null ||
+    same_review_owner "$prior" "$previous_view" ||
       fail_review "The process changed or does not support a local update."
     request=$(jq -c --arg replacement "$revision" \
       '{op:"handoff_update",process_id,build,token,replacement:$replacement}' <<<"$previous_view")
@@ -122,6 +119,8 @@ fi
 # Start the signed executable directly from this development command.
 # Launch Services treats every new ad hoc signature as a different
 # request for the Documents folder. Keep the system permissions intact.
+state=$(review_control_state) && [ "$state" = available ] ||
+  fail_review "The control directory is busy or unavailable. Left the current window alone."
 log=$(mktemp "$control/startup.XXXXXXXX")
 nohup "$bin/clip-review-v2" "${resume_args[@]}" </dev/null >"$log" 2>&1 &
 launched=$!
