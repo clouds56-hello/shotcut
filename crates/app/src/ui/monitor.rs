@@ -816,6 +816,15 @@ impl Review {
       } else {
         choice.clone()
       };
+      let title_id = if reference {
+        "pane-title-a"
+      } else {
+        "pane-title-b"
+      };
+      let help = match notice {
+        Some(reason) => format!("{choice}  ·  {reason}"),
+        None => choice,
+      };
       pane = pane.child(
         row()
           .flex_none()
@@ -828,25 +837,15 @@ impl Review {
             if reference { BLUE } else { MINT },
             if reference { 0x2c3a55 } else { SELECTED },
           ))
-          .child(
+          .child(icons::hinted(
             strong(
               title,
               if notice.is_some() { AMBER } else { TEXT },
               if width < 585. { 11. } else { 12. },
-            )
-            .id(if reference {
-              "pane-title-a"
-            } else {
-              "pane-title-b"
-            })
-            .tooltip(move |_, cx| {
-              let label = match notice {
-                Some(reason) => format!("{choice}  ·  {reason}"),
-                None => choice.clone(),
-              };
-              cx.new(|_| icons::Tip(label.into())).into()
-            }),
-          )
+            ),
+            title_id,
+            help,
+          ))
           .when_some(self.proxy_label(reference), |row, label| row.child(label))
           .when_some(self.preview.shown_time(m, reference), |row, at| {
             let label = if let Some((_, local)) = self.preview.shown_filming(m, reference) {
@@ -1389,11 +1388,9 @@ impl Review {
     if ranges.is_some() {
       help.push_str(" · Uses below · Green in this sequence · Gray in others");
     }
-    row()
-      .id("source-rail")
+    icons::hinted(row(), "source-rail", help.clone())
       .aria_label("Seek in source")
-      .aria_description(help.clone())
-      .tooltip(move |_, cx| cx.new(|_| icons::Tip(help.clone().into())).into())
+      .aria_description(help)
       .w_full()
       .flex_none()
       .h(px(18.))

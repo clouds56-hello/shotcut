@@ -212,6 +212,25 @@ impl Render for Tip {
       .child(self.0.clone())
   }
 }
+
+/// GPUI keeps both pending presses and hover text by element identity.
+/// A clock can change between down and up. Give just the hint a new
+/// lifetime while keeping its control and the original press intact.
+pub(super) fn hinted(
+  element: Div,
+  id: impl Into<ElementId>,
+  name: impl Into<SharedString>,
+) -> Stateful<Div> {
+  let name = name.into();
+  element.id(id).child(
+    div()
+      .absolute()
+      .inset_0()
+      .id(name.clone())
+      .tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into()),
+  )
+}
+
 pub(super) fn clickable(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Stateful<Div> {
   menu_trigger(id, name, false)
 }
@@ -225,17 +244,18 @@ pub(super) fn menu_trigger(
 ) -> Stateful<Div> {
   let name = name.into();
   let label = name.split("    ").next().unwrap_or(&name).to_string();
-  div()
-    .id(id)
+  let trigger = if open {
+    div().id(id)
+  } else {
+    hinted(div(), id, name.clone())
+  };
+  trigger
     .role(gpui::Role::Button)
     .aria_label(label)
-    .aria_description(name.clone())
+    .aria_description(name)
     .cursor_pointer()
     .flex()
     .items_center()
-    .when(!open, |el| {
-      el.tooltip(move |_, cx| cx.new(|_| Tip(name.clone())).into())
-    })
 }
 
 pub(super) fn icon(

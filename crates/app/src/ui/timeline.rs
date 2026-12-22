@@ -330,13 +330,8 @@ impl Review {
           ),
         )
       };
-      strip = strip.child(
-        item
-          .child(pictures)
-          .id((tag, i))
-          .aria_label(hint.clone())
-          .tooltip(move |_, cx| cx.new(|_| icons::Tip(hint.clone().into())).into()),
-      );
+      strip =
+        strip.child(icons::hinted(item.child(pictures), (tag, i), hint.clone()).aria_label(hint));
     }
     let end = cuts
       .last()
@@ -572,10 +567,8 @@ impl Review {
     let length = if let Some(step) = grid {
       let frames = sequence_frames(duration, step);
       let hint = format!("{frames} frames · {} elapsed", elapsed(duration));
-      div()
+      icons::hinted(div(), "sequence-duration", hint)
         .flex_none()
-        .id("sequence-duration")
-        .tooltip(move |_, cx| cx.new(|_| icons::Tip(hint.clone().into())).into())
         .child(mono(frame_stamp(frames, step), SOFT, 11.))
         .into_any_element()
     } else {

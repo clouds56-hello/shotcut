@@ -404,3 +404,66 @@ fn step_between_retained_inputs_and_visit_the_right_placement() -> Result<()> {
   assert_eq!(documents(&project)?, snapshot);
   app.quit()
 }
+
+#[test]
+fn an_open_seek_hint_retires_when_the_destination_changes() -> Result<()> {
+  let (_tmp, project, app) = fixture("range-help", 1400, 803)?;
+  let before = documents(&project)?;
+  app.send(json!({"op":"select_source","id":"ridge"}))?;
+  let first = app.ready()?;
+  let target = "next-use-start";
+  let from = &first["inspector_rows"]["links"][target];
+  let x = from[0].as_f64().context("missing jump")?.round() as u32;
+  let y = from[1].as_f64().context("missing jump")?.round() as u32;
+  let band = |name: &str| -> Result<_> {
+    let image = app.capture(name)?;
+    // The time at the end of the tip extends beyond shorter help on a
+    // disabled button. Exclude the pointer and changing monitor clock.
+    Ok(image::imageops::crop_imm(&image, x + 173, y + 3, 102, 21).to_image())
+  };
+  let hover = || -> Result<()> {
+    app.send(json!({"op":"pointer_test","phase":"hover","from":from}))?;
+    thread::sleep(Duration::from_millis(700));
+    Ok(())
+  };
+  let clean = band("before")?;
+  hover()?;
+  ensure!(band("hint")? != clean, "timed hint missing");
+  // The pointer stays in place while a different client seeks.
+  app.send(seek(1, 1))?;
+  let after = app.ready()?;
+  assert_eq!(&after["inspector_rows"]["links"][target], from);
+  ensure!(band("retired")? == clean, "stale destination still visible");
+  hover()?;
+  ensure!(
+    band("disabled")? == clean,
+    "idle button retained a timestamp"
+  );
+  let beginning = app.click_control("previous-use-start")?;
+  assert_eq!(beginning["at"], json!(Time::millis(250)));
+  assert!(before == documents(&project)?);
+  app.quit()
+}
+
+#[test]
+fn a_changing_time_hint_does_not_drop_a_press_on_the_same_shot() -> Result<()> {
+  let (_tmp, project, app) = fixture("hint-press", 1400, 803)?;
+  let before = documents(&project)?;
+  let locate = |v: &Value| v["inspector_rows"]["links"]["open-shot"].clone();
+  app.send(seek(1, 1))?;
+  let first = app.ready()?;
+  let from = locate(&first);
+  assert!(from.is_array());
+  app.send(json!({"op":"pointer_test","phase":"down","from":from}))?;
+  app.send(seek(1187, 1000))?;
+  let moved = app.ready()?;
+  assert_eq!(from, locate(&moved));
+  assert_eq!(first["shot"], moved["shot"]);
+  app.send(json!({"op":"pointer_test","phase":"up","from":from}))?;
+  let source = app.ready()?;
+  assert_eq!(source["source"], moved["shot"]);
+  assert_eq!(source["at"], moved["at"]);
+  assert_eq!(source["sequence_at"], moved["at"]);
+  assert!(before == documents(&project)?);
+  app.quit()
+}

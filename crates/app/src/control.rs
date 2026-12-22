@@ -21,6 +21,7 @@ pub use review_core::GradeTarget;
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PointerPhase {
+  Hover,
   Down,
   Move,
   Up,
@@ -549,7 +550,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         );
       }
       let button = MouseButton::Left;
-      if matches!(phase, None | Some(PointerPhase::Down)) {
+      if matches!(phase, None | Some(PointerPhase::Down | PointerPhase::Hover)) {
         w.dispatch_event(
           PlatformInput::MouseMove(MouseMoveEvent {
             position: start,
@@ -558,6 +559,8 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
           }),
           c,
         );
+      }
+      if matches!(phase, None | Some(PointerPhase::Down)) {
         w.dispatch_event(
           PlatformInput::MouseDown(MouseDownEvent {
             button,

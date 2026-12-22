@@ -151,14 +151,14 @@ impl Review {
         ));
       }
       let mut readout = timing.filter(|_| !still).map(input_label);
-      if let Some((input, rate, _)) = &readout {
+      if let Some((input, rate, _)) = &readout
+        && !self.transport.playing()
+      {
         tip.push_str(&format!("  ·  Playhead input {input}  ·  {rate}"));
       }
-      let mut cell = div()
-        .id(SharedString::from(format!(
-          "{}-{lane}-{i}",
-          if stage.is_some() { "scene" } else { "overlay" }
-        )))
+      let owner = if stage.is_some() { "scene" } else { "overlay" };
+      let id = SharedString::from(format!("{owner}-{lane}-{i}"));
+      let mut cell = icons::hinted(div(), id, tip)
         .absolute()
         .left(px(x))
         .h(px(height))
@@ -171,8 +171,7 @@ impl Review {
           accent
         } else {
           bg
-        }))
-        .tooltip(move |_, cx| cx.new(|_| icons::Tip(tip.clone().into())).into());
+        }));
       let inner = (width - 2.).max(0.);
       let slot = (height - 4.) * 16. / 9.;
       let mut caption = 0. ..inner;

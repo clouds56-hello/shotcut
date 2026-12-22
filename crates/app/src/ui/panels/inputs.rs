@@ -61,11 +61,9 @@ fn framing_margin(
       "No guide was recorded at this time".to_owned(),
     )
   };
-  row()
-    .id(key)
+  icons::hinted(row(), key, hint.clone())
     .aria_label(format!("{label} · {text}"))
-    .aria_description(hint.clone())
-    .tooltip(move |_, cx| cx.new(|_| icons::Tip(hint.clone().into())).into())
+    .aria_description(hint)
     .gap_1()
     .py(px(3.))
     .child(txt(label, SOFT, 12.))
