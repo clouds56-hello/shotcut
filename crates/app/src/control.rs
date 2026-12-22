@@ -331,6 +331,9 @@ pub enum Action {
     #[serde(default)]
     side: Option<crate::library::ShotSide>,
   },
+  FilterShotOrder {
+    feature: Option<review_core::ShotFeature>,
+  },
   FrameInputs {
     open: bool,
   },

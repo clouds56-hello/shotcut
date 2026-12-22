@@ -95,7 +95,11 @@ impl Review {
           ),
         ),
       )
-      .child(self.filter_button(width, cx))
+      .child(if self.showing_order().is_some() {
+        self.order_filter_button(width, cx)
+      } else {
+        self.filter_button(width, cx)
+      })
       .child(self.trace_control(
         "find-sources",
         div().flex_none().child(self.find_button(cx).size(edge)),

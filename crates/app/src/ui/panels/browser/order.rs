@@ -1,5 +1,6 @@
 //! Inspect the order in the same window as the film. Only the visible
 //! rows ask for a composited sample. A repeated shot has distinct links.
+mod features;
 use super::*;
 use crate::library::CARD_HEIGHT;
 
@@ -67,11 +68,16 @@ impl Review {
     };
     let state = &self.library.order;
     let count = list.cuts.len();
+    let shown = list.rows(state.feature);
+    let matches = shown.len();
+    let outside = state.feature.is_some() && list.active.is_some_and(|i| shown.row(i).is_none());
     let color = if side == ShotSide::A { BLUE } else { MINT };
-    let title = if self.model.shared_timeline() {
-      format!("{} · Order", side.named())
-    } else {
-      "Shot order".to_owned()
+    let short = width < 215. || count > 999;
+    let title = match (self.model.shared_timeline(), short) {
+      (true, true) => format!("{} · Shots", side.named()),
+      (true, false) => format!("{} · Order", side.named()),
+      (false, true) => "Shots".to_owned(),
+      (false, false) => "Shot order".to_owned(),
     };
     let count_label = if let Some(i) = list.active {
       format!("{:02} / {count}", i + 1)
@@ -119,8 +125,12 @@ impl Review {
               cx,
               "order-follow",
               Icon::Locate,
-              "Center the current shot and follow playback",
-              !state.manual,
+              if outside {
+                "Show the current shot and resume following the full order"
+              } else {
+                "Center the current shot and follow playback"
+              },
+              !state.manual && !outside,
               Action::ShotOrder {
                 open: true,
                 side: Some(side),
@@ -131,8 +141,16 @@ impl Review {
         ),
       );
     let mut body = column().flex_1().overflow_hidden().p(px(5.));
-    if count == 0 {
+    if state.choosing {
+      body = body.child(self.order_filter_options(&list, cx));
+    } else if count == 0 {
       body = body.child(div().p_2().child(detail("This sequence has no shots.")));
+    } else if matches == 0 {
+      body = body.child(
+        div()
+          .p_2()
+          .child(detail("No matching shots in this sequence.")),
+      );
     } else {
       body = body
         .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
@@ -146,13 +164,15 @@ impl Review {
         .child(
           gpui::uniform_list(
             "shot-order",
-            count,
+            matches,
             cx.processor(move |v, range: std::ops::Range<usize>, _, c| {
               v.library.order.visible = range.clone();
               let Some(list) = ShotList::open(&v.model, side) else {
                 return Vec::new();
               };
+              let shown = list.rows(v.library.order.feature);
               range
+                .filter_map(|row| shown.index(row))
                 .filter_map(|i| v.order_card(&list, i, width, c))
                 .collect::<Vec<_>>()
             }),
@@ -168,6 +188,9 @@ impl Review {
       .border_r_1()
       .border_color(rgb(DARK))
       .child(header)
+      .when_some(state.feature.filter(|_| !state.choosing), |b, f| {
+        b.child(self.order_filter_label(f, matches, cx))
+      })
       .child(body)
   }
 
@@ -294,7 +317,10 @@ impl Review {
       } else {
         (
           "order-picture",
-          format!("View {name} at {time}    Camera {zoom} · Speed {speed}"),
+          format!(
+            "View {name} at {time}    Camera {zoom} · Speed {speed}\n{}",
+            features::setup_tip(item.setup)
+          ),
         )
       };
       clickable(SharedString::from(format!("{key}-{placement}")), help)
@@ -307,7 +333,11 @@ impl Review {
           else {
             return;
           };
-          let Some(row) = list.index(&placement).and_then(|index| list.card(index)) else {
+          let Some(row) = list
+            .index(&placement)
+            .filter(|&index| list.rows(v.library.order.feature).row(index).is_some())
+            .and_then(|index| list.card(index))
+          else {
             return;
           };
           let at = if from_start { row.start } else { row.at };
@@ -361,11 +391,7 @@ impl Review {
         if selected { tint } else { TEXT },
         12.,
       ));
-    let sample = row()
-      .w_full()
-      .gap(px(3.))
-      .child(Icon::Image.draw(SOFT, 12.))
-      .child(mono(elapsed(item.at), SOFT, 10.5));
+    let sample = features::sample(item.setup, item.at, width);
     let readings = row()
       .w_full()
       .gap(px(3.))

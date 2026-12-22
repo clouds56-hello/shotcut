@@ -1193,3 +1193,9 @@ Check a tilted layer, a moving part, a missing match, a hidden layer and a delay
 V1 compared authored change groups and read camera values at the requested time. V2 preserves the authored comparison and carries the resolved taking camera with each displayed surface. History can show the live result of motion or tracking even when the selected property holds only an initial value.
 
 Check an animated aperture and focus at constant zoom against the saved settings. Hold a frame across a dissolve, inspect both placements, seek out of the shot and switch between Camera, Canvas and Scene. Confirm that each displayed camera follows its own pane and that inspecting its values leaves history untouched. Both frame readings and the way back to a pinned shot should be visible above the stored settings in a short window. Return from another part of the film to a modified shot or to a removed placement on A without closing the selected difference.
+
+### Locate the few filmed stages in a long cut
+
+V1 displayed the shot handle number and kept visibility overrides by placement. Its filtered tracks could change the preview. V2 keeps the original order and looks up the same placement by ID after an edit. Filtering the browser only changes which cards appear. Reuse the compiled setup and filtered indices for the native list and the agent's paged overview.
+
+Read counts before seeking. Test a filmed insert, a 2D scene with multiple depths, an orthographic 3D scene, a configured lens with a closed aperture and repeated uses of one shot. Check an inactive result, an empty result, a reference with different matches, live edits, a manually parked list and returning from frame inputs. Opening or clearing the filter during playback must preserve both the audio clock and the authored files. Check the narrowest layout with camera curves and both timeline strips open.

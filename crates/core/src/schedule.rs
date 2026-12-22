@@ -1,5 +1,9 @@
 //! Placement time is compiled when a document is validated. Repeated
 //! evaluation and A/B alignment do not rebuild an entire long sequence.
+mod overview;
+
+pub use overview::{SceneLayout, ShotFeature, ShotOverview, ShotRows, ShotSetup};
+
 use crate::{Easing, Error, Id, Project, Sequence, Span, Time, invalid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,6 +74,7 @@ impl Cut {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Schedule {
   pub cuts: Vec<Cut>,
+  pub overview: ShotOverview,
   pub end: Time,
   by_placement: BTreeMap<Id, usize>,
   sound: crate::SoundIndex,
@@ -145,6 +150,7 @@ impl Schedule {
         transition: p.transition.clone(),
       });
     }
+    result.overview = ShotOverview::compile(project, &result.cuts)?;
     Ok(result)
   }
 

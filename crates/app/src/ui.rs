@@ -528,6 +528,11 @@ impl Review {
         self.leave_folders(window, cx);
         return;
       }
+      (false, "escape") if self.showing_order().is_some() && self.library.order.choosing => {
+        self.library.order.choosing = false;
+        cx.notify();
+        return;
+      }
       (false, "escape") if self.model.source.is_none() && self.showing_order().is_some() => {
         Action::ShotOrder {
           open: false,

@@ -1,6 +1,9 @@
 use super::*;
 use review_core::Time;
 
+#[path = "order/features.rs"]
+mod features;
+
 pub(super) fn update(app: &Hidden, edits: Value) -> Result<Value> {
   let changed = app.send(json!({"op":"apply","token":app.view()?["token"],"edits":edits}))?;
   app.wait(|v| v["token"] == changed["token"])?;
@@ -216,6 +219,14 @@ fn browsing_a_long_cut_preserves_the_top_placement_and_can_rejoin_playback() -> 
   assert_eq!(rows(&paused)[0]["placement"], anchor);
   assert_eq!(paused["shot_order"]["active"], "pass-1");
   app.capture("manual")?;
+  app.click_control("filters")?;
+  let none = app.click_control("order-3d")?;
+  assert!(rows(&none).is_empty());
+  assert_eq!(none["shot_order"]["active_matches"], false);
+  assert_eq!(none["at"], paused["at"]);
+  let resumed = app.click_control("order-filter-clear")?;
+  assert_eq!(rows(&resumed)[0]["placement"], anchor);
+  assert_eq!(resumed["shot_order"]["following"], false);
   let title = "A very long name for a repeated view of the valley at sunrise";
   let named = update(&app, json!([{"op":"rename","id":"opening","name":title}]))?;
   assert_eq!(rows(&named)[0]["placement"], anchor);

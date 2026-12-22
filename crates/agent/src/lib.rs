@@ -310,6 +310,14 @@ pub enum Request {
     sequence: Id,
     revision: Option<Uuid>,
   },
+  DescribeShots {
+    sequence: Id,
+    revision: Option<Uuid>,
+    feature: Option<review_core::ShotFeature>,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+  },
   ColorAt {
     sequence: Option<Id>,
     source: Option<Id>,
@@ -804,6 +812,39 @@ impl Session {
       FrameMember { id, at, revision } => value(self.snapshot(revision)?.render_member(&id, at)?),
       Occurrences { id, revision } => value(self.snapshot(revision)?.input_occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
+      DescribeShots {
+        sequence,
+        revision,
+        feature,
+        offset,
+        limit,
+      } => {
+        if limit == Some(0) {
+          return Err(Error::Invalid("shot page size must be positive"));
+        }
+        let (from, project) = self.versioned(revision)?;
+        let cuts = project.cut_list(&sequence)?;
+        let overview = project.shot_overview(&sequence)?;
+        let selected = overview.rows(feature);
+        let total = selected.len();
+        let start = offset.min(total);
+        let end = start + limit.unwrap_or(total).min(total - start);
+        let next = (end < total).then_some(end);
+        let mut items = Vec::with_capacity(end - start);
+        for index in (start..end).filter_map(|row| selected.index(row)) {
+          let cut = &cuts[index];
+          let entry = project.get(&cut.shot)?;
+          let shot = project.shot(&cut.shot)?;
+          items.push(json!({
+            "number":index+1,"name":entry.name,"placement":cut.placement,"shot":cut.shot,
+            "source":shot.source,"span":cut.span,"setup":overview.setup(index),
+          }));
+        }
+        Ok(json!({
+          "from":from,"sequence":sequence,"feature":feature,"count":cuts.len(),
+          "counts":overview.counts(),"total":total,"offset":offset,"next":next,"items":items,
+        }))
+      }
       ColorAt {
         sequence,
         source,

@@ -756,6 +756,9 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
   browser.page = BrowserPage::Order(ShotSide::B);
   let list = ShotList::open(m, ShotSide::B).unwrap();
   browser.order.prepare(&list);
+  browser
+    .order
+    .filter(Some(review_core::ShotFeature::Perspective));
   browser.order.manual = true;
   browser.order.prepare(&list);
   browser.page.set_inputs(true);
@@ -778,6 +781,10 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
   assert!(next.library.page.inputs());
   assert_eq!(next.library.page.order(), Some(ShotSide::B));
   assert!(next.library.order.manual);
+  assert_eq!(
+    next.library.order.feature,
+    Some(review_core::ShotFeature::Perspective)
+  );
   assert!(next.library.browsing() == saved);
   let m = &mut next.model;
   assert_eq!(m.scope, Scope::Assets);

@@ -43,6 +43,10 @@ A scene is reusable. Give every object one home in the editor. Assets holds orig
 
 A library shot is a reusable project object. The reader for a sequence projects its compiled cuts into cards, with one occurrence for each placement. Keep only the selected side, local scroll state and visible row range in the browser. Let the compiled placement index resolve links after an agent reorders the sequence. Time alignment exposes independent orders for the two versions.
 
+Each validated schedule owns a [shot overview](../crates/core/src/schedule/overview.rs). Store one camera setup per placement, together with sorted indices into the original order for the matching scene and camera properties. Inspect each distinct direct scene once per sequence. Opening a filter needs no decoding, pose evaluation or rescan of the film. Row lookup is constant time. A placement can locate its filtered row by binary search.
+
+A shot can film a 2D composition with different layer depths or an orthographic view of a 3D set. Determine the scene type, layer depths, projection and configured lens independently. A filmed clip keeps its own inner camera. Only the camera and direct input of the outer shot contribute to the outer setup. Stored layer depths describe the authored transforms. A resolved frame has its own posed centers and focus readings.
+
 Choose a picture between the incoming and outgoing transitions. Prefer a frame on the film's grid. Short inserts may require an exact subframe time. Use the same sequence instant for the composed thumbnail and its link. Evaluate the camera and input clock on that placement's shot-local time. Only visible thumbnails enter the existing preview queue.
 
 During a suggested-camera comparison the existing background scan also indexes its ranges by placement. The index records the count and the strongest peak per placement. Lookup is independent of how many intervals overlap the visible rows. A link validates the active sequence and uses the current scan when pressed. Keep the time of this peak separate from both the sample time of the card and the start of the placement.

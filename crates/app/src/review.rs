@@ -1155,9 +1155,14 @@ impl Review {
   fn order_status(&self) -> Option<Value> {
     let list = ShotList::open(&self.model, self.showing_order()?)?;
     let order = &self.library.order;
-    let rows: Vec<_> = order
-      .visible
-      .clone()
+    let selected = list.rows(order.feature);
+    let visible = if order.choosing {
+      0..0
+    } else {
+      order.visible.clone()
+    };
+    let rows: Vec<_> = visible
+      .filter_map(|row| selected.index(row))
       .filter_map(|i| list.card(i))
       .map(|card| {
         let mut row = json!(card);
@@ -1172,6 +1177,9 @@ impl Review {
     Some(json!({
       "side":list.side, "sequence":list.sequence, "count":list.cuts.len(),
       "following":!order.manual,
+      "feature":order.feature,"choosing":order.choosing,
+      "matches":selected.len(),"counts":list.overview.counts(),
+      "active_matches":list.active.map(|i|selected.row(i).is_some()),
       "active":list.active.and_then(|i|list.cuts.get(i)).map(|c|&c.placement),
       "rows":rows
     }))
@@ -2378,11 +2386,19 @@ impl Review {
             ShotList::open(&self.model, side).is_some(),
             "no sequence on this timeline"
           );
+          if self.showing_order() == Some(side)
+            && let Some(list) = ShotList::open(&self.model, side)
+            && let Some(active) = list.active
+            && list.rows(self.library.order.feature).row(active).is_none()
+          {
+            self.library.order.filter(None);
+          }
           if self.library.page.order().is_none() {
             self.library.order.opened_hidden = !self.show_library;
           }
           self.show_browser(window, cx);
           self.library.page = BrowserPage::Order(side);
+          self.library.order.choosing = false;
           self.library.order.follow();
         } else if self.library.page.order().is_some() {
           if self.library.order.opened_hidden && !self.files.open {
@@ -2390,6 +2406,13 @@ impl Review {
           }
           self.library.page = BrowserPage::Collections;
         }
+        thumbs = true;
+      }
+      FilterShotOrder { feature } => {
+        let side = self.showing_order().context("Open shot order first")?;
+        let list = ShotList::open(&self.model, side).context("No sequence on this timeline")?;
+        self.library.order.prepare(&list);
+        self.library.order.filter(feature);
         thumbs = true;
       }
       FrameInputs { open } => {

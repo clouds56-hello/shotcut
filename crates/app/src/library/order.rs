@@ -2,7 +2,7 @@
 //! Keep it separate from the searchable collection of unique shot objects.
 use crate::model::Model;
 use gpui::{ScrollStrategy, UniformListScrollHandle, point, px};
-use review_core::{Cut, Id, Project, Time, Timing};
+use review_core::{Cut, Id, Project, ShotFeature, ShotOverview, ShotSetup, Time, Timing};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -61,6 +61,7 @@ pub struct ShotList<'a> {
   pub sequence: &'a Id,
   project: &'a Project,
   pub cuts: &'a [Cut],
+  pub overview: &'a ShotOverview,
   pub active: Option<usize>,
   step: Time,
 }
@@ -76,6 +77,7 @@ pub struct Card<'a> {
   pub at: Time,
   pub local: Time,
   pub zoom: Option<f64>,
+  pub setup: &'a ShotSetup,
   #[serde(flatten)]
   pub timing: Option<Timing>,
 }
@@ -101,9 +103,14 @@ impl<'a> ShotList<'a> {
       sequence,
       project,
       cuts,
+      overview: project.shot_overview(sequence).ok()?,
       active,
       step,
     })
+  }
+
+  pub fn rows(&self, feature: Option<ShotFeature>) -> review_core::ShotRows<'a> {
+    self.overview.rows(feature)
   }
 
   pub fn index(&self, placement: &Id) -> Option<usize> {
@@ -127,6 +134,7 @@ impl<'a> ShotList<'a> {
       at,
       local,
       zoom,
+      setup: self.overview.setup(index)?,
       timing,
     })
   }
@@ -149,13 +157,17 @@ fn poster(cuts: &[Cut], i: usize, step: Time) -> Time {
 
 pub const CARD_HEIGHT: f32 = 75.;
 
+type Top = (Id, usize, f32);
+
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Reading {
   pub side: ShotSide,
   sequence: Option<Id>,
-  top: Option<(Id, usize, f32)>,
+  top: Option<Top>,
+  unfiltered_top: Option<Top>,
   pub opened_hidden: bool,
+  feature: Option<ShotFeature>,
 }
 
 #[derive(Default)]
@@ -163,11 +175,14 @@ pub struct OrderScroll {
   pub scroll: UniformListScrollHandle,
   pub visible: Range<usize>,
   pub manual: bool,
+  pub feature: Option<ShotFeature>,
+  pub choosing: bool,
   pub opened_hidden: bool,
   sequence: Option<Id>,
   side: ShotSide,
   centered: bool,
-  top: Option<(Id, usize, f32)>,
+  top: Option<Top>,
+  unfiltered_top: Option<Top>,
   restore: bool,
 }
 
@@ -177,6 +192,8 @@ impl OrderScroll {
       side,
       sequence: self.sequence.clone(),
       top: self.top.clone(),
+      unfiltered_top: self.unfiltered_top.clone(),
+      feature: self.feature,
       opened_hidden: self.opened_hidden,
     }
   }
@@ -187,41 +204,70 @@ impl OrderScroll {
       side: saved.side,
       manual: saved.top.is_some(),
       top: saved.top,
+      unfiltered_top: saved.unfiltered_top,
+      feature: saved.feature,
       opened_hidden: saved.opened_hidden,
       restore: true,
       ..Default::default()
     };
   }
 
+  pub fn filter(&mut self, feature: Option<ShotFeature>) {
+    self.choosing = false;
+    if self.feature == feature {
+      return;
+    }
+    if self.feature.is_none() {
+      self.unfiltered_top = self.top.take();
+    }
+    self.feature = feature;
+    self.follow();
+    self.scroll = Default::default();
+    self.visible = 0..0;
+    if feature.is_none() {
+      self.top = self.unfiltered_top.take();
+      self.manual = self.top.is_some();
+      self.restore = self.manual;
+    }
+  }
+
   pub fn follow(&mut self) {
     self.manual = false;
     self.top = None;
     self.centered = false;
+    self.restore = false;
   }
 
   /// Moving the playhead should never fight a reader who has scrolled
   /// away. On a reorder keep that reader's first placement in view.
   pub fn prepare(&mut self, list: &ShotList<'_>) {
     if self.sequence.as_ref() != Some(list.sequence) || self.side != list.side {
+      let same_film = self.sequence.as_ref() == Some(list.sequence);
       *self = Self {
+        feature: if same_film { self.feature } else { None },
         sequence: Some(list.sequence.clone()),
         side: list.side,
         opened_hidden: self.opened_hidden,
         ..Default::default()
       };
     }
-    if list.cuts.is_empty() {
+    let rows = list.rows(self.feature);
+    if rows.is_empty() {
       self.follow();
       self.visible = 0..0;
       return;
     }
     if self.manual {
       if let Some((ref placement, old, inset)) = self.top
-        && (self.restore || list.cuts.get(old).is_none_or(|c| &c.placement != placement))
+        && (self.restore
+          || rows
+            .index(old)
+            .is_none_or(|index| &list.cuts[index].placement != placement))
       {
         let i = list
           .index(placement)
-          .unwrap_or_else(|| old.min(list.cuts.len() - 1));
+          .and_then(|index| rows.row(index))
+          .unwrap_or_else(|| old.min(rows.len() - 1));
         let inset = if (0. ..CARD_HEIGHT).contains(&inset) {
           inset
         } else {
@@ -234,9 +280,11 @@ impl OrderScroll {
           .set_offset(point(px(0.), -px(i as f32 * CARD_HEIGHT + inset)));
       }
       let y = f32::from(-self.scroll.0.borrow().base_handle.offset().y).max(0.);
-      let i = ((y / CARD_HEIGHT) as usize).min(list.cuts.len() - 1);
-      self.top = Some((list.cuts[i].placement.clone(), i, y % CARD_HEIGHT));
-    } else if let Some(i) = list.active {
+      let i = ((y / CARD_HEIGHT) as usize).min(rows.len() - 1);
+      self.top = rows
+        .index(i)
+        .map(|index| (list.cuts[index].placement.clone(), i, y % CARD_HEIGHT));
+    } else if let Some(i) = list.active.and_then(|index| rows.row(index)) {
       if self.centered {
         // The row can be clipped when the timeline grows, without any
         // change to the active placement. GPUI checks the new bounds

@@ -356,6 +356,27 @@ Read `view.shot_order`. It is null when hidden. The response names the sequence,
 
 Opening the list again centers the active shot and resumes following. `{"op":"shot_order","open":false}` closes the list. Merely opening or closing it keeps the playback clock and both project files unchanged.
 
+### Find filmed stages and camera settings
+
+Use `describe_shots` for the current file or pass a saved `revision`. The query reads the compiled placement order and never opens media. Omit `feature` to include every placement.
+
+```json
+{"op":"describe_shots","sequence":"film","feature":"multiple_z","offset":0,"limit":25}
+```
+
+Read `count` for the complete sequence, `counts` for all four properties, `total` for the matching placements and `next` for the next zero-based offset or null at the end. A page size must be positive. Each item supplies the original one-based `number`, `placement`, `shot`, `name`, direct `source`, sequence `span` and `setup`. Repeat uses count separately. An item can meet several conditions.
+
+| Feature | Match |
+| --- | --- |
+| `scene_3d` | The camera films a 3D scene directly. |
+| `multiple_z` | The direct 2D or 3D scene has at least two distinct stored layer Z values. |
+| `perspective` | The shot uses a perspective projection. |
+| `lens` | Focus distance and aperture are configured, even if the aperture is zero. |
+
+The setup has `perspective` and `lens` flags. Its `scene` is null for a direct recording, image or clip. Otherwise it gives `spatial`, the number of root `layers`, the distinct count `z_levels` and the inclusive minimum and maximum `z_range` (null for an empty scene). These include hidden and timed layers before animation or constraints. Use a resolved picture or `view.shown_layer_depth` for an instant in motion.
+
+With shot order open, send `{"op":"filter_shot_order","feature":"lens"}` or pass null to clear the filter. Read `view.shot_order.feature`, `counts`, `matches`, `active_matches` and `rows[].setup`. The active placement still follows the full timeline. It may fall outside the results. While `choosing` is true, the filter options occupy the list and `rows` is empty. Switching between the two orders in a time comparison retains the condition and uses the selected side's own placements.
+
 ### Repeat and enlarge one placement
 
 In the native viewer, select a placement or inspect a side of a transition. Send these requests separately.

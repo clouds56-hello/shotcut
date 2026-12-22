@@ -90,6 +90,14 @@ The list follows the playhead until you scroll. With follow on, the selected car
 
 When comparing by time, use **A · Shots** or **B · Shots** to open that film's order. If a sequence was removed from the working edit, its list is available on A.
 
+### Find a shot by its scene or camera
+
+With **Shot order** open, click the funnel at the top of the library. The counts refer to placements in this sequence. Choose **3D scenes**, **Multiple Z levels**, **Perspective** or **Lens settings**. The film keeps playing in its original order. A card keeps its original shot number. Click the thumbnail to visit its example frame or the time below to see the cut.
+
+Hover over the picture for its projection and scene details. Two layers at the same Z count as one level. The list includes hidden layers and layers that appear for only part of the shot. A 2D scene can have several Z levels. Lens settings can include a closed aperture. Select a layer in Scene to check its actual depth and blur in motion.
+
+Escape closes the choices. The cross beside the selected condition restores the full list and its previous reading position. If the playhead is outside the results, use the target button to show the current shot and follow it again. In a time comparison, switch from **B · Shots** to **A · Shots** to check the same condition in the reference.
+
 ## Navigation and source inspection
 
 Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. Once a drag starts in the preview, you can keep dragging over a side panel. The image, angle, camera guides and motion path update together while the mouse is down. If a frame takes longer, the previous view stays visible. Both sides of a comparison turn together. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. When following links, Escape goes up one input at a time. The back button over the timeline goes straight to the parked sequence. Outside an input, Escape can end comparison and reset preview controls.
