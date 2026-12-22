@@ -81,11 +81,10 @@ impl Review {
         help.push_str(&format!(
           " {relation}. Blur radius at the {where_at} is {radius:.2} shot pixels."
         ));
-        blur = Some(if radius < 0.36 {
-          "Sharp".to_owned()
-        } else {
-          format!("{radius:.1} px")
-        });
+        blur = Some(format!(
+          "{} px",
+          crate::ui::resolution::radius_label(radius)
+        ));
       }
     }
     let radius_width = blur

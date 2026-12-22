@@ -108,22 +108,22 @@ impl Review {
             let depth = p
               .camera
               .point_depth(sample.world.position(), s.size, p.size);
-            let radius = depth.blur_radius_px.unwrap_or_default();
-            if illumination.is_some() {
-              if depth.behind_eye() {
+            if depth.behind_eye() {
+              return if illumination.is_some() {
                 "Center behind eye".into()
-              } else if radius < 0.36 {
-                "Center sharp".into()
               } else {
-                format!("Center {radius:.1} px")
-              }
-            } else if depth.behind_eye() {
-              "Behind camera".to_owned()
-            } else if radius < 0.36 {
-              "Sharp".to_owned()
-            } else {
-              format!("Blur radius {radius:.1} px")
+                "Behind camera".into()
+              };
             }
+            let Some(radius) = depth.blur_radius_px else {
+              return "No lens reading".into();
+            };
+            let label = if illumination.is_some() {
+              "Center"
+            } else {
+              "Blur radius"
+            };
+            format!("{label} {} px", crate::ui::resolution::radius_label(radius))
           }),
         },
         cx,

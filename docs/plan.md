@@ -1241,3 +1241,9 @@ Check the standalone binary and the private connection. An invalid comparison mo
 V1 shared a center across comparison panes and clipped the picture after magnification. Keep that default and the display pixel scale. On request, center the already displayed projection separately in each pane. Allow space beyond a picture edge to keep both points aligned. Keep the previous manual framing independent. When a side loses the point, show its whole picture and indicate which side can still follow. Read each center even with guides hidden.
 
 Check moving mesh details near an edge at multiple display densities, unequal cameras, overlap ownership, a masked layer, a filmed range and raw Canvas. Compare crosshair pixels to the actual center of each painted pane. Hold the renderer, change the magnification, hide guides and restore the prior picture. Exercise playback, a manual drag, source return, clearing, local resume and unchanged project files.
+
+### Read the marked point at preview resolution
+
+V1 kept magnification separate from playback resolution. Keep those independent controls. Show the marked point's optical radius in shot pixels alongside its expected radius on each actual preview surface. Use the fitted gate and the Canvas ratio. Keep both axes for programmatic inspection. The smaller scale gives a conservative reading in the compact menu. Preserve the layer center in the inspector and avoid promising sharp imagery from the lens alone.
+
+Check the same shot at two render limits, before and after display magnification, inside a clip, across an overlap and after a delayed seek. A new quality request must leave readings with the old picture until the new image arrives. A hidden guide can still be measured. A missing layer, an unfilmed drawing or an unavailable lens must never acquire a made-up radius.

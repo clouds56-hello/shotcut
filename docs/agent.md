@@ -1205,6 +1205,12 @@ Read `preview_quality` and `preview_edge` for the requested setting, `monitor_si
 
 To inspect a region of a rendered picture, send `{"op":"monitor_zoom","scale":"double","center":[0.35,0.5]}`. The valid scales are `fit`, `actual`, `double` and `quad`. The optional center is normalized from the top left of the picture. Each pane clamps the view independently. `view.monitor_zoom` tracks the requested center and scale. `display_scale` is the backing pixel density of the window. At `actual` each preview pixel occupies one backing pixel. Zoom applies after rendering and measurement. The command leaves the current preview surface and transport in place.
 
+For a marked point in Camera or Canvas, `view.point_sampling.a` and `.b` report how much of its optical blur the preview can represent. Each sample comes from the displayed picture, even with the crosshair hidden or a replacement pending. An unavailable point or an unfilmed Canvas has no sample.
+
+- `shot_size` is the authored gate. `pixel_scale` gives preview pixels per shot pixel in X and Y after aspect fit, integer rounding and any Canvas expansion.
+- `shot_radius_px` is the optical blur radius at the point in shot pixels. `preview_radius_px` gives its projected X and Y radii before monitor magnification. Both are null without a lens reading. A zero is a valid radius.
+- These are geometric estimates. Texture resolution, proxies, later filters and the display scale can all affect perceived detail. The native menu uses the less detailed axis. Changing display magnification alone leaves both readings unchanged.
+
 ## Measure native playback
 
 Use a private window and socket as described [below](#test-the-native-workflow). Start from a settled picture. Send each JSON object separately to the viewer. Let the clock advance between `play` and `pause`. For a complete run turn looping off, then inspect `view` periodically until playback stops and the final picture is ready.

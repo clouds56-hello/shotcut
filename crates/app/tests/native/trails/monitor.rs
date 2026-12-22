@@ -121,6 +121,7 @@ fn read_contributing_placements_through_a_dissolve_and_a_wipe() -> Result<()> {
   select("dawn")?;
   let gap = app.ready()?;
   assert!(gap["shown_motion_point"]["b"].is_null() && gap["point_follow"]["b"].is_null());
+  assert!(gap["point_sampling"]["b"].is_null());
   select("valley")?;
   assert_eq!(app.ready()?["shown_motion_point"]["b"], *shown);
   // Both lenses see the same stage. Only the outgoing one contributes
@@ -187,6 +188,7 @@ fn use_the_film_clock_inside_a_trim_and_no_lens_on_its_raw_stage() -> Result<()>
       && bare["depth"].is_null()
   );
   assert!(raw["point_follow"].is_null());
+  assert!(raw["point_sampling"]["b"].is_null());
   app.capture("raw")?;
   app.send(json!({"op":"source_back"}))?;
   key("1")?;

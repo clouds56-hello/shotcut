@@ -1,6 +1,8 @@
 //! Monitor detail is a viewing choice. It never changes a shot or export.
+mod marked;
 use super::*;
 use crate::{magnify::Scale, preview::Quality};
+pub(super) use marked::radius_label;
 use review_core::Size;
 
 fn dimensions(s: Size) -> String {
@@ -41,7 +43,13 @@ impl Review {
     let label = self.preview.quality.label();
     let caption = actual.as_deref().unwrap_or("Preparing picture");
     let active = self.quality_menu;
-    let magnified = self.display_scale() != Scale::Fit;
+    // The menu keeps the preferred follow scale. When the mark leaves
+    // both pictures they temporarily fit the screen instead.
+    let displayed = match self.preview.point_follow(&self.model) {
+      Some(f) if f.a.is_none() && f.b.is_none() => Scale::Fit,
+      _ => self.display_scale(),
+    };
+    let magnified = displayed != Scale::Fit;
     let color = if active || magnified || self.preview.quality != Quality::Standard {
       MINT
     } else {
@@ -51,7 +59,7 @@ impl Review {
       "monitor-resolution",
       format!(
         "Preview resolution · {label} · {caption} · {}",
-        self.display_scale().label()
+        displayed.label()
       ),
       self.quality_menu,
     )
@@ -67,8 +75,12 @@ impl Review {
       div().size(px(16.)).child(Icon::Monitor.draw(color, 16.)),
     ))
     .when(
-      !magnified
-        && width > 640.
+      width
+        > if magnified || self.model.picture_point() {
+          815.
+        } else {
+          640.
+        }
         && self.model.source.is_none()
         && !self.preview.showing_transition()
         && !self.model.observing()
@@ -76,7 +88,7 @@ impl Review {
       |b| b.child(mono(caption.to_owned(), color, 11.)),
     )
     .when(magnified, |b| {
-      b.child(mono(self.display_scale().label(), color, 11.).flex_none())
+      b.child(mono(displayed.label(), color, 11.).flex_none())
     })
     .when(width > 510., |b| b.child(Icon::Down.draw(color, 11.)))
     .on_click(cx.listener(|v, _, _, c| {
@@ -182,7 +194,15 @@ impl Review {
             .w_full()
             .px_2()
             .h(px(29.))
-            .child(strong("Display", TEXT, 12.))
+            .child(strong(
+              if self.model.point_scale().is_some() {
+                "Follow zoom"
+              } else {
+                "Display"
+              },
+              TEXT,
+              12.,
+            ))
             .child(space())
             .child(txt(
               if self.model.point_scale().is_some() {
@@ -197,6 +217,9 @@ impl Review {
             )),
         )
         .child(choices);
+    }
+    if self.model.picture_point() && self.model.viewpoints() == crate::model::Viewpoints::Film {
+      panel = panel.child(self.point_sampling_panel());
     }
     let current = self.monitor_dimensions();
     panel = panel.child(

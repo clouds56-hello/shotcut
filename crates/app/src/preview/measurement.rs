@@ -20,13 +20,43 @@ pub(crate) struct ShownPoint {
   pub image: [f64; 2],
   pub weight: f32,
   #[serde(skip)]
+  sampling: Option<PointSampling>,
+  #[serde(skip)]
   mode: Mode,
+}
+
+/// Pixels on the displayed preview surface per taking-frame pixel.
+/// The two axes can differ slightly after fitting to an integer gate.
+/// This is a geometric estimate, independent of manual display zoom,
+/// later image processing or the resolution of the original drawing.
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct PointSampling {
+  pub shot_size: Size,
+  pub pixel_scale: [f64; 2],
+  pub shot_radius_px: Option<f64>,
+  pub preview_radius_px: Option<[f64; 2]>,
+}
+
+struct Projection {
+  image: [f64; 2],
+  pixel_scale: [f64; 2],
+}
+
+impl Projection {
+  fn sampling(&self, shot_size: Size, shot_radius_px: Option<f64>) -> PointSampling {
+    PointSampling {
+      shot_size,
+      pixel_scale: self.pixel_scale,
+      shot_radius_px,
+      preview_radius_px: shot_radius_px.map(|r| self.pixel_scale.map(|s| s * r)),
+    }
+  }
 }
 
 /// Project the complete shot gate into the same rounded intermediate
 /// rectangle used by the renderer. Canvas can reveal points beyond
 /// the photographed area. A letterbox cannot.
-fn image_position(gate: [f64; 2], shot: Size, target: Size, ratio: f64) -> Option<[f64; 2]> {
+fn image_position(gate: [f64; 2], shot: Size, target: Size, ratio: f64) -> Option<Projection> {
   let inner = review_render::fitted_gate(shot, target).ok()?;
   let scale = [
     f64::from(inner.width) / f64::from(target.width),
@@ -40,7 +70,13 @@ fn image_position(gate: [f64; 2], shot: Size, target: Size, ratio: f64) -> Optio
     }
     image[i] = (p - 0.5) * scale[i] + 0.5;
   }
-  Some(image)
+  Some(Projection {
+    image,
+    pixel_scale: [
+      ratio * f64::from(inner.width) / f64::from(shot.width),
+      ratio * f64::from(inner.height) / f64::from(shot.height),
+    ],
+  })
 }
 
 impl ShownPoint {
@@ -80,7 +116,10 @@ impl ShownPoint {
       // has no authored camera, gate or optical reading.
       picture.camera.project(point.world, *size, picture.size)?
     };
-    let image = image_position(position, picture.size, target, ratio)?;
+    let projection = image_position(position, picture.size, target, ratio)?;
+    let depth = sample
+      .camera
+      .map(|c| c.point_depth(point.world, *size, picture.size));
     Some(Self {
       scope: query.scope.clone(),
       at: sample.at,
@@ -91,11 +130,10 @@ impl ShownPoint {
       input: source.clone(),
       uv: anchor.uv,
       world: point.world,
-      depth: sample
-        .camera
-        .map(|c| c.point_depth(point.world, *size, picture.size)),
+      depth,
+      sampling: depth.map(|d| projection.sampling(picture.size, d.blur_radius_px)),
       gate: point.gate,
-      image,
+      image: projection.image,
       weight: 1.,
       mode,
     })
@@ -174,6 +212,10 @@ impl Preview {
     self.projected_mark(m, reference)
   }
 
+  pub(crate) fn point_sampling(&self, m: &Model, reference: bool) -> Option<PointSampling> {
+    self.projected_mark(m, reference)?.sampling
+  }
+
   pub(crate) fn point_follow(&self, m: &Model) -> Option<crate::magnify::Follow> {
     let scale = m.point_scale()?;
     let center = |side| self.projected_mark(m, side).map(|p| p.image);
@@ -218,9 +260,21 @@ mod tests {
       height: 501,
     };
     let at = image_position([0., 0.], wide, square, 1.).unwrap();
-    assert_eq!(at, [0., 0.5 - 141. / 501.]);
+    assert_eq!(at.image, [0., 0.5 - 141. / 501.]);
+    assert_eq!(at.pixel_scale, [501. / 1600., 282. / 900.]);
+    assert_eq!(at.sampling(wide, None).preview_radius_px, None);
+    assert_eq!(
+      at.sampling(wide, Some(2.)).preview_radius_px,
+      Some([501. / 800., 282. / 450.])
+    );
     let side = image_position([1., 0.25], square, wide, 1.).unwrap();
-    assert_eq!(side, [0.5 + 450. / 1600., 0.25]);
+    assert_eq!(side.image, [0.5 + 450. / 1600., 0.25]);
+    let reduced = image_position([0.5, 0.5], wide, wide, 0.6)
+      .unwrap()
+      .sampling(wide, Some(0.75));
+    assert_eq!(reduced.pixel_scale, [0.6, 0.6]);
+    assert_eq!(reduced.shot_radius_px, Some(0.75));
+    assert!((reduced.preview_radius_px.unwrap()[0] - 0.45).abs() < 1e-7);
     assert!(image_position([0.5, -0.2], wide, square, 1.).is_none());
     assert!(image_position([0.5, -0.2], wide, square, 0.65).is_some());
     assert!(image_position([f64::NAN, 0.], wide, square, 1.).is_none());

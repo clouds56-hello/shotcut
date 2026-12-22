@@ -1330,6 +1330,7 @@ impl Review {
       "shown_optics":{"a":p.shown_optics(true),"b":p.shown_optics(false)},
       "shown_motion_point":{"a":p.shown_motion_point(m,true),"b":p.shown_motion_point(m,false)},
       "point_follow":p.point_follow(m),
+      "point_sampling":{"a":p.point_sampling(m,true),"b":p.point_sampling(m,false)},
       "shown_transition":{"a":p.shown_transition(true),"b":p.shown_transition(false)},
       "shown_shot_cameras":p.shown_cameras(),
       "can_compare_shot_original":m.can_compare_shot_original(),
