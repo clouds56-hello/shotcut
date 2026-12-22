@@ -12,6 +12,15 @@ fn brief_duration(time: Time) -> String {
     .map(|s| format!("{}s", s.trim_end_matches('0').trim_end_matches('.')))
     .unwrap_or_else(|| full.trim_end_matches(".00").to_owned())
 }
+
+fn compact_duration(time: Time) -> String {
+  if time >= Time::seconds(60) {
+    brief_duration(Time::seconds(time.as_seconds().round() as u64))
+  } else {
+    brief_duration(time)
+  }
+}
+
 fn duration_label(object: &Object, label: &str, duration: Time, compact: bool) -> String {
   if let Object::Media(m) = object
     && let MediaKind::Frames(frames) = &m.media
@@ -293,8 +302,9 @@ impl Review {
       let parent = path
         .as_deref()
         .and_then(|p| p.rsplit_once('/').map(|(d, _)| d));
-      let source_order =
-        self.library.group(m.scope).selection.order == review_core::SourceOrder::SourceTime;
+      let selection = &self.library.group(m.scope).selection;
+      let source_order = selection.order == review_core::SourceOrder::SourceTime;
+      let trims = self.library.clip_inputs.get(&id).map(|ranges| ranges.len());
       let meta = if let Some(state) = state {
         crate::media_files::state_name(state).to_owned()
       } else if error {
@@ -320,25 +330,53 @@ impl Review {
           .find(|m| m.at == at)
           .map_or("", |m| m.text.as_str());
         format!("{}  ·  {text}", seconds(at))
+      } else if !source_order
+        && let Some(folder) = parent
+        && (self.library.ambiguous.contains(&id) || !self.library.query.is_empty())
+      {
+        folder.to_owned()
+      } else if let Object::Clip(c) = obj
+        && thumb_w < 60.
+      {
+        // Long shared prefixes often hide the recording time in the
+        // name. Retain it beside the duration in the compact browser.
+        let at = elapsed(c.span.start);
+        let start = at.trim_end_matches('0').trim_end_matches('.');
+        format!("{start} · {}", compact_duration(c.span.duration))
       } else if source_order && let Object::Clip(c) = obj {
-        let detail = if self.library.group(m.scope).selection.source.is_some() {
+        let detail = if selection.source.is_some() {
           brief_duration(c.span.duration)
         } else {
           m.label(&c.source)
         };
         format!("{} · {detail}", elapsed(c.span.start))
-      } else if let Some(folder) = parent
-        && (self.library.ambiguous.contains(&id) || !self.library.query.is_empty())
-      {
-        folder.to_owned()
       } else if let Object::Clip(c) = obj {
         let brief = brief_duration(c.span.duration);
-        let original = path
-          .as_deref()
-          .and_then(|p| p.rsplit('/').next())
-          .map(str::to_owned)
-          .unwrap_or_else(|| m.label(&c.source));
+        let original = if self.library.ambiguous.contains(&c.source) {
+          path
+            .as_deref()
+            .and_then(|p| p.rsplit('/').next())
+            .map(str::to_owned)
+            .unwrap_or_else(|| c.source.to_string())
+        } else {
+          m.label(&c.source)
+        };
         format!("{brief} · {original}")
+      } else if let Some(count) = trims
+        && let Object::Media(media) = obj
+      {
+        let clips = count_label(count, "clip");
+        if let MediaKind::Image { size } = media.media {
+          format!("{clips} · {}×{}", size.width, size.height)
+        } else if let Ok(Some(duration)) = m.project.duration(&id) {
+          if thumb_w < 60. {
+            format!("{clips} · {}", compact_duration(duration))
+          } else {
+            format!("{} · {clips}", brief_duration(duration))
+          }
+        } else {
+          clips
+        }
       } else if let Object::Shot(shot) = obj {
         let input = m.label(&shot.source);
         let duration = m
@@ -380,11 +418,12 @@ impl Review {
         entry.name.clone()
       };
       let showing = active.contains(&id);
+      let camera = matches!(obj, Object::Clip(c) if c.suggested_camera.is_some());
       let score = match obj {
         Object::Clip(c) => c.image_quality,
         _ => None,
       };
-      let uses = self.library.uses(m.scope, &id);
+      let uses = self.library.uses(&id);
       let mut tip = match (note, path) {
         (Some(at), _) => format!("Inspect {name} at {meta} ({})", elapsed(at)),
         (_, Some(p)) => format!("Inspect {name} · {p}"),
@@ -399,9 +438,13 @@ impl Review {
       if let Some(q) = score {
         tip.push_str(&format!(" · Image quality {q}/100"))
       }
-      if let Some(n) = uses {
-        tip.push_str(&format!(" · Uses {n}"))
+      if let Some(count) = trims {
+        tip.push_str(&format!(
+          " · {} from this input",
+          count_label(count, "clip")
+        ));
       }
+      uses.describe(&mut tip);
       rows.push(
         self.trace_control(
           format!("source-row-{id}"),
@@ -423,23 +466,17 @@ impl Review {
                   self
                     .source_tile(&tile, thumb_w, thumb_w * 9. / 16.)
                     .relative()
-                    .when_some(
-                      uses.filter(|_| {
-                        self.library.group(m.scope).selection.usage
-                          != Some(review_core::SourceUsage::Unused)
-                      }),
-                      |tile, n| {
-                        tile.child(
-                          mono(format!("×{n}"), TEXT, 10.)
-                            .absolute()
-                            .bottom_0()
-                            .right_0()
-                            .px_1()
-                            .bg(rgba(0x080b10e0))
-                            .rounded_tl(px(3.)),
-                        )
-                      },
-                    ),
+                    .when_some(self.use_badge(&id, uses, Some(selection)), |tile, badge| {
+                      tile.child(
+                        badge
+                          .absolute()
+                          .bottom_0()
+                          .right_0()
+                          .px_1()
+                          .bg(rgba(0x080b10e0))
+                          .rounded_tl(px(3.)),
+                      )
+                    }),
                 )
                 .child(
                   column()
@@ -456,11 +493,10 @@ impl Review {
                     .child(
                       row()
                         .gap_1()
-                        .child(glyph.draw(if showing { MINT } else { DIM }, 12.))
-                        .when(
-                          matches!(obj,Object::Clip(c) if c.suggested_camera.is_some()),
-                          |b| b.child(Icon::Camera.draw(MINT, 12.)),
-                        )
+                        .when(!camera || thumb_w >= 60., |r| {
+                          r.child(glyph.draw(if showing { MINT } else { DIM }, 12.))
+                        })
+                        .when(camera, |r| r.child(Icon::Camera.draw(MINT, 12.)))
                         .child(txt(
                           meta,
                           if error {

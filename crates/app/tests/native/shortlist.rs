@@ -280,3 +280,80 @@ fn recording_selections_work_without_placements_and_follow_trim_changes() -> Res
   assert_eq!(trimmed["token"], moved["token"]);
   app.quit()
 }
+
+/// Counting is a background annotation. A source can have trims without
+/// any authored route, or be used only outside the active sequence.
+#[test]
+fn unfiltered_rows_follow_the_selected_cut_without_hiding_unused_trims() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("row-uses")?;
+  let app = Hidden::open(&dir, &project, 1300, 810, &out)?;
+  let before = app.ready()?;
+  let size = json!({"width":320,"height":180});
+  let clip = |id: &str, start| {
+    json!({"op":"create","id":id,"name":id,
+      "object":{"kind":"clip","source":"ridge",
+        "span":{"start":Time::millis(start),"duration":Time::millis(500)}}})
+  };
+  let added = app.send(json!({"op":"apply","token":before["token"],"edits":[
+    clip("alternate", 1000),clip("spare", 1600),
+    {"op":"create","id":"closer","name":"Closer","object":{"kind":"shot",
+      "size":size,"source":"alternate","duration":Time::millis(500)}},
+    {"op":"create","id":"teaser","name":"Teaser","object":{"kind":"sequence",
+      "size":size,"frame_duration":Time::millis(40),
+      "shots":[{"id":"first","shot":"closer"},{"id":"last","shot":"closer"}]}}
+  ]}))?;
+  let has = |v: &Value, key: &str| v["inspector_rows"]["links"][key].is_array();
+  let scope = |name: &str| app.send(json!({"op":"scope","scope":name}));
+  let tab = |name: &str| app.send(json!({"op":"select_sequence","id":name}));
+  app.wait(|v| v["token"] == added["token"])?;
+  let snapshot = documents(&project)?;
+  scope("clips")?;
+  let first = app.wait(|v| {
+    has(v, "source-here-1-summit")
+      && has(v, "source-total-2-alternate")
+      && has(v, "source-row-spare")
+      && v["ready"] == true
+  })?;
+  assert_eq!(first["sequence"], "film");
+  assert_eq!(first["library_size"], 3);
+  assert!(first["library_filter"]["usage"].is_null());
+  assert!(!has(&first, "source-total-0-spare"));
+  app.capture("other-cut")?;
+  tab("teaser")?;
+  scope("clips")?;
+  let other = app.wait(|v| has(v, "source-here-2-alternate") && has(v, "source-total-1-summit"))?;
+  assert!(!has(&other, "source-here-1-summit"));
+  assert_eq!(other["library_size"], 3);
+  app.send(json!({"op":"select_source","id":"ridge","at":Time::millis(1100)}))?;
+  let seen = app.wait(|v| {
+    v["ready"] == true
+      && has(v, "source-here-3-ridge")
+      && has(v, "trim-here-2-alternate")
+      && has(v, "trim-total-1-summit")
+  })?;
+  assert_eq!(seen["at"], json!(Time::millis(1100)));
+  app.capture("recording")?;
+  tab("film")?;
+  scope("clips")?;
+  app.wait(|v| has(v, "source-here-1-summit"))?;
+  assert_eq!(documents(&project)?, snapshot);
+  let undo = app.send(json!({"op":"undo","token":added["token"]}))?;
+  // The surviving row is identical before and after undo. Wait for the
+  // new list to paint after the model reports its new size.
+  let reverted = app.wait(|v| {
+    v["token"] == undo["token"]
+      && v["library_size"] == 1
+      && v["library_end"] == 1
+      && has(v, "source-here-1-summit")
+      && !has(v, "source-row-alternate")
+      && !has(v, "source-row-spare")
+  })?;
+  app.capture("after-undo")?;
+  assert_eq!(reverted["library_first"], "summit");
+  app.quit()
+}

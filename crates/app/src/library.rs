@@ -87,6 +87,14 @@ pub struct Cue {
   pub member: Option<review_core::FrameMember>,
 }
 
+/// Authored uses across the project and under the selected sequence tab.
+/// Missing counts mean the walk is unfinished or unavailable.
+#[derive(Clone, Copy, Default)]
+pub struct UseCounts {
+  pub project: Option<usize>,
+  pub sequence: Option<usize>,
+}
+
 #[derive(Default)]
 pub struct Library {
   groups: [Group; Scope::ALL.len()],
@@ -106,7 +114,7 @@ pub struct Library {
 impl Library {
   pub fn open(m: &Model, root: &review_media::MediaRoot) -> Self {
     let mut browser = Self::default();
-    browser.counts.poll(m, false, false);
+    browser.counts.poll(m);
     browser.refresh(&m.project, root, false);
     browser.reveal(m);
     browser
@@ -197,26 +205,27 @@ impl Library {
   }
 
   pub fn poll(&mut self, m: &Model) -> bool {
-    let wants = |here| {
-      self
-        .groups
-        .iter()
-        .any(|g| g.selection.counts() && g.selection.here == here)
-    };
-    if self.counts.poll(m, wants(false), wants(true)) {
-      self.filter();
-      true
-    } else {
-      false
+    let (project, sequence) = self.counts.poll(m);
+    if !project && !sequence {
+      return false;
     }
+    // Unfiltered lists are available immediately. A badge update alone
+    // leaves the visible rows, scroll anchor and thumbnail batch intact.
+    if self.groups.iter().any(|group| {
+      let s = &group.selection;
+      s.counts() && if s.here { sequence } else { project }
+    }) {
+      self.filter();
+    }
+    true
   }
 
-  pub fn uses(&self, scope: Scope, id: &Id) -> Option<usize> {
-    let s = &self.group(scope).selection;
-    if !s.counts() {
-      return None;
+  pub fn uses(&self, id: &Id) -> UseCounts {
+    let known = |here| self.counts.get(here).ok().flatten().map(|c| c.count(id));
+    UseCounts {
+      project: known(false),
+      sequence: known(true),
     }
-    Some(self.counts.get(s.here).ok()??.count(id))
   }
 
   fn filter(&mut self) {

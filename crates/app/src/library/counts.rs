@@ -48,17 +48,19 @@ impl Counts {
     self.project.invalidate();
     self.sequence.invalidate();
   }
-  pub fn poll(&mut self, m: &Model, all: bool, single: bool) -> bool {
+  /// Report project and sequence changes independently. Optional row
+  /// annotations must never cause an unrelated list to be filtered again.
+  pub fn poll(&mut self, m: &Model) -> (bool, bool) {
     let changed = self.current != m.sequence;
     if changed {
       self.current.clone_from(&m.sequence);
       self.sequence.invalidate();
     }
-    let global = self.project.poll(m, None, all);
+    let global = self.project.poll(m, None, true);
     let local = self
       .sequence
-      .poll(m, self.current.as_ref(), single && self.current.is_some());
-    global || local || (changed && single)
+      .poll(m, self.current.as_ref(), self.current.is_some());
+    (global, local || changed)
   }
   pub fn get(&self, single: bool) -> Result<Option<&SourceUses>, &str> {
     let walk = if single {

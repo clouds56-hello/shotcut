@@ -66,6 +66,7 @@ impl Review {
         .clip(&entry.id)
         .ok()
         .and_then(|clip| clip.image_quality);
+      let uses = self.library.uses(&entry.id);
       let clock = row()
         .w_full()
         .gap_1()
@@ -74,6 +75,7 @@ impl Review {
         })
         .child(txt(seconds(length), DIM, 10.))
         .child(space())
+        .children(self.use_badge(&entry.id, uses, None))
         .when_some(quality, |r, score| {
           r.child(mono(format!("Q{score}"), SOFT, 10.))
         });
@@ -81,8 +83,9 @@ impl Review {
         id: entry.id.clone(),
         at: local,
       };
-      let open = format!("Open clip · {name}");
-      let (label, action) = if timed {
+      let mut open = format!("Open clip · {name}");
+      uses.describe(&mut open);
+      let (mut label, action) = if timed {
         (
           format!(
             "Seek to {name} · {} – {}",
@@ -94,6 +97,9 @@ impl Review {
       } else {
         (open.clone(), inspect.clone())
       };
+      if timed {
+        uses.describe(&mut label);
+      }
       let entry = clickable(("recording-in", index), label)
         .flex_1()
         .min_w_0()
