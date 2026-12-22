@@ -14,6 +14,7 @@ pub enum Alignment {
 #[serde(rename_all = "snake_case")]
 pub enum Gap {
   NoSource,
+  NoOriginal,
   NoSequence,
   NoPlacement,
   ShortPlacement,
@@ -118,9 +119,10 @@ impl Model {
   }
 
   /// The filmed composite is identical when inspecting either side,
-  /// except for a pane aligned to a particular placement.
+  /// except for a pane aligned to a particular placement or recording.
   pub fn inspection_changes_picture(&self) -> bool {
     self.view_mode() != Mode::Camera
+      || self.shot_original_pair()
       || (self.alignment == Alignment::Placement
         && self
           .reference
@@ -135,17 +137,42 @@ impl Model {
     )
   }
 
-  /// Framing guides are opt-in for this pair. Spatial inspection has
+  pub fn shot_original_pair(&self) -> bool {
+    matches!(
+      self.reference.as_ref().map(|r| &r.source),
+      Some(ReferenceSource::ShotOriginal { .. })
+    )
+  }
+
+  pub fn can_compare_shot_original(&self) -> bool {
+    self.view_mode() == Mode::Camera
+      && !self.reference_only()
+      && match &self.source {
+        Some(id) => self.project.shot_original(id).is_some(),
+        None => self.camera_track.originals > 0,
+      }
+  }
+
+  pub fn shot_pair_expired(&self) -> bool {
+    (self.shot_camera_pair() && !self.can_compare_shot_cameras())
+      || (self.shot_original_pair() && !self.can_compare_shot_original())
+  }
+
+  /// Framing guides are opt-in for each pair. Spatial inspection has
   /// its own preference, which must survive a camera comparison.
   pub fn visible_guides(&self) -> bool {
     match self.reference.as_ref().map(|r| &r.source) {
-      Some(ReferenceSource::ShotCameras { guides }) => *guides,
+      Some(ReferenceSource::ShotCameras { guides } | ReferenceSource::ShotOriginal { guides }) => {
+        *guides
+      }
       _ => self.guides,
     }
   }
   pub fn set_guides(&mut self, visible: bool) {
     match self.reference.as_mut().map(|r| &mut r.source) {
-      Some(ReferenceSource::ShotCameras { guides }) => *guides = visible,
+      Some(ReferenceSource::ShotCameras { guides } | ReferenceSource::ShotOriginal { guides }) => {
+        *guides = visible
+      }
       _ => self.guides = visible,
     }
   }
@@ -163,22 +190,28 @@ impl Model {
 
   /// Keep proposals live only in their own lens comparison. They must
   /// never invalidate the authored film, its sound or its thumbnails.
-  pub(super) fn refresh_shot_cameras(&mut self, old: &Project) -> bool {
-    if !self.shot_camera_pair() {
+  pub(super) fn refresh_shot_pair(&mut self, old: &Project) -> bool {
+    let original = self.shot_original_pair();
+    if !original && !self.shot_camera_pair() {
       return false;
     }
-    if !self.can_compare_shot_cameras() {
+    if self.shot_pair_expired() {
       self.reference = None;
       return true;
+    }
+    if let Some(pair) = &mut self.reference {
+      pair.project = self.project.clone();
+    }
+    if original {
+      // A follows the edited picture, including a change to its input.
+      // The ordinary dependency check already invalidates that picture.
+      return false;
     }
     fn path<'a>(p: &'a Project, id: &Id) -> Option<&'a review_core::CameraSuggestion> {
       let shot = p.shot(id).ok()?;
       p.clip(&shot.source).ok()?.suggested_camera.as_ref()
     }
     let changed = |id: &Id| path(&self.project, id) != path(old, id);
-    if let Some(pair) = &mut self.reference {
-      pair.project = self.project.clone();
-    }
     if let Some(id) = &self.source {
       changed(id)
     } else {
@@ -321,7 +354,30 @@ impl Model {
       .inspect_outgoing
       .as_ref()
       .filter(|_| self.mode != Mode::Camera || alignment == Alignment::Placement);
-    Some(alignment.locate(project, &self.project, id, at, outgoing))
+    let original = reference && self.shot_original_pair();
+    let outgoing = if original {
+      // Position describes the requested sample, including the first
+      // instant of a join where only the outgoing shot contributes.
+      project
+        .cut_at(id, at)
+        .ok()
+        .and_then(|cut| cut.transition_at(at))
+        .filter(|(join, weight)| *weight <= 0. || (*weight < 1. && Some(&join.from) == outgoing))
+        .map(|(join, _)| &join.from)
+    } else {
+      outgoing
+    };
+    Some(
+      alignment
+        .locate(project, &self.project, id, at, outgoing)
+        .and_then(|position| {
+          if original && project.shot_original(&position.cut.shot).is_none() {
+            Err(Gap::NoOriginal)
+          } else {
+            Ok(position)
+          }
+        }),
+    )
   }
   /// Source inspections have their own clock. The sequence stays parked
   /// behind the source and cannot supply the monitor time or duration.

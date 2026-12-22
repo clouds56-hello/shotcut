@@ -85,6 +85,7 @@ pub enum Action {
   },
   CompareFraming {},
   CompareShotCameras {},
+  CompareShotOriginal {},
   StepFramingRange {
     forward: bool,
   },

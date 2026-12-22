@@ -76,6 +76,8 @@ This is a working map of the product. The starting review was based on `c3621da`
 
 ### Recent product review
 
+[Original comparison](agent.md#follow-the-recording-used-by-the-edit) reads the working sample before the shot camera and finishing. [The native checks](../crates/app/tests/native/shot_original.rs) compare it with a neutral render, retain the edited pixels through guide changes, inspect both sides of a dissolve and switch between recordings, stills and composite shots. A [local preview](../crates/app/tests/native/proxies.rs) can cover B while A reads the original.
+
 The [camera comparison](agent.md#compare-the-suggested-camera-with-the-shot-in-the-cut) follows the direct proposal of each placement on a shared clock. [Native inspection](../crates/app/tests/native/framing.rs) covers a held sample, both sides of a join, an unchanged shot, live changes to a proposal and returning to one picture. The [version workflow](../crates/app/tests/native/source_views.rs) distinguishes an absent input or shorter source from a reader failure. It can follow a common input at the displayed instant and return to the parked cut.
 
 The [browser workflow](../crates/app/tests/native/shortlist.rs) separates trims of a recording from authored uses, including uses through nested inputs. The project count remains visible on used inputs. A check indicates a route in the selected sequence. Switching tabs updates the check without filtering out alternatives. The same cues follow a trim back to its recording. Arrangement, ratings and timed observations remain independent. Counts arrive in the background and unavailable walks leave their values unknown. The [current frame list](../crates/app/tests/native/frame_inputs.rs) follows the working sample on the monitor. Compare an overlap using the same recording twice, open an original while a seek is late, follow a nested scene and its motion, hide its artwork, inspect sound, and return to a scrolled, filtered library. Each link must preserve both the displayed position and its own local time.
@@ -174,6 +176,12 @@ Dropping a valid independent change, silently choosing a side, exposing local pa
 
 
 The [ordering test](../crates/core/src/reconcile/order.rs) walks all 8,450 ordered pairs drawn from the subsets and permutations of three shared placements plus a fourth addition with a shared or distinct ID. It caught a moved item being restored after a contested deletion in the same gap as a new item. Reversing the two authors and their decisions must preserve the result. The [transaction checks](../crates/store/tests/history.rs) cover concurrent writers, interrupted event insertion, detaching a working file, divergent histories, snapshot-only advances and publication after an update.
+
+### Compare a finished shot to its recording
+
+From the current picture or the Camera inspector, compare the whole recording with the edited picture in place. Keep the same playback clock and sound through trims, speed maps, holds and transitions. Show which source instant was used, switch the inspected side of a dissolve and keep both clocks attached to the displayed pictures during delayed seeks. Project the evaluated lens onto the source plane, including perspective. Omit a nonfinite gate. Leave a clear gap for a composite, separate from a decoder error or an offline file.
+
+Adapt V1's shared playback clock and exclusive endpoints. Resolve the recording from the working picture already selected for rendering. Compare A with an independent full-frame render and B with the unchanged film. Check an animated crop, a live grade edit, measurements, a local proxy, a still without a clock, a nested shot, a compact window and a session handoff. Toggling the gate must affect only A, keep both files intact and leave the observer preference alone.
 
 ### Compare the edit and the camera separately
 

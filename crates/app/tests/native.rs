@@ -814,6 +814,8 @@ mod trails;
 #[path = "native/optics.rs"]
 mod optics;
 
+#[path = "native/shot_original.rs"]
+mod shot_original;
 #[path = "native/source_views.rs"]
 mod source_views;
 

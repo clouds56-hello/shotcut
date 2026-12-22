@@ -647,3 +647,92 @@ fn a_repeated_shot_keeps_its_own_partial_last_sample() {
   assert_eq!(result.ranges[1].shot_at, ms(15));
   assert_eq!(result.ranges[1].end, ms(210));
 }
+
+#[test]
+fn source_gate_returns_to_the_four_output_corners() {
+  let source = Size {
+    width: 1440,
+    height: 1080,
+  };
+  let gate = Size {
+    width: 1920,
+    height: 1080,
+  };
+  let full = Camera::default().source_gate(source, gate).unwrap();
+  assert!((full.source_margins_px.left + 240.).abs() < 1e-9);
+  assert_eq!(full.source_margins_px.bottom, 0.);
+  assert!(full.source_margins_px.outside());
+  for projection in [
+    Projection::Orthographic,
+    Projection::Perspective { distance: 2100. },
+  ] {
+    let camera = Camera {
+      projection,
+      x: 74.,
+      y: -59.,
+      z: 120.,
+      zoom: 1.7,
+      roll: -14.,
+      yaw: 12.,
+      pitch: 9.,
+      ..Default::default()
+    };
+    let outline = camera.source_gate(source, gate).unwrap();
+    for ([x, y], uv) in outline
+      .corners
+      .into_iter()
+      .zip([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+    {
+      let p = [(x - 0.5) * 1440., (y - 0.5) * 1080., 0.];
+      let actual = camera.project(p, source, gate).unwrap();
+      for (coord, wanted) in actual.into_iter().zip(uv) {
+        assert!((coord - wanted).abs() < 1e-10);
+      }
+    }
+  }
+}
+
+#[test]
+fn source_gate_omits_a_crossing_horizon_and_points_behind_the_eye() {
+  let size = Size {
+    width: 640,
+    height: 360,
+  };
+  let tilted = Camera {
+    yaw: 90.,
+    ..Default::default()
+  };
+  assert!(tilted.source_gate(size, size).is_none());
+  let camera = Camera {
+    projection: Projection::Perspective { distance: 300. },
+    ..Default::default()
+  };
+  assert!(
+    Camera { yaw: 55., ..camera }
+      .source_gate(size, size)
+      .is_none()
+  );
+  assert!(
+    Camera { z: -301., ..camera }
+      .source_gate(size, size)
+      .is_none()
+  );
+  assert!(
+    Camera { yaw: 15., ..camera }
+      .source_gate(size, size)
+      .is_some()
+  );
+}
+
+#[test]
+fn shot_original_follows_a_selection_but_stops_at_a_filmed_clip() {
+  let p = edit(&fixture(),json!([
+    {"op":"create","id":"nested","name":"Second pass","object":{"kind":"shot","source":"repeat","size":{"width":640,"height":360},"duration":t(4)}},
+    {"op":"create","id":"direct","name":"Still","object":{"kind":"shot","source":"photo","size":{"width":640,"height":360},"duration":t(4)}}
+  ])).unwrap();
+  assert_eq!(p.shot_original(&id("tracked")), Some(&id("video")));
+  assert_eq!(p.shot_original(&id("direct")), Some(&id("photo")));
+  for key in ["nested", "repeat", "selection", "sound", "film"] {
+    assert_eq!(p.shot_original(&id(key)), None);
+  }
+}

@@ -83,6 +83,13 @@ fn local_previews_follow_the_painted_frame_and_keep_the_selection_intact() -> Re
   assert_eq!(pair["b_inputs"]["proxies"], 1);
   app.capture("pair")?;
   app.send(json!({"op":"compare","revision":null}))?;
+  app.send(json!({"op":"compare_shot_original"}))?;
+  let original_pair = app.ready()?;
+  assert_eq!(original_pair["a_inputs"]["originals"], 1);
+  assert_eq!(original_pair["a_inputs"]["proxies"], 0);
+  assert_eq!(original_pair["b_inputs"]["proxies"], 1);
+  assert_eq!(original_pair["shown_original"]["source"], "ridge");
+  app.send(json!({"op":"compare","revision":null}))?;
   app.send(json!({"op":"select_source","id":"ridge","at":seek(1,2)["at"]}))?;
   let recording = app.ready()?;
   assert_eq!(recording["b_inputs"]["originals"], 1);

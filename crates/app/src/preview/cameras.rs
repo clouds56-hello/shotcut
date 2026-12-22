@@ -1,7 +1,112 @@
 //! Read framing from the exact resolved pictures sent to the renderer.
-//! Only the reference pane borrows a suggested lens. The shot graph,
+//! Only the reference pane switches to a proposal or the original. The shot graph,
 //! input samples, grade stack and both transition clocks stay untouched.
 use super::*;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum CameraPair {
+  None,
+  Clip,
+  Suggestion,
+  Original,
+}
+
+impl CameraPair {
+  pub(super) fn for_view(m: &Model) -> Self {
+    match m.reference.as_ref().map(|r| &r.source) {
+      Some(model::ReferenceSource::ShotOriginal { .. }) => Self::Original,
+      Some(model::ReferenceSource::ShotCameras { .. }) => Self::Suggestion,
+      Some(model::ReferenceSource::ClipFraming { .. }) => Self::Clip,
+      _ => Self::None,
+    }
+  }
+}
+
+/// Preserve the clocks and lens that produced the displayed pair, even
+/// when the playhead has already moved to another side of a transition.
+#[derive(serde::Serialize)]
+pub(crate) struct OriginalSample {
+  pub placement: Option<Id>,
+  pub shot: Id,
+  pub at: Time,
+  pub source: Id,
+  pub source_at: Option<Time>,
+  pub clip: Option<Id>,
+  pub clip_at: Option<Time>,
+  pub size: Size,
+  pub gate: Size,
+  pub camera: review_core::Camera,
+  pub outline: Option<review_core::SourceGate>,
+}
+
+impl ViewSample {
+  fn selected_picture(&self, outgoing: Option<&Id>) -> Option<(Option<&Id>, &Picture)> {
+    match self {
+      Self::Sequence(frame, _) => {
+        // A zero-weight side is absent. Use the incoming picture unless
+        // the reviewer is inspecting a contributing outgoing placement.
+        let (placement, picture) = frame
+          .pictures()
+          .max_by_key(|(id, _)| Some(*id) == outgoing)?;
+        Some((Some(placement), picture))
+      }
+      Self::Picture(picture, placement) => Some((placement.as_ref(), picture)),
+    }
+  }
+}
+
+impl<'a> Pane<'a> {
+  /// Use B's exact resolved media sample. Neither the proposal nor a
+  /// second evaluation of retiming can change the source clock on A.
+  pub(super) fn original(&self, outgoing: Option<&Id>) -> Option<(Self, Box<OriginalSample>)> {
+    let (placement, picture) = self.sample.as_ref().ok()?.selected_picture(outgoing)?;
+    let review_core::Content::Media { input, size } = &picture.content else {
+      return None;
+    };
+    let p = self.project;
+    if p.shot_original(&picture.shot) != Some(&input.media) {
+      return None;
+    }
+    let source_at = p.duration(&input.media).ok().flatten().map(|_| input.at);
+    let clip_at = input
+      .clip
+      .as_ref()
+      .and_then(|id| input.at.sample_since(p.clip(id).ok()?.span.start).ok());
+    let mapping = Box::new(OriginalSample {
+      placement: placement.cloned(),
+      shot: picture.shot.clone(),
+      at: picture.at,
+      source: input.media.clone(),
+      source_at,
+      clip: input.clip.clone(),
+      clip_at,
+      size: *size,
+      gate: picture.size,
+      camera: picture.camera,
+      outline: picture.camera.source_gate(*size, picture.size),
+    });
+    let sample = p
+      .source_picture(&input.media, source_at.unwrap_or_default())
+      .map(|source| ViewSample::Picture(Box::new(source), None))
+      .map_err(Into::into);
+    Some((
+      Self {
+        project: p,
+        reference: true,
+        sample,
+      },
+      mapping,
+    ))
+  }
+}
+
+impl Preview {
+  pub(crate) fn shown_original(&self) -> Option<&OriginalSample> {
+    let frame = self.latest.as_ref()?;
+    frame.reference.as_ref()?.as_ref().ok()?;
+    frame.original.as_deref()
+  }
+}
 
 #[derive(serde::Serialize)]
 pub(crate) struct CameraSample {

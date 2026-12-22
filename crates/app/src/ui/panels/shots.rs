@@ -634,11 +634,84 @@ impl Review {
       .child(self.trace_control("open-shot", div().w_full().flex_none().child(open)))
   }
 
+  pub(super) fn original_button(&self, compact: bool, cx: &mut Context<Self>) -> Option<Div> {
+    let m = &self.model;
+    let active = m.shot_original_pair();
+    if !m.can_compare_shot_original() || (m.reference.is_some() && !active) {
+      return None;
+    }
+    let (help, action) = if active {
+      (
+        "End original comparison    B",
+        Action::Compare { revision: None },
+      )
+    } else {
+      (
+        "Compare the full original with the edit at this frame",
+        Action::CompareShotOriginal {},
+      )
+    };
+    if compact {
+      let key = "frame-original";
+      let control = button(cx, key, Icon::Compare, help, active, action).size(px(24.));
+      return Some(self.trace_control(key, div().flex_none().child(control)));
+    }
+    let key = "compare-shot-original";
+    let label = if active {
+      "End original comparison"
+    } else if m.can_compare_shot_cameras() {
+      "Original"
+    } else {
+      "Compare original"
+    };
+    Some(self.comparison_button(key, label, help.into(), active, action, cx))
+  }
+
+  fn comparison_button(
+    &self,
+    key: &'static str,
+    label: &'static str,
+    help: String,
+    active: bool,
+    action: Action,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let color = if active { MINT } else { BLUE };
+    let control = clickable(key, help)
+      .h(px(25.))
+      .gap_1()
+      .px_1()
+      .rounded(px(4.))
+      .w_full()
+      .bg(rgb(if active { SELECTED } else { RAISED }))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(Icon::Compare.draw(color, 15.).flex_none())
+      .child(strong(label, color, 11.5))
+      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+    self.trace_control(key, div().min_w_0().flex_1().child(control))
+  }
+
   fn shot_camera_control(&self, id: &Id, cx: &mut Context<Self>) -> Option<Div> {
     let m = &self.model;
     let active = m.shot_camera_pair();
+    let original = self.original_button(false, cx);
     if !m.can_compare_shot_cameras() || (m.reference.is_some() && !active) {
-      return None;
+      return original.map(|button| {
+        let mut panel = column().flex_none().child(row().flex_none().child(button));
+        if m.shot_original_pair()
+          && let Some(input) = self.preview.shown_original()
+        {
+          panel = panel
+            .child(field("Shot", m.label(&input.shot)))
+            .child(field("Original", m.label(&input.source)));
+          if input.outline.is_none() && m.visible_guides() {
+            panel = panel.child(detail(
+              "The shot frame does not fully meet the recording plane.",
+            ));
+          }
+        }
+        panel
+      });
     }
     let has = m.project.shot_has_suggestion(id);
     let key = "compare-shot-cameras";
@@ -659,7 +732,9 @@ impl Review {
         )
       };
       (
-        if has {
+        if original.is_some() {
+          "Suggestion"
+        } else if has {
           "Compare suggestion"
         } else {
           "Compare other shots"
@@ -668,21 +743,12 @@ impl Review {
         Action::CompareShotCameras {},
       )
     };
-    let color = if active { MINT } else { BLUE };
-    let control = clickable(key, help)
-      .h(px(25.))
-      .gap_1()
-      .px_1()
-      .rounded(px(4.))
-      .w_full()
-      .bg(rgb(if active { SELECTED } else { RAISED }))
-      .hover(|s| s.bg(rgb(HOVER)))
-      .child(Icon::Compare.draw(color, 15.))
-      .child(strong(name, color, 11.5))
-      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
-    let mut panel = column()
+    let choices = row()
       .flex_none()
-      .child(self.trace_control(key, div().w_full().flex_none().child(control)));
+      .gap_1()
+      .when_some(original, |r, control| r.child(control))
+      .child(self.comparison_button(key, name, help, active, action, cx));
+    let mut panel = column().flex_none().child(choices);
     if active {
       panel = panel.child(self.guide_controls(cx));
     }

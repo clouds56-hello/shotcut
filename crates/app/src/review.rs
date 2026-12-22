@@ -1133,11 +1133,6 @@ impl Review {
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "input_timing":m.inspected_timing(),"speed_rows":m.speed_rows.len(),
-      "camera_keys":m.camera_track.count,
-      "suggested_shots":m.suggested_shots(),
-      "shown_shot_cameras":p.shown_cameras(),
-      "shown_guide":p.guide_status(m),
-      "framing_review":self.framing.status(m),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
         "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),
@@ -1163,7 +1158,17 @@ impl Review {
       "solo":m.visibility.solo.as_ref().map(|s|s.key()),
       "solo_scope":m.visibility.solo.as_ref().map(|s|s.scope()),
       "solo_frame":{"a":p.solo_frame(true),"b":p.solo_frame(false)},
+    });
+    let framing = json!({
+      "camera_keys":m.camera_track.count,
+      "suggested_shots":m.suggested_shots(),
+      "shown_shot_cameras":p.shown_cameras(),
+      "can_compare_shot_original":m.can_compare_shot_original(),
+      "shown_original":p.shown_original(),
+      "shown_guide":p.guide_status(m),
+      "framing_review":self.framing.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
+      "suggested_frame":m.source.as_ref().and_then(|id|m.project.camera_suggestion_at(id,m.current(),None).ok()),
     });
     let playback = json!({
       "proxy":self.proxies.status(m), "a_inputs":p.inputs(true), "b_inputs":p.inputs(false),
@@ -1184,7 +1189,6 @@ impl Review {
       "audio_buffering":t.buffering,"audio_rebuffers":t.rebuffers,"muted":t.muted,"audio_peak":t.peak,
       "table_space":m.source.as_ref().filter(|id|m.is_table(id)).map(|_|m.table_space),
       "clip_view":m.suggestion().map(|_|m.clip_view),
-      "suggested_frame":m.source.as_ref().and_then(|id|m.project.camera_suggestion_at(id,m.current(),None).ok()),
       "color_warnings":p.warnings,
       "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
       "color_panel":self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),"grade_uses":self.shown_grades(),
@@ -1217,8 +1221,10 @@ impl Review {
       "library_end":self.library.group(m.scope).visible.end,
       "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.history_open(),
     });
-    if let Value::Object(playback) = playback {
-      status.as_object_mut().unwrap().extend(playback);
+    for section in [framing, playback] {
+      if let Value::Object(fields) = section {
+        status.as_object_mut().unwrap().extend(fields);
+      }
     }
     #[cfg(feature = "visual-tests")]
     if self.offscreen {
@@ -1291,6 +1297,7 @@ impl Review {
     let mut thumbs = false;
     let scrubbing = matches!(action, Scrub { .. });
     let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
+    let inspecting_side = matches!(action, InspectTransition { .. });
     let time_only = matches!(
       action,
       Seek { .. } | Step { .. } | SelectShot { .. } | StepFramingRange { .. }
@@ -1681,26 +1688,38 @@ impl Review {
         self.reveal_camera_comparison();
         reposition = true;
       }
-      CompareShotCameras {} => {
+      CompareShotCameras {} | CompareShotOriginal {} => {
+        let original = matches!(action, CompareShotOriginal {});
         ensure!(
           self.model.reference.is_none(),
           "Finish the current comparison first"
         );
         ensure!(!self.versions.busy(), "Wait for History to finish");
-        ensure!(
-          self.model.can_compare_shot_cameras(),
-          "Open a shot or sequence with suggested cameras in Camera view"
-        );
+        let source = if original {
+          ensure!(
+            self.model.can_compare_shot_original(),
+            "Open a shot or sequence filming a recording or image in Camera view"
+          );
+          model::ReferenceSource::ShotOriginal { guides: false }
+        } else {
+          ensure!(
+            self.model.can_compare_shot_cameras(),
+            "Open a shot or sequence with suggested cameras in Camera view"
+          );
+          model::ReferenceSource::ShotCameras { guides: false }
+        };
         self.alternatives.cancel();
         self.versions.reset_pair();
         self.model.alignment = model::Alignment::Placement;
         self.model.alignment_pinned = false;
         self.model.reference = Some(model::Reference {
-          source: model::ReferenceSource::ShotCameras { guides: false },
+          source,
           project: self.model.project.clone(),
         });
         self.comparison_changed();
-        self.reveal_camera_comparison();
+        if !original {
+          self.reveal_camera_comparison();
+        }
       }
       CompareFraming {} => {
         ensure!(
@@ -1927,7 +1946,10 @@ impl Review {
       ResetPreview {} => {
         self.model.motion_trails = false;
         self.model.clip_view = model::ClipView::Original;
-        if self.model.framing_pair() || self.model.shot_camera_pair() {
+        if self.model.framing_pair()
+          || self.model.shot_camera_pair()
+          || self.model.shot_original_pair()
+        {
           self.compare_version(None)?;
         }
         self.show_warnings = false;
@@ -2306,7 +2328,7 @@ impl Review {
       self.leave_comment(window, cx);
     }
     if (self.model.framing_pair() && prior_subject != self.model.subject())
-      || (self.model.shot_camera_pair() && !self.model.can_compare_shot_cameras())
+      || self.model.shot_pair_expired()
     {
       self.compare_version(None)?;
     }
@@ -2367,11 +2389,12 @@ impl Review {
       if scrubbing {
         self.preview.scrub(&self.model);
       } else {
-        let change = if time_only
-          && !new_view
-          && !reframe
-          && (!side_changed || !self.model.inspection_changes_picture())
-        {
+        // A recording pair retains its own source time, placement and
+        // gate. Keep it together when switching sides or leaving a join.
+        let keep_pair = self.model.shot_original_pair() && (time_only || inspecting_side);
+        let seek =
+          time_only && !reframe && (!side_changed || !self.model.inspection_changes_picture());
+        let change = if !new_view && (keep_pair || seek) {
           FrameChange::Seek
         } else {
           FrameChange::Replace

@@ -244,9 +244,26 @@ Read a filmed input's camera cues in shot-local time. The result groups simultan
 
 Camera diamonds use the same cue times as the inspector's previous and next key controls. At a join, each row keeps its own side of the blend. Close keys share a marker until you zoom in. Click a group again to cycle its keys. The inspector arrows can also step through individual keys. Navigating a camera key never changes the project or working token.
 
+### Follow the recording used by the edit
+
+Over the native connection, choose Camera view on a sequence or a single shot. Check `view.can_compare_shot_original` before opening a pair. A sequence needs at least one shot that directly films a video, image sequence or still, optionally through a clip. Close any existing comparison first.
+
+```json
+{"op":"compare_shot_original"}
+{"op":"guides","visible":true}
+{"op":"view"}
+{"op":"compare","revision":null}
+```
+
+While `reference.kind` is `shot_original`, the left pane uses original media even if the right uses a proxy. B still plays the working edit with its post stack, monitor overrides and sound. The comparison supplies no separate soundtrack. Seeking, playback, changing a guide or inspecting a dissolve are view operations. Editing the live camera or grade updates the pair.
+
+Read `shown_original` for the displayed sample. `shown_a_at` and `shown_b_at` use the common presentation clock. `placement`, `shot` and shot-local `at` identify the contributing picture. `clip` and `clip_at` describe the selection when present. `source` and `source_at` identify the original and the time after retiming and trims. An untimed still has a null source time. `size` and `gate` are the source and output dimensions. `camera` is the evaluated taking camera. `outline.corners` are normalized source coordinates in gate order from top left. Negative `outline.source_margins_px` values indicate overrun. A projection crossing the horizon has no finite outline. A held pair keeps its old reading until both panes advance.
+
+During a transition, use `inspect_transition` with the contributing placement. At zero weight only the other shot supplies an image. Titles, scenes and rendered shots inside clips have no single original. A mixed sequence keeps B playing through those intervals with `shown_original` null. The requested side reports `a_gap` as `no_original`. Use `frame_inputs` to inspect individual layers. Leaving Camera view closes the pair.
+
 ### Compare the suggested camera with the shot in the cut
 
-In Camera view, open a shot or a sequence and choose **Compare suggestion** in the inspector's Camera section. Each placement uses its own input time, including the trim offset, retiming and holds. The left image previews the suggested lens on the shot's output size. The right keeps the authored camera and its constraints. Both use the same source samples, overlays, grades and transitions. At a dissolve each contributing shot resolves its own lens before compositing. A shot without a direct suggestion keeps its existing camera on both sides. A clip containing a rendered shot is a flat image for this comparison. Its internal camera stays intact.
+In Camera view, open a shot or a sequence and choose **Suggestion** or **Compare suggestion** in the inspector's Camera section. Each placement uses its own input time, including the trim offset, retiming and holds. The left image previews the suggested lens on the shot's output size. The right keeps the authored camera and its constraints. Both use the same source samples, overlays, grades and transitions. At a dissolve each contributing shot resolves its own lens before compositing. A shot without a direct suggestion keeps its existing camera on both sides. A clip containing a rendered shot is a flat image for this comparison. Its internal camera stays intact.
 
 ```json
 {"op":"shot_framing_at","id":"opening","at":{"ticks":3,"scale":4}}
@@ -273,7 +290,7 @@ Use `framing_ranges` to check a sequence on its output clock or a standalone sho
 - Each range belongs to one placement. Its `start`, exclusive `end` and `peak_at` use the requested clock. The peak is the first sample with the largest distance past any edge of the authored frame, measured in shot pixels before compositing. `shot_at` and `clip_at` give both local times at that peak. A standalone shot has a null placement. Ranges are ordered by peak time.
 - Page boundaries split continuous runs. Join touching fragments of the same placement, keeping the larger `pixels` reading and its local times. Keep the earlier peak on a tie.
 
-In Camera view, choose **Compare suggestion**. Amber marks on the Camera track or the open shot's seek bar show those intervals. The two arrows beside **Guide outside** pause playback and visit each peak. At a shared time the inspector can switch sides of a dissolve without moving the playhead. The shot's camera note gives context for the measurement.
+In Camera view, choose **Suggestion** or **Compare suggestion**. Amber marks on the Camera track or the open shot's seek bar show those intervals. The two arrows beside **Guide outside** pause playback and visit each peak. At a shared time the inspector can switch sides of a dissolve without moving the playhead. The shot's camera note gives context for the measurement.
 
 ```jsonl
 {"op":"compare_shot_cameras"}
@@ -1034,7 +1051,7 @@ In the four-way example, send these operations individually.
 
 Wait for the frame. `shown_filming.b` identifies `detail` at 0.75 seconds. `input_timing.input` is 4.25 seconds inside the scene. `shown_filming.a` uses the other clip's own in point, or is null when A has no underlying filming to inspect. Use `motion_path` with the source scope and clip-local time for the same reading independently of playback. A `clip_view` or `compare_framing` request returns to shot output to preview a suggestion. All of these actions leave the working token intact.
 
-After a `seek`, `step` or `select_shot`, `view.at` names the requested position. Inside the same view, the previous picture can remain visible with `ready: false`. The green counter below the monitor follows `shown_at`. The timeline playhead and source scrubber follow `at`. Each comparison caption uses the mapped time of its own picture, `shown_a_at` or `shown_b_at`. Wait for `ready` and check the pane for a gap or error before inspecting the new picture. For a variable-rate recording, `sample_at` is the beginning of the selected sample and can precede `shown_at`. It is unavailable during a jump. Repeated steps can accumulate in `pending_steps` while the reader finds their actual neighboring times.
+After a `seek`, `step` or `select_shot`, `view.at` names the requested position. Inside the same view, the previous picture can remain visible with `ready: false`. The green counter below the monitor follows `shown_at`. The timeline playhead and source scrubber follow `at`. Comparison captions use `shown_a_at` and `shown_b_at`. In an original comparison the left caption shows the recording clock, `shown_original.source_at`, instead. Wait for `ready` and check the pane for a gap or error before inspecting the new picture. For a variable-rate recording, `sample_at` is the beginning of the selected sample and can precede `shown_at`. It is unavailable during a jump. Repeated steps can accumulate in `pending_steps` while the reader finds their actual neighboring times.
 
 In Scene or a spatial source, `orbit` accepts `yaw` from −180 to 180, `pitch` from −90 to 90 and `zoom` from 0.1 to 8. `view.observer` gives the requested angle. `view.shown_observer` gives the angle of the displayed Scene picture, or null when there is none. A moving observer can have `shown_at == at` and still be waiting for a new angle. Wait for `ready` and check the displayed angle when inspecting a specific projection. A Scene paint in `finish_trace` includes the displayed `observer` and the `requested_observer` at that paint. An unfilmed asset reports `observer.include_camera` as false. Use `{"op":"preview_light","scene":"station","light":"moon","enabled":false}` to inspect the fill without the moon. `view.disabled_lights` lists the overrides. `reset_preview` restores the preview and current observer without writing an edit.
 

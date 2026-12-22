@@ -294,6 +294,10 @@ fn open_reference(doc: &Document, source: ReferenceSource) -> Result<Reference> 
       );
       return crate::alternatives::open_snapshot(active, name.clone(), status.clone());
     }
+    ReferenceSource::ShotOriginal { .. } => {
+      ensure!(m.can_compare_shot_original(), "Missing shot original");
+      m.project.clone()
+    }
     ReferenceSource::ShotCameras { .. } => {
       ensure!(m.can_compare_shot_cameras(), "Missing shot framing");
       m.project.clone()

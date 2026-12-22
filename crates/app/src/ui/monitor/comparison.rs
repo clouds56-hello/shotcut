@@ -20,6 +20,25 @@ pub(super) fn badge(source: &ReferenceSource, reference: bool, compact: bool) ->
 }
 
 impl Review {
+  pub(super) fn original_label(&self, reference: bool) -> String {
+    if !reference {
+      return if self.model.source.is_some() {
+        "Shot"
+      } else {
+        "In edit"
+      }
+      .into();
+    }
+    let Some(input) = self.preview.shown_original() else {
+      return "Original".into();
+    };
+    let name = self.model.label(&input.source);
+    if self.model.visible_guides() && input.outline.is_none() {
+      return format!("No finite gate · {name}");
+    }
+    format!("Original · {name}")
+  }
+
   pub(super) fn shot_camera_label(&self, reference: bool) -> String {
     let default = if reference { "Suggested" } else { "In edit" };
     let Some(shown) = self.preview.shown_cameras() else {
@@ -56,6 +75,7 @@ impl Review {
       Some(ReferenceSource::Update { .. })
     );
     let label = match gap {
+      Gap::NoOriginal => "No single original",
       Gap::NoPlacement => "No matching shot",
       Gap::ShortPlacement => "Reference shot ended",
       Gap::NoSequence if !reference => "Only in reference",
@@ -72,7 +92,15 @@ impl Review {
       .gap_1()
       .px_1()
       .max_w_full();
-    let link = if matches!(gap, Gap::NoPlacement | Gap::ShortPlacement) {
+    let link = if gap == Gap::NoOriginal && !self.showing_frame_inputs() {
+      Some((
+        "gap-frame-inputs",
+        "View inputs",
+        "See the layers and sources in this picture".into(),
+        Icon::FrameInputs,
+        Action::FrameInputs { open: true },
+      ))
+    } else if matches!(gap, Gap::NoPlacement | Gap::ShortPlacement) {
       Some((
         "gap-at-time",
         "Compare by time",

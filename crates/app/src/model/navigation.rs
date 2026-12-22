@@ -355,6 +355,7 @@ impl Model {
 
   pub fn guide_view(&self) -> bool {
     self.shot_camera_pair()
+      || self.shot_original_pair()
       || self.observing()
       || self.view_mode() == Mode::Canvas && self.viewpoints() == Viewpoints::Film
   }

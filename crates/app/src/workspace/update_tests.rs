@@ -751,16 +751,23 @@ fn handoff_keeps_the_camera_pair_overlay_independent_of_scene_visibility() -> Re
   let m = &mut view.model;
   m.seek(Time::millis(750));
   m.guides = false;
-  m.reference = Some(Reference {
-    source: ReferenceSource::ShotCameras { guides: true },
-    project: m.project.clone(),
-  });
-  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
-  let mut loaded = read(&path)?.0.model;
-  assert!(loaded.shot_camera_pair() && loaded.visible_guides());
-  assert_eq!(loaded.current(), Time::millis(750));
-  loaded.reference = None;
-  assert!(!loaded.visible_guides());
+  for (source, original) in [
+    (ReferenceSource::ShotCameras { guides: true }, false),
+    (ReferenceSource::ShotOriginal { guides: true }, true),
+  ] {
+    view.model.reference = Some(Reference {
+      source,
+      project: view.model.project.clone(),
+    });
+    save_update(&path, &view, Preferences::default(), "abcdef123456")?;
+    let mut loaded = read(&path)?.0.model;
+    assert_eq!(loaded.shot_original_pair(), original);
+    assert_eq!(loaded.shot_camera_pair(), !original);
+    assert!(loaded.visible_guides());
+    assert_eq!(loaded.current(), Time::millis(750));
+    loaded.reference = None;
+    assert!(!loaded.visible_guides());
+  }
   assert_eq!(before, docs()?);
   Ok(())
 }

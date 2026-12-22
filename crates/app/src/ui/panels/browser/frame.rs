@@ -38,7 +38,7 @@ impl Review {
         .child(space())
         .when_some(time, |r, time| r.child(mono(time, SOFT, 10.5).flex_none()))
         .on_click(cx.listener(|v, _, window, c| v.apply(Action::SourceBack {}, window, c)));
-      title = title.child(self.trace_control("frame-back", div().w_full().child(back)));
+      title = title.child(self.trace_control("frame-back", div().min_w_0().flex_1().child(back)));
     } else {
       let label = if pair { "B · Inputs" } else { "This frame" };
       title = title
@@ -47,6 +47,9 @@ impl Review {
         .when(m.duration() > Time::ZERO, |r| {
           r.child(mono(elapsed(at), if held { AMBER } else { SOFT }, 11.).flex_none())
         });
+    }
+    if let Some(original) = self.original_button(true, cx) {
+      title = title.child(original);
     }
     let mut list = column().flex_1().overflow_hidden().p(px(6.));
     if rows == 0 {

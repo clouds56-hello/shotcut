@@ -9,6 +9,7 @@ pub struct CameraTrack {
   pub count: usize,
   /// Number of placements supported by a direct clip framing.
   pub suggested: usize,
+  pub originals: usize,
   pub strips: Vec<CameraStrip>,
   by_shot: BTreeMap<Id, Arc<[Time]>>,
 }
@@ -24,6 +25,7 @@ impl CameraTrack {
   pub fn build(project: &Project, cuts: &[Cut]) -> Self {
     let mut track = Self::default();
     for (index, cut) in cuts.iter().enumerate() {
+      track.originals += usize::from(project.shot_original(&cut.shot).is_some());
       track.suggested += usize::from(project.shot_has_suggestion(&cut.shot));
       let keys = track
         .by_shot

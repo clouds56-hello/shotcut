@@ -1,4 +1,4 @@
-//! Show the proposed shot over the upright source. Clip the mask and
+//! Show either the authored or proposed shot over the upright source. Clip the mask and
 //! outline independently so an off-frame edge never looks like an
 //! authored crop on the boundary of the input.
 use super::*;
@@ -181,14 +181,22 @@ pub(super) fn subject(window: &mut Window, rect: Rect, guide: &crate::preview::P
 }
 
 pub(super) fn draw(window: &mut Window, rect: Rect, frame: &review_core::SuggestedFrame) {
-  let point = |p: [f64; 2]| p.map(|v| v as f32);
-  let gate = frame.corners.map(point);
-  let target = frame.subject.map(|rect_uv| {
-    guide_segments(
+  gate(window, rect, frame.corners, frame.outside);
+  if let Some(rect_uv) = frame.subject {
+    let target = guide_segments(
       rect_uv.map(|v| v as f32),
       [f32::from(rect.size.width), f32::from(rect.size.height)],
-    )
-  });
+    );
+    path(window, rect, target.iter().copied(), 0x1a1009bf, 3.2);
+    path(window, rect, target, 0xffc268ff, 1.4);
+  }
+}
+
+pub(super) fn gate(window: &mut Window, rect: Rect, corners: [[f64; 2]; 4], outside: bool) {
+  let gate = corners.map(|p| p.map(|v| v as f32));
+  if !gate.iter().flatten().all(|v| v.is_finite()) {
+    return;
+  }
   // GPUI fills nested contours using even-odd parity.
   let mut mask = PathBuilder::fill();
   let clipped = visible_gate(gate);
@@ -210,17 +218,9 @@ pub(super) fn draw(window: &mut Window, rect: Rect, frame: &review_core::Suggest
     window,
     rect,
     visible(),
-    if frame.outside {
-      0xff866fff
-    } else {
-      0x5bf1d5ff
-    },
+    if outside { 0xff866fff } else { 0x5bf1d5ff },
     1.65,
   );
-  if let Some(target) = target {
-    path(window, rect, target.iter().copied(), 0x1a1009bf, 3.2);
-    path(window, rect, target, 0xffc268ff, 1.4);
-  }
 }
 
 #[cfg(test)]

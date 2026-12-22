@@ -92,9 +92,15 @@ In a new First Light project open Clips and select Dawn over the ridge. A camera
 
 Press B from Gate or Framed for a synchronized pair. The left side shows the full frame with guides and the right side shows the framed picture. Use 2 in a pair to put the full frame beside the gate. Press B again to return to a single monitor. The ordinary version comparison remains available through History. Following the source link ends the framing comparison and preserves your place. Escape returns to the clip and its selected view. These controls are for review. Only a [camera edit](agent.md#try-a-suggested-camera-on-a-clip) changes a shot. An adopted path shows Clip time in the shot inspector.
 
+### Compare a shot with the original recording
+
+In Camera view choose **Original** beside **Suggestion** in the inspector. When a shot has no proposed framing, the button reads **Compare original**. You can also choose the split view button in **This frame**. The left pane shows the whole recording at the instant used by the edit. Its clock includes the clip trim and speed changes. The right pane keeps the finished picture and the edit's sound. A pause in the source clock while the edit keeps playing can be an intentional hold.
+
+Press **G** to see the shot boundary on the original. Mint shows a frame inside the source and coral shows a frame extending beyond it. The outline follows the actual lens before overlays and color adjustments. A lens looking across the horizon may have no finite outline. In a dissolve, select either visible shot in the inspector. Only the left pane switches. For a composite with no single recording, choose **View inputs** or read the sources already shown in **This frame**. Press **B** to close the comparison.
+
 ### Check a shot against the proposed lens
 
-In Camera, choose **Compare suggestion** in the inspector. Both sides show the same edit. The left uses the proposed lens where available and the right keeps the shot camera. Press **G** to show the recorded subject mark in both pictures. A mint mark fits inside the frame. Amber means some of the mark extends beyond an edge. For a narrow measurement the dashes indicate its span and short caps mark its visible ends. No line appears in a gap between measurements.
+In Camera, choose **Suggestion** or **Compare suggestion** in the inspector. Both sides show the same edit. The left uses the proposed lens where available and the right keeps the shot camera. Press **G** to show the recorded subject mark in both pictures. A mint mark fits inside the frame. Amber means some of the mark extends beyond an edge. For a narrow measurement the dashes indicate its span and short caps mark its visible ends. No line appears in a gap between measurements.
 
 The arrows beside **Guide outside** visit the largest overrun in each marked interval. During a dissolve choose a shot in the inspector to see its own mark. The measurement comes from the clip and can be approximate. Judge the composition by the pictures. Press **B** to return. Nothing here changes the edit or appears in an export.
 

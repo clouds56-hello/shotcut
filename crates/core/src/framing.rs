@@ -3,7 +3,7 @@
 mod ranges;
 use crate::{
   Animation, Camera, Channel, Clip, Easing, Error, Id, Key, MediaKind, Motion, Object, Project,
-  Property, Size, Time, invalid,
+  Projection, Property, Size, Time, invalid,
 };
 pub use ranges::{FramingRange, FramingRanges};
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,57 @@ impl FrameMargins {
   }
 }
 
+/// Where the evaluated output falls on a flat source. Keep points
+/// outside the recording so the viewer can clip them to the image.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct SourceGate {
+  /// Normalized source coordinates, clockwise from the output's top left.
+  pub corners: [[f64; 2]; 4],
+  pub source_margins_px: FrameMargins,
+}
+
+impl Camera {
+  /// Intersect all four corner rays with the recording plane (world z = 0).
+  /// There is no finite outline when the horizon crosses the image or
+  /// a corner would land behind the perspective eye.
+  pub fn source_gate(self, source: Size, gate: Size) -> Option<SourceGate> {
+    if [source.width, source.height, gate.width, gate.height].contains(&0) {
+      return None;
+    }
+    let fit = self.fit(source, gate);
+    if !fit.is_finite() || fit <= 0. {
+      return None;
+    }
+    let inverse_distance = match self.projection {
+      Projection::Orthographic => 0.,
+      Projection::Perspective { distance } if distance > 0. => distance.recip(),
+      _ => return None,
+    };
+    let [right, down, eye] = self.axes();
+    let mut corners = rectangle([0., 0., 1., 1.]);
+    for point in &mut corners {
+      let [x, y] = in_pixels(*point, gate).map(|v| v / fit);
+      // At local depth z, a point on this ray has coordinates
+      // [x * (1 - z / distance), y * (1 - z / distance), z].
+      let height = x * right[2] + y * down[2];
+      let slope = eye[2] - inverse_distance * height;
+      if slope.abs() <= 1e-10 || slope.signum() != eye[2].signum() {
+        return None;
+      }
+      let z = -(self.z + height) / slope;
+      let scale = self.plane_scale(z)?;
+      *point = normalized(self.world([x / scale, y / scale, z]), source);
+      if !point.iter().all(|v| v.is_finite()) {
+        return None;
+      }
+    }
+    Some(SourceGate {
+      corners,
+      source_margins_px: FrameMargins::measure(corners, source),
+    })
+  }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SuggestedFrame {
   pub clip: Id,
@@ -132,6 +183,21 @@ fn project_guide(
 }
 
 impl Project {
+  /// Return the single file or image sequence filmed by a shot, including
+  /// a trim around that source. Never flatten a scene or a nested render.
+  pub fn shot_original(&self, id: &Id) -> Option<&Id> {
+    let source = &self.shot(id).ok()?.source;
+    let id = self.clip(source).map_or(source, |clip| &clip.source);
+    let Object::Media(media) = &self.get(id).ok()?.object else {
+      return None;
+    };
+    matches!(
+      media.media,
+      MediaKind::Video { .. } | MediaKind::Image { .. } | MediaKind::Frames(_)
+    )
+    .then_some(id)
+  }
+
   /// Do not descend into a rendered shot inside a clip. Its camera is
   /// part of the input image, even when that shot has its own proposal.
   pub fn shot_has_suggestion(&self, id: &Id) -> bool {
@@ -365,12 +431,12 @@ impl Project {
       return Err(invalid(id, "empty frame size"));
     }
     let camera = path.camera(at, size);
-    let scale = camera.fit(size, gate);
-    let corners = rectangle([0., 0., 1., 1.]).map(|uv| {
-      let [x, y] = in_pixels(uv, gate);
-      normalized(camera.world([x / scale, y / scale, 0.]), size)
-    });
-    let source_margins_px = FrameMargins::measure(corners, size);
+    let SourceGate {
+      corners,
+      source_margins_px,
+    } = camera
+      .source_gate(size, gate)
+      .ok_or_else(|| invalid(id, "framing does not meet the source plane"))?;
     let subject = path.subject(at);
     let projected_subject = project_guide(camera, size, gate, subject);
     Ok(SuggestedFrame {

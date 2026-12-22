@@ -92,6 +92,9 @@ fn draw_overlay(
     Overlay::None => (),
     Overlay::Framing(frame) => framing::draw(window, rect, frame),
     Overlay::Subject(guide) => framing::subject(window, rect, guide),
+    Overlay::Original(gate) => {
+      framing::gate(window, rect, gate.corners, gate.source_margins_px.outside())
+    }
     Overlay::Gate { ratio: k, target } => {
       let a = (1. - k) * 0.5;
       let b = 1. - a;
@@ -578,6 +581,8 @@ impl Review {
       let title = match (m.shot_camera_pair(), on) {
         (true, true) => "Hide recorded guides    G",
         (true, false) => "Show the recorded guide through both cameras    G",
+        (false, true) if m.shot_original_pair() => "Hide the shot frame on the original    G",
+        (false, false) if m.shot_original_pair() => "Show the shot frame on the original    G",
         (false, true) => "Hide guides    G",
         (false, false) => "Show guides    G",
       };
@@ -738,6 +743,7 @@ impl Review {
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
         (ReferenceSource::ShotCameras { .. }, side) => self.shot_camera_label(side),
+        (ReferenceSource::ShotOriginal { .. }, side) => self.original_label(side),
         (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {
           "Full frame · Gate"
         } else {
@@ -852,6 +858,14 @@ impl Review {
       } else {
         "pane-title-b"
       };
+      let time = if reference && m.shot_original_pair() {
+        self
+          .preview
+          .shown_original()
+          .and_then(|input| input.source_at)
+      } else {
+        self.preview.shown_time(m, reference)
+      };
       let compact = width < 650.;
       let role = comparison::badge(&other.source, reference, false);
       let listen = format!("Listen to {role} · {choice}");
@@ -881,7 +895,7 @@ impl Review {
             help,
           ))
           .when_some(self.proxy_label(reference), |row, label| row.child(label))
-          .when_some(self.preview.shown_time(m, reference), |row, at| {
+          .when_some(time, |row, at| {
             let label = if let Some((_, local)) = self.preview.shown_filming(m, reference) {
               format!("Shot {}", elapsed(local))
             } else {
@@ -959,13 +973,22 @@ impl Review {
       && m.gap(reference) != Some(Gap::NoSource)
     {
       surface = surface.child(self.plot(id, reference));
-    } else if let Some(gap) = m.gap_at(reference, self.preview.monitor_slot(m)) {
+    } else if let Some(gap) = self.preview.shown_gap(m, reference) {
       surface = surface.child(self.gap_panel(gap, reference, cx));
     } else {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => {
           let mut image = frame.clone();
-          if m.shot_camera_pair() {
+          if reference && m.shot_original_pair() {
+            if m.visible_guides()
+              && let Some(gate) = self
+                .preview
+                .shown_original()
+                .and_then(|input| input.outline)
+            {
+              image.overlay = Overlay::Original(Box::new(gate));
+            }
+          } else if m.shot_camera_pair() {
             if let Some(guide) = self
               .preview
               .guide_sample(m)

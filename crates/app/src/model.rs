@@ -57,6 +57,10 @@ pub enum ClipView {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReferenceSource {
+  ShotOriginal {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    guides: bool,
+  },
   ShotCameras {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     guides: bool,
@@ -110,6 +114,7 @@ impl ReferenceSource {
         | Self::BeforeGrade { .. }
         | Self::ClipFraming { .. }
         | Self::ShotCameras { .. }
+        | Self::ShotOriginal { .. }
     )
   }
 }
@@ -598,7 +603,7 @@ impl Model {
       self.restore_anchor(anchor, self.at);
     }
     self.reconcile_navigation()?;
-    let cameras_changed = self.refresh_shot_cameras(&old);
+    let cameras_changed = self.refresh_shot_pair(&old);
     self.retain_transition_side();
     self.map_occurrences();
     if self.source.is_some() && self.current() >= self.duration() {

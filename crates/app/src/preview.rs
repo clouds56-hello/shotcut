@@ -67,6 +67,7 @@ pub enum Overlay {
   Scene(Arc<Guides>, Option<Arc<trails::Reading>>),
   Framing(Arc<review_core::SuggestedFrame>),
   Subject(Box<ProjectedGuide>),
+  Original(Box<review_core::SourceGate>),
 }
 #[derive(Clone)]
 pub struct Still {
@@ -82,6 +83,7 @@ pub struct Still {
 
 mod cameras;
 mod inputs;
+use cameras::CameraPair;
 pub use cameras::ProjectedGuide;
 pub(crate) use inputs::{FrameInput, InputRole};
 mod observer;
@@ -123,8 +125,7 @@ struct Request {
   reference: Option<Arc<Project>>,
   mode: Mode,
   clip_view: model::ClipView,
-  original_on_a: bool,
-  suggested_on_a: bool,
+  camera_pair: CameraPair,
   alignment: model::Alignment,
   inspect_outgoing: Option<Id>,
   pose: Observer,
@@ -180,7 +181,7 @@ impl Request {
       || !project.clip(id).is_ok_and(|c| c.suggested_camera.is_some())
     {
       ClipView::Original
-    } else if reference && self.original_on_a {
+    } else if reference && self.camera_pair == CameraPair::Clip {
       if self.clip_view == ClipView::Framed {
         ClipView::Gate
       } else {
@@ -273,13 +274,42 @@ impl Request {
       };
       let raw_source = matches!(&self.subject, Subject::Source(id)
         if project.clip(id).is_err() && project.shot(id).is_err());
-      if reference && self.archived || raw_source {
+      if reference && (self.archived || self.camera_pair == CameraPair::Original) || raw_source {
         engine.with_originals(render)
       } else {
         render(engine)
       }
     });
     Some(result.map_err(MonitorError::from))
+  }
+
+  /// The same monitor tools apply to an isolated recording and a complete
+  /// sequence. Scopes read the unmarked pixels before warnings or guides.
+  fn present(
+    &self,
+    engine: &mut Engine,
+    target: &mut MonitorTarget,
+    frame: &review_render::Rendered,
+    alpha: bool,
+  ) -> Result<(PreviewSurface, Option<ColorReading>)> {
+    let style = if self.warnings {
+      MonitorStyle::Warnings
+    } else if alpha {
+      MonitorStyle::Transparency
+    } else {
+      MonitorStyle::Picture
+    };
+    let mut present =
+      |gpu: &review_render::Gpu| engine.display.present(gpu, frame, style, Some(target));
+    if self.scopes {
+      let (image, report) = engine.renderer.measure_during(frame, present);
+      Ok((
+        image?,
+        Some(report.map(Arc::new).map_err(|e| e.to_string())),
+      ))
+    } else {
+      Ok((present(engine.renderer.gpu())?, None))
+    }
   }
 
   fn render_sample(
@@ -296,24 +326,12 @@ impl Request {
       ViewSample::Sequence(frame, solo) => {
         let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
         anyhow::ensure!(current(), "render superseded");
-        let style = if self.warnings {
-          MonitorStyle::Warnings
-        } else if solo.is_some_and(model::SoloFrame::inspect_alpha) {
-          MonitorStyle::Transparency
-        } else {
-          MonitorStyle::Picture
-        };
-        let mut present =
-          |gpu: &review_render::Gpu| engine.display.present(gpu, &rendered, style, Some(target));
-        let (surface, color) = if self.scopes {
-          let (image, report) = engine.renderer.measure_during(&rendered, present);
-          (
-            image?,
-            Some(report.map(Arc::new).map_err(|e| e.to_string())),
-          )
-        } else {
-          (present(engine.renderer.gpu())?, None)
-        };
+        let (surface, color) = self.present(
+          engine,
+          target,
+          &rendered,
+          solo.is_some_and(model::SoloFrame::inspect_alpha),
+        )?;
         return Ok(Still {
           solo,
           inputs: engine.preview_inputs(),
@@ -373,9 +391,14 @@ impl Request {
         inspection.frame(&picture, &mut pose);
         trails::Reading::capture(project, &picture, &inspection.query)
       });
-    let solo = self
-      .visibility(reference)
-      .picture(project, &mut picture, mode);
+    let original = reference && self.camera_pair == CameraPair::Original;
+    let solo = if original {
+      None
+    } else {
+      self
+        .visibility(reference)
+        .picture(project, &mut picture, mode)
+    };
     let framing = if let Subject::Source(id) = &self.subject
       && self.source_view(project, id, reference) == model::ClipView::Gate
     {
@@ -447,6 +470,10 @@ impl Request {
       }
       _ => None,
     };
+    let alpha = original
+      || matches!(self.subject, Subject::Source(_))
+      || solo.is_some_and(model::SoloFrame::inspect_alpha);
+    let (surface, color) = self.present(engine, target, &frame, alpha)?;
     Ok(Still {
       solo,
       inputs: engine.preview_inputs(),
@@ -455,20 +482,9 @@ impl Request {
           project, self, &picture, placement,
         ))
       }),
-      color: None,
+      color,
       timing,
-      surface: engine.display.present(
-        engine.renderer.gpu(),
-        &frame,
-        if matches!(self.subject, Subject::Source(_))
-          || solo.is_some_and(model::SoloFrame::inspect_alpha)
-        {
-          MonitorStyle::Transparency
-        } else {
-          MonitorStyle::Picture
-        },
-        Some(target),
-      )?,
+      surface,
       size: frame.size,
       overlay,
     })
@@ -656,6 +672,7 @@ struct Displayed {
   image: Option<MonitorImage>,
   reference: Option<MonitorImage>,
   cameras: Box<[cameras::CameraSample]>,
+  original: Option<Box<cameras::OriginalSample>>,
   guide_outgoing: bool,
 }
 
@@ -778,10 +795,17 @@ fn run(
         valid
       };
       let live = job.pane(false, &current);
-      let mut other = job.pane(true, &current);
+      let (mut other, original) = if job.camera_pair == CameraPair::Original {
+        live
+          .as_ref()
+          .and_then(|pane| pane.original(job.inspect_outgoing.as_ref()))
+          .unzip()
+      } else {
+        (job.pane(true, &current), None)
+      };
       let cameras = other
         .as_mut()
-        .filter(|_| job.suggested_on_a)
+        .filter(|_| job.camera_pair == CameraPair::Suggestion)
         .map(Pane::preview_cameras)
         .unwrap_or_default();
       let read = incoming.comparison(
@@ -842,6 +866,7 @@ fn run(
       };
       Ready::Frame(Displayed {
         cameras,
+        original,
         guide_outgoing: false,
         observer: (job.mode == Mode::Scene).then(|| job.pose.into()),
         cost,
@@ -1176,8 +1201,7 @@ impl Preview {
           reference: m.reference.as_ref().map(|r| r.project.clone()),
           alignment: m.alignment,
           clip_view: m.clip_view,
-          original_on_a: m.framing_pair(),
-          suggested_on_a: m.shot_camera_pair(),
+          camera_pair: CameraPair::for_view(m),
           mode: m.view_mode(),
           inspect_outgoing: m.inspect_outgoing.clone(),
           pose: m.pose(),
@@ -1488,7 +1512,19 @@ impl Preview {
       return m.monitor_time(reference);
     }
     self.image(reference)?.as_ref().ok()?;
+    if reference && m.shot_original_pair() {
+      return self.at();
+    }
     m.pane_at(reference, self.at()?)
+  }
+
+  /// A held recording must not turn into a gap when the requested
+  /// side of a dissolve changes, or vice versa.
+  pub(crate) fn shown_gap(&self, m: &Model, reference: bool) -> Option<model::Gap> {
+    if reference && m.shot_original_pair() && self.image(false).is_some() {
+      return self.image(true).is_none().then_some(model::Gap::NoOriginal);
+    }
+    m.gap_at(reference, self.monitor_slot(m))
   }
 
   /// Use the visible slot for labels and links next to the picture.
