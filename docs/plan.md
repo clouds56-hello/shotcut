@@ -784,6 +784,10 @@ The [two-camera check](../crates/app/tests/native/scene_lanes.rs) shows 20 layer
 
 A [dense repeat](../crates/app/src/workspace/update_tests.rs) puts 3,001 keys in a background across 48 shots. The change arrives, the old full projection closes with a reason, and both parts of the glove group remain available across all placements. An explicit request to expand beyond the budget fails without replacing these tracks.
 
+### Review placements in sequence order
+
+V1 used a representative frame for each shot and kept the monitor available. V2 reads the compiled placements for the selected version and uses the current sequence preview for each visible card. The [native checks](../crates/app/tests/native/order.rs) cover repeated shots, a dissolve, a filtered collection, a source open over the timeline, a reorder, a removed film, a manually scrolled long sequence and continuous playback. Verify the frame and lens at the linked time, check that a hidden or filtered library returns intact and preserve the ordered view during a handoff.
+
 ### Browse the edit from inputs to sequences
 
 In the native reviewer a person arriving at an unfamiliar project should find the complete set of assets, clips, scenes and shots in the same left browser. Keep media and reusable artwork together in Assets. Clips are saved selections, Scenes are spaces with their layers, and Shots are filmed results with their own framing and finishing. Give every item one home. Allow shots that are unused or placed twice, and include scenes used only inside an insert. A search can cover all four lists. A row should show a representative image, the item's identity and useful details before the reviewer chooses it. Keep entry points consistent for following sources and returning to the cut. Expose the same distinctions and usage counts to code through the existing source queries.

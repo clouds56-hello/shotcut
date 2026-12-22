@@ -35,8 +35,8 @@ impl Review {
 
   fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     self.show_library = true;
-    if !self.files.open && self.library.frame_inputs {
-      self.library.frame_inputs = false;
+    if !self.files.open && self.library.page != BrowserPage::Collections {
+      self.library.page = BrowserPage::Collections;
       self.thumbnails(None);
     }
     self.sequence_menu = false;
@@ -101,7 +101,7 @@ impl Review {
     {
       return true;
     }
-    if self.showing_frame_inputs() {
+    if self.showing_frame_inputs() || self.showing_order().is_some() {
       return false;
     }
     if !cmd && key == "escape" && self.show_library && !self.files.open {

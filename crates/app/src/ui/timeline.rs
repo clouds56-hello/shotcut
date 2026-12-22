@@ -10,7 +10,7 @@ use crate::timeline::{Layout, Viewport, fraction};
 
 /// Omit a slate only when it repeats this tab's exact shot number.
 /// The full title remains in the tooltip, inspector and library.
-fn shot_caption<'a>(title: &'a str, sequence: Option<&Id>, number: usize) -> &'a str {
+pub(super) fn shot_caption<'a>(title: &'a str, sequence: Option<&Id>, number: usize) -> &'a str {
   let Some((code, name)) = title.split_once(" · ") else {
     return title;
   };
@@ -690,13 +690,13 @@ impl Review {
       .pt(px(23.))
       .gap(px(5.))
       .when(pair, |col| {
-        col.child(track(Icon::Shot, "A · Shots", shot_h, BLUE))
+        col.child(self.order_track(ShotSide::A, "A · Shots", shot_h, cx))
       })
-      .child(track(
-        Icon::Shot,
+      .child(self.order_track(
+        ShotSide::B,
         if pair { "B · Shots" } else { "Shots" },
         shot_h,
-        MINT,
+        cx,
       ))
       .when(show_camera, |col| {
         let label = if m.reference_only() {

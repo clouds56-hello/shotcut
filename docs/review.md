@@ -72,6 +72,16 @@ In First Light, choose **Scenes → Alpine crossing**. The camera button beside 
 
 Follow a link to an input, then use Escape to go back a level or click the active sequence tab to go back to the cut. Returning restores the original collection and row. If you change tabs in the library or scroll through other matches yourself, the reviewer honors that choice.
 
+### Read this cut in order
+
+Click **Shots** at the left of the timeline to see one card per placement in the active sequence. The **Shots** tab in the library still lists each shot object once. A repeated shot has a separate number and start time for every use in the cut.
+
+Click a card's picture to inspect that frame. The time beside the thumbnail and its zoom and speed all describe that picture. The Camera and Speed lines follow the playhead. Click the start time below the picture to jump to the exact cut, including the first instant of a dissolve. The blend icon marks an incoming transition.
+
+The list follows the playhead until you scroll. Use the target button to center the current placement and resume following. The frame inputs button temporarily shows the sources in the displayed picture. Click it again to resume the list. The back arrow or Escape returns to your previous collection, filters and scroll position. These controls leave the edit alone.
+
+When comparing by time, use **A · Shots** or **B · Shots** to open that film's order. If a sequence was removed from the working edit, its list is available on A.
+
 ## Navigation and source inspection
 
 Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. Once a drag starts in the preview, you can keep dragging over a side panel. The image, angle, camera guides and motion path update together while the mouse is down. If a frame takes longer, the previous view stays visible. Both sides of a comparison turn together. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. When following links, Escape goes up one input at a time. The back button over the timeline goes straight to the parked sequence. Outside an input, Escape can end comparison and reset preview controls.

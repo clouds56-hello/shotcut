@@ -214,7 +214,7 @@ impl Review {
     let id = id.clone();
     let button = super::icon(key, icon, label, selected)
       .size(px(23.))
-      .on_click(cx.listener(move |v, _, _, c| {
+      .on_click(cx.listener(move |v, _, w, c| {
         let mut selection = v.library.group(scope).selection.clone();
         let input = (!selected).then(|| id.clone());
         if clips {
@@ -222,9 +222,8 @@ impl Review {
         } else {
           selection.source = input;
         }
-        v.model.scope = scope;
-        v.library.chose(scope);
         v.show_library = true;
+        v.apply(Action::Scope { scope }, w, c);
         v.library.group_mut(scope).drawer = crate::library::Drawer::Closed;
         v.library.refine(scope, selection);
         if clips && !selected {

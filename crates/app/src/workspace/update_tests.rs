@@ -747,7 +747,13 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
     },
   );
   browser.follow(m, id("near-view"), Time::millis(500))?;
-  browser.frame_inputs = true;
+  use crate::library::{BrowserPage, ShotList, ShotSide};
+  browser.page = BrowserPage::Order(ShotSide::B);
+  let list = ShotList::open(m, ShotSide::B).unwrap();
+  browser.order.prepare(&list);
+  browser.order.manual = true;
+  browser.order.prepare(&list);
+  browser.page.set_inputs(true);
   browser
     .frame_scroll
     .0
@@ -760,7 +766,9 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
   let saved = browser.browsing();
   save_update(&path, &app, Preferences::default(), "abcdef123456")?;
   let mut next = reopen(&path)?;
-  assert!(next.library.frame_inputs);
+  assert!(next.library.page.inputs());
+  assert_eq!(next.library.page.order(), Some(ShotSide::B));
+  assert!(next.library.order.manual);
   assert!(next.library.browsing() == saved);
   let m = &mut next.model;
   assert_eq!(m.scope, Scope::Assets);

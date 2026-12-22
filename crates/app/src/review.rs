@@ -2,7 +2,7 @@ use crate::workspace::{self, Document, Preferences};
 use crate::{
   alternatives::Alternatives,
   control::{self, Action},
-  library::Library,
+  library::{BrowserPage, Library, ShotList, ShotSide},
   media_files::MediaFiles,
   model::{self, Model, Watcher},
   preview::{FrameChange, Preview, Tile, Waveform},
@@ -564,7 +564,7 @@ impl Review {
     // Shots are already sampled at their displayed times. Only request
     // a separate midpoint when a library or inspector row needs one.
     let mut ids = Vec::new();
-    if self.show_library && !self.files.open && !self.library.frame_inputs {
+    if self.show_library && !self.files.open && self.library.page == BrowserPage::Collections {
       self.library.schedule(self.model.scope, &mut ids);
       if !self.library.cues.is_empty() {
         ids.retain(|id| {
@@ -989,7 +989,7 @@ impl Review {
       || self.overlay_thumbnails.changed()
       || (self.show_library
         && !self.files.open
-        && !self.library.frame_inputs
+        && self.library.page == BrowserPage::Collections
         && self.library.needs_thumbnails(self.model.scope))
     {
       self.layout = layout;
@@ -1068,8 +1068,43 @@ impl Review {
   }
 
   pub(crate) fn showing_frame_inputs(&self) -> bool {
-    self.show_library && !self.files.open && self.library.frame_inputs
+    self.show_library && !self.files.open && self.library.page.inputs()
   }
+
+  pub(crate) fn showing_order(&self) -> Option<ShotSide> {
+    if self.show_library
+      && !self.files.open
+      && let BrowserPage::Order(side) = self.library.page
+    {
+      return Some(side);
+    }
+    None
+  }
+
+  fn order_status(&self) -> Option<Value> {
+    let list = ShotList::open(&self.model, self.showing_order()?)?;
+    let order = &self.library.order;
+    let rows: Vec<_> = order.visible.clone().filter_map(|i| list.card(i)).collect();
+    Some(json!({
+      "side":list.side, "sequence":list.sequence, "count":list.cuts.len(),
+      "following":!order.manual,
+      "active":list.active.and_then(|i|list.cuts.get(i)).map(|c|&c.placement),
+      "rows":rows
+    }))
+  }
+
+  fn show_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.find.is_some() {
+      self.finish_find(false, window, cx);
+    }
+    if self.files.open {
+      self.close_match();
+      self.files.set_open(false);
+      self.folders.open = false;
+    }
+    self.show_library = true;
+  }
+
   fn frame_input_status(&self) -> Option<serde_json::Value> {
     if !self.showing_frame_inputs() {
       return None;
@@ -1218,6 +1253,7 @@ impl Review {
       "mixer":self.mix_status(),"audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
       "library_size":self.library.group(m.scope).ids.len(),
+      "shot_order":self.order_status(),
       "frame_inputs":self.frame_input_status(),
       "library_query":self.library.query,
       "library_filter":self.library.group(m.scope).selection,
@@ -1648,7 +1684,7 @@ impl Review {
         thumbs = true;
       }
       Scope { scope } => {
-        self.library.frame_inputs = false;
+        self.library.page = BrowserPage::Collections;
         if self.files.open && self.find.is_some() {
           self.finish_find(false, window, cx);
         }
@@ -2102,19 +2138,32 @@ impl Review {
           self.alternatives.scan();
         }
       }
+      ShotOrder { open, side } => {
+        if open {
+          let side = side.unwrap_or_else(|| ShotSide::primary(&self.model));
+          ensure!(
+            ShotList::open(&self.model, side).is_some(),
+            "no sequence on this timeline"
+          );
+          if self.library.page.order().is_none() {
+            self.library.order.opened_hidden = !self.show_library;
+          }
+          self.show_browser(window, cx);
+          self.library.page = BrowserPage::Order(side);
+          self.library.order.follow();
+        } else if self.library.page.order().is_some() {
+          if self.library.order.opened_hidden && !self.files.open {
+            self.show_library = false;
+          }
+          self.library.page = BrowserPage::Collections;
+        }
+        thumbs = true;
+      }
       FrameInputs { open } => {
         if open {
-          if self.find.is_some() {
-            self.finish_find(false, window, cx);
-          }
-          if self.files.open {
-            self.close_match();
-            self.files.set_open(false);
-            self.folders.open = false;
-          }
-          self.show_library = true;
+          self.show_browser(window, cx);
         }
-        self.library.frame_inputs = open;
+        self.library.page.set_inputs(open);
         thumbs = true;
       }
       LibraryPanel { open } => {

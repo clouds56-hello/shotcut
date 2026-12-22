@@ -31,6 +31,7 @@ pub(super) enum Icon {
   Prepare,
   Trash,
   Guides,
+  Locate,
   Trail,
   Scene,
   Light,
@@ -147,6 +148,9 @@ impl Icon {
       Self::Trail => glyph!(
         "M4 14.2a1.9 1.9 0 1 0 .01 .01M5.9 15h5a3 3 0 0 0 0-6H8a2.8 2.8 0 0 1 0-5.6h7 M13 1l3 2.5L13 6"
       ),
+      Self::Locate => {
+        glyph!("M4 10a6 6 0 1 1 12 0a6 6 0 1 1 -12 0 M10 1v5 M10 14v5 M1 10h5 M14 10h5 M9 10h2")
+      }
       Self::Guides => glyph!(
         "M3 3h14v14H3z M8 1v4 M12 1v4 M8 15v4 M12 15v4 M1 8h4 M15 8h4 M1 12h4 M15 12h4 M8 10h4 M10 8v4"
       ),

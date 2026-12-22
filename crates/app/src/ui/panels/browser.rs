@@ -3,6 +3,7 @@ use crate::library::Drawer;
 use crate::ui::counts::Count;
 mod filters;
 mod frame;
+mod order;
 
 /// Compact library rows preserve the clock. The inspector always has
 /// the full time, source type and name.
@@ -78,14 +79,16 @@ impl Review {
               cx,
               "frame-inputs",
               Icon::FrameInputs,
-              if self.library.frame_inputs {
+              if matches!(self.library.page, BrowserPage::Inputs(Some(_))) {
+                "Return to shot order"
+              } else if self.library.page.inputs() {
                 "Return to the full library"
               } else {
                 "Show inputs in the displayed frame"
               },
-              self.library.frame_inputs,
+              self.library.page.inputs(),
               Action::FrameInputs {
-                open: !self.library.frame_inputs,
+                open: !self.library.page.inputs(),
               },
             )
             .size(edge),
@@ -214,8 +217,10 @@ impl Review {
     if self.files.open {
       return self.media_browser(width, compact, cx);
     }
-    if self.library.frame_inputs {
-      return self.frame_browser(width, cx);
+    match self.library.page {
+      BrowserPage::Inputs(_) => return self.frame_browser(width, cx),
+      BrowserPage::Order(side) => return self.order_browser(side, width, cx),
+      BrowserPage::Collections => {}
     }
     let m = &self.model;
     let header = self.collections(width, cx);

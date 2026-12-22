@@ -302,6 +302,11 @@ pub enum Action {
   LibraryPanel {
     open: bool,
   },
+  ShotOrder {
+    open: bool,
+    #[serde(default)]
+    side: Option<crate::library::ShotSide>,
+  },
   FrameInputs {
     open: bool,
   },

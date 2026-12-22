@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct Browsing {
   frame_inputs: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  order: Option<super::order::Reading>,
   frame_offset: f32,
   query: String,
   assets: Position,
@@ -71,7 +73,8 @@ impl Group {
 impl Library {
   pub fn browsing(&self) -> Browsing {
     Browsing {
-      frame_inputs: self.frame_inputs,
+      frame_inputs: self.page.inputs(),
+      order: self.page.order().map(|side| self.order.save(side)),
       frame_offset: self.frame_offset(),
       query: self.query.clone(),
       assets: self.group(Scope::Assets).position(),
@@ -85,7 +88,11 @@ impl Library {
     if state == Browsing::default() {
       return;
     }
-    self.frame_inputs = state.frame_inputs;
+    if let Some(order) = state.order {
+      self.page = super::BrowserPage::Order(order.side);
+      self.order.resume(order);
+    }
+    self.page.set_inputs(state.frame_inputs);
     self.restore_frame_offset(state.frame_offset);
     self.query = state.query;
     self.departures = state.departures;

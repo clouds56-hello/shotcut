@@ -1,0 +1,330 @@
+//! Inspect the order in the same window as the film. Only the visible
+//! rows ask for a composited sample. A repeated shot has distinct links.
+use super::*;
+use crate::library::CARD_HEIGHT;
+
+impl Review {
+  pub(in crate::ui) fn order_track(
+    &self,
+    side: ShotSide,
+    name: &'static str,
+    height: f32,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let label = if side == ShotSide::A { BLUE } else { MINT };
+    let id = if side == ShotSide::A {
+      "order-a"
+    } else {
+      "order-b"
+    };
+    let active = self.showing_order() == Some(side);
+    let content = row()
+      .gap_2()
+      .child(Icon::Shot.draw(label, 15.))
+      .child(strong(name, if active { label } else { SOFT }, 11.));
+    if ShotList::open(&self.model, side).is_none() {
+      return content.h(px(height)).opacity(0.55);
+    }
+    let choice = if self.model.shared_timeline() {
+      format!("{} · ", side.named())
+    } else {
+      String::new()
+    };
+    let title = if active {
+      "Close shot order".into()
+    } else {
+      format!("Show {choice}shots in sequence order")
+    };
+    let control = clickable(id, title)
+      .w(px(self.layout.label - 5.))
+      .h(px(height))
+      .rounded(px(4.))
+      .when(active, |s| {
+        s.bg(rgb(if side == ShotSide::A {
+          0x22314a
+        } else {
+          SELECTED
+        }))
+      })
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(content)
+      .on_click(cx.listener(move |v, _, w, c| {
+        v.apply(
+          Action::ShotOrder {
+            open: !active,
+            side: Some(side),
+          },
+          w,
+          c,
+        )
+      }));
+    self.trace_control(id, div().flex_none().child(control))
+  }
+
+  pub(super) fn order_browser(&self, side: ShotSide, width: f32, cx: &mut Context<Self>) -> Div {
+    let Some(list) = ShotList::open(&self.model, side) else {
+      return column();
+    };
+    let state = &self.library.order;
+    let count = list.cuts.len();
+    let color = if side == ShotSide::A { BLUE } else { MINT };
+    let title = if self.model.shared_timeline() {
+      format!("{} · Order", side.named())
+    } else {
+      "Shot order".to_owned()
+    };
+    let count_label = if let Some(i) = list.active {
+      format!("{:02} / {count}", i + 1)
+    } else {
+      count_label(count, "shot")
+    };
+    let header = row()
+      .h(px(40.))
+      .flex_none()
+      .px(px(6.))
+      .gap(px(5.))
+      .border_b_1()
+      .border_color(rgb(EDGE))
+      .child(
+        self.trace_control(
+          "order-close",
+          div().flex_none().child(
+            button(
+              cx,
+              "order-close",
+              Icon::Back,
+              if state.opened_hidden {
+                "Close shot order"
+              } else {
+                "Return to the library"
+              },
+              false,
+              Action::ShotOrder {
+                open: false,
+                side: None,
+              },
+            )
+            .size(px(24.)),
+          ),
+        ),
+      )
+      .child(strong(title, color, 12.))
+      .child(space())
+      .child(mono(count_label, SOFT, 11.).flex_none())
+      .child(
+        self.trace_control(
+          "order-follow",
+          div().flex_none().child(
+            button(
+              cx,
+              "order-follow",
+              Icon::Locate,
+              "Center the current shot and follow playback",
+              !state.manual,
+              Action::ShotOrder {
+                open: true,
+                side: Some(side),
+              },
+            )
+            .size(px(24.)),
+          ),
+        ),
+      );
+    let mut body = column().flex_1().overflow_hidden().p(px(5.));
+    if count == 0 {
+      body = body.child(div().p_2().child(detail("This sequence has no shots.")));
+    } else {
+      body = body
+        .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, w, c| {
+          if v.library.order.scroll.is_scrollable()
+            && e.delta.pixel_delta(w.line_height()).y != px(0.)
+          {
+            v.library.order.manual = true;
+            c.notify();
+          }
+        }))
+        .child(
+          gpui::uniform_list(
+            "shot-order",
+            count,
+            cx.processor(move |v, range: std::ops::Range<usize>, _, c| {
+              v.library.order.visible = range.clone();
+              let Some(list) = ShotList::open(&v.model, side) else {
+                return Vec::new();
+              };
+              range
+                .filter_map(|i| v.order_card(&list, i, width, c))
+                .collect::<Vec<_>>()
+            }),
+          )
+          .track_scroll(&state.scroll)
+          .size_full(),
+        );
+    }
+    column()
+      .w(px(width))
+      .flex_none()
+      .bg(rgb(PANEL))
+      .border_r_1()
+      .border_color(rgb(DARK))
+      .child(header)
+      .child(body)
+  }
+
+  fn order_card(
+    &self,
+    list: &ShotList<'_>,
+    i: usize,
+    width: f32,
+    cx: &mut Context<Self>,
+  ) -> Option<Div> {
+    let item = list.card(i)?;
+    let name = item.name;
+    let caption = timeline::shot_caption(name, Some(list.sequence), item.number);
+    let reference = list.side == ShotSide::A;
+    let tint = if reference { BLUE } else { MINT };
+    let selected = list.active == Some(i);
+    let small = width < 215.;
+    let w = if small { 55. } else { 75. };
+    let tile = Tile {
+      reference,
+      ..Tile::live(list.sequence.clone(), Some(item.at))
+    };
+    let picture = self.detail_tile(tile, w, w * 9. / 16.);
+    let zoom = item
+      .zoom
+      .map(camera::zoom_label)
+      .unwrap_or_else(|| "—".into());
+    let speed = item.timing.map(retime::label).unwrap_or_else(|| "—".into());
+    let jump = |from_start: bool, cx: &mut Context<Self>| {
+      let side = list.side;
+      let sequence = list.sequence.clone();
+      let placement = item.placement.clone();
+      let at = if from_start { item.start } else { item.at };
+      let time = elapsed(at);
+      let (key, help) = if from_start {
+        ("order-start", format!("Go to the start of {name} · {time}"))
+      } else {
+        (
+          "order-picture",
+          format!("View {name} at {time}    Camera {zoom} · Speed {speed}"),
+        )
+      };
+      clickable(SharedString::from(format!("{key}-{placement}")), help)
+        .rounded(px(4.))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .on_click(cx.listener(move |v, _, w, c| {
+          // Re-resolve by placement if the agent reorders shots while
+          // the pointer is down. A vanished row has no destination.
+          let Some(list) = ShotList::open(&v.model, side).filter(|l| l.sequence == &sequence)
+          else {
+            return;
+          };
+          let Some(row) = list.index(&placement).and_then(|index| list.card(index)) else {
+            return;
+          };
+          let at = if from_start { row.start } else { row.at };
+          let action = if reference {
+            Action::VisitReference {
+              sequence: sequence.clone(),
+              at,
+            }
+          } else {
+            Action::Visit {
+              sequence: sequence.clone(),
+              placement: Some(placement.clone()),
+              at,
+              scene_lanes: None,
+              scene_branch: None,
+              layer: None,
+              grade: None,
+            }
+          };
+          v.apply(action, w, c);
+          if reference
+            && v.model.reference_only()
+            && v
+              .model
+              .timeline_overlap()
+              .is_some_and(|p| p.outgoing.placement == placement)
+          {
+            v.apply(
+              Action::InspectTransition {
+                placement: placement.clone(),
+              },
+              w,
+              c,
+            );
+          }
+        }))
+    };
+    let title = row()
+      .w_full()
+      .gap(px(5.))
+      .child(
+        mono(
+          format!("{:02}", item.number),
+          if selected { tint } else { DIM },
+          11.,
+        )
+        .flex_none(),
+      )
+      .child(strong(
+        caption.to_owned(),
+        if selected { tint } else { TEXT },
+        12.,
+      ));
+    let sample = row()
+      .w_full()
+      .gap(px(3.))
+      .child(Icon::Image.draw(SOFT, 12.))
+      .child(mono(elapsed(item.at), SOFT, 10.5));
+    let readings = row()
+      .w_full()
+      .gap(px(3.))
+      .child(Icon::Camera.draw(tint, 12.))
+      .child(mono(zoom.clone(), tint, 10.5))
+      .child(space())
+      .child(Icon::Clock.draw(AMBER, 12.))
+      .child(mono(speed.clone(), AMBER, 10.5));
+    let summary = jump(false, cx)
+      .h(px(48.))
+      .w_full()
+      .gap(px(7.))
+      .child(picture)
+      .child(
+        column()
+          .flex_1()
+          .line_height(px(14.))
+          .gap(px(1.))
+          .child(title)
+          .child(sample)
+          .child(readings),
+      );
+    let start = jump(true, cx)
+      .h(px(22.))
+      .w_full()
+      .gap(px(5.))
+      .child(Icon::Prev.draw(SOFT, 12.))
+      .child(mono(elapsed(item.start), SOFT, 10.5))
+      .child(space())
+      .when(list.cuts[i].transition.is_some(), |r| {
+        r.child(Icon::Blend.draw(BLUE, 12.))
+      })
+      .child(mono(brief_duration(item.duration), SOFT, 10.5).flex_none());
+    Some(
+      column().h(px(CARD_HEIGHT)).w_full().py(px(2.)).child(
+        column()
+          .px(px(6.))
+          .justify_center()
+          .flex_1()
+          .rounded(px(6.))
+          .when(selected, |s| {
+            s.bg(rgb(if reference { 0x22314a } else { SELECTED }))
+          })
+          .child(self.trace_control(format!("order-picture-{i}"), div().w_full().child(summary)))
+          .child(self.trace_control(format!("order-start-{i}"), div().w_full().child(start))),
+      ),
+    )
+  }
+}

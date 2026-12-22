@@ -39,6 +39,12 @@ A numbered PNG pass is one media asset. It owns a relative first filename, an ex
 
 A scene is reusable. Give every object one home in the editor. Assets holds original media, titles, geometry and motion. Clips holds saved spans, including spans taken from a shot. Scenes holds both kinds of stage. Shots holds every camera and finishing setup, regardless of its placement count. These four scopes share search, selection and preview. The sequence tabs above them refer to the same working graph. A tab stores a placement, time and local viewing choices in the workspace. Organize the cut by authored shots, including when visible layers change inside one shot. Derive usage and the list of active inputs from the selected state and time.
 
+### Shot objects and their order
+
+A library shot is a reusable project object. The reader for a sequence projects its compiled cuts into cards, with one occurrence for each placement. Keep only the selected side, local scroll state and visible row range in the browser. Let the compiled placement index resolve links after an agent reorders the sequence. Time alignment exposes independent orders for the two versions.
+
+Choose a picture between the incoming and outgoing transitions. Prefer a frame on the film's grid. Short inserts may require an exact subframe time. Use the same sequence instant for the composed thumbnail and its link. Evaluate the camera and input clock on that placement's shot-local time. Only visible thumbnails enter the existing preview queue.
+
 ### Separate camera proposals from shots
 
 A selection can hold a `suggested_camera`. Its keys and optional subject measurements use time since the start of that selection. Their normalized positions refer to the decoded, upright image with the origin at the upper left. A measured subject is independent of the composition. A missing measurement interval must stay empty. The camera may deliberately lead a subject or reveal the edge of the artwork. The projection check reports the four corresponding corners in the input and whether any edge lies outside. The proposal defaults to the source dimensions. A caller can use the actual output dimensions to check a different shape.

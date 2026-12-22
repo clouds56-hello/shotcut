@@ -305,6 +305,14 @@ In Camera view, choose **Suggestion** or **Compare suggestion**. Amber marks on 
 
 Wait for `view.framing_review.state` to reach `ready` on the intended `id`. The native scan runs independently of image loading and can also report `scanning` or `error`. The summary includes coverage, the number of ranges, the one-based `current` peak if selected and nullable `previous` and `next` targets. Only step when the respective target exists. Wait for `view.ready` and check `shown_shot_cameras` before reading the displayed pair. Leaving the comparison clears this summary. No edit or checkpoint is created.
 
+### Inspect placements in order
+
+Use `cuts` on the headless service for the full order. In the native viewer, open the active sequence's placement list with `{"op":"shot_order","open":true}`. With two timeline strips, an optional `side` selects `a` or `b`. By default the list follows the primary timeline, including A when it is the only remaining film. Opening an unavailable side fails before changing the view.
+
+Read `view.shot_order`. It is null when hidden. The response names the sequence, side, total count, active placement, following state and the current window of rows. Each row has a one-based `number`, `placement`, `shot`, `name`, `start`, `duration`, sample `at`, shot-local `local`, `zoom` and the input clock (`input`, `speed`, `holding` and any active `interval`). Key by placement within the sequence. Row numbers change on reorder. For a working shot send `visit` with its sequence, placement and sample time. For A use `visit_reference` with its sequence and sample time. Use the start time instead to inspect the incoming transition.
+
+Opening the list again centers the active shot and resumes following. `{"op":"shot_order","open":false}` closes the list. Merely opening or closing it keeps the playback clock and both project files unchanged.
+
 ### Follow the inputs of the displayed picture
 
 The frame icon in Library replaces the lists with a temporary view of the working picture. These requests use the native connection. Read the actual index and ID before following a row.

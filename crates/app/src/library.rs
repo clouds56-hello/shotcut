@@ -8,6 +8,8 @@ use std::ops::Range;
 mod counts;
 mod ranges;
 pub use ranges::ClipRanges;
+mod order;
+pub use order::{BrowserPage, CARD_HEIGHT, ShotList, ShotSide};
 mod places;
 mod resume;
 pub use places::ROW_HEIGHT;
@@ -97,9 +99,10 @@ pub struct UseCounts {
 
 #[derive(Default)]
 pub struct Library {
-  /// A temporary view over the displayed inputs. Keep the four library
-  /// groups, active filters and their scroll handles independent.
-  pub frame_inputs: bool,
+  /// Ordered placements and frame inputs never reorder the four
+  /// collections, change their filters or share their scroll handles.
+  pub page: BrowserPage,
+  pub order: order::OrderScroll,
   pub frame_scroll: UniformListScrollHandle,
   groups: [Group; Scope::ALL.len()],
   departures: Vec<Departure>,

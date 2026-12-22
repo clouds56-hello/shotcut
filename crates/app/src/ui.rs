@@ -22,6 +22,7 @@ pub use panels::{InspectorScrolls, VisibleThumbnails};
 
 use crate::{
   control::Action,
+  library::{BrowserPage, ShotList, ShotSide},
   model::{LayerMode, LayerScope, Mode, ReferenceSource, Scope},
   preview::{Overlay, Still},
   review::Review,
@@ -491,6 +492,19 @@ impl Review {
         self.leave_folders(window, cx);
         return;
       }
+      (false, "escape") if self.model.source.is_none() && self.showing_order().is_some() => {
+        Action::ShotOrder {
+          open: false,
+          side: None,
+        }
+      }
+      (false, "escape")
+        if self.model.source.is_none()
+          && self.showing_frame_inputs()
+          && self.library.page.order().is_some() =>
+      {
+        Action::FrameInputs { open: false }
+      }
       (false, "escape") if self.model.reference.is_some() => Action::Compare { revision: None },
       (false, "escape") if self.files.open && self.show_library => {
         Action::MediaPanel { open: false }
@@ -518,6 +532,18 @@ impl Render for Review {
       && self.library.sequences.len() + usize::from(self.model.reference_only()) <= 4
     {
       self.sequence_menu = false;
+    }
+    if let Some(side) = self.showing_order() {
+      // The project may have changed or a comparison may have ended.
+      // Fall back to the remaining film without opening a different tab.
+      if let Some(list) = ShotList::open(&self.model, side)
+        .or_else(|| ShotList::open(&self.model, ShotSide::primary(&self.model)))
+      {
+        self.library.page = BrowserPage::Order(list.side);
+        self.library.order.prepare(&list);
+      } else {
+        self.library.page = BrowserPage::Collections;
+      }
     }
     self.inspector_thumbnails.begin_frame();
     self.overlay_thumbnails.begin_frame();
