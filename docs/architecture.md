@@ -176,6 +176,10 @@ Reference external originals in place. The project and each working file keep a 
 
 For two cards containing identically named files, filter by card and file, choose an original and inspect its uses. Move one card to another drive. Preview the proposed replacement folder and the results of identity checks. Reconnect that folder once, refresh the current preview and keep all the existing object identities and local times. A missing, mismatched or unreadable source must remain identifiable. Do not silently widen a folder mapping, substitute another recording or lose a working edit after an interrupted import. Standalone clients and the native app need the same local mapping semantics. Paths supplied by a remote socket must never grant access to additional folders.
 
+## Expanded playback
+
+Cinema is a temporary layout on the current native window. It shares the monitor surfaces, presentation clock, audio, active view, pointer handling and source navigation. It suspends timeline and collection thumbnail requests. Already loaded tiles continue to receive dependency invalidation. Recompute the visible set from the restored layout on return. Keep the expansion flag in a controlled application handoff, independent of panel preferences and project history.
+
 ## Native review and rendering
 
 One native window connects the library, sequence, shot, stage, inspector and history. Use a single monitor with deliberate comparison modes. Make the three views playable on a common clock.

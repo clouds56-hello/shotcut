@@ -25,9 +25,17 @@ An active sequence has its own playhead. Inspecting a saved selection, recording
 
 On play, audio queues while the monitor prepares the current and next pictures. A slow first read shows **Preparing video…**. You can pause or jump to another position immediately. Once playback begins the selected audio clock determines which picture to show.
 
-Choose **Time** to judge the cut and score together. The two filmstrips share a ruler. The time above each image follows the displayed picture. The transport shows the requested position. Under heavy load the values can briefly differ. While playing without a sound clock, a prolonged delay holds the transport and shows a buffering message until the next picture is ready. Blue A and green B show their own pictures, order, joins, shot count and end. The overlays track belongs to the working film. Sound follows the speaker selected above the pictures. Only the selected mix appears below the video tracks. Play through the end of the shorter film. Its monitor should show its duration, its mix should fall silent and the longer film should keep playing. Scrub either row or change the zoom in the remaining section.
+Choose **Time** to judge the cut and score together. The two filmstrips share a ruler. The time above each image follows the displayed picture. The transport clock follows the displayed slot. The playhead responds to a seek immediately, so it can briefly lead the picture. While playing without a sound clock, a prolonged delay holds the transport and shows a buffering message until the next picture is ready. Blue A and green B show their own pictures, order, joins, shot count and end. The overlays track belongs to the working film. Sound follows the speaker selected above the pictures. Only the selected mix appears below the video tracks. Play through the end of the shorter film. Its monitor should show its duration, its mix should fall silent and the longer film should keep playing. Scrub either row or change the zoom in the remaining section.
 
 Open a change in History. Follow a removed placement on A, including one from a sequence that no longer exists on B. Review switches to Time and plays the reference sound on request. Closing comparison restores the parked working sequence when the earlier sequence has no counterpart. If a collaborator reordered the parked sequence in the meantime, the same placement and local time should return. A shared clock stays at the same sequence time during a live reorder. Shot alignment follows the working placement instead.
+
+## Expand the monitor
+
+Click the four corners next to the speaker or press **Shift-F**. The picture uses the editor window, with both sides still visible in A/B. The transport and the camera zoom beside it follow the picture on screen. In a blend, the outgoing zoom comes first. **Z** changes pixel magnification independently. **F** remains available for framing a selected part in Scene.
+
+Drag the narrow bar above playback to seek across the whole sequence. Shot starts are below the line. In time comparisons A has its own marks above it. When inspecting a source, the bar stays on that source's clock.
+
+Press **Shift-F** or **Escape** to return. The editor keeps the inspector, filters, tab, timeline zoom and shot list. A command to show a panel also brings back the editor. Playback continues when you change the layout.
 
 ## Comment on a picture
 

@@ -764,8 +764,12 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
   browser.follow(m, id("crossing"), Time::millis(4250))?;
   browser.follow(m, id("cabin"), Time::ZERO)?;
   let saved = browser.browsing();
+  app.cinema = true;
   save_update(&path, &app, Preferences::default(), "abcdef123456")?;
   let mut next = reopen(&path)?;
+  assert!(next.cinema);
+  assert!(!next.showing_frame_inputs());
+  next.reveal_editor();
   assert!(next.library.page.inputs());
   assert_eq!(next.library.page.order(), Some(ShotSide::B));
   assert!(next.library.order.manual);

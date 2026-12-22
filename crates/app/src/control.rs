@@ -93,6 +93,9 @@ pub enum Action {
   StepFramingRange {
     forward: bool,
   },
+  Cinema {
+    open: bool,
+  },
   MonitorZoom {
     scale: crate::magnify::Scale,
     center: Option<[f32; 2]>,
@@ -655,6 +658,9 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "cmd-enter"
             | "ctrl-tab"
             | "ctrl-shift-tab"
+            | "shift-f"
+            | "cmd-1"
+            | "cmd-3"
             | "tab"
             | "c"
             | "up"

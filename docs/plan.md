@@ -784,6 +784,10 @@ The [two-camera check](../crates/app/tests/native/scene_lanes.rs) shows 20 layer
 
 A [dense repeat](../crates/app/src/workspace/update_tests.rs) puts 3,001 keys in a background across 48 shots. The change arrives, the old full projection closes with a reason, and both parts of the glove group remain available across all placements. An explicit request to expand beyond the budget fails without replacing these tracks.
 
+### Give both pictures room in a small window
+
+V1 had a four-corner cinema control and guarded layout changes during a scrub. Keep those two ideas and reserve F for the existing Scene command. [Native checks](../crates/app/tests/native/cinema.rs) measure the enlarged picture on a compact display, inspect an A/B pair through a live edit, use a source clock, scrub a film, check playback continuity and restore the editor. [Handoff checks](../crates/app/src/workspace/update_tests.rs) preserve the covered shot list and input route.
+
 ### Review placements in sequence order
 
 V1 used a representative frame for each shot and kept the monitor available. V2 reads the compiled placements for the selected version and uses the current sequence preview for each visible card. The [native checks](../crates/app/tests/native/order.rs) cover repeated shots, a dissolve, a filtered collection, a source open over the timeline, a reorder, a removed film, a manually scrolled long sequence and continuous playback. Verify the frame and lens at the linked time, check that a hidden or filtered library returns intact and preserve the ordered view during a handoff.

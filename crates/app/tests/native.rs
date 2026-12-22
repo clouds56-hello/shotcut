@@ -836,6 +836,8 @@ mod retime;
 #[path = "native/mix.rs"]
 mod mix;
 
+#[path = "native/cinema.rs"]
+mod cinema;
 #[path = "native/color.rs"]
 mod color;
 #[path = "native/delivery.rs"]

@@ -148,6 +148,10 @@ The selected branch must descend from the working base in the same project. `div
 
 When `describe_changes` or `plan_rebase` includes a `focus`, the returned uses follow the same change as the native history inspector. Shot and sound order changes include the participants of the reorder. A layer order change follows the affected layers through the enclosing shot clocks. Stable placement IDs distinguish repeated copies of the same shot. The head, working file and any combined preview share the set of involved IDs and resolve their spans independently. A changed transition covers the actual overlap. On a side with a hard cut the span starts at the incoming placement and extends for up to one frame.
 
+### Expand playback in the current window
+
+Send `{"op":"cinema","open":true}` on the native socket. Read `view.cinema` for the expanded state. The visible library and inspector flags become false. The hidden panels keep their choices. Set `open` to false to restore them. Both operations keep the same document, view, clock and any comparison. Finish an active pointer gesture before changing layout. An explicit request to show a panel returns to the editor.
+
 ### Inspect an update in the native monitor
 
 The native `review_update` command takes the same `target` as `plan_rebase`. The monitor freezes the exact working snapshot on B, with the published or combined version on A. `resolve_update` takes a conflict `at` and a `take` value. Use null to clear a decision. `show_combined` takes `enabled`. `reload_update` reads the branch and working file again, discarding the previous choices. `compare` with a null `revision` leaves the update. For ordinary comparison with a detached working base use `compare_base`. `inspect_change` takes a change address `at` or null to return to the list.

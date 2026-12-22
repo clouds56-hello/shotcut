@@ -84,6 +84,10 @@ pub struct Review {
   socket: Option<PathBuf>,
   pub offscreen: bool,
   pub focus: Option<FocusHandle>,
+  /// Cinema temporarily covers the edit layout. Its panel choices,
+  /// scroll anchors and the timeline viewport remain independent.
+  pub cinema: bool,
+  resume_tiles: bool,
   pub show_library: bool,
   pub show_inspector: bool,
   pub panel: Panel,
@@ -102,6 +106,23 @@ pub struct Review {
 }
 
 impl Review {
+  pub(crate) fn reveal_editor(&mut self) {
+    if self.cinema {
+      self.cinema = false;
+      // Wait for GPUI to lay out the restored lists before scheduling
+      // them. The first frame can reuse their last complete images.
+      self.resume_tiles = true;
+    }
+  }
+
+  pub(crate) fn library_visible(&self) -> bool {
+    self.show_library && !self.cinema
+  }
+
+  pub(crate) fn inspector_visible(&self) -> bool {
+    self.show_inspector && !self.cinema
+  }
+
   pub fn history_open(&self) -> bool {
     self.panel == Panel::History
   }
@@ -216,6 +237,8 @@ impl Review {
       socket,
       offscreen,
       focus: None,
+      cinema: false,
+      resume_tiles: false,
       show_library,
       show_inspector,
       panel: if show_history {
@@ -239,6 +262,7 @@ impl Review {
     if let Some((settings, proposal)) = resumed {
       view.versions.proposal = proposal;
       view.panel = settings.panel;
+      view.cinema = settings.cinema;
       view.library.resume(settings.browsing);
       view.library.reconcile(&mut view.model);
       view.comments.restore(settings.discussion, &view.model);
@@ -557,6 +581,10 @@ impl Review {
   }
 
   pub fn thumbnails(&mut self, invalid: Option<&std::collections::BTreeSet<review_core::Id>>) {
+    if self.cinema || self.resume_tiles {
+      self.preview.park_thumbnails(&self.model, invalid);
+      return;
+    }
     let mut samples = vec![];
     self.inspector_thumbnails.schedule(&mut samples);
     samples.extend(self.layout.tiles(&self.model));
@@ -984,13 +1012,16 @@ impl Review {
       self.model.follow_playhead();
     }
     layout.view = self.model.viewport;
+    let restore = !self.cinema && std::mem::take(&mut self.resume_tiles);
     if layout != self.layout
-      || self.inspector_thumbnails.changed()
-      || self.overlay_thumbnails.changed()
-      || (self.show_library
-        && !self.files.open
-        && self.library.page == BrowserPage::Collections
-        && self.library.needs_thumbnails(self.model.scope))
+      || restore
+      || (!self.cinema
+        && (self.inspector_thumbnails.changed()
+          || self.overlay_thumbnails.changed()
+          || (self.show_library
+            && !self.files.open
+            && self.library.page == BrowserPage::Collections
+            && self.library.needs_thumbnails(self.model.scope))))
     {
       self.layout = layout;
       self.thumbnails(None);
@@ -1000,7 +1031,7 @@ impl Review {
       self.files.folder_id.as_ref(),
       self
         .files
-        .visible_files(self.show_library && !self.folders.open),
+        .visible_files(self.library_visible() && !self.folders.open),
       false,
     );
     if let Some(timing) = self.preview.source_times(&self.model) {
@@ -1068,11 +1099,11 @@ impl Review {
   }
 
   pub(crate) fn showing_frame_inputs(&self) -> bool {
-    self.show_library && !self.files.open && self.library.page.inputs()
+    self.library_visible() && !self.files.open && self.library.page.inputs()
   }
 
   pub(crate) fn showing_order(&self) -> Option<ShotSide> {
-    if self.show_library
+    if self.library_visible()
       && !self.files.open
       && let BrowserPage::Order(side) = self.library.page
     {
@@ -1285,9 +1316,11 @@ impl Review {
       "clip_view":m.suggestion().map(|_|m.clip_view),
       "color_warnings":p.warnings,
       "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
-      "color_panel":self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),"grade_uses":self.shown_grades(),
+      "color_panel":!self.cinema&&self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),"grade_uses":self.shown_grades(),
       "mixer":self.mix_status(),"audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
+    });
+    let browsing = json!({
       "library_size":self.library.group(m.scope).ids.len(),
       "shot_order":self.order_status(),
       "frame_inputs":self.frame_input_status(),
@@ -1314,9 +1347,9 @@ impl Review {
         (scope,(!g.loading && g.error.is_none()).then_some(g.ids.len()))
       }).collect::<std::collections::BTreeMap<_,_>>(),
       "library_end":self.library.group(m.scope).visible.end,
-      "library":self.show_library,"inspector":self.show_inspector,"history_panel":self.history_open(),
+      "cinema":self.cinema,"library":self.library_visible(),"inspector":self.inspector_visible(),"history_panel":!self.cinema && self.history_open(),
     });
-    for section in [framing, playback] {
+    for section in [framing, playback, browsing] {
       if let Value::Object(fields) = section {
         status.as_object_mut().unwrap().extend(fields);
       }
@@ -1409,6 +1442,21 @@ impl Review {
     let prior_subject = self.model.subject();
     let prior_pair = self.model.audio_pair();
     let mut visiting_a = false;
+    let needs_panel = matches!(
+      action,
+      LibraryPanel { open: true }
+        | InspectorPanel { open: true }
+        | HistoryPanel { open: true }
+        | FrameInputs { open: true }
+        | ShotOrder { open: true, .. }
+        | MediaPanel { open: true }
+        | FolderPanel { open: true }
+        | CommentsPanel { open: true }
+        | ColorPanel { open: true, .. }
+        | MixerPanel { open: true, .. }
+        | ExportsPanel { open: true }
+        | InspectChange { at: Some(_) }
+    );
     match action {
       View {} => return Ok(None),
       OpenWorking(request) => {
@@ -2296,6 +2344,27 @@ impl Review {
         self.alternatives.cancel();
         self.comparison_changed();
       }
+      Cinema { open } => {
+        if self.cinema != open {
+          ensure!(
+            self.drag.is_none(),
+            "Finish dragging before changing the monitor layout"
+          );
+          if open {
+            if self.find.is_some() {
+              self.finish_find(false, window, cx);
+            }
+            self.leave_comment(window, cx);
+            self.sequence_menu = false;
+            self.quality_menu = false;
+            self.proxies.close();
+            self.cinema = true;
+            thumbs = true;
+          } else {
+            self.reveal_editor();
+          }
+        }
+      }
       InspectorPanel { open } => {
         self.show_inspector = open;
         if open && self.history_open() {
@@ -2422,6 +2491,9 @@ impl Review {
           .context("An agent operation is in progress")
           .map(payload);
       }
+    }
+    if needs_panel {
+      self.reveal_editor();
     }
     if self.reading_comments() && self.comments.composing() && self.comments.input.is_none() {
       self.focus_comment(window, cx);

@@ -1268,6 +1268,28 @@ impl Preview {
     self.strip_reference = Default::default();
   }
 
+  /// Do no background strip work for an expanded monitor. Preserve
+  /// finished samples, while continuing to invalidate live dependencies.
+  pub fn park_thumbnails(&mut self, m: &Model, invalid: Option<&std::collections::BTreeSet<Id>>) {
+    if let Some(ids) = invalid {
+      self.thumbs.retain(|id, _| !ids.contains(id));
+      self
+        .strip
+        .retain(|tile, _| tile.reference || !ids.contains(&tile.id));
+    }
+    self.wants.clear();
+    if self.pending > 0 {
+      self.batch += 1;
+      self.pending = 0;
+      let _ = self.tx.send(Command::Thumbnails(Thumbs {
+        epoch: self.batch,
+        project: m.project.clone(),
+        reference: None,
+        todo: VecDeque::new(),
+      }));
+    }
+  }
+
   pub fn thumbnails(
     &mut self,
     m: &Model,

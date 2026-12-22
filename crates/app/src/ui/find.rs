@@ -34,6 +34,7 @@ impl Review {
   }
 
   fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    self.reveal_editor();
     self.show_library = true;
     if !self.files.open && self.library.page != BrowserPage::Collections {
       self.library.page = BrowserPage::Collections;

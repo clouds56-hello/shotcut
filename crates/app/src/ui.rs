@@ -360,13 +360,15 @@ impl Review {
       window.remove_window();
       return;
     }
-    if self.comment_focused(window, cx) || self.find_key(key, cmd, window, cx) {
+    if self.comment_focused(window, cx)
+      || ((!self.cinema || (cmd && key == "f")) && self.find_key(key, cmd, window, cx))
+    {
       return;
     }
     if cmd
       && key == "z"
       && self.history_open()
-      && self.show_inspector
+      && self.inspector_visible()
       && self.model.reference.is_none()
     {
       let redo = event.keystroke.modifiers.shift;
@@ -398,11 +400,27 @@ impl Review {
     }
     let action = match (cmd, key) {
       (true, "1") => Action::LibraryPanel {
-        open: !self.show_library,
+        open: !self.library_visible(),
       },
       (true, "3") => Action::InspectorPanel {
-        open: !self.show_inspector,
+        open: !self.inspector_visible(),
       },
+      (false, "f" | "F")
+        if event.keystroke.modifiers.shift
+          && !event.keystroke.modifiers.alt
+          && !event.keystroke.modifiers.control =>
+      {
+        if event.is_held || self.drag.is_some() {
+          return;
+        }
+        Action::Cinema { open: !self.cinema }
+      }
+      (false, "escape") if self.cinema => {
+        if self.drag.is_some() {
+          return;
+        }
+        Action::Cinema { open: false }
+      }
       (false, "c") if !event.keystroke.modifiers.alt && !event.keystroke.modifiers.control => {
         window.prevent_default();
         self.new_comment(false, window, cx);
@@ -418,7 +436,7 @@ impl Review {
           center: None,
         }
       }
-      (false, "-" | "=" | "+" | "0") => {
+      (false, "-" | "=" | "+" | "0") if !self.cinema => {
         let factor = match key {
           "-" => 0.5,
           "0" => 0.,
@@ -556,25 +574,25 @@ impl Render for Review {
     }
     let w = f32::from(window.viewport_size().width);
     let h = f32::from(window.viewport_size().height);
-    let left = if self.show_library && self.files.open {
+    let left = if self.library_visible() && self.files.open {
       (w * 0.22).clamp(237., 320.)
-    } else if self.show_library {
+    } else if self.library_visible() {
       (w * 0.18).clamp(190., 258.)
     } else {
       0.
     };
-    let right = if self.show_inspector {
+    let right = if self.inspector_visible() {
       (w * 0.20).clamp(223., 302.)
     } else {
       0.
     };
     let compact = h < 730.;
     let mut split = row().flex_1().min_h_0().items_stretch().overflow_hidden();
-    if self.show_library {
+    if self.library_visible() {
       split = split.child(self.browser(left, compact, cx));
     }
     split = split.child(self.monitor(left, w - left - right, compact, cx));
-    if self.show_inspector {
+    if self.inspector_visible() {
       split = split.child(self.inspector(right, cx));
     }
     let error = self
@@ -594,7 +612,9 @@ impl Render for Review {
       .on_mouse_move(cx.listener(Self::drag_pointer))
       .on_mouse_up(MouseButton::Left, cx.listener(Self::release_pointer))
       .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_pointer))
-      .child(self.header(w, left, cx))
+      .when(!self.cinema, |parent| {
+        parent.child(self.header(w, left, cx))
+      })
       .child(split)
       .when_some(error, |el, msg| {
         el.child(
@@ -606,7 +626,9 @@ impl Render for Review {
             .child(txt(msg.clone(), AMBER, 12.)),
         )
       })
-      .child(self.timeline(compact, cx))
+      .when(!self.cinema, |parent| {
+        parent.child(self.timeline(compact, cx))
+      })
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
       .when(self.proxies.open, |el| {
         el.child(self.proxy_choices(right, cx))

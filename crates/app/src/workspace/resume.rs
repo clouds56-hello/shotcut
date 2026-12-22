@@ -17,6 +17,8 @@ use uuid::Uuid;
 pub struct Presentation {
   pub panel: Panel,
   #[serde(default)]
+  pub cinema: bool,
+  #[serde(default)]
   pub discussion: crate::review::discussion::Reading,
   #[serde(default)]
   pub browsing: crate::library::Browsing,
@@ -117,6 +119,7 @@ impl Resume {
       choices: proposal.map(Proposal::resolutions).unwrap_or_default(),
       presentation: Presentation {
         panel: view.panel,
+        cinema: view.cinema,
         discussion: view.comments.resume(),
         browsing: view.library.browsing(),
         audition: view.audition,
@@ -142,6 +145,7 @@ impl Resume {
       doc.resumed = Some((
         Presentation {
           panel,
+          cinema: false,
           discussion: self.presentation.discussion,
           browsing: self.presentation.browsing,
           audition: Audition::B,

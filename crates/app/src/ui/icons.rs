@@ -26,6 +26,8 @@ pub(super) enum Icon {
   PanelLeft,
   PanelRight,
   Camera,
+  Cinema,
+  RestoreLayout,
   Monitor,
   Proxy,
   Prepare,
@@ -102,6 +104,8 @@ impl Icon {
       Self::Proxy => glyph!("M4 14H2V3h13v2M6 7h12v10H6z M11 10v4l3-2z"),
       Self::Prepare => glyph!("M3 13v4h14v-4 M10 2v11 M5.5 8.5 10 13l4.5-4.5"),
       Self::Trash => glyph!("M3 5h14M7 5V2h6v3M5 5l1 12h8l1-12M8 8l.4 6M12 8l-.4 6"),
+      Self::Cinema => glyph!("M2 7V3h5 M13 3h5v4 M18 13v4h-5 M7 17H2v-4"),
+      Self::RestoreLayout => glyph!("M2 7h5V3 M13 3v4h5 M18 13h-5v4 M7 17v-4H2"),
       Self::Monitor => {
         glyph!("M3 3h14q1 0 1 1v9q0 1-1 1H3q-1 0-1-1V4q0-1 1-1M10 14v3M6.5 17h7M5 8V6h3M12 11h3V9")
       }

@@ -1,8 +1,10 @@
+mod cinema;
 mod comparison;
 mod framing;
 mod scopes;
 mod selections;
 mod trails;
+mod transport;
 use crate::magnify::{Frame, Pan, Scale, Zoom};
 use std::{cell::Cell, rc::Rc};
 type PointerFrame = Rc<Cell<Option<Frame>>>;
@@ -412,7 +414,7 @@ impl Review {
           cx,
           "return",
           Icon::Back,
-          if m.reference.is_some() {
+          if m.reference.is_some() || self.cinema {
             format!("Back to {back}")
           } else {
             format!("Back to {back}    Esc")
@@ -531,6 +533,12 @@ impl Review {
             )
           })),
       );
+    }
+    if self.cinema
+      && m.source.is_none()
+      && let Some(id) = &m.sequence
+    {
+      bar = bar.child(strong(m.timeline_label(id), SOFT, 12.).max_w(px(width * 0.23)));
     }
     bar = bar.child(space());
     if self.proxies.busy()
@@ -677,7 +685,7 @@ impl Review {
         cx,
         "clear",
         Icon::Reset,
-        if m.source.is_some() {
+        if m.source.is_some() || self.cinema {
           "Reset observer and visibility"
         } else {
           "Reset observer and visibility    Esc"
@@ -994,7 +1002,7 @@ impl Review {
         .child(strong("Original offline", AMBER, 14.))
         .child(panels::detail(path).max_w_full().text_center())
         .when(
-          !self.show_library || !self.files.open || !self.folders.open,
+          !self.library_visible() || !self.files.open || !self.folders.open,
           |s| {
             s.child(
               clickable(id, format!("Show source folder · {name}"))
@@ -1092,7 +1100,7 @@ impl Review {
               .child(err.message.clone()),
           )
           .when(
-            !reference && (!self.show_library || !self.files.open),
+            !reference && (!self.library_visible() || !self.files.open),
             |s| s.child(self.locate_file(cx)),
           )
           .when(!reference && self.files.open && m.source.is_none(), |s| {
@@ -1166,243 +1174,7 @@ impl Review {
       })
   }
 
-  fn still_info(&self) -> Div {
-    let m = &self.model;
-    let Some(obj) = m
-      .source
-      .as_ref()
-      .and_then(|id| m.project.get(id).ok())
-      .map(|entry| &entry.object)
-    else {
-      return div();
-    };
-    let (icon, size) = match obj {
-      Object::Media(media) => {
-        let MediaKind::Image { size } = media.media else {
-          return div();
-        };
-        (Icon::Image, size)
-      }
-      Object::Title(t) => (Icon::Title, t.size),
-      _ => return div(),
-    };
-    row()
-      .flex_none()
-      .h(px(34.))
-      .px_3()
-      .gap_2()
-      .bg(rgb(PANEL))
-      .child(icon.draw(SOFT, 15.))
-      .child(mono(
-        format!("{} × {} px", size.width, size.height),
-        TEXT,
-        12.,
-      ))
-      .child(space())
-      .when_some(m.occurrences.as_ref().ok(), |bar, uses| {
-        bar.child(txt(count_label(uses.len(), "use"), SOFT, 12.))
-      })
-  }
-
-  fn controls(&self, width: f32, cx: &mut Context<Self>) -> Div {
-    let m = &self.model;
-    if m.duration() == Time::ZERO {
-      return self.still_info();
-    }
-    let t = &self.transport;
-    let stamp = |time| {
-      if m.source.is_some() {
-        elapsed(time)
-      } else {
-        timecode(time, m.step())
-      }
-    };
-    let mut bar = row()
-      .flex_none()
-      .gap(px(3.))
-      .px(px(12.))
-      .h(px(46.))
-      .bg(rgb(PANEL))
-      .child(if (t.buffering || t.video_buffering) && width <= 525. {
-        strong("Buffering…", AMBER, 12.)
-      } else {
-        // The playhead or source handle follows the pointer immediately.
-        // Keep this counter on the picture, including during a slow seek.
-        let shown = self.preview.monitor_slot(m);
-        self.trace_control("monitor-time", mono(stamp(shown), MINT, 13.))
-      });
-    if width > 525. {
-      bar = bar.child(if t.buffering {
-        strong("Buffering audio…", AMBER, 12.).ml(px(6.))
-      } else if t.video_buffering {
-        strong(
-          if t.preparing() {
-            "Preparing video…"
-          } else {
-            "Buffering video…"
-          },
-          AMBER,
-          12.,
-        )
-        .ml(px(6.))
-      } else {
-        let length = if m.source.is_some() {
-          elapsed(m.duration())
-        } else {
-          frame_stamp(sequence_frames(m.duration(), m.step()), m.step())
-        };
-        mono(format!(" / {length}"), DIM, 12.)
-      });
-    }
-    bar = bar.child(space());
-    let filming = (width >= 405. && m.reference.is_none())
-      .then(|| self.preview.shown_filming(m, false))
-      .flatten();
-    let source_jumps = m.occurrences.as_ref().ok().filter(|uses| {
-      m.source.is_some() && uses.has_ranges() && width > if filming.is_some() { 590. } else { 428. }
-    });
-    let nav = |forward: bool, cx: &mut Context<Review>| {
-      let cuts = m.picture_cuts();
-      let adjacent = if forward {
-        cuts.get(cuts.partition_point(|c| c.span.start <= m.at))
-      } else {
-        let before = cuts.partition_point(|c| c.span.start < m.at);
-        cuts[..before].last()
-      };
-      let action = if let Some(cut) = adjacent {
-        Action::SelectShot {
-          placement: cut.placement.clone(),
-        }
-      } else {
-        Action::Seek {
-          at: if forward { m.duration() } else { Time::ZERO },
-        }
-      };
-      let (id, icon, title) = if forward {
-        ("next-shot", Icon::Next, "Next shot")
-      } else {
-        ("prev-shot", Icon::Prev, "Previous cut")
-      };
-      self.trace_control(
-        id,
-        div()
-          .flex_none()
-          .child(button(cx, id, icon, title, false, action)),
-      )
-    };
-    if m.source.is_none() && width > 428. {
-      bar = bar.child(nav(false, cx));
-    } else if let Some(ranges) = source_jumps {
-      bar = bar.child(self.use_jump(ranges, false, cx));
-    }
-    bar = bar.child(button(
-      cx,
-      "step-back",
-      Icon::StepBack,
-      "Previous frame    ←",
-      false,
-      Action::Step { forward: false },
-    ));
-    let toggle = if t.playing() {
-      button(
-        cx,
-        "pause",
-        Icon::Pause,
-        "Pause    Space",
-        true,
-        Action::Pause {},
-      )
-    } else {
-      button(
-        cx,
-        "play",
-        Icon::Play,
-        "Play    Space",
-        false,
-        Action::Play {},
-      )
-    };
-    bar = bar.child(toggle.bg(rgb(HOVER)).rounded(px(16.)).size(px(32.)));
-    bar = bar.child(button(
-      cx,
-      "step-forward",
-      Icon::StepForward,
-      "Next frame    →",
-      false,
-      Action::Step { forward: true },
-    ));
-    if m.source.is_none() && width > 428. {
-      bar = bar.child(nav(true, cx));
-    } else if let Some(ranges) = source_jumps {
-      bar = bar.child(self.use_jump(ranges, true, cx));
-    }
-    bar = bar.child(space());
-    if let Some((shot, local)) = filming {
-      let title = m.label(shot);
-      let id = shot.clone();
-      let time = elapsed(local);
-      bar = bar.child(
-        clickable("open-filming", format!("Open {title} at {time}"))
-          .h(px(28.))
-          .px_1()
-          .gap_1()
-          .rounded(px(4.))
-          .hover(|s| s.bg(rgb(HOVER)))
-          .child(self.trace_control(
-            "open-filming",
-            div().size(px(15.)).child(Icon::Shot.draw(BLUE, 15.)),
-          ))
-          .when(width >= 485., |s| {
-            s.child(
-              txt(
-                if width > 750. {
-                  title
-                } else {
-                  "Shot".to_owned()
-                },
-                SOFT,
-                11.,
-              )
-              .max_w(px(108.)),
-            )
-          })
-          .child(mono(time, BLUE, 11.))
-          .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(
-              Action::InspectInput {
-                id: id.clone(),
-                at: local,
-              },
-              w,
-              c,
-            )
-          })),
-      );
-    } else if width > 535. {
-      bar = bar.child(div().w(px(44.)));
-    }
-    bar
-      .child(button(
-        cx,
-        "loop",
-        Icon::Loop,
-        "Loop playback    L",
-        t.looping,
-        Action::Loop {
-          enabled: !t.looping,
-        },
-      ))
-      .child(button(
-        cx,
-        "volume",
-        if t.muted { Icon::Muted } else { Icon::Volume },
-        if t.muted { "Unmute    M" } else { "Mute    M" },
-        t.muted,
-        Action::Mute { muted: !t.muted },
-      ))
-  }
-
-  fn source_scrubber(&self, left: f32, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+  fn monitor_scrubber(&self, left: f32, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
     let m = &self.model;
     let duration = m.duration().as_seconds();
     let extent = width - 28.;
@@ -1476,7 +1248,21 @@ impl Review {
       .size(px(10.))
       .rounded(px(5.))
       .bg(rgb(TEXT));
-    let mut help = String::from("Seek in source");
+    let source = m.source.is_some();
+    let label = if source {
+      "Seek in source"
+    } else {
+      "Seek in sequence"
+    };
+    let mut help = label.to_owned();
+    if !source {
+      track = self.cinema_marks(track, extent, duration);
+      help.push_str(if m.shared_timeline() {
+        " · A cuts above · B cuts below"
+      } else {
+        " · Shot starts below"
+      });
+    }
     if self.framing.report(m).is_some_and(|r| !r.spans.is_empty()) {
       track = self.guide_marks(
         track,
@@ -1493,7 +1279,7 @@ impl Review {
       help.push_str(" · Uses below · Green in this sequence · Gray in others");
     }
     icons::hinted(row(), "source-rail", help.clone())
-      .aria_label("Seek in source")
+      .aria_label(label)
       .aria_description(help)
       .w_full()
       .flex_none()
@@ -1501,7 +1287,14 @@ impl Review {
       .bg(rgb(PANEL))
       .px(px(14.))
       .cursor_pointer()
-      .child(self.trace_control("source-scrubber", track.child(knob)))
+      .child(self.trace_control(
+        if source {
+          "source-scrubber"
+        } else {
+          "cinema-scrubber"
+        },
+        track.child(knob),
+      ))
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
@@ -1644,8 +1437,8 @@ impl Review {
           }),
       );
     }
-    if m.source.is_some() && m.duration() > Time::ZERO {
-      monitor = monitor.child(self.source_scrubber(left, width, cx));
+    if (m.source.is_some() || self.cinema) && m.duration() > Time::ZERO {
+      monitor = monitor.child(self.monitor_scrubber(left, width, cx));
     }
     monitor.child(self.controls(width, cx))
   }

@@ -244,11 +244,12 @@ pub enum SendState {
 
 impl Review {
   pub fn reading_comments(&self) -> bool {
-    self.show_inspector && self.active_panel() == Panel::Comments
+    self.inspector_visible() && self.active_panel() == Panel::Comments
   }
 
   pub fn show_comments(&mut self, open: bool) {
     if open {
+      self.reveal_editor();
       if self.panel != Panel::Comments {
         self.comments.previous = Some((self.panel, self.show_inspector));
       }
