@@ -698,10 +698,19 @@ impl Review {
     bar
   }
 
-  fn pane(&self, reference: bool, width: f32, cx: &mut Context<Self>) -> Div {
+  fn pane(
+    &self,
+    reference: bool,
+    width: f32,
+    pair_width: Option<f32>,
+    cx: &mut Context<Self>,
+  ) -> Div {
     let m = &self.model;
     let mut pane = column()
-      .flex_1()
+      .map(|p| match pair_width {
+        Some(w) => p.flex_none().w(px(w)),
+        None => p.flex_1(),
+      })
       .h_full()
       .overflow_hidden()
       .justify_center()
@@ -1394,20 +1403,32 @@ impl Review {
       .flex_1()
       .bg(rgb(DARK))
       .child(self.view_toolbar(width, cx));
+    let inset = if compact { 6. } else { 13. };
+    let gap = 5.;
+    let divider = 1.;
+    // Each pane must start at the same subpixel phase. Sharing a
+    // fractional remainder between two flex items shifts the second
+    // picture by half a pixel. Leave that space around the pair instead.
+    let pair_width = m.reference.as_ref().map(|_| {
+      ((width - 2. * inset - 2. * gap - divider) * 0.5)
+        .floor()
+        .max(0.)
+    });
     let mut display = row()
       .w_full()
+      .justify_center()
       .flex_1()
       .min_h_0()
       .items_stretch()
-      .p(px(if compact { 6. } else { 13. }))
-      .gap(px(5.))
+      .p(px(inset))
+      .gap(px(gap))
       .overflow_hidden();
-    if m.reference.is_some() {
+    if pair_width.is_some() {
       display = display
-        .child(self.pane(true, width, cx))
-        .child(div().h_full().w(px(1.)).bg(rgb(EDGE)));
+        .child(self.pane(true, width, pair_width, cx))
+        .child(div().flex_none().h_full().w(px(divider)).bg(rgb(EDGE)));
     }
-    display = display.child(self.pane(false, width, cx));
+    display = display.child(self.pane(false, width, pair_width, cx));
     if observing {
       display = display
         .cursor_grab()

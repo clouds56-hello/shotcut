@@ -454,3 +454,51 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   assert_eq!(documents(&project)?, after);
   app.quit()
 }
+
+/// The same shot shown side by side must have one pixel grid. A
+/// fractional translation changes the filtering of even identical inputs.
+#[test]
+fn identical_panes_stay_registered_as_the_available_width_changes() -> Result<()> {
+  let (_tmp, project, app) = fixture("paired-grid", 1400, 803)?;
+  let snapshot = documents(&project)?;
+  let base = app.ready()?;
+  app.send(seek(3, 4))?;
+  app.send(json!({"op":"compare","revision":base["base"]}))?;
+  app.wait(|v| v["sides"] == 2 && v["ready"] == true)?;
+  let read = |name: &str, left: u32, offset: u32| -> Result<()> {
+    let image = app.capture(name)?;
+    let mut difference = 0_u64;
+    let mut peak = 0;
+    let mut range = (255, 0);
+    for y in 250..370 {
+      for x in left..left + 240 {
+        let a = image.get_pixel(x, y);
+        let b = image.get_pixel(x + offset, y);
+        for c in 0..3 {
+          let d = a[c].abs_diff(b[c]);
+          difference += u64::from(d);
+          peak = peak.max(d);
+          range = (range.0.min(a[c]), range.1.max(a[c]));
+        }
+      }
+    }
+    ensure!(range.1 - range.0 > 35, "missing picture in {name}");
+    // Allow isolated rounding of the last bit by the texture sampler.
+    ensure!(
+      peak <= 1 && difference < 864,
+      "shifted images in {name} · peak {peak} · total {difference}"
+    );
+    Ok(())
+  };
+  for scale in ["fit", "actual", "double"] {
+    app.send(json!({"op":"monitor_zoom","scale":scale,"center":[0.447,0.355]}))?;
+    read(scale, 350, 426)?;
+  }
+  app.send(json!({"op":"monitor_zoom","scale":"fit"}))?;
+  app.send(json!({"op":"library_panel","open":false}))?;
+  read("inspector", 165, 552)?;
+  app.send(json!({"op":"inspector_panel","open":false}))?;
+  read("open", 232, 692)?;
+  assert_eq!(documents(&project)?, snapshot);
+  app.quit()
+}
