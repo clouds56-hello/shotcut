@@ -75,6 +75,65 @@ impl SampleWindow {
   }
 }
 
+/// One route to a selected input. The placement span is in sequence
+/// time. The window is on the input clock and is absent for stills.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct InputOccurrence {
+  #[serde(flatten)]
+  pub route: crate::Occurrence,
+  pub input_window: Option<SampleWindow>,
+}
+
+impl crate::Occurrence {
+  fn input_window(&self) -> Result<SampleWindow, Error> {
+    if self.clocks.is_empty() {
+      return Ok(SampleWindow {
+        start: self.offset,
+        end: self.offset.sample_plus(self.span.duration)?,
+        includes_end: false,
+      });
+    }
+    let mut window = SampleWindow {
+      start: self.span.start,
+      end: self.span.end()?,
+      includes_end: false,
+    };
+    for step in &self.clocks {
+      window.start = window.start.sample_since(step.start)?;
+      window.end = window.end.sample_since(step.start)?;
+      window = window.map(step.offset, &step.time_map)?;
+    }
+    Ok(window)
+  }
+}
+
+impl Project {
+  /// Keep separate windows even when one selection is used repeatedly.
+  /// Callers can merge them for drawing after choosing the desired routes.
+  pub fn input_occurrences(&self, id: &Id) -> Result<Vec<InputOccurrence>, Error> {
+    let extent = self.duration(id)?.map(|duration| Span {
+      start: Time::ZERO,
+      duration,
+    });
+    self
+      .occurrences(id)?
+      .into_iter()
+      .map(|route| {
+        // Animation drivers may keep their last pose past the end of
+        // the asset. Only instants on the input rail are seekable.
+        let input_window = match extent {
+          Some(span) => route.input_window()?.local(span)?,
+          None => None,
+        };
+        Ok(InputOccurrence {
+          route,
+          input_window,
+        })
+      })
+      .collect()
+  }
+}
+
 struct Walk<'a> {
   project: &'a Project,
   remaining: usize,

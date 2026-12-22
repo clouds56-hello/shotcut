@@ -775,7 +775,7 @@ impl Session {
           .tracks_for(&sequence, &scene, branch.as_ref())?,
       ),
       FrameMember { id, at, revision } => value(self.snapshot(revision)?.render_member(&id, at)?),
-      Occurrences { id, revision } => value(self.snapshot(revision)?.occurrences(&id)?),
+      Occurrences { id, revision } => value(self.snapshot(revision)?.input_occurrences(&id)?),
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
       ColorAt {
         sequence,

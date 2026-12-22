@@ -92,6 +92,7 @@ fn a_script_can_edit_publish_compare_and_restore_across_processes() {
   let occurrences = run(json!({"op":"occurrences","id":"image","revision":revision}));
   assert_eq!(occurrences, run(json!({"op":"occurrences","id":"image"})));
   assert_eq!(occurrences[0]["placement"], "a");
+  assert_eq!(occurrences[0].get("input_window"), Some(&Value::Null));
   assert_eq!(occurrences[0]["sequence"], "film");
   assert_eq!(occurrences[0]["offset"], json!({"ticks":0,"scale":1}));
   assert_eq!(
@@ -170,9 +171,13 @@ fn inspect_motion_and_camera_history_without_loading_a_media_file() {
   let picture = run(json!({"op":"frame","sequence":"cut","at":t(1)}))["picture"].clone();
   assert_eq!(picture["camera"]["x"], 40.);
   assert_eq!(picture["target"], json!([40., -26., 0.]));
+  let movement = run(json!({"op":"occurrences","id":"move"}));
+  assert_eq!(movement[0]["binding"], "run");
   assert_eq!(
-    run(json!({"op":"occurrences","id":"move"}))[0]["binding"],
-    "run"
+    movement[0]["input_window"],
+    json!({
+      "start":t(0), "end":t(2), "includes_end":false
+    })
   );
   let data = || fs::read(dir.path().join("cut.changes")).unwrap();
   let unmodified = data();

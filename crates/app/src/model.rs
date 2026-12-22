@@ -3,12 +3,14 @@
 mod comparison;
 mod navigation;
 mod parts;
+mod ranges;
 mod visibility;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
 pub use navigation::{Navigation, Viewpoints};
 pub use parts::{PartList, PartRow, part_label, part_name};
+pub use ranges::Occurrences;
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
 };
@@ -134,7 +136,7 @@ pub struct Model {
   pub lane_notice: Option<String>,
   pub at: Time,
   pub source: Option<Id>,
-  pub occurrences: Result<Vec<review_core::Occurrence>, String>,
+  pub occurrences: Result<Occurrences, String>,
   pub source_shots: Vec<Id>,
   source_at: Time,
   pub cadence: Option<Time>,
@@ -204,7 +206,7 @@ impl Model {
       cuts,
       at: Time::ZERO,
       source: None,
-      occurrences: Ok(Vec::new()),
+      occurrences: Ok(Occurrences::default()),
       source_shots: Vec::new(),
       source_at: Time::ZERO,
       cadence: None,
@@ -445,8 +447,12 @@ impl Model {
       .filter(|id| self.project.shot(id).is_ok())
       .collect();
     self.occurrences = match &self.source {
-      Some(id) => self.project.occurrences(id).map_err(|e| e.to_string()),
-      None => Ok(Vec::new()),
+      Some(id) => self
+        .project
+        .input_occurrences(id)
+        .map(|items| Occurrences::new(items, self.sequence.as_ref()))
+        .map_err(|e| e.to_string()),
+      None => Ok(Occurrences::default()),
     };
   }
   pub fn label(&self, id: &Id) -> String {

@@ -534,7 +534,8 @@ impl Review {
           .child(txt(count_label(root.branch_range().len(), "part"), SOFT, 10.5).flex_none()),
       );
     }
-    for (i, usage) in uses.iter().enumerate() {
+    for (i, item) in uses.items.iter().enumerate() {
+      let usage = &item.route;
       let sequence = usage.sequence.clone();
       let destination = m.label(&sequence);
       let matched = if m.duration() == Time::ZERO {
@@ -740,6 +741,47 @@ impl Review {
         line = line.child(pins);
       }
       references = references.child(line);
+      if let Some(window) = item.input_window {
+        let start = elapsed(window.start);
+        let end = elapsed(window.end);
+        let (text, help) = if window.start == window.end {
+          (
+            format!("Hold {start}"),
+            format!("Show held source frame at {start}"),
+          )
+        } else {
+          let until = if window.includes_end {
+            "through"
+          } else {
+            "until"
+          };
+          (
+            format!("{start} – {end}"),
+            format!("Show source range from {start} {until} {end}"),
+          )
+        };
+        let color = if usage.enabled && m.sequence.as_ref() == Some(&sequence) {
+          MINT
+        } else {
+          SOFT
+        };
+        let mark = clickable(("use-start", i), help)
+          .w_full()
+          .h(px(23.))
+          .gap_1()
+          .px_1()
+          .rounded(px(4.))
+          .hover(|b| b.bg(rgb(HOVER)))
+          .child(Icon::Clock.draw(color, 12.))
+          .child(mono(text, color, 10.))
+          .on_click(
+            cx.listener(move |v, _, w, c| v.apply(Action::Seek { at: window.start }, w, c)),
+          );
+        references = references.child(self.trace_control(
+          format!("used-input-{i}"),
+          div().w_full().flex_none().child(mark),
+        ));
+      }
     }
     if uses.is_empty() {
       references = references.child(detail("No sequence uses this source."));

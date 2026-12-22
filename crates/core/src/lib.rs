@@ -40,7 +40,7 @@ pub use schedule::*;
 pub use search::*;
 pub use sound::*;
 pub use spatial::*;
-pub use windows::SampleWindow;
+pub use windows::{InputOccurrence, SampleWindow};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {

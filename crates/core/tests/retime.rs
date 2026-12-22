@@ -150,6 +150,16 @@ fn retiming_a_layer_through_a_virtual_clip_composes_clocks_in_both_directions() 
   );
   assert_eq!(u.offset, t(2));
   assert_eq!(u.layers, [id("monitor")]);
+  let inputs = q.input_occurrences(&id("rush")).unwrap();
+  let mapped = inputs.iter().find(|item| item.route == *u).unwrap();
+  assert_eq!(
+    mapped.input_window,
+    Some(SampleWindow {
+      start: t(2),
+      end: t(6),
+      includes_end: false,
+    })
+  );
   assert_eq!(u.sequence_time(t(4)).unwrap(), Some(t(3)));
   for i in 0..100 {
     let sample = ms(i * 40);
@@ -433,5 +443,61 @@ fn a_layer_moves_during_held_video_and_a_shot_can_hold_both_clocks() -> Result<(
   assert_eq!(layer_at(t(3)).timing.input, t(5));
   assert!(layer_at(t(3)).timing.holding);
   assert!(tracks.sample(panel, layer, t(4))?.is_none());
+  Ok(())
+}
+
+/// The source bar, reverse lookup and preparation all describe the
+/// same clock, including the instant held at a right boundary.
+#[test]
+fn retained_input_windows_keep_each_placement_and_its_right_boundary() -> Result<(), Error> {
+  let project = fixture();
+  let expected = |start: Time, end: Time, includes_end: bool| SampleWindow {
+    start,
+    end,
+    includes_end,
+  };
+  let rush = id("rush");
+  let items = project.input_occurrences(&rush)?;
+  assert_eq!(items.len(), 3);
+  for item in items {
+    let input = item.input_window.unwrap();
+    if item.route.shot.is_some() {
+      assert_eq!(input, expected(t(2), t(6), false));
+    } else {
+      assert_eq!(input, expected(t(0), t(8), false));
+    }
+    for n in 0..=200 {
+      let at = ms(n * 40);
+      assert_eq!(input.contains(at), item.route.sequence_time(at)?.is_some());
+    }
+  }
+  let hold = |end| {
+    edit(
+      &project,
+      json!([{"op":"set_time_map","id":"raw","time_map":[
+        {"at":t(0),"input":t(0)},{"at":t(2),"input":t(end)},{"at":t(4),"input":t(end)}
+      ]}]),
+    )
+  };
+  for end in [0, 3] {
+    let held = hold(end)?;
+    let used = held.input_occurrences(&id("select"))?;
+    assert_eq!(used.len(), 2);
+    for item in used {
+      let input = item.input_window.unwrap();
+      assert_eq!(input, expected(t(1), t(1 + end), true));
+      assert!(item.route.sequence_time(input.end)?.is_some());
+      assert!(input.contains(input.end));
+      assert!(!input.contains(input.end.plus(ms(1))?));
+    }
+    let prepared = held.video_windows(&id("raw"))?;
+    for item in held
+      .input_occurrences(&rush)?
+      .iter()
+      .filter(|u| u.route.shot.is_some())
+    {
+      assert_eq!(item.input_window, Some(prepared[&rush][0]));
+    }
+  }
   Ok(())
 }

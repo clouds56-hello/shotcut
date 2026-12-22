@@ -325,3 +325,82 @@ fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
   app.capture("restored")?;
   app.quit()
 }
+
+/// Two edited ranges can be adjacent in the cut and far apart on the
+/// recording. Source navigation must keep that gap and the parked cut.
+#[test]
+fn step_between_retained_inputs_and_visit_the_right_placement() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("retained-input")?;
+  let app = Hidden::open(&dir, &project, 1360, 804, &out)?;
+  let start = app.ready()?;
+  let t = Time::millis;
+  let size = json!({"width":320,"height":180});
+  let edits = json!([
+    {"op":"create","id":"view","name":"Ridge trim","object":{"kind":"clip","source":"ridge",
+      "span":{"start":t(125),"duration":t(2500)}}},
+    {"op":"create","id":"early","name":"Approach","object":{"kind":"shot","source":"view",
+      "size":size,"offset":t(175),"duration":t(600),
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(600),"input":t(300)}]}},
+    {"op":"create","id":"late","name":"Hold","object":{"kind":"shot","source":"view",
+      "size":size,"offset":t(1225),"duration":t(700),
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(300),"input":t(300)},{"at":t(700),"input":t(300)}]}},
+    {"op":"create","id":"cut","name":"Teaser","object":{"kind":"sequence","size":size,
+      "frame_duration":t(40),"shots":[{"id":"one","shot":"early"},{"id":"two","shot":"late"}]}}
+  ]);
+  let edit = app.send(json!({"op":"apply","token":start["token"],"edits":edits}))?;
+  app.wait(|v| v["token"] == edit["token"])?;
+  let snapshot = documents(&project)?;
+  app.send(json!({"op":"select_sequence","id":"cut"}))?;
+  app.send(seek(1, 5))?;
+  app.send(json!({"op":"select_source","id":"view"}))?;
+  let source = app.ready()?;
+  let list = app.send(json!({"op":"occurrences","id":"view"}))?;
+  assert_eq!(
+    list[0]["input_window"],
+    json!({"start":t(175),"end":t(475),"includes_end":false})
+  );
+  assert_eq!(
+    list[1]["input_window"],
+    json!({"start":t(1225),"end":t(1525),"includes_end":true})
+  );
+  let hits = |n| app.send(json!({"op":"locate_source","id":"view","at":t(n)}));
+  assert!(hits(475)?.as_array().unwrap().is_empty());
+  assert!(hits(1100)?.as_array().unwrap().is_empty());
+  assert_eq!(hits(1525)?[0]["placement"], "two");
+  let click = |name: &str| app.click_control(name);
+  assert_eq!(click("next-use-start")?["at"], json!(t(175)));
+  let second = click("next-use-start")?;
+  assert_eq!(second["at"], json!(t(1225)));
+  assert_eq!(second["sequence_at"], source["sequence_at"]);
+  assert_eq!(second["source"], "view");
+  app.capture("separate")?;
+  assert_eq!(click("previous-use-start")?["at"], json!(t(175)));
+  click("jump-uses")?;
+  let line = click("used-input-1")?;
+  assert_eq!(line["source"], "view");
+  assert_eq!(line["at"], second["at"]);
+  assert_eq!(line["sequence_at"], source["sequence_at"]);
+  let visit = click("occurrence-1")?;
+  assert_eq!(visit["sequence"], "cut");
+  assert_eq!(visit["placement"], "two");
+  assert_eq!(visit["at"], json!(t(600)));
+  app.send(json!({"op":"select_source","id":"ridge"}))?;
+  app.ready()?;
+  let raw = click("next-use-start")?;
+  assert_eq!(raw["at"], json!(t(250)));
+  assert_eq!(click("next-use-start")?["at"], json!(t(300)));
+  assert_eq!(click("next-use-start")?["at"], json!(t(1350)));
+  app.capture("overlap")?;
+  app.send(json!({"op":"select_source","id":"bells"}))?;
+  app.ready()?;
+  app.capture("audio")?;
+  app.send(json!({"op":"select_source","id":"cabin"}))?;
+  app.wait(|v| v["ready"] == true && v["inspector_rows"]["links"]["next-use-start"].is_null())?;
+  assert_eq!(documents(&project)?, snapshot);
+  app.quit()
+}

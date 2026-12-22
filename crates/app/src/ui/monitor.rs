@@ -1170,6 +1170,12 @@ impl Review {
       });
     }
     bar = bar.child(space());
+    let filming = (width >= 405. && m.reference.is_none())
+      .then(|| self.preview.shown_filming(m, false))
+      .flatten();
+    let source_jumps = m.occurrences.as_ref().ok().filter(|uses| {
+      m.source.is_some() && uses.has_ranges() && width > if filming.is_some() { 590. } else { 428. }
+    });
     let nav = |forward: bool, cx: &mut Context<Review>| {
       let action = if let Some(cut) = if forward {
         m.cuts.iter().find(|c| c.span.start > m.at)
@@ -1192,6 +1198,8 @@ impl Review {
     };
     if m.source.is_none() && width > 428. {
       bar = bar.child(nav(false, cx));
+    } else if let Some(ranges) = source_jumps {
+      bar = bar.child(self.use_jump(ranges, false, cx));
     }
     bar = bar.child(button(
       cx,
@@ -1231,12 +1239,11 @@ impl Review {
     ));
     if m.source.is_none() && width > 428. {
       bar = bar.child(nav(true, cx));
+    } else if let Some(ranges) = source_jumps {
+      bar = bar.child(self.use_jump(ranges, true, cx));
     }
     bar = bar.child(space());
-    if width >= 405.
-      && m.reference.is_none()
-      && let Some((shot, local)) = self.preview.shown_filming(m, false)
-    {
+    if let Some((shot, local)) = filming {
       let title = m.label(shot);
       let id = shot.clone();
       let time = elapsed(local);
@@ -1301,7 +1308,7 @@ impl Review {
       ))
   }
 
-  fn source_scrubber(&self, left: f32, width: f32, cx: &mut Context<Self>) -> Div {
+  fn source_scrubber(&self, left: f32, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
     let m = &self.model;
     let duration = m.duration().as_seconds();
     let extent = width - 28.;
@@ -1355,13 +1362,15 @@ impl Review {
         );
       }
     }
-    if let Some(ranges) = m
+    let clips = m
       .source
       .as_ref()
-      .and_then(|id| self.library.clip_inputs.get(id))
-    {
-      track = track.child(selections::selection_marks(
-        ranges.coverage.clone(),
+      .and_then(|id| self.library.clip_inputs.get(id));
+    let ranges = m.occurrences.as_ref().ok().filter(|uses| uses.has_ranges());
+    if clips.is_some() || ranges.is_some() {
+      track = track.child(selections::marks(
+        clips.map(|trims| trims.coverage.clone()),
+        ranges,
         duration,
         m.current(),
       ));
@@ -1373,7 +1382,18 @@ impl Review {
       .size(px(10.))
       .rounded(px(5.))
       .bg(rgb(TEXT));
+    let mut help = String::from("Seek in source");
+    if clips.is_some() {
+      help.push_str(" · Clips above");
+    }
+    if ranges.is_some() {
+      help.push_str(" · Uses below · Green in this sequence · Gray in others");
+    }
     row()
+      .id("source-rail")
+      .aria_label("Seek in source")
+      .aria_description(help.clone())
+      .tooltip(move |_, cx| cx.new(|_| icons::Tip(help.clone().into())).into())
       .w_full()
       .flex_none()
       .h(px(18.))
