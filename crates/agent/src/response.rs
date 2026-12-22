@@ -18,6 +18,8 @@ pub enum Error {
   Path(&'static str),
   #[error(transparent)]
   Request(serde_json::Error),
+  #[error("{0}")]
+  Arguments(String),
   #[error(transparent)]
   Format(#[from] serde_json::Error),
   #[error(transparent)]
@@ -76,7 +78,9 @@ impl From<Result<Value>> for Response {
             json!({"code":"unknown_reference"})
           }
           Error::Store(_) => json!({"code":"document_error"}),
-          Error::TooLarge | Error::Request(_) | Error::Path(_) => json!({"code":"invalid_request"}),
+          Error::TooLarge | Error::Request(_) | Error::Arguments(_) | Error::Path(_) => {
+            json!({"code":"invalid_request"})
+          }
           Error::Media(_) => json!({"code":"media_error"}),
           Error::Invalid(_) => json!({"code":"invalid_request"}),
           Error::Format(_) => json!({"code":"encoding_error"}),

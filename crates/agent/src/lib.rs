@@ -19,6 +19,7 @@ pub use delivery::{
   recover_delivery,
 };
 mod imports;
+pub mod operations;
 pub use imports::{ImportPhase, ImportReport, ImportTask};
 mod media;
 mod proxies;
@@ -36,9 +37,14 @@ pub use response::{Error, Response};
 pub const MAX_REQUEST: usize = 16 * 1024 * 1024;
 type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, strum::VariantNames)]
+#[strum(serialize_all = "snake_case")]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+  Operations {
+    #[serde(default)]
+    prefix: String,
+  },
   ReviewPoint {
     from: Origin,
     target: review_core::PointRequest,
@@ -439,10 +445,7 @@ impl Session {
   }
 
   pub fn parse(&self, bytes: &[u8]) -> Result<Request> {
-    if bytes.len() > MAX_REQUEST {
-      return Err(Error::TooLarge);
-    }
-    serde_json::from_slice(bytes).map_err(Error::Request)
+    operations::parse_request(bytes)
   }
 
   pub fn execute(&self, request: Request) -> Result<Value> {
@@ -450,6 +453,7 @@ impl Session {
     use review_store::ThreadChange;
     let actor = Actor::Agent;
     match request {
+      Operations { prefix } => Ok(operations::list(&prefix, None)),
       ReviewPoint { from, target } => {
         value(self.read_version(&from)?.project.review_point(&target)?)
       }

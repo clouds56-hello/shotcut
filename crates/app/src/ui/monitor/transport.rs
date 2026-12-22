@@ -126,9 +126,7 @@ impl Review {
           placement: cut.placement.clone(),
         }
       } else {
-        Action::Seek {
-          at: if forward { m.duration() } else { Time::ZERO },
-        }
+        Action::seek(if forward { m.duration() } else { Time::ZERO })
       };
       let (id, icon, title) = if forward {
         ("next-shot", Icon::Next, "Next shot")

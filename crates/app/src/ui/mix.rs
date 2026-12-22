@@ -200,7 +200,7 @@ impl Review {
     let b = if let Some(at) = at {
       b.on_click(cx.listener(move |v, _, w, c| {
         v.transport.stop();
-        v.apply(Action::Seek { at }, w, c)
+        v.apply(Action::seek(at), w, c)
       }))
     } else {
       b.opacity(0.3).cursor_default()

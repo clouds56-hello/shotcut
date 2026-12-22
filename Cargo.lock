@@ -826,6 +826,7 @@ dependencies = [
  "review-store",
  "serde",
  "serde_json",
+ "strum",
  "tempfile",
  "unicode-segmentation",
  "uuid",
@@ -4430,6 +4431,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "strum",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -4444,6 +4446,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "strum",
  "thiserror 2.0.21",
  "unicode-normalization",
 ]

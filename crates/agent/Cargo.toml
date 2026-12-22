@@ -11,7 +11,8 @@ review-media.workspace = true
 review-core.workspace = true
 review-store.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+strum.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 uuid.workspace = true
 tempfile.workspace = true

@@ -80,7 +80,7 @@ impl Review {
     };
     let control = if let Some(at) = ranges.start(self.model.current(), forward) {
       let tip = format!("{label} on this source · {}", elapsed(at));
-      button(cx, key, glyph, tip, false, Action::Seek { at })
+      button(cx, key, glyph, tip, false, Action::seek(at))
     } else {
       icon(key, glyph, label, false)
         .opacity(0.35)

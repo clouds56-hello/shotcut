@@ -822,6 +822,8 @@ mod shortlist;
 #[path = "native/folders.rs"]
 mod folders;
 
+#[path = "native/operations.rs"]
+mod operations;
 #[path = "native/transitions.rs"]
 mod transitions;
 

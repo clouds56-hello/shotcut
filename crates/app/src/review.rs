@@ -1478,7 +1478,6 @@ impl Review {
         | Orbit { .. }
         | SpreadLayers { .. }
         | Seek { .. }
-        | Scrub { .. }
         | Mode { .. }
         | FrameLayer { .. }
     ) {
@@ -1490,7 +1489,13 @@ impl Review {
     let mut sequence = false;
     let mut thumbs = false;
     let browsing_timeline = matches!(action, Timeline { .. } | FitShot {});
-    let scrubbing = matches!(action, Scrub { .. });
+    let scrubbing = matches!(
+      action,
+      Seek {
+        scrubbing: true,
+        ..
+      }
+    );
     let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
     let inspecting_side = matches!(action, InspectTransition { .. });
     let returning = self.model.source.is_some()
@@ -1498,8 +1503,10 @@ impl Review {
         || matches!(&action,SelectSequence{id} if self.model.sequence.as_ref()==Some(id)));
     let time_only = matches!(
       action,
-      Seek { .. }
-        | Step { .. }
+      Seek {
+        scrubbing: false,
+        ..
+      } | Step { .. }
         | SelectShot { .. }
         | StepFramingRange { .. }
         | VisitFramingPeak { .. }
@@ -1624,7 +1631,7 @@ impl Review {
           reposition = self.step(forward);
         }
       }
-      Seek { at } | Scrub { at } => {
+      Seek { at, .. } => {
         self.model.seek(at);
         reposition = true;
       }

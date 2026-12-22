@@ -81,7 +81,14 @@ impl Review {
     let at = at_x(x, *left, *width, m.duration(), grid);
     if *last != Some(at) {
       *last = Some(at);
-      self.apply(Action::Scrub { at }, w, c);
+      self.apply(
+        Action::Seek {
+          at,
+          scrubbing: true,
+        },
+        w,
+        c,
+      );
     }
   }
 

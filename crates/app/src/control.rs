@@ -2,7 +2,7 @@
 //! all edits. Only requests addressed to the viewer enter the window queue.
 use crate::model::{Alignment, Audition, LayerMode, Mode, Scope};
 use anyhow::Result;
-use review_agent::{Response, Session, transport::Server};
+use review_agent::{Request, Response, Session, operations, transport::Server};
 use review_core::{Id, Time};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,6 +12,7 @@ use std::{
   sync::mpsc::{self, Receiver, SyncSender},
   time::{Duration, Instant},
 };
+use strum::VariantNames;
 use uuid::Uuid;
 pub type Sessions = Arc<RwLock<Session>>;
 
@@ -37,7 +38,16 @@ pub struct OpenWorking {
   pub working: Id,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+// Multiple view operations use different mode enums. Preserve the field
+// name even with an internally tagged command and a nested value error.
+fn read_mode<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+  input: D,
+) -> std::result::Result<T, D::Error> {
+  T::deserialize(input).map_err(|e| serde::de::Error::custom(format_args!("mode · {e}")))
+}
+
+#[derive(Debug, Clone, Deserialize, strum::VariantNames)]
+#[strum(serialize_all = "snake_case")]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
   View {},
@@ -81,6 +91,7 @@ pub enum Action {
     ids: Vec<Id>,
   },
   ClipView {
+    #[serde(deserialize_with = "read_mode")]
     mode: crate::model::ClipView,
   },
   CompareFraming {},
@@ -109,12 +120,10 @@ pub enum Action {
   FinishTrace {},
   Seek {
     at: Time,
-  },
-  // A local continuous seek keeps the current window and displayed
-  // picture. An explicit seek supersedes a live pointer gesture.
-  #[serde(skip)]
-  Scrub {
-    at: Time,
+    // Only a live pointer gesture can continue a scrub. A socket
+    // request always seeks explicitly, superseding any gesture.
+    #[serde(skip)]
+    scrubbing: bool,
   },
   Play {},
   Pause {},
@@ -183,6 +192,7 @@ pub enum Action {
     scope: Scope,
   },
   Mode {
+    #[serde(deserialize_with = "read_mode")]
     mode: Mode,
   },
   SpreadLayers {
@@ -215,6 +225,7 @@ pub enum Action {
     #[serde(alias = "scene")]
     owner: Id,
     layer: Id,
+    #[serde(deserialize_with = "read_mode")]
     mode: LayerMode,
     #[serde(default)]
     scope: crate::model::LayerScope,
@@ -304,6 +315,7 @@ pub enum Action {
     token: Uuid,
   },
   CompareBy {
+    #[serde(deserialize_with = "read_mode")]
     mode: Alignment,
   },
   Audition {
@@ -438,6 +450,15 @@ pub enum Action {
   QuitTest {},
 }
 
+impl Action {
+  pub fn seek(at: Time) -> Self {
+    Self::Seek {
+      at,
+      scrubbing: false,
+    }
+  }
+}
+
 /// The socket worker builds large diagnostics after the window hands
 /// over its capture. The UI never expands thousands of timings into JSON.
 pub enum Reply {
@@ -489,19 +510,31 @@ pub fn listen(
     return Ok((None, rx));
   };
   let server = Server::bind(path, move |bytes| {
-    let Ok(action) = serde_json::from_slice::<Action>(bytes) else {
+    let command = match operations::Command::read(bytes) {
+      Ok(c) => c,
+      Err(e) => return Response::from(Err(e)),
+    };
+    if !command.accepts::<Action>() {
       // Select one immutable binding per request. Opening another document
       // cannot retarget an operation already accepted by this socket.
       let Ok(session) = sessions.read().map(|s| s.clone()) else {
         return error("session unavailable");
       };
-      // Encoding can outlive a socket timeout. Assign it a job ID
-      // and keep the direct waiting call exclusive to the CLI.
-      if matches!(serde_json::from_slice::<serde_json::Value>(bytes),Ok(value) if value["op"]=="prepare_proxies")
-      {
-        return error("Use start_proxies in the viewer or prepare_proxies in a direct call");
+      if let Some(hint) = operations::direct_only(command.name()) {
+        return error(format!("{} · {hint}", command.name()));
       }
-      return session.respond(bytes);
+      return Response::from(
+        command
+          .decode::<Request>()
+          .and_then(|request| match request {
+            Request::Operations { prefix } => Ok(operations::list(&prefix, Some(Action::VARIANTS))),
+            request => session.execute(request),
+          }),
+      );
+    }
+    let action = match command.decode::<Action>() {
+      Ok(action) => action,
+      Err(e) => return Response::from(Err(e)),
     };
     // Keep codesign and plist subprocesses off the window thread. Reserve
     // time for the reply inside the agent connection's 15-second budget.
@@ -792,4 +825,43 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
     "unexpected activation"
   );
   Ok(json!({"active":false,"visible":false}))
+}
+
+#[cfg(test)]
+mod operation_names {
+  use super::*;
+  #[test]
+  fn every_compiled_view_action_has_one_unambiguous_wire_name() {
+    for (index, &name) in Action::VARIANTS.iter().enumerate() {
+      assert!(
+        !Request::VARIANTS.contains(&name),
+        "{name} is also a headless operation"
+      );
+      assert!(!Action::VARIANTS[..index].contains(&name));
+      if let Err(error) = serde_json::from_value::<Action>(json!({"op":name})) {
+        assert!(
+          !error.to_string().contains("unknown variant"),
+          "{name}: {error}"
+        );
+      }
+    }
+    assert!(!Action::VARIANTS.contains(&"scrub"));
+    let input = json!({"op":"seek","at":{"ticks":1,"scale":2}});
+    assert!(matches!(
+      serde_json::from_value::<Action>(input.clone()),
+      Ok(Action::Seek {
+        scrubbing: false,
+        ..
+      })
+    ));
+    let mut invalid = input;
+    invalid["scrubbing"] = json!(true);
+    assert!(serde_json::from_value::<Action>(invalid).is_err());
+    for name in ["window_frame", "pointer_test", "quit_test"] {
+      assert_eq!(
+        Action::VARIANTS.contains(&name),
+        cfg!(feature = "visual-tests")
+      );
+    }
+  }
 }

@@ -37,6 +37,14 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 
 ## Commands
 
+Use `{"op":"operations"}` to discover exact names before sending a request. A direct call works without a project or working file. Send the same request to a running viewer to include its controls. A case-sensitive prefix narrows each group. For example, use `{"op":"operations","prefix":"compare"}` over the viewer socket or `{"op":"operations","prefix":"set_"}` to find edits.
+
+- `agent` lists the top-level project and media requests supported through this connection. A command may still require an open project, a token or host options.
+- `viewer` lists native window commands. It is empty in direct calls. The **Shot** and **Time** buttons use `{"op":"compare_by","mode":"placement"}` and `{"op":"compare_by","mode":"timeline"}` respectively.
+- `edits` lists the operations accepted inside `apply.edits`. Send a complete transaction with the current working token.
+
+Each group is sorted. Discovery only reads the compiled protocol. Operations that create new files, select local paths or wait for proxy encoding are available directly. Use `start_proxies` on the viewer socket. A malformed command reports `invalid_request`. A failed edit decode can identify the zero-based item and its operation, such as `apply.edits[1].set_lens`. The server never retries the input as another operation. Unknown names do not expand a prefix into a command.
+
 | Operation | Required fields | Result |
 | --- | --- | --- |
 | `init`, `history` | none | Create a new project or read its branches, checkpoints and revision metadata including `created_ms` (publication time in Unix milliseconds) |

@@ -1229,3 +1229,9 @@ Verify the same point on a moving mesh in both versions, a zoomed image, a clip 
 V1 showed nearby placements on a track beside a gap. V2 uses the actual inspection route. When an input exists only in B, prefer the direct input that both versions can open. Otherwise, return to the previous shot, filmed range or parked sequence placement if both sides contain the same shot with different inputs. Name the source in A, keep the gap explicit and use the parent clock. Inspecting or playing the input must leave that clock and the shot selection untouched.
 
 Verify a shot rebuilt on a stage with the same name, a filmed range, an unrelated parent, an edited placement, an overlap boundary and a live replacement while the input stays open. Check the direct link, the returned picture in each pane, the marked point and the project bytes. Resolve identity by IDs and references, independent of labels.
+
+### Correct a command without disturbing review
+
+V1 returned a manually maintained set of names and capability flags. V2 derives native actions, project requests and transaction edits from their respective wire enums. Inspect names by prefix without opening a project. Route by the exact top-level tag before decoding the original bytes. Keep duplicate fields visible to validation and allow a failed batch to identify its first unreadable edit. Retain V2's fractional times in argument hints. V1 also kept pointer scrubbing local. Only a live drag can continue a scrub, while an explicit seek interrupts it.
+
+Check the standalone binary and the private connection. An invalid comparison mode should identify the accepted settings while the picture, alignment, working token and documents stay fixed. Check malformed input, a failed edit inside a batch, ambiguous tags, direct-only paths, normal commands after each failure and feature-gated controls in both build configurations.

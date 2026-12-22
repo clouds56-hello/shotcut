@@ -23,7 +23,10 @@ pub struct Time {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(
+  deny_unknown_fields,
+  expecting = "a time with nonnegative integer ticks and a positive integer scale"
+)]
 struct Parts {
   ticks: u64,
   scale: u32,

@@ -309,3 +309,25 @@ fn a_clock_edit_matches_the_held_source_in_both_directions_and_rejects_a_bad_end
     previous
   );
 }
+
+#[test]
+fn discovering_operations_and_correcting_a_typo_need_no_project() {
+  let dir = tempfile::tempdir().unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_review-agent"))
+    .current_dir(&dir)
+    .arg(r#"{"op":"operations","prefix":"set_lens"}"#)
+    .output()
+    .unwrap();
+  assert!(output.status.success());
+  let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+  assert_eq!(
+    response["data"],
+    json!({"agent":[],"viewer":[],"edits":["set_lens"]})
+  );
+  let error = call(&dir, json!({"op":"set_len"}))["error"].clone();
+  assert_eq!(error["code"], "invalid_request");
+  assert!(error["message"].as_str().unwrap().contains("operations"));
+  let names = call(&dir, json!({"op":"operations","prefix":"appl"}))["data"].clone();
+  assert!(names["agent"].as_array().unwrap().contains(&json!("apply")));
+  assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}

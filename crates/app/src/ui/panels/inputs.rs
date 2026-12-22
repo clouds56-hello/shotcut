@@ -189,7 +189,7 @@ impl Review {
           ))
           .child(space())
           .child(mono(format!("{:.2}×  {:+.1}°", k.zoom, k.roll), TEXT, 11.))
-          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c))),
+          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::seek(at), w, c))),
       );
     }
     info.when(!path.note.is_empty(), |b| {
@@ -490,7 +490,7 @@ impl Review {
             .hover(|s| s.bg(rgb(HOVER)))
             .child(mono(seconds(at), MINT, 11.).flex_none())
             .child(txt(moment.text.clone(), TEXT, 12.))
-            .on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c))),
+            .on_click(cx.listener(move |v, _, w, c| v.apply(Action::seek(at), w, c))),
         );
       }
 
@@ -770,9 +770,7 @@ impl Review {
           .hover(|b| b.bg(rgb(HOVER)))
           .child(Icon::Clock.draw(color, 12.))
           .child(mono(text, color, 10.))
-          .on_click(
-            cx.listener(move |v, _, w, c| v.apply(Action::Seek { at: window.start }, w, c)),
-          );
+          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::seek(window.start), w, c)));
         references = references.child(self.trace_control(
           format!("used-input-{i}"),
           div().w_full().flex_none().child(mark),

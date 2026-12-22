@@ -1,7 +1,7 @@
 //! Await an ordinary import through short requests so the receiver is
 //! never left guessing whether a 15-second socket timeout wrote an edit.
 use super::call;
-use crate::{ImportReport, MAX_REQUEST, Request, Response};
+use crate::{ImportReport, Request, Response, operations::Command};
 use serde_json::{Value, json};
 use std::{io, path::Path, thread, time::Duration};
 use uuid::Uuid;
@@ -20,14 +20,10 @@ fn interrupted(job: Uuid, reason: impl std::fmt::Display) -> Response {
 /// Blocking CLI behavior over a sequence of bounded requests. Keep raw
 /// call() available to clients that already manage their own job lifetime.
 pub fn run(path: &Path, request: &[u8]) -> io::Result<Response> {
-  if request.len() > MAX_REQUEST {
+  let Ok(cmd) = Command::read(request) else {
     return call(path, request);
-  }
-  #[derive(serde::Deserialize)]
-  struct Kind {
-    op: String,
-  }
-  if !matches!(serde_json::from_slice::<Kind>(request),Ok(k) if k.op=="import") {
+  };
+  if cmd.name() != "import" {
     return call(path, request);
   }
   // Parse the original bytes first. Rewriting via a map would hide duplicate keys.
@@ -36,7 +32,7 @@ pub fn run(path: &Path, request: &[u8]) -> io::Result<Response> {
     folder_generation,
     full,
     items,
-  }) = serde_json::from_slice(request)
+  }) = cmd.decode::<Request>()
   else {
     return call(path, request);
   };

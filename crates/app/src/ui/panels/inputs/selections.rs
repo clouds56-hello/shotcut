@@ -40,7 +40,7 @@ impl Review {
         );
         let control = super::icon(tag, glyph, help, false).size(px(22.));
         let control = if let Some(at) = at {
-          control.on_click(cx.listener(move |v, _, w, c| v.apply(Action::Seek { at }, w, c)))
+          control.on_click(cx.listener(move |v, _, w, c| v.apply(Action::seek(at), w, c)))
         } else {
           control.opacity(0.35).cursor_default()
         };
@@ -92,7 +92,7 @@ impl Review {
             elapsed(start),
             elapsed(entry.end)
           ),
-          Action::Seek { at: start },
+          Action::seek(start),
         )
       } else {
         (open.clone(), inspect.clone())

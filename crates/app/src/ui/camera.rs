@@ -132,7 +132,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) {
     self.transport.stop();
-    self.apply(Action::Seek { at }, w, cx);
+    self.apply(Action::seek(at), w, cx);
     if let Some(placement) = placement
       && self.model.timeline_overlap().is_some()
     {
