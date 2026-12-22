@@ -216,6 +216,8 @@ One native window connects the library, sequence, shot, stage, inspector and his
 2. **Canvas** shows the surroundings and the camera frame in a wider view.
 3. **Scene** shows the taking camera, objects and relationships from an independent observer.
 
+Scene inspection can temporarily spread the root cards of a 2D scene. The observer reserves every authored position, including slots with no sample at the playhead. Each root carries its direct children. A nested filming remains a single plate. Project outlines, constraints, selected paths, the focused part and the artwork together. The taking camera stays in place. The camera projection, authored depth, motion samples and compositing order remain unchanged. Each side of a comparison uses its own declaration. Real 3D sets keep their spatial arrangement.
+
 Switching views, orbiting, temporarily hiding a layer and soloing are review actions. Persisted visibility requires an explicit edit. Distinguish asset state, animation state and rendered output. Every visual track should show real pictures. An agent can request an evaluated state or intermediate picture to diagnose a result.
 
 Use a demand-driven render graph over wgpu and WGSL. Compile only reachable, visible work. Reuse identical evaluations and pool textures within a memory budget. Keep pass order, projection, color space, alpha handling and timing shared across preview and export. Variations in preview resolution and proxy quality are explicit. Keep device details out of authored files.

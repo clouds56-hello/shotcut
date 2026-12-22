@@ -139,7 +139,10 @@ pub(super) fn draw(window: &mut Window, rect: Rect, guides: &Guides, trail: &Tra
           .point
           .as_ref()
           .filter(|p| p.active)
-          .map(|p| guides.project(p.world))
+          .map(|p| match &data.target {
+            Some(anchor) => guides.project_layer(&anchor.layer, p.world),
+            None => guides.project(p.world),
+          })
       }
     };
     let current = trail.exact().and_then(project);
@@ -298,7 +301,7 @@ impl Review {
       .when(width > if pair { 468. } else { 735. }, |v| {
         v.child(rule()).child(mono(
           format!(
-            "{:.0}°  {:.0}°   {:.0}%",
+            "{:.0}°  {:.0}°   Zoom {:.0}%",
             pose.yaw,
             pose.pitch,
             pose.zoom * 100.

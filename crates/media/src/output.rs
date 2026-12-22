@@ -175,7 +175,9 @@ impl Engine {
     self.sources.proxies.counts = Default::default();
     self.sources.observing(|sources| {
       let mut inputs = sources.inputs(project, &picture.sources(), current);
-      self.renderer.observe(picture, size, observer, &mut inputs)
+      self
+        .renderer
+        .observe_scene(Some(project), picture, size, observer, &mut inputs)
     })
   }
 

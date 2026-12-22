@@ -123,7 +123,20 @@ impl Renderer {
     observer: Observer,
     source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
   ) -> Result<(Rendered, Guides)> {
-    let (graph, guides) = Graph::observe(picture, size, observer)?;
+    self.observe_scene(None, picture, size, observer, source)
+  }
+
+  /// Supply the declaration to reserve stable inspection slots for layers
+  /// that are outside the current sample or hidden by the reviewer.
+  pub fn observe_scene(
+    &mut self,
+    project: Option<&review_core::Project>,
+    picture: &Picture,
+    size: Size,
+    observer: Observer,
+    source: &mut impl FnMut(&Gpu, &Sample) -> Result<Input>,
+  ) -> Result<(Rendered, Guides)> {
+    let (graph, guides) = Graph::observe(picture, size, observer, project)?;
     Ok((self.execute(graph, size, source)?, guides))
   }
 

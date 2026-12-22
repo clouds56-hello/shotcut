@@ -181,6 +181,9 @@ pub enum Action {
   Mode {
     mode: Mode,
   },
+  SpreadLayers {
+    amount: f32,
+  },
   Orbit {
     yaw: f64,
     pitch: f64,
@@ -707,6 +710,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "z"
             | "g"
             | "p"
+            | "x"
             | "f"
             | "1"
             | "2"

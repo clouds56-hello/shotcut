@@ -5,8 +5,10 @@ use anyhow::{Result, ensure};
 use review_core::{Id, LinkKind, Picture, Projection, Size, Transform};
 
 mod framing;
+mod stack;
 use framing::CameraShape;
 pub use framing::Overview;
+pub(crate) use stack::Stack;
 
 pub type Point = [f32; 2];
 pub type Outline = [Point; 4];
@@ -16,6 +18,8 @@ pub struct Observer {
   pub yaw: f64,
   pub pitch: f64,
   pub zoom: f64,
+  /// Temporary spacing for flat root layers, from 0 (closed) to 2.
+  pub spread: f32,
   /// Optional inspection center in scene units. Never changes the taking lens.
   pub focus: Option<Transform>,
   /// Projected coverage of one motion path, shared by all of its frames.
@@ -30,6 +34,7 @@ impl Default for Observer {
       yaw: -33.,
       pitch: 12.,
       zoom: 1.,
+      spread: 0.,
       focus: None,
       overview: None,
       include_camera: true,
@@ -39,7 +44,10 @@ impl Default for Observer {
 
 impl Observer {
   pub fn valid(self) -> bool {
-    self.yaw.abs() <= 180. && self.pitch.abs() <= 90. && (0.1..=8.).contains(&self.zoom)
+    self.yaw.abs() <= 180.
+      && self.pitch.abs() <= 90.
+      && (0.1..=8.).contains(&self.zoom)
+      && (0.0..=2.).contains(&self.spread)
   }
 }
 
@@ -48,6 +56,7 @@ impl Observer {
 #[derive(Clone, Debug)]
 pub struct Guides {
   map: Orbit,
+  pub(crate) stack: Stack,
   extent: Size,
   pub include_camera: bool,
   pub eye: Point,
@@ -153,6 +162,15 @@ impl Guides {
   pub fn project(&self, world: [f64; 3]) -> Point {
     self.map.point(world)
   }
+  /// Number of reserved slots, including temporarily invisible planes.
+  pub fn spread_layers(&self) -> usize {
+    self.stack.count()
+  }
+
+  pub fn project_layer(&self, layer: &Id, world: [f64; 3]) -> Point {
+    self.project(self.stack.shift(layer, world))
+  }
+
   pub fn camera_marker(&self, camera: review_core::Camera) -> Point {
     self.project(camera.world([0., 0., marker_depth(camera.projection, self.extent)]))
   }
@@ -195,7 +213,12 @@ impl Orbit {
     }
   }
 
-  pub(crate) fn new(p: &Picture, target: Size, pose: Observer) -> Result<(Self, Guides)> {
+  pub(crate) fn new(
+    p: &Picture,
+    target: Size,
+    pose: Observer,
+    stack: Stack,
+  ) -> Result<(Self, Guides)> {
     ensure!(pose.valid(), "observer outside supported range");
     ensure!(
       target.width > 0 && target.height > 0,
@@ -205,14 +228,21 @@ impl Orbit {
     let size = p.content.size();
     let (w, h) = (f64::from(size.width), f64::from(size.height));
     let shape = CameraShape::new(p.camera, size, p.size);
-    let Overview { min, max, .. } = pose
+    // Fit the outer cards and the taking camera separately. Expanding
+    // the camera's own volume would reserve empty space behind the eye.
+    let cached = pose
       .overview
-      .filter(|frame| frame.matches(pose, size, p.size))
-      .unwrap_or_else(|| {
-        let mut current = Overview::canvas(pose, &map, size, p.size);
-        current.lens(&map, &shape, p.target);
-        current
-      });
+      .filter(|frame| frame.matches(pose, size, p.size));
+    let mut bounds = cached.unwrap_or_else(|| Overview::canvas(pose, &map, size, p.size));
+    let padding = stack.padding(pose, size, &map);
+    for (axis, n) in padding.iter().enumerate() {
+      bounds.min[axis] -= n;
+      bounds.max[axis] += n;
+    }
+    if cached.is_none() {
+      bounds.lens(&map, &shape, p.target);
+    }
+    let Overview { min, max, .. } = bounds;
     let CameraShape {
       gate,
       rear,
@@ -233,11 +263,18 @@ impl Orbit {
       tw.min(th) * 0.48 / extent.max(w.min(h) * 0.025)
     } else {
       map.origin = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
-      (tw / (max[0] - min[0])).min(th / (max[1] - min[1])) * 0.82
+      let margin = if stack.count() > 1 {
+        0.82 + 0.11 * f64::from(pose.spread.min(1.))
+      } else {
+        0.82
+      };
+      (tw / (max[0] - min[0])).min(th / (max[1] - min[1])) * margin
     } * pose.zoom;
     map.scale = [scale / tw, scale / th];
+    let target = p.target.map(|at| map.point(stack.tracked(at)));
     let guides = Guides {
       map,
+      stack,
       extent: size,
       include_camera: pose.include_camera,
       eye: map.point(eye),
@@ -245,7 +282,7 @@ impl Orbit {
       rear: rear.map(|r| r.map(|v| map.point(v))),
       focal_plane: focal_plane.map(|r| r.map(|v| map.point(v))),
       planes: vec![],
-      target: p.target.map(|at| map.point(at)),
+      target,
       links: vec![],
       layers: vec![],
       lights: vec![],

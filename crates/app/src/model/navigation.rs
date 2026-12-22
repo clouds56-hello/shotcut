@@ -350,6 +350,7 @@ fn asset_camera([yaw, pitch, zoom]: [f64; 3]) -> Observer {
     pitch,
     zoom,
     include_camera: false,
+    spread: 0.,
     focus: None,
     overview: None,
   }
@@ -412,6 +413,7 @@ impl Model {
   pub fn pose(&self) -> Observer {
     if let Some(id) = &self.source {
       let mut pose = self.viewpoints().observer();
+      pose.spread = self.observer.spread;
       if let Some([yaw, pitch, zoom]) = self.navigation.poses.get(id).copied() {
         pose.yaw = yaw;
         pose.pitch = pitch;
@@ -433,6 +435,7 @@ impl Model {
     }
   }
   pub fn reset_pose(&mut self) {
+    self.observer.spread = 0.;
     if let Some(id) = &self.source {
       self.navigation.poses.remove(id);
     } else {

@@ -3,6 +3,7 @@ mod comparison;
 mod framing;
 mod scopes;
 mod selections;
+mod spacing;
 mod trails;
 mod transitions;
 mod transport;
@@ -389,9 +390,9 @@ impl Review {
       } else if m.reference.is_some() {
         // Leave room for two different blends without changing the
         // size of the view buttons as playback crosses a cut.
-        if m.observing() { 736. } else { 640. }
+        if m.observing() { 812. } else { 640. }
       } else if m.observing() {
-        585.
+        668.
       } else {
         500.
       };
@@ -539,6 +540,9 @@ impl Review {
     }
     if self.can_choose_quality() {
       bar = bar.child(self.quality_button(width, cx));
+    }
+    if self.can_spread() {
+      bar = bar.child(self.spacing_button(width, cx));
     }
     if self.can_show_trails() {
       let active = self.model.motion_trails && m.guides;
@@ -1403,7 +1407,7 @@ impl Review {
           .child(rule())
           .child(mono(
             format!(
-              "{:.0}°  {:.0}°   {:.0}%",
+              "{:.0}°  {:.0}°   Zoom {:.0}%",
               pose.yaw,
               pose.pitch,
               pose.zoom * 100.

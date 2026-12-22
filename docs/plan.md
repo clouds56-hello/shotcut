@@ -539,6 +539,12 @@ A plane carrying a material can already display a movie or an image and respond 
 
 V1 could make another drawing reuse a rectangular region of a grid. Its cell indices, per-frame key arrays and texture opacity were specific to the study viewer. V2 needs a single continuous point that any constraint can ask for on the solved layer. Use the shader's existing triangle order and keep the motion channels, orientation, visibility and shading independent.
 
+### Separate the layers of a flat picture during inspection
+
+Open a moving rig, stack several layers at the same Z, then compare with a published edit. Switch to Scene, use **X** or the stack button and adjust the gap while orbiting. The cards should separate at the default angle and from straight on. Hiding a card or crossing its active span must leave the remaining slots stable. Focus a part, inspect its path and return to the full picture. Camera and Canvas must retain the original framing. Close spacing and check the previous projection, the authored pose and both files. A true 3D stage must keep the same camera, surfaces and lights with spacing enabled.
+
+The [observer projection tests](../crates/render/tests/pixels/spacing.rs) check artwork against its projected guides, and the [native review test](../crates/app/tests/native/orbit/spacing.rs) follows the control through playback, visibility changes, comparison and reset. The earlier viewer showed why an offset helps when looking directly along Z. V2 derives slots from scene declarations and reuses its own projection for each pane.
+
 ### See the moving grid in Scene view
 
 A percentage alone cannot tell a reviewer which corner of a drawing has moved. When a layer with a grid is expanded in Scene view, show the actual posed rows and columns over the picture. Distinguish the deformed boundary, internal lines and tracking point. Show the evaluated amount and grid size in the inspector. Keep lines anchored to the displayed sample, even on A/B, during a seek and while an agent changes the working side. Check a flat drawing, tilted panel, turns of the observer, focus on a posed layer, folded cells and a dense grid. Limit drawing work on dense panels without changing the outer shape.

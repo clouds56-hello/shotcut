@@ -5,6 +5,9 @@ use super::*;
 #[path = "orbit/performance.rs"]
 mod performance;
 
+#[path = "orbit/spacing.rs"]
+mod spacing;
+
 fn check_no_loading(report: &Value) {
   assert_eq!(
     report["loading_paints"],

@@ -464,6 +464,7 @@ impl Review {
       (false, "left" | "right") => Action::Step {
         forward: key == "right",
       },
+      (false, "x") if self.can_spread() => self.toggle_stack(),
       (false, "p") if self.can_show_trails() => Action::MotionTrails {
         enabled: !self.model.motion_trails || !self.model.guides,
       },

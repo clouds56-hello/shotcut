@@ -32,6 +32,7 @@ struct Space {
   x: [f64; 2],
   y: [f64; 2],
   z: f64,
+  display_z: f64,
   opacity: f64,
   blend: BlendMode,
 }
@@ -43,6 +44,7 @@ impl Space {
     x: [1., 0.],
     y: [0., 1.],
     z: 0.,
+    display_z: 0.,
     opacity: 1.,
     blend: BlendMode::Normal,
   };
@@ -53,7 +55,11 @@ impl Space {
 
   fn point(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
     let [u, v] = self.vector(x, y);
-    [self.center[0] + u, self.center[1] + v, self.z + z]
+    [
+      self.center[0] + u,
+      self.center[1] + v,
+      self.z + z + self.display_z,
+    ]
   }
 
   fn child(self, plane: &review_core::Plane) -> Self {
@@ -68,6 +74,7 @@ impl Space {
       x: self.vector(c * w, s * w),
       y: self.vector(-s * h, c * h),
       z: self.z + t.z,
+      display_z: self.display_z,
       opacity: self.opacity * plane.opacity,
       blend: plane.blend,
       blend_space: plane.blend_space,
@@ -112,18 +119,20 @@ impl Quad {
   };
 }
 
-struct View {
+struct View<'a> {
+  stack: Option<&'a crate::observer::Stack>,
   camera: Camera,
   orbit: Option<Orbit>,
   canvas: Size,
   scale: f64,
 }
 
-impl View {
+impl View<'_> {
   fn new(p: &Picture) -> Self {
     Self {
       camera: p.camera,
       orbit: None,
+      stack: None,
       canvas: p.size,
       scale: p.camera.fit(p.content.size(), p.size),
     }
@@ -133,7 +142,7 @@ impl View {
     if let Some(orbit) = self.orbit {
       let mut quad = orbit.quad(
         space.center,
-        space.z,
+        space.z + space.display_z,
         space.vector(f64::from(size.width), 0.),
         space.vector(0., f64::from(size.height)),
         space.opacity,
@@ -255,9 +264,15 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
-  pub fn observe(picture: &Picture, size: Size, observer: Observer) -> Result<(Self, Guides)> {
+  pub fn observe(
+    picture: &Picture,
+    size: Size,
+    observer: Observer,
+    project: Option<&review_core::Project>,
+  ) -> Result<(Self, Guides)> {
     let mut graph = Self::default();
-    let (orbit, mut guides) = Orbit::new(picture, size, observer)?;
+    let stack = crate::observer::Stack::new(picture, observer, project);
+    let (orbit, mut guides) = Orbit::new(picture, size, observer, stack)?;
     if spatial::is_stage(picture) {
       graph.stage(picture, size, Some(orbit))?;
       guides.links = std::mem::take(&mut graph.links);
@@ -275,6 +290,7 @@ impl Graph {
     }
     let view = View {
       orbit: Some(orbit),
+      stack: Some(&guides.stack),
       ..View::new(picture)
     };
     let mut draws = vec![];
@@ -480,6 +496,7 @@ impl Graph {
     let screen = View {
       camera: Camera::default(),
       orbit: None,
+      stack: None,
       canvas,
       scale: 1.,
     };
@@ -608,16 +625,29 @@ impl Graph {
       ..
     } = content
     {
+      let stack = view.stack.filter(|s| s.applies(scene));
       if let Some(orbit) = view.orbit {
-        self.links.extend(links.iter().map(|link| GuideLink {
-          scene: scene.clone(),
-          layer: link.layer.clone(),
-          kind: link.kind,
-          from: orbit.point(space.point(link.from)),
-          to: orbit.point(space.point(link.to)),
+        self.links.extend(links.iter().map(|link| {
+          let [from, to] = stack.map_or([link.from, link.to], |s| s.link(link));
+          GuideLink {
+            scene: scene.clone(),
+            layer: link.layer.clone(),
+            kind: link.kind,
+            from: orbit.point(space.point(from)),
+            to: orbit.point(space.point(to)),
+          }
         }));
       }
       for layer in layers {
+        // Shift the instance, including any nested artwork. Authored Z
+        // remains the sort key, including when a moving layer crosses one.
+        let mut space = space;
+        if let Some(s) = stack {
+          let [dx, dy, dz] = s.delta(&layer.layer);
+          space.center[0] += dx;
+          space.center[1] += dy;
+          space.display_z += dz;
+        }
         let child = space.child(layer);
         if let Some(orbit) = view.orbit {
           let outline = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]

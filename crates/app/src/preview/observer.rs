@@ -11,6 +11,7 @@ pub struct ViewAngle {
   pub yaw: f64,
   pub pitch: f64,
   pub zoom: f64,
+  pub spread: f32,
   pub include_camera: bool,
 }
 
@@ -20,6 +21,7 @@ impl From<Observer> for ViewAngle {
       yaw: pose.yaw,
       pitch: pose.pitch,
       zoom: pose.zoom,
+      spread: pose.spread,
       include_camera: pose.include_camera,
     }
   }

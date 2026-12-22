@@ -1301,6 +1301,7 @@ impl Review {
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
+      "shown_stack_slots":{"a":p.stack_slots(true),"b":p.stack_slots(false)},
       "suggested_frame":m.source.as_ref().and_then(|id|m.project.camera_suggestion_at(id,m.current(),None).ok()),
     });
     let playback = json!({
@@ -1897,6 +1898,22 @@ impl Review {
           self.compare_version(None)?;
         }
         reframe = prior_mode != mode;
+      }
+      SpreadLayers { amount } => {
+        ensure!(self.model.observing(), "Open Scene view to spread layers");
+        ensure!(
+          (0.0..=2.).contains(&amount),
+          "layer spacing must be between 0 and 2"
+        );
+        if self.model.observer.spread != amount {
+          self.error = None;
+          self.model.observer.spread = amount;
+          self
+            .preview
+            .request(&self.model, FrameChange::Continue, self.transport.playing());
+          cx.notify();
+        }
+        return Ok(None);
       }
       Orbit { yaw, pitch, zoom } => {
         ensure!(

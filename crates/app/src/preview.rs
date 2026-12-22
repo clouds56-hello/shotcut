@@ -388,7 +388,8 @@ impl Request {
             .ok()?
             .get(selected)
             .map(|p| p.world)
-        });
+        })
+        .map(|focus| pose.focus_layer(project, scene, selected, focus));
     }
     // Read the posed part before temporary solo and hide remove artwork.
     let reading = self.path[usize::from(reference)]
@@ -1473,6 +1474,16 @@ impl Preview {
       frame.observer
     } else {
       None
+    }
+  }
+
+  pub fn stack_slots(&self, reference: bool) -> usize {
+    match self.image(reference) {
+      Some(Ok(frame)) => match &frame.overlay {
+        Overlay::Scene(guides, _) => guides.spread_layers(),
+        _ => 0,
+      },
+      _ => 0,
     }
   }
 

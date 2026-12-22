@@ -992,3 +992,29 @@ fn an_ordinary_stretch_uses_one_pass_but_overlapping_cells_keep_all_hits() -> Re
   near(img.pixel(247, 90), [0; 4]);
   Ok(())
 }
+
+#[test]
+fn a_spatial_room_keeps_its_draw_and_guides_when_spacing_is_requested() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut stage = studio();
+  let mut other = plane("blue", 12., -40., 130.);
+  other.transform.height = 60.;
+  let mut near = plane("red", -14., 20., 100.);
+  near.transform.height = 70.;
+  layers(&mut stage).extend([other, near]);
+  let (closed, a) = r.observe(&stage, stage.size, Observer::default(), &mut colors)?;
+  let (spread, b) = r.observe(
+    &stage,
+    stage.size,
+    Observer {
+      spread: 1.75,
+      ..Default::default()
+    },
+    &mut colors,
+  )?;
+  assert_eq!(b.spread_layers(), 0);
+  assert_eq!(a.planes, b.planes);
+  assert_eq!(a.gate, b.gate);
+  assert_eq!(r.capture(&closed)?.rgba, r.capture(&spread)?.rgba);
+  Ok(())
+}
