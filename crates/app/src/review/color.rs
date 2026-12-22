@@ -8,8 +8,8 @@ impl Review {
   pub(super) fn compare_grade(&mut self, owner: Id, pass: Id) -> Result<()> {
     let m = &self.model;
     ensure!(
-      m.source.is_none() && m.sequence.is_some() && !m.reference_only(),
-      "Select a sequence to compare a grade"
+      m.can_inspect_color(),
+      "Select a shot, filmed clip or sequence to compare a grade"
     );
     ensure!(
       m.reference.is_none() || m.grade_comparison().is_some(),
@@ -19,12 +19,13 @@ impl Review {
       m.project.get(&owner)?.object.grade(&pass).is_some(),
       "Unknown grade '{pass}' on '{owner}'"
     );
+    self.check_source_grade(&owner)?;
     ensure!(!self.versions.busy(), "Wait for History to finish");
     self.alternatives.cancel();
     self.versions.reset_pair();
     let m = &mut self.model;
     m.visibility.bypassed.remove(&(owner.clone(), pass.clone()));
-    m.mode = Mode::Camera;
+    m.set_view_mode(Mode::Camera)?;
     m.alignment = Alignment::Placement;
     m.reference = Some(Reference {
       source: ReferenceSource::BeforeGrade { owner, pass },
@@ -102,6 +103,16 @@ impl Review {
       .map_or(&[], |frame| frame.grades())
   }
 
+  pub(super) fn check_source_grade(&self, owner: &Id) -> Result<()> {
+    if let Some(source) = &self.model.source {
+      ensure!(
+        crate::model::Model::source_uses_grade_owner(&self.model.project, source, owner),
+        "Grade does not belong to this input"
+      );
+    }
+    Ok(())
+  }
+
   pub(super) fn validate_grade(&self, focus: &control::GradeTarget) -> Result<()> {
     ensure!(
       self
@@ -118,14 +129,15 @@ impl Review {
     Ok(())
   }
 
-  pub(super) fn open_color(&mut self, focus: Option<control::GradeTarget>) {
-    self.model.mode = Mode::Camera;
+  pub(super) fn open_color(&mut self, focus: Option<control::GradeTarget>) -> Result<()> {
+    self.model.set_view_mode(Mode::Camera)?;
     self.panel = Panel::Color;
     self.show_inspector = true;
     if let Some(control::GradeTarget { owner, pass }) = &focus {
       self.reveal_grade(owner, pass);
     }
     self.expanded_grade = focus;
+    Ok(())
   }
 
   pub fn grade_label(&self, owner: &Id, pass: &Id, reference: bool) -> String {

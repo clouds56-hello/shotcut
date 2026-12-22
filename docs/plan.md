@@ -1119,3 +1119,9 @@ Check a translucent highlight over an opaque panel, over a second translucent pa
 Build a shot from a translucent painting, a highlight and a filmed insert. Compare half coverage over black in linear and sRGB, cross back into linear light, and restore the original operator without losing the chosen space. Verify alpha separately. Check a masked edge beside a transparent region and a bright stroke against a dark backdrop. A full-length review should catch a wrong blend even when every frame successfully loads.
 
 Use keyed blur and exposure on the filmed insert and a separate grade on the sequence. Sample before the first key, between keys and after the last one. Repeat the insert with a trim. Verify the inspector and the resolved frame against the owner clocks. Reject empty or duplicate curves and invalid samples in one atomic edit. Compare the resulting movie against the reference across cuts and check temporary bypass without writing a revision.
+
+### Find the moving part and inspect its own color
+
+Reuse one drawing on two layers. Give each use its own name and find the correct layer by that name in the scene browser, current frame, inspector and timeline. Retain stable addresses through a rename and a simultaneous movement edit. Verify the selected rig pose and source remain the same. Clear one name and check the automatic fallback. Test the same operation on a shot overlay and a sequence overlay.
+
+In a layered cut, park the sequence in an observer view. Inspect a shot and a trimmed clip of it. Open Color from Canvas, trace the active grades and compare both pictures at a common instant. Check the contribution of a deeper insert, both scopes, a temporary bypass and the return path. Opening the color of a filmed input must leave the parent clock, working token and both documents intact. Recheck compact layouts using actual control bounds and scroll a clipped inspector before clicking.

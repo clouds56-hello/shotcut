@@ -405,6 +405,16 @@ impl Trace<'_> {
   }
 }
 
+impl crate::Picture {
+  /// Inspect a shot or a filmed clip at the local clock supplied to
+  /// source_picture. There is no enclosing sequence placement.
+  pub fn grade_uses(&self) -> Vec<GradeUse> {
+    let mut trace = Trace::default();
+    trace.picture(self);
+    trace.uses
+  }
+}
+
 impl crate::Frame {
   /// Follow the same branches as the compositor, including a filmed texture
   /// or overlay. The incoming shot contributes nothing at a zero-weight join.

@@ -118,8 +118,14 @@ impl Review {
         (label, context)
       }
       InputRole::Source => (kind.to_owned(), kind.to_owned()),
-      InputRole::Layer { layer } => (layer.to_string(), format!("Layer · {layer}")),
-      InputRole::Overlay { layer } => ("Overlay".into(), format!("Overlay · {layer}")),
+      InputRole::Layer { layer, name } => (
+        name.clone().unwrap_or_else(|| layer.to_string()),
+        format!("Layer · {layer}"),
+      ),
+      InputRole::Overlay { layer, name } => (
+        name.clone().unwrap_or_else(|| "Overlay".into()),
+        format!("Overlay · {layer}"),
+      ),
       InputRole::Sound { placement } => ("Audio".into(), format!("Audio · {placement}")),
       InputRole::Motion { layer } => ("Motion".into(), format!("Motion · {layer}")),
       InputRole::Camera => ("Camera".into(), "Camera animation".into()),

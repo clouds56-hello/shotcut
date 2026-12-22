@@ -330,3 +330,23 @@ fn post_curves_validate_shape_limits_and_owner_duration() {
     serde_json::from_value::<Effect>(json!({"kind":"blur","sigma":{"keys":[],"speed":1}})).is_err()
   );
 }
+
+#[test]
+fn input_grades_keep_the_trimmed_clock_and_exclude_the_parked_sequence() -> Result<(), Error> {
+  let p = project();
+  let clip = p.source_picture(&id("insert"), Time::millis(250))?;
+  let direct = p.source_picture(&id("first"), Time::millis(1500))?;
+  let uses = clip.grade_uses();
+  assert_eq!(uses, direct.grade_uses());
+  assert_eq!(uses.len(), 1);
+  assert_eq!(uses[0].placement, None);
+  assert_eq!(uses[0].at, Time::millis(1500));
+  assert_eq!(uses[0].pass, id("sky"));
+  let nested = p
+    .source_picture(&id("last"), Time::millis(750))?
+    .grade_uses();
+  assert_eq!(nested.len(), 1);
+  assert_eq!(nested[0].layers, [id("pip")]);
+  assert_eq!(nested[0].at, uses[0].at);
+  Ok(())
+}

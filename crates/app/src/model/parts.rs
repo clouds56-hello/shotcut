@@ -209,9 +209,12 @@ impl Model {
   }
 }
 
-/// A reused drawing is identifiable by its local instance. Use the
-/// source's display name when the instance has the same ID.
-pub fn part_label(project: &Project, layer: &Id, source: &Id) -> String {
+/// Repeated uses of one drawing can each have a distinct name. For an
+/// unnamed instance preserve its local ID unless it matches its input.
+pub fn part_label(project: &Project, layer: &Id, source: &Id, name: Option<&str>) -> String {
+  if let Some(name) = name {
+    return name.to_owned();
+  }
   if layer == source
     && let Ok(e) = project.get(source)
   {
@@ -228,6 +231,6 @@ pub fn part_name(project: &Project, scene: &Id, layer: &Id) -> String {
     .and_then(|parts| parts.get(layer))
     .map_or_else(
       || layer.to_string(),
-      |part| part_label(project, layer, part.source),
+      |part| part_label(project, layer, part.source, part.name),
     )
 }

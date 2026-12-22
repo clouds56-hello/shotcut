@@ -20,6 +20,8 @@ pub struct SceneTracks {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SceneTrack {
   pub layer: Id,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub name: Option<String>,
   pub source: Id,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub texture: Option<Id>,
@@ -304,6 +306,7 @@ impl Project {
       intervals.sort_by_key(|i| i.span.start);
       layers.push(SceneTrack {
         layer: layer.id.clone(),
+        name: layer.name.clone(),
         source: layer.source.clone(),
         texture: layer.material.as_ref().and_then(|m| m.texture.clone()),
         visible: layer.visible,

@@ -211,6 +211,12 @@ pub(in crate::reconcile) fn geometry(all: [&Geometry; 3], g: &Geometry) -> Strin
 fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
   let layers = all.map(|l| l.unwrap_or(item));
   let mut parts = vec![format!("Overlay {} · {}", item.id, item.source)];
+  if layers.iter().any(|l| l.name != item.name) {
+    parts.push(format!(
+      "Name {}",
+      item.name.as_deref().unwrap_or("Automatic")
+    ));
+  }
   let transform = transform(layers.map(|l| &l.transform), &item.transform);
   if !transform.is_empty() {
     parts.push(transform);

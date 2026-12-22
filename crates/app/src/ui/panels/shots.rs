@@ -298,9 +298,9 @@ impl Review {
     }));
     let name = m.label(&layer.source);
     let label = if z.is_some() {
-      crate::model::part_label(&m.project, &layer.id, &layer.source)
+      crate::model::part_label(&m.project, &layer.id, &layer.source, layer.name.as_deref())
     } else {
-      name.clone()
+      layer.name.clone().unwrap_or_else(|| name.clone())
     };
     let source = layer.source.clone();
     let active = layer.visible && local.is_some();

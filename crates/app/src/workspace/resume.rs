@@ -338,7 +338,11 @@ fn open_reference(doc: &Document, source: ReferenceSource) -> Result<Reference> 
     }
     ReferenceSource::BeforeGrade { owner, pass } => {
       ensure!(
-        m.project.get(owner)?.object.grade(pass).is_some(),
+        m.project.get(owner)?.object.grade(pass).is_some()
+          && m
+            .source
+            .as_ref()
+            .is_none_or(|input| Model::source_uses_grade_owner(&m.project, input, owner)),
         "Missing grade"
       );
       m.project.clone()

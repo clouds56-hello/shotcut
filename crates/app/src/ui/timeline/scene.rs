@@ -259,7 +259,7 @@ impl Review {
       count_label(line.intervals.len(), "appearance")
     );
     let mut label_text = column().w_full().child(strong(
-      crate::model::part_label(&m.project, &item.layer, &item.source),
+      crate::model::part_label(&m.project, &item.layer, &item.source, item.name.as_deref()),
       accent,
       10.5,
     ));

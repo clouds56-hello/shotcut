@@ -334,3 +334,37 @@ fn a_layer_keeps_its_identity_when_its_opacity_and_grid_change() {
     assert_eq!(item.mesh.as_ref().unwrap().amount, 0.4);
   }
 }
+
+#[test]
+fn a_named_overlay_is_independent_of_its_shared_title() -> Result<(), Error> {
+  let original = edit();
+  let named = original.edit(&batch(json!([
+    {"op":"set_layer_name","id":"first","layer":"name","name":"Opening badge"},
+    {"op":"set_layer_name","id":"film","layer":"line","name":"Across the cut"}
+  ])))?;
+  let changes = original.component_changes(&named);
+  assert_eq!(changes.len(), 2);
+  for (owner, layer, title) in [
+    ("first", "name", "Opening badge"),
+    ("film", "line", "Across the cut"),
+  ] {
+    let input = named.get(&id(owner))?.object.layer(&id(layer)).unwrap();
+    assert_eq!(input.name.as_deref(), Some(title));
+    assert!(
+      changes
+        .iter()
+        .any(|c| c.working.as_deref().unwrap_or_default().contains(title))
+    );
+  }
+  assert_eq!(named.get(&id("words"))?.name, "Route");
+  let index = SourceIndex::new(&named);
+  assert_eq!(
+    index
+      .find(&SearchTerms::new("opening badge"))
+      .next()
+      .unwrap()
+      .id,
+    &id("first")
+  );
+  Ok(())
+}

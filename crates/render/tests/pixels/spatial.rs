@@ -441,6 +441,7 @@ fn tracked_fabric(spatial: bool, uv: [f64; 2]) -> Result<Project> {
   );
   create("panel", Object::Geometry(Geometry::Panel.into()));
   let cloth = Layer {
+    name: None,
     blend: Default::default(),
     blend_space: Default::default(),
     time_map: Default::default(),

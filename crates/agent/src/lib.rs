@@ -311,7 +311,8 @@ pub enum Request {
     revision: Option<Uuid>,
   },
   ColorAt {
-    sequence: Id,
+    sequence: Option<Id>,
+    source: Option<Id>,
     at: Time,
     revision: Option<Uuid>,
   },
@@ -804,12 +805,24 @@ impl Session {
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
       ColorAt {
         sequence,
+        source,
         at,
         revision,
       } => {
         let (from, project) = self.versioned(revision)?;
-        let frame = project.frame(&sequence, at)?;
-        Ok(json!({"from":from,"sequence":sequence,"at":at,"grades":frame.grade_uses()}))
+        match (sequence, source) {
+          (Some(sequence), None) => {
+            let frame = project.frame(&sequence, at)?;
+            Ok(json!({"from":from,"sequence":sequence,"at":at,"grades":frame.grade_uses()}))
+          }
+          (None, Some(source)) => {
+            let picture = project.source_picture(&source, at)?;
+            Ok(json!({"from":from,"source":source,"at":at,"grades":picture.grade_uses()}))
+          }
+          _ => Err(Error::Invalid(
+            "color_at needs exactly one sequence or source",
+          )),
+        }
       }
       Frame {
         sequence,

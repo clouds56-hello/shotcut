@@ -26,6 +26,7 @@ fn change_icon(part: Part) -> Icon {
     Part::Environment | Part::Light | Part::LightOrder => Icon::Light,
     Part::Style | Part::TitleText => Icon::Title,
     Part::Layer
+    | Part::LayerName
     | Part::LayerInput
     | Part::LayerOrder
     | Part::Material

@@ -178,3 +178,48 @@ fn a_single_rider_has_an_independent_motion_key_budget() -> Result<(), Error> {
   assert_eq!(tracks.layers[1].intervals.len(), 48);
   Ok(())
 }
+
+#[test]
+fn names_belong_to_instances_and_survive_an_independent_pose_edit() -> Result<(), Error> {
+  let p = pair();
+  let stage = id("stage");
+  let glove = id("glove");
+  let named = p.edit(&batch(json!([
+    {"op":"set_layer_name","id":"stage","layer":"glove","name":"Left cuff"},
+    {"op":"set_layer_name","id":"stage","layer":"mitt","name":"Right cuff"}
+  ])))?;
+  assert_eq!(named.get(&id("art"))?.name, "Ink");
+  assert_eq!(at(&p, 1300), at(&named, 1300));
+  let parts = named.scene_parts(&stage)?;
+  assert_eq!(parts.get(&glove).unwrap().name, Some("Left cuff"));
+  assert_eq!(parts.get(&id("mitt")).unwrap().name, Some("Right cuff"));
+  let tracks = named.scene_tracks(&id("film"), &stage)?;
+  assert_eq!(tracks.layers[0].name.as_deref(), Some("Left cuff"));
+  assert_eq!(tracks.layers[1].name.as_deref(), Some("Right cuff"));
+  let index = SourceIndex::new(&named);
+  let found = index.find(&SearchTerms::new("right cuff")).next().unwrap();
+  assert!(matches!(found.matched, Some(SourceMatch::Layer { layer, .. }) if layer == &id("mitt")));
+  assert!(index.find(&SearchTerms::new("left right")).next().is_none());
+  let changes = p.component_changes(&named);
+  assert_eq!(changes.len(), 2);
+  assert!(changes.iter().all(|c| c.at.part == Part::LayerName));
+  let changed = p.edit(&batch(json!([
+    {"op":"set_opacity","id":"stage","layer":"glove","opacity":0.6}
+  ])))?;
+  let merged = p.reconcile(&named, &changed, &[])?.preview.unwrap();
+  let instance = merged.get(&stage)?.object.layer(&glove).unwrap();
+  assert_eq!(instance.name.as_deref(), Some("Left cuff"));
+  assert_eq!(instance.opacity, 0.6);
+  let cleared = named.edit(&batch(json!([
+    {"op":"set_layer_name","id":"stage","layer":"glove","name":null}
+  ])))?;
+  assert_eq!(cleared.scene_parts(&stage)?.get(&glove).unwrap().name, None);
+  assert!(
+    cleared
+      .edit(&batch(json!([
+        {"op":"set_layer_name","id":"stage","layer":"glove","name":"  "}
+      ])))
+      .is_err()
+  );
+  Ok(())
+}

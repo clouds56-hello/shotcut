@@ -466,9 +466,11 @@ impl Review {
           ),
       );
     }
-    if self.model.source.is_none() && self.model.sequence.is_some() {
+    let mix = self.model.source.is_none() && self.model.sequence.is_some();
+    let color = self.model.can_inspect_color();
+    if color || mix {
       head = head.child(space());
-      if !self.model.reference_only() {
+      if color {
         let label = if self.coloring() {
           "Return to shot details"
         } else {
@@ -489,6 +491,8 @@ impl Review {
           )),
         ));
       }
+    }
+    if mix {
       head = head.child(button(
         cx,
         "mix-panel",

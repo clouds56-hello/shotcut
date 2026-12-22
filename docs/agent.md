@@ -57,7 +57,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `motion_path` | `scope`, optional `target`, `at` and `samples` | [Camera and part positions](#inspect-a-camera-and-a-moving-part) for one filmed use or one source |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
-| `color_at` | `sequence`, `at`, optional `revision` | List grade IDs and paths through the evaluated picture, including both sides of active joins |
+| `color_at` | `sequence` or `source`, `at`, optional `revision` | List grade IDs and paths through the evaluated picture, including both sides of active joins |
 | `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
 | `describe_changes` | `from`, `to`, optional `focus` | Inspect component differences and their shot occurrences |
 | `plan_rebase` | `target`, optional `resolutions` and `focus` | Preview an update and report conflicts or validation problems |
@@ -79,7 +79,7 @@ The native source ruler shows clip coverage above the seek rail. Two thin marks 
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_morph_strength`, `set_blend`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_morph_strength`, `set_layer_name`, `set_blend`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
 
 Every successful working edit rotates the working token. Export records change only project history. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -470,6 +470,16 @@ To follow a specific appearance, supply the scene in `visit.scene_lanes`. Read t
 
 During a transition pass the active `placement` to `layer_details` to inspect the layer on that side without seeking. It must be one of the two cameras filming the requested scene. Omit `placement` and pass `layer:null` to close the details. These operations change only the viewer.
 
+### Name a reused drawing
+
+A layer's optional `name` identifies this instance. To give two uses of one image different names, include a separate edit for each layer in the same batch. A blank name is invalid. Send `name: null` to restore automatic display. The owner can be a scene, a shot with an overlay, or a sequence with an overlay.
+
+```json
+{"op":"set_layer_name","id":"crossing","layer":"cabin","name":"Near gondola"}
+```
+
+`scene_parts`, `scene_tracks` and the native frame input rows include the name when supplied. Search a scene by the name of one of its parts. The result still gives the local ID and time to pass to `select_source`. Keep using IDs in rig bindings, edits and preview visibility. Use `rename` on the source itself only when its name should change everywhere.
+
 ### Resolve a scene's parts and animation bindings
 
 For the [two skiers](../README.md#follow-an-articulated-subject), ask for the hierarchy without rendering or loading a media file.
@@ -716,7 +726,15 @@ Send this edit in an `apply` batch to use a display-referred pass for SDR adjust
 
 `set_grade` replaces one complete grade by ID. Omitted fields receive [neutral defaults](rendering.md#named-grades-and-3d-tables). Read the current object and retain settings you intend to keep. A grade ID must be unique alongside the owner's other grade, overlay and placement IDs. An amount of zero keeps the reference and avoids sampling the file. Use `insert_post`, `move_post` with `from` and `to`, or `remove_post` with `index` for any type of effect. Indices are zero-based in the authored list including inactive layers. The destination of a move is its final position. After the example, `{"op":"move_post","id":"film","from":2,"to":3}` puts the trim after both title layers.
 
-`color_at` returns `from`, `sequence`, `at` and `grades`. Each occurrence includes the owner, pass, local time, placement, layer path, optional table ID and neutral flag. A filmed clip can use a grade twice at different times. Resolve each ID against its owner's `post` list. The trace follows the render graph, including branches that may be occluded by other pixels. It excludes zero-weight incoming shots. Use `occurrences` on the table to see its authored intervals in every sequence, including disabled uses. The `grade` field names the pass and `post` identifies the owner. The static table has input time zero.
+Pass exactly one of `sequence` and `source` to `color_at`. The result contains `from`, the requested ID under its original field, `at` and `grades`. A source read starts at that item's local time. A filmed clip includes its trim and any nested passes, with a null placement. For example, inspect the wide shot half a second into its clip in the color example.
+
+```json
+{"op":"color_at","source":"wide-view","at":{"ticks":1,"scale":2}}
+```
+
+The same Color button and `compare_grade` request work on a selected shot, filmed clip or sequence. They enter Camera on the current input. The parked sequence keeps its view. Changing inputs or switching out of Camera ends the temporary pair. For a selected input, choose a pass belonging to that shot or one of its nested pictures.
+
+Each occurrence includes the owner, pass, local time, placement, layer path, optional table ID and neutral flag. A filmed clip can use a grade twice at different times. Resolve each ID against its owner's `post` list. The trace follows the render graph, including branches that may be occluded by other pixels. It excludes zero-weight incoming shots. Use `occurrences` on the table to see its authored intervals in every sequence, including disabled uses. The `grade` field names the pass and `post` identifies the owner. The static table has input time zero.
 
 ```json
 {

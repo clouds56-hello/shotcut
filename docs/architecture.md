@@ -76,6 +76,10 @@ Geometry is an independent reusable asset with positions, UV coordinates and tri
 
 The camera's reference point is in scene units. At zero angles the camera looks down negative Z. Positive X goes right and Y goes down. Yaw and pitch orbit the reference point, roll turns the gate. Each perspective vertex keeps its own homogeneous W through rasterization. Use per-sample depth tests for solid surfaces and preserve coverage for cutouts. Spatial focus moves the eye around the entrance pupil while keeping the designated plane fixed. An external observer uses an independent projection and shows the taking camera, beam, focus and selected subject without changing authored state.
 
+### Identify a drawing in context
+
+One input can supply several parts. A layer in a flat or spatial scene, a shot overlay and a sequence overlay can each have a local display name. Keep its stable ID for binding, mixing, hiding, inspection links and change addresses. This follows the V1 mesh inspector's distinction between a part label and its source file. In V2 the name belongs to the layer in the document. A scene layer rename reconciles independently of its motion, geometry and visibility. A post overlay remains part of its owner's ordered effect list.
+
 ### Shared deformations and flat artwork
 
 A scene rig can share a signed morph curve across several pieces of artwork. Each target names a layer and contributes a vertex delta in that layer's own grid. This adapts the shared weights and additive vertex math of the V1 mesh renderer. Curves use the scene clock, ordinary animation keys and normalized coordinates. No frame arrays or external rig manifests are required. The solver evaluates role and layer animation first, adds the weighted deltas to the posed grid, then evaluates attachments, tracking and the lens. A hidden driver continues to participate. This keeps a pin and its artwork on the same triangle.
@@ -85,6 +89,8 @@ Normal alpha compositing and screen are independent of visibility. The flat rend
 A flat picture chooses a blend operator and a working space independently. Linear is the default. The optional sRGB path follows the V1 compositor's display-referred paint and light overlays. V2 keeps a linear result between composites and processes adjacent layers together when their spaces agree. Only color changes encoding. Opacity and coverage stay independent of the transfer function.
 
 A post control can animate on the shot or sequence that owns its pass. A filmed insert resolves the inner controls at the insert's sampled time and the outer controls at the parent's own time. An ordered pass remains one edit even when several properties move. Preserve its identity, table and stack position while sampling. Inspection, comparison, scopes and delivery all consume the resolved values.
+
+An isolated shot or a clip of a shot can use the same color inspection as a sequence. Follow the filmed input and its nested stack on the source clock. No sequence contribution or placement is implied. Use the same picture for both sides of a pass comparison and bypass only the selected grade on A. The parked sequence keeps its own mode and playhead. A change to another source, an unavailable input or leaving Camera ends the pair.
 
 ### Time, animation and sound
 

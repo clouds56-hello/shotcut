@@ -297,6 +297,7 @@ fn distinct_clocks_share_a_bounded_set_of_reads_without_leaking_across_views() -
     .iter()
     .enumerate()
     .map(|(i, n)| Layer {
+      name: None,
       blend: Default::default(),
       blend_space: Default::default(),
       id: id(&format!("tile{i}")),

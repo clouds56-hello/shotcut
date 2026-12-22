@@ -601,6 +601,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
     uv: [0.5; 2],
   };
   let mut root = Layer {
+    name: None,
     blend: Default::default(),
     blend_space: Default::default(),
     time_map: Default::default(),

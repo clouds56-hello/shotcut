@@ -215,3 +215,69 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   assert_eq!(after, docs()?);
   small.quit()
 }
+
+#[test]
+fn compare_a_filmed_input_without_changing_the_parked_camera() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_color(&project)?;
+  let docs =
+    || ["first-light.review", "take.changes"].map(|name| fs::read(project.join(name)).unwrap());
+  let before = docs();
+  let out = capture_directory("source-color")?;
+  let app = Hidden::open(&dir, &project, 1200, 790, &out)?;
+  app.send(seek(3, 1))?;
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  let parked = app.ready()?;
+  app.send(json!({"op":"select_source","id":"wide-view","at":seek(1,2)["at"]}))?;
+  app.send(json!({"op":"mode","mode":"canvas"}))?;
+  app.ready()?;
+  let one = app.click_control("color-panel")?;
+  assert_eq!(one["mode"], "camera");
+  assert_eq!(one["color_panel"], true);
+  let trace = app.send(json!({"op":"color_at","source":"wide-view","at":one["at"]}))?;
+  assert_eq!(trace["grades"], one["grade_uses"]);
+  assert_eq!(trace["grades"].as_array().unwrap().len(), 1);
+  assert_eq!(trace["grades"][0]["at"], seek(1, 1)["at"]);
+  assert!(trace["grades"][0]["placement"].is_null());
+  ensure!(
+    app
+      .send(json!({"op":"color_at","sequence":"film","source":"wide-view","at":one["at"]}))
+      .is_err()
+  );
+  ensure!(
+    app
+      .send(json!({"op":"compare_grade","owner":"film","pass":"print"}))
+      .is_err()
+  );
+  let pair = app.click_control("compare-wide-valley-air")?;
+  assert_eq!(pair["reference"]["kind"], "before_grade");
+  assert_eq!(pair["sides"], 2);
+  assert_eq!(pair["sequence_mode"], "scene");
+  assert_eq!(pair["a_at"], pair["at"]);
+  let on = app.click_control("scopes")?;
+  assert!(on["color_scopes"]["a"].is_object() && on["color_scopes"]["b"].is_object());
+  let picture = app.capture("input-grade-pair")?;
+  app.send(json!({"op":"preview_grade","owner":"wide","pass":"valley-air","enabled":false}))?;
+  let bypassed = app.ready()?;
+  assert!(bypassed["reference"].is_null());
+  assert_eq!(bypassed["grade_uses"][0]["neutral"], true);
+  app.send(json!({"op":"preview_grade","owner":"wide","pass":"valley-air","enabled":true}))?;
+  app.send(json!({"op":"compare_grade","owner":"wide","pass":"valley-air"}))?;
+  ensure!(monitor_distance(&picture, &app.capture("input-restored")?) < 0.5);
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  let scene = app.ready()?;
+  assert!(scene["reference"].is_null());
+  assert_eq!(scene["color_panel"], false);
+  app.send(json!({"op":"select_source","id":"wide","at":seek(1,1)["at"]}))?;
+  app.send(json!({"op":"color_panel","open":true}))?;
+  assert_eq!(app.ready()?["grade_uses"], trace["grades"]);
+  app.send(json!({"op":"select_source","id":null}))?;
+  let returned = app.ready()?;
+  assert_eq!(returned["mode"], parked["mode"]);
+  assert_eq!(returned["at"], parked["at"]);
+  assert_eq!(before, docs());
+  app.quit()
+}

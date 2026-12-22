@@ -27,6 +27,7 @@ impl Part {
       Self::LayerOrder => "Layer order",
       Self::Layer => "Layer",
       Self::LayerInput => "Layer source & trim",
+      Self::LayerName => "Layer name",
       Self::Transform => "Transform",
       Self::Motion => "Motion",
       Self::TimeMap => "Input timing",

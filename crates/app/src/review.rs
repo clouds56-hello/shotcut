@@ -131,8 +131,10 @@ impl Review {
   /// Keep the previous inspection task parked when drilling into an input.
   pub fn active_panel(&self) -> Panel {
     match self.panel {
-      Panel::Mixer | Panel::Color if self.model.source.is_some() => Panel::Picture,
-      Panel::Color if self.model.reference_only() || self.model.mode != model::Mode::Camera => {
+      Panel::Mixer if self.model.source.is_some() => Panel::Picture,
+      Panel::Color
+        if !self.model.can_inspect_color() || self.model.view_mode() != model::Mode::Camera =>
+      {
         Panel::Picture
       }
       panel => panel,
@@ -1668,7 +1670,7 @@ impl Review {
           self.panel = Panel::Picture;
         }
         if let Some(target) = grade {
-          self.open_color(Some(target));
+          self.open_color(Some(target))?;
         }
         if let Some(selection) = selection {
           self.model.select_part(selection);
@@ -1937,16 +1939,15 @@ impl Review {
       ColorPanel { open, focus } => {
         if open {
           ensure!(
-            self.model.source.is_none()
-              && self.model.sequence.is_some()
-              && !self.model.reference_only(),
-            "Return to a working sequence to inspect its color"
+            self.model.can_inspect_color(),
+            "Select a working shot, filmed clip or sequence to inspect its color"
           );
           if let Some(target) = &focus {
             self.validate_grade(target)?;
+            self.check_source_grade(&target.owner)?;
           }
-          reframe = self.model.mode != model::Mode::Camera;
-          self.open_color(focus);
+          reframe = self.model.view_mode() != model::Mode::Camera;
+          self.open_color(focus)?;
         } else if self.panel == Panel::Color {
           self.panel = Panel::Picture;
         }
@@ -2539,7 +2540,7 @@ impl Review {
       self.proxies.close();
     }
     if self.model.grade_comparison().is_some()
-      && (self.model.mode != model::Mode::Camera || self.model.subject() != prior_subject)
+      && (self.model.view_mode() != model::Mode::Camera || self.model.subject() != prior_subject)
     {
       self.close_grade_pair();
     }

@@ -67,6 +67,8 @@ pub struct ScenePart<'a> {
   #[serde(skip)]
   pub order: usize,
   pub layer: &'a Id,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub name: Option<&'a str>,
   pub source: &'a Id,
   pub visible: bool,
   pub parent: Option<&'a Id>,
@@ -161,6 +163,7 @@ impl<'a> SceneParts<'a> {
       index: i,
       order: node.map_or_else(|| stage.layers.len() - 1 - i, |n| n.part.order),
       layer: &layer.id,
+      name: layer.name.as_deref(),
       source: &layer.source,
       visible: layer.visible,
       parent: parent.map(|(p, _)| &stage.layers[p].id),

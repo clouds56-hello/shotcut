@@ -432,6 +432,9 @@ fn ensure(id: &Id, ok: bool, why: &str) -> Result<(), Error> {
 
 impl Project {
   fn validate_layer(&self, id: &Id, layer: &Layer, duration: Time) -> Result<(), Error> {
+    if let Some(name) = &layer.name {
+      ensure(id, !name.trim().is_empty(), "empty layer name")?;
+    }
     input_range(id, layer.span.start, layer.span.duration, Some(duration))?;
     let spatial = self.get(id)?.object.lighting().is_some();
     let object = &self.get(&layer.source)?.object;

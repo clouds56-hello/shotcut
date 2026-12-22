@@ -598,7 +598,11 @@ impl Model {
       project,
     }) = &mut self.reference
     {
-      if old_sequence == selection
+      let still_here = self.source.as_ref().map_or_else(
+        || old_sequence == selection,
+        |input| Self::source_uses_grade_owner(&self.project, input, owner),
+      );
+      if still_here
         && self
           .project
           .get(owner)
@@ -770,6 +774,24 @@ impl Model {
       return Some(base);
     }
     info.revisions.iter().find(|r| r.id == base)?.parent
+  }
+
+  /// A filmed clip and its shot both have a taking camera and a post stack.
+  /// A bare scene, a grade table or raw footage has no such pass to compare.
+  pub fn can_inspect_color(&self) -> bool {
+    !self.reference_only()
+      && self.viewpoints() == Viewpoints::Film
+      && (self.source.is_some() || self.sequence.is_some())
+  }
+
+  /// Check only on requests or graph updates. A layer may be inactive at
+  /// the current instant yet still carry this grade later in the same input.
+  pub fn source_uses_grade_owner(project: &Project, input: &Id, owner: &Id) -> bool {
+    Viewpoints::of(project, input) == Viewpoints::Film
+      && (input == owner
+        || project
+          .dependents(owner)
+          .is_ok_and(|ids| ids.contains(input)))
   }
 
   pub fn grade_comparison(&self) -> Option<(&Id, &Id)> {

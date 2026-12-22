@@ -231,7 +231,11 @@ impl Member for Layer {
     &self.id
   }
   fn label(&self) -> String {
-    show::input(&self.source, self.offset, self.span.duration)
+    let input = show::input(&self.source, self.offset, self.span.duration);
+    match &self.name {
+      Some(name) => format!("{name} · {input}"),
+      None => input,
+    }
   }
   fn combine(owner: &mut Owner<'_>, v: [&Self; 3]) -> Self {
     let inputs = v.map(|l| (&l.source, l.span, l.offset));
@@ -248,6 +252,9 @@ impl Member for Layer {
       }),
       transform: owner.field(P::Transform, v.map(|l| &l.transform), |t| {
         show::transform(v.map(|l| &l.transform), t)
+      }),
+      name: owner.field(P::LayerName, v.map(|l| &l.name), |name| {
+        name.clone().unwrap_or_else(|| "Automatic".to_owned())
       }),
       blend_space: owner.field(P::BlendSpace, v.map(|l| &l.blend_space), |s| {
         s.label().to_owned()

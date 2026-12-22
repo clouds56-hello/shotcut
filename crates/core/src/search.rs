@@ -173,6 +173,9 @@ impl SourceIndex {
           };
           for layer in &scene.layers {
             let mut words = SearchText::new(layer.id.as_str());
+            if let Some(name) = &layer.name {
+              words.push(name);
+            }
             words.push(layer.source.as_str());
             words.push(
               &project
@@ -230,6 +233,11 @@ impl SourceIndex {
           let input = project.get(&shot.source).expect("validated shot input");
           text.push(shot.source.as_str());
           text.push(&input.name);
+          for overlay in shot.post.iter().filter_map(crate::Effect::overlay) {
+            if let Some(name) = &overlay.name {
+              text.push(name);
+            }
+          }
           text.push(match shot.camera.projection {
             crate::Projection::Perspective { .. } => "perspective",
             crate::Projection::Orthographic => "orthographic",

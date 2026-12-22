@@ -20,16 +20,34 @@ pub(crate) struct FrameInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub(crate) enum InputRole {
-  Shot { placement: Id },
+  Shot {
+    placement: Id,
+  },
   Source,
-  Layer { layer: Id },
-  Overlay { layer: Id },
-  Sound { placement: Id },
+  Layer {
+    layer: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+  },
+  Overlay {
+    layer: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+  },
+  Sound {
+    placement: Id,
+  },
   Camera,
-  Binding { binding: Id },
-  Motion { layer: Id },
+  Binding {
+    binding: Id,
+  },
+  Motion {
+    layer: Id,
+  },
   Texture,
-  Table { pass: Id },
+  Table {
+    pass: Id,
+  },
 }
 
 /// Retain one immutable report on a monitor surface. A thumbnail
@@ -142,7 +160,11 @@ impl FrameDetails {
       rows: walk.rows,
       lenses,
       transition,
-      grades: Vec::new(),
+      grades: if req.mode == Mode::Camera {
+        picture.grade_uses()
+      } else {
+        Vec::new()
+      },
     }
   }
 }
@@ -210,13 +232,20 @@ impl<'a> Walk<'a> {
       }
       if let Some(overlay) = effect.overlay() {
         let id = &overlay.layer;
+        let input = self
+          .project
+          .get(owner)
+          .ok()
+          .and_then(|e| e.object.layer(id));
         self.content(
           &overlay.content,
           parent,
-          InputRole::Overlay { layer: id.clone() },
+          InputRole::Overlay {
+            layer: id.clone(),
+            name: input.and_then(|l| l.name.clone()),
+          },
         );
-        if let Ok(e) = self.project.get(owner)
-          && let Some(layer) = e.object.layer(id)
+        if let Some(layer) = input
           && let Ok(Some(local)) = layer.span.local(at)
         {
           self.motion(layer.motion.as_ref(), local, parent, || InputRole::Motion {
@@ -262,12 +291,16 @@ impl<'a> Walk<'a> {
       } => {
         let row = Some(self.add(scene, *at, parent, role));
         // Drawing inputs already reflect hide, solo and layer clocks.
+        let parts = self.project.scene_parts(scene).ok();
         for plane in layers {
           self.content(
             &plane.content,
             row,
             InputRole::Layer {
               layer: plane.layer.clone(),
+              name: parts
+                .and_then(|p| p.get(&plane.layer)?.name)
+                .map(str::to_owned),
             },
           );
         }

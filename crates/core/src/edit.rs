@@ -119,6 +119,11 @@ pub enum Edit {
     layer: Id,
     transform: Transform,
   },
+  SetLayerName {
+    id: Id,
+    layer: Id,
+    name: Option<String>,
+  },
   SetBlend {
     id: Id,
     layer: Id,
@@ -494,6 +499,7 @@ impl Project {
         slot.clone_from(grade);
       }
       Edit::SetTransform { id, layer, .. }
+      | Edit::SetLayerName { id, layer, .. }
       | Edit::SetBlend { id, layer, .. }
       | Edit::SetOpacity { id, layer, .. }
       | Edit::SetMesh { id, layer, .. }
@@ -505,6 +511,7 @@ impl Project {
           .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
         match edit {
           Edit::SetTransform { transform, .. } => item.transform = *transform,
+          Edit::SetLayerName { name, .. } => item.name.clone_from(name),
           Edit::SetBlend {
             blend, blend_space, ..
           } => {

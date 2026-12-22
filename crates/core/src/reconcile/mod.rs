@@ -31,6 +31,7 @@ pub enum Part {
   LayerOrder,
   Layer,
   LayerInput,
+  LayerName,
   Transform,
   Motion,
   TimeMap,

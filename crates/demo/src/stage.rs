@@ -27,6 +27,7 @@ impl Parts {
     [width, height, depth]: [f64; 3],
   ) -> &mut Layer {
     self.0.push(Layer {
+      name: None,
       blend: Default::default(),
       blend_space: Default::default(),
       time_map: Default::default(),

@@ -68,6 +68,7 @@ fn local(ms: u64, channels: Vec<Channel>) -> Option<Motion> {
 
 fn plane(source: &str, z: f64, width: f64, y: f64) -> Layer {
   Layer {
+    name: None,
     blend: Default::default(),
     blend_space: Default::default(),
     time_map: Default::default(),

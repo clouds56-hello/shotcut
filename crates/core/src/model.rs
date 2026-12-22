@@ -271,6 +271,9 @@ impl BlendMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
+  /// The instance can have a different display name from its shared input.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub name: Option<String>,
   #[serde(default, skip_serializing_if = "BlendMode::normal")]
   pub blend: BlendMode,
   #[serde(default, skip_serializing_if = "BlendSpace::linear")]

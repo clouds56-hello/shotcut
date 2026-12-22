@@ -308,7 +308,11 @@ impl Review {
         || (selected && self.source_wave.missing.is_some());
       let (hint, layer, when) = match self.library.parts.get(&id) {
         Some(review_core::SourceMatch::Layer { layer, source, at }) => (
-          Some(format!("{} · {}", layer, m.label(source))),
+          Some(format!(
+            "{} · {}",
+            crate::model::part_name(&m.project, &id, layer),
+            m.label(source)
+          )),
           Some(layer.clone()),
           Some(*at),
         ),

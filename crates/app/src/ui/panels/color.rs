@@ -120,7 +120,7 @@ impl Review {
         },
         div().flex_none().child(eye),
       ));
-    if m.source.is_none() {
+    if m.can_inspect_color() {
       let available = m.reference.is_none() || m.grade_comparison().is_some();
       let tip = if !available {
         "End the current comparison first".into()
@@ -284,6 +284,8 @@ impl Review {
         .map(|cut| m.label(&cut.shot))
         .unwrap_or_else(|| placement.to_string());
       parts.push(name);
+    } else if let Some(input) = &m.source {
+      parts.push(m.label(input));
     } else {
       parts.push("Sequence".to_owned());
     }
