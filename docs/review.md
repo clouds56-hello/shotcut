@@ -86,7 +86,7 @@ Click **Shots** at the left of the timeline to see one card per placement in the
 
 Click a card's picture to inspect that frame. The time beside the thumbnail and its zoom and speed all describe that picture. The Camera and Speed lines follow the playhead. Click the start time below the picture to jump to the exact cut, including the first instant of a dissolve. The blend icon marks an incoming transition.
 
-The list follows the playhead until you scroll. Use the target button to center the current placement and resume following. The frame inputs button temporarily shows the sources in the displayed picture. Click it again to resume the list. The back arrow or Escape returns to your previous collection, filters and scroll position. These controls leave the edit alone.
+The list follows the playhead until you scroll. With follow on, the selected card stays visible when you unfold camera curves or add a second filmstrip. Use the target button to center the current placement and resume following. The frame inputs button temporarily shows the sources in the displayed picture. Click it again to resume the list. The back arrow or Escape returns to your previous collection, filters and scroll position. These controls leave the edit alone.
 
 When comparing by time, use **A · Shots** or **B · Shots** to open that film's order. If a sequence was removed from the working edit, its list is available on A.
 
@@ -316,6 +316,16 @@ Check failure on a changed candidate, a competing edit and a mixed import contai
 ## Editing while somebody watches
 
 A rename, an unrelated import or an independent history update must leave playback and buffered pictures alone. New camera settings must replace affected pictures without restarting unchanged music. When the time mapping or sound changes, rebuild just the required clocks and waveforms. A lost history connection must leave the working document editable and show its detached state. Verify that new checkpoint names and branch heads appear on a parked window, that another project's history cannot be compared, and that the original history reconnects without a new edit.
+
+### Find the shots that changed
+
+Open **History** and choose the revision to compare. The viewer stays at the frame you are watching. The amber count shows shots with picture edits in the current sequence. The counts beside the sequence name and **All** refer to individual changes. Several changed objects, camera controls and layers can belong to a single shot.
+
+Click the shot number beside the amber count to visit an affected picture. With several shots, use the arrows on either side. A visit keeps your current frame if it is in range. Otherwise it chooses a frame in the longest affected interval. A changed dissolve opens inside the join and its hard-cut counterpart starts at the cut. A placement that was removed from B is still reachable on A by time.
+
+The same shots have an amber edge on their filmstrip and a comparison button in **Shot order**. Each placement of a reused shot has its own link. Clicking the picture and the start time on the card keeps their usual destinations. You can follow these links with both revisions visible, use **Shift-0** to fit the shot and **Shift-L** to repeat it.
+
+The count follows each shot and its inputs, including hidden layers. It describes the edit graph. An input may be invisible behind another layer or used only for part of the shot. Renaming a shot or layer keeps its entry in the component list without marking its frames. The same applies to notes, quality scores, proposed cameras, sound, sequence-wide finishes and unused assets. Changing a title's visible text marks its frames. Open any component to inspect its exact values and locations.
 
 ### Update a working file from History
 

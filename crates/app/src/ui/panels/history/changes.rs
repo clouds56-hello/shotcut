@@ -1,5 +1,6 @@
 mod details;
 mod locations;
+mod shots;
 use super::*;
 use crate::versions::{self, Write};
 use review_core::{Address, ChangeSource, ComponentChange, Part, Side};
@@ -587,7 +588,8 @@ impl Review {
           .overflow_y_scroll()
           .child(body),
       )
-      .children(self.scope_picker(cx));
+      .children(self.scope_picker(cx))
+      .children(self.compared_shots(cx));
     if rows.len() == 0 {
       return panel.child(section().child(detail("No changes to this sequence or its inputs.")));
     }

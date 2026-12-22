@@ -2215,6 +2215,54 @@ impl Review {
       ShowCombined { enabled } => self.toggle_combined(enabled)?,
       ChangeScope { scope } => self.versions.set_scope(&self.model, scope)?,
       InspectChange { at } => self.versions.focus(at, &self.model)?,
+      VisitChangedShot {
+        sequence,
+        placement,
+        side,
+      } => {
+        // Resolve at click time. The earlier revision is fixed but the
+        // working placement can move or disappear under the pointer.
+        let dest = self
+          .versions
+          .shot_target(&self.model, &sequence, &placement, side)?;
+        let (source, at) = (dest.source, dest.at);
+        if dest.active {
+          // A second click should leave playback, A/B alignment, lens
+          // plots and any selected layer exactly where they are.
+          self.versions.remember_shot(placement, source);
+          return Ok(None);
+        }
+        let target = match source {
+          ShotSide::A => VisitReference { sequence, at },
+          ShotSide::B => Visit {
+            sequence,
+            placement: Some(placement.clone()),
+            at,
+            layer: None,
+            scene_lanes: None,
+            scene_branch: None,
+            grade: None,
+          },
+        };
+        self.handle(target, window, cx)?;
+        if source == ShotSide::A
+          && self.model.reference_only()
+          && self
+            .model
+            .timeline_overlap()
+            .is_some_and(|p| p.outgoing.placement == placement)
+        {
+          self.handle(
+            InspectTransition {
+              placement: placement.clone(),
+            },
+            window,
+            cx,
+          )?;
+        }
+        self.versions.remember_shot(placement, source);
+        return Ok(None);
+      }
       RefreshAlternatives {} => self.alternatives.scan(),
       CompareWorking { token } => {
         self.stop_update()?;

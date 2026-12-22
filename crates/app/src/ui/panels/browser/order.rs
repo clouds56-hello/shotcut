@@ -228,6 +228,36 @@ impl Review {
     Some(self.trace_control(format!("order-peak-{i}"), div().flex_none().child(target)))
   }
 
+  fn order_change(&self, list: &ShotList<'_>, i: usize, cx: &mut Context<Self>) -> Option<Div> {
+    let id = &list.cuts[i].placement;
+    let side = list.side;
+    let n = self
+      .versions
+      .shot_change_count(&self.model, id, side == ShotSide::A)?;
+    let title = format!(
+      "Go to affected frame on {}    {}",
+      side.named(),
+      count_label(n, "change")
+    );
+    let key = format!("order-change-{i}");
+    let target = self
+      .changed_shot_link(
+        SharedString::from(format!("order-change-{id}")),
+        title,
+        id,
+        side,
+        cx,
+      )
+      .w(px(23.))
+      .h(px(21.))
+      .justify_center()
+      .rounded(px(4.))
+      .bg(rgb(0x382b22))
+      .hover(|s| s.bg(rgb(0x584027)))
+      .child(Icon::Compare.draw(AMBER, 14.));
+    Some(self.trace_control(key, div().flex_none().child(target)))
+  }
+
   fn order_card(
     &self,
     list: &ShotList<'_>,
@@ -388,7 +418,10 @@ impl Review {
                 format!("order-start-{i}"),
                 div().min_w_0().flex_1().child(start),
               ))
-              .when_some(self.order_peak(list, i, width, cx), |s, peek| s.child(peek)),
+              .when_some(self.order_peak(list, i, width, cx), |s, peek| s.child(peek))
+              .when_some(self.order_change(list, i, cx), |s, changed| {
+                s.child(changed)
+              }),
           ),
       ),
     )

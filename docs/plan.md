@@ -1165,3 +1165,13 @@ Keep the Camera multiplier visible when inspecting optical changes. Expand focus
 Exercise manual focus, bound focus without keys, a held and trimmed input, a closed pupil at the out point, repeated shots, gaps, joins, undo and redo, and a replacement window. Compare the readouts against evaluated pictures. Check playback, navigation and both documents with the rows folded and open, including in a narrow A/B layout.
 
 The smallest window should still show useful pictures with both plots open. Adapt the V1 track height budget to the native ruler, filmstrip captions, overlay lists, scene rows and monitor controls. Compute both thumbnail scheduling and the drawn picture size from the same dimensions. Check Camera, Canvas and Scene, both comparison alignments, the pinned layer list and the return from a source. Give consecutive identical camera values a single readable label and keep every key accessible.
+
+### Find the affected shots in a comparison
+
+A reviewer can open a comparison on a frame that has no changes. Link History, the filmstrip and Shot order to the affected placements on the current sequence. Preserve the full component comparison. Adapt the V1 placement index and its preference for the live clock. V2 uses typed addresses, placement identities, exact clocks and the core occurrence walk through nested, trimmed and retimed inputs. Resolve the working and reference snapshots shown in the window. Rebuild off the UI thread when either side or the selected sequence changes.
+
+Skip names and descriptive fields in the picture index. The component list retains these entries and their destinations. In particular, a global rename must leave the time range of a brief insert intact.
+
+Check that unfolding the lens controls and both filmstrips keeps the active order card fully visible. A reader who scrolled away keeps the same top placement.
+
+Test a large edit inside one shot, repeated and trimmed inputs, a hold, moved and removed placements, a transition, a sequence present on one side, an unrelated sound change, unused material and a replacement at the same instant as a removal. Cross-check the headless links with the native buttons and frames. Opening the comparison must preserve the parked frame. Visiting a link must keep the matching frame or land in an affected interval. Recheck small and ordinary windows, tab changes, live edits, the original component details, update proposals and unchanged project bytes.

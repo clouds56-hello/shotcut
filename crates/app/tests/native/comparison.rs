@@ -1,3 +1,5 @@
+#[path = "comparison/shots.rs"]
+mod shots;
 use super::*;
 
 #[test]
@@ -194,6 +196,8 @@ fn a_removed_sequence_plays_from_history_and_restores_the_live_bookmark() -> Res
   app.send(json!({"op":"compare_base"}))?;
   let absent = app.wait(|v| v["changes"]["count"] == 2 && v["ready"] == true)?;
   assert_eq!(absent["a_gap"], "no_sequence");
+  let only_live = shots::changed(&app, 3)?;
+  assert_eq!(only_live["changes"]["shots"]["target"]["side"], "b");
   app.send(json!({"op":"inspect_change","at":{"object":"film","part":"object"}}))?;
   app.wait(|v| v["changes"]["reference_destinations"] == 3)?;
   app.capture("deleted-sequence")?;
@@ -211,6 +215,9 @@ fn a_removed_sequence_plays_from_history_and_restores_the_live_bookmark() -> Res
       .send(json!({"op":"compare_by","mode":"placement"}))
       .is_err()
   );
+  let old = shots::changed(&app, 3)?;
+  assert_eq!(old["changes"]["shots"]["sequence"], "film");
+  assert_eq!(old["changes"]["shots"]["target"]["side"], "a");
   app.capture("in-history")?;
   app.send(json!({"op":"play"}))?;
   app.wait(|v| v["audio_clock"] == true && v["at"] != earlier["at"])?;
@@ -402,6 +409,8 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   app.send(json!({"op":"history_panel","open":true}))?;
   app.send(json!({"op":"compare_base"}))?;
   let initial = app.wait(|v| v["changes"]["count"] == 3 && v["ready"] == true)?;
+  let changes = shots::changed(&app, 0)?;
+  assert!(changes["changes"]["shots"]["target"].is_null());
   assert_eq!(initial["changes"]["scope_sequence"], "film");
   assert_eq!(initial["changes"]["list_count"], 2);
   app.capture("opening")?;
@@ -421,11 +430,26 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   assert_eq!(summit["changes"]["focus"]["object"], "ridge");
   assert_eq!(summit["changes"]["list_count"], 1);
   assert_eq!(summit["changes"]["destinations"], 2);
+  assert_eq!(summit["changes"]["shots"]["sequence"], "ridge-cut");
+  assert_eq!(summit["changes"]["shots"]["count"], 0);
   select("lift-cut")?;
   let empty = app.ready()?;
   assert!(empty["changes"]["focus"].is_null());
   assert_eq!(empty["changes"]["list_count"], 0);
   assert_eq!(empty["changes"]["count"], 3);
+  let none = shots::changed(&app, 0)?;
+  assert!(none["changes"]["shots"]["target"].is_null());
+  assert!(
+    app
+      .send(json!({"op":"visit_changed_shot","sequence":"ridge-cut","placement":"only"}))
+      .is_err()
+  );
+  assert!(
+    app
+      .send(json!({"op":"visit_changed_shot","sequence":"lift-cut","placement":"only"}))
+      .is_err()
+  );
+  assert_eq!(app.ready()?["at"], none["at"]);
   app.capture("untouched")?;
   let all = visit("changes-project")?;
   assert_eq!(all["changes"]["list_count"], 3);
@@ -451,6 +475,8 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   assert_eq!(live["sequence"], "lift-cut");
   assert_eq!(live["changes"]["scope_sequence"], "lift-cut");
   assert_eq!(live["changes"]["list_count"], 1);
+  let found = shots::changed(&app, 0)?;
+  assert_eq!(found["changes"]["shots"]["sequence"], "lift-cut");
   let after = documents(&project)?;
   assert_eq!(
     visit("first-change")?["changes"]["focus"]["object"],
@@ -458,6 +484,32 @@ fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> R
   );
   app.capture("refreshed")?;
   assert_eq!(documents(&project)?, after);
+  visit("change-list")?;
+
+  // The same picture is placed at different times on two timelines.
+  // An edit arriving from the agent must replace a metadata-only result.
+  let changed = app.send(json!({"op":"apply","token":refresh["token"],"edits":[
+    {"op":"set_post","id":"detail","post":[{"kind":"exposure","stops":0.28}]}
+  ]}))?;
+  app.wait(|v| v["token"] == changed["token"])?;
+  let pair = documents(&project)?;
+  let target = |v: &Value| v["changes"]["shots"]["target"].clone();
+  let lift = shots::changed(&app, 1)?;
+  assert_eq!(target(&lift)["placement"], "only");
+  assert_eq!(target(&lift)["shot"], "detail");
+  select("film")?;
+  let shared = shots::changed(&app, 1)?;
+  assert_eq!(target(&shared)["placement"], "passengers");
+  assert_ne!(target(&shared)["at"], target(&lift)["at"]);
+  select("ridge-cut")?;
+  let empty = shots::changed(&app, 0)?;
+  assert_eq!(empty["changes"]["shots"]["sequence"], "ridge-cut");
+  assert!(
+    app
+      .send(json!({"op":"visit_changed_shot","sequence":"film","placement":"passengers"}))
+      .is_err()
+  );
+  assert_eq!(pair, documents(&project)?);
   app.quit()
 }
 

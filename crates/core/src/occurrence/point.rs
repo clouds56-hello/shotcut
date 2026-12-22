@@ -158,7 +158,6 @@ impl Project {
       ));
       Ok(())
     };
-    let mut checked = Ok(());
     // Only walk the selected shot. A shared scene can have thousands
     // of other appearances in a long project.
     let mut trace = Trace {
@@ -173,22 +172,20 @@ impl Project {
             .as_ref()
             .is_some_and(|path| !path.starts_with(&item.layers))
         {
-          return false;
+          return Ok(false);
         }
         if id == scene {
-          if checked.is_ok()
-            && part.via.as_ref().is_none_or(|path| path == &item.layers)
+          if part.via.as_ref().is_none_or(|path| path == &item.layers)
             && (part.via.is_none() && part.post.is_none() || part.post == item.post)
           {
-            checked = consider(item);
+            consider(item)?;
           }
-          return false;
+          return Ok(false);
         }
-        true
+        Ok(true)
       },
     };
     trace.record(&cut.shot, Occurrence::placed(sequence, cut))?;
-    checked?;
     found.ok_or_else(|| {
       invalid(
         scene,

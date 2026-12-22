@@ -323,7 +323,7 @@ impl Review {
       }
       item = item.child(caption);
       let pictures = self.shot_pictures(project, &cell, sizes.picture());
-      let (tag, hint) = if cell.overlap {
+      let (tag, mut hint) = if cell.overlap {
         let join = cut.transition.as_ref().unwrap();
         (
           if reference { "a-join" } else { "b-join" },
@@ -344,8 +344,28 @@ impl Review {
           ),
         )
       };
-      strip =
-        strip.child(icons::hinted(item.child(pictures), (tag, i), hint.clone()).aria_label(hint));
+      item = item.child(pictures);
+      if let Some(count) = self
+        .versions
+        .shot_change_count(m, &cut.placement, reference)
+      {
+        // Mark the placement, even if the entire shot is only a few
+        // pixels wide. The strip keeps its original scrub target.
+        hint.push_str(&format!(
+          "    {} in this shot · Open History to review",
+          count_label(count, "change")
+        ));
+        item = item.child(
+          div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(3.))
+            .bg(rgb(AMBER)),
+        );
+      }
+      strip = strip.child(icons::hinted(item, (tag, i), hint.clone()).aria_label(hint));
     }
     let end = cuts
       .last()

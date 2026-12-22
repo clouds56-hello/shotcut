@@ -58,3 +58,15 @@ fn arithmetic_reduces_before_checking_limits() {
     Err(TimeError::Overflow)
   );
 }
+
+#[test]
+fn a_middle_frame_never_rounds_into_an_adjacent_placement() {
+  let t = Time::millis;
+  let frame = t(40);
+  assert_eq!(frame.middle_frame(t(19), t(55)), t(40));
+  assert_eq!(frame.middle_frame(t(30), t(40)), t(35));
+  assert_eq!(frame.middle_frame(t(30), t(30)), t(30));
+  assert_eq!(frame.middle_frame(t(1000), t(2000)), t(1480));
+  let end = Time::new(1, u32::MAX).unwrap();
+  assert!(frame.middle_frame(Time::ZERO, end) < end);
+}

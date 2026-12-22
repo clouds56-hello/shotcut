@@ -347,6 +347,7 @@ pub enum Request {
   DescribeChanges {
     from: Origin,
     to: Origin,
+    sequence: Option<Id>,
     focus: Option<review_core::Address>,
   },
   PlanRebase {
@@ -861,7 +862,12 @@ impl Session {
         revision,
       } => value(self.snapshot(revision)?.scene_pose(&scene, at)?),
       Picture { shot, at, revision } => value(self.snapshot(revision)?.picture(&shot, at)?),
-      DescribeChanges { from, to, focus } => self.describe_changes(&from, &to, focus.as_ref()),
+      DescribeChanges {
+        from,
+        to,
+        focus,
+        sequence,
+      } => self.describe_changes(&from, &to, focus.as_ref(), sequence.as_ref()),
       PlanRebase {
         target,
         resolutions,

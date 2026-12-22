@@ -213,6 +213,30 @@ impl Time {
       .map_err(|_| TimeError::Overflow)
   }
 
+  /// Pick a central sample on this frame grid inside [start, end).
+  /// A subframe interval may have no grid point. Fall back to an
+  /// interior sample without rounding into the next placement.
+  pub fn middle_frame(self, start: Self, end: Self) -> Self {
+    if start >= end {
+      return start;
+    }
+    let middle = end
+      .sample_since(start)
+      .and_then(|span| span.portion(1, 2))
+      .and_then(|half| start.sample_plus(half))
+      .ok()
+      .filter(|t| *t >= start && *t < end)
+      .unwrap_or(start);
+    let on_grid = middle
+      .index_of(self)
+      .and_then(|n| self.times(n))
+      .and_then(|t| if t < start { t.plus(self) } else { Ok(t) });
+    on_grid
+      .ok()
+      .filter(|t| *t >= start && *t < end)
+      .unwrap_or(middle)
+  }
+
   pub fn units_floor(self, units_per_second: u32) -> Result<u64, TimeError> {
     self.index_of(Self::new(1, units_per_second)?)
   }

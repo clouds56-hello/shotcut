@@ -59,7 +59,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
 | `color_at` | `sequence` or `source`, `at`, optional `revision` | List grade IDs and paths through the evaluated picture, including both sides of active joins |
 | `diff` | optional `revision` | Changes from the selected revision or working base to the current state |
-| `describe_changes` | `from`, `to`, optional `focus` | Inspect component differences and their shot occurrences |
+| `describe_changes` | `from`, `to`, optional `focus` and `sequence` | Inspect component differences and their shot occurrences |
 | `plan_rebase` | `target`, optional `resolutions` and `focus` | Preview an update and report conflicts or validation problems |
 | `rebase` | `target`, optional `resolutions` | Apply exactly one reviewed update to the working file |
 | `apply` | `token`, `edits` | Apply an ordered batch and return the new status |
@@ -147,6 +147,24 @@ The selected branch must descend from the working base in the same project. `div
 ### Locate the affected frames
 
 When `describe_changes` or `plan_rebase` includes a `focus`, the returned uses follow the same change as the native history inspector. Shot and sound order changes include the participants of the reorder. A layer order change follows the affected layers through the enclosing shot clocks. Stable placement IDs distinguish repeated copies of the same shot. The head, working file and any combined preview share the set of involved IDs and resolve their spans independently. A changed transition covers the actual overlap. On a side with a hard cut the span starts at the incoming placement and extends for up to one frame.
+
+#### Compare by shot
+
+Pass a `sequence` to `describe_changes` to include `shots`. The sequence must exist on at least one side. Each row has a stable `placement`, its `before` and `after` uses and a list of zero-based `components` indices in the same response's `changes` array. The optional `focus` still selects one component for `uses`. Resolving origins and tracing the shot inputs requires no media decoding.
+
+```json
+{"op":"describe_changes","from":{"kind":"base","token":"TOKEN"},"to":{"kind":"working","token":"TOKEN"},"sequence":"film"}
+```
+
+A use has its own one-based `number`, `shot`, full placement `span`, ordered half-open `ranges` and a representative sequence time `at`. An absent placement has a null use. A surviving use without an affected interval on this side has empty ranges and a null time. The list follows B's clock when possible and A's for removals. It includes the picture-related components of the shot and its inputs, including title text, hidden layers, transitions and reorder participants. Names, descriptions, moments, quality scores, suggested cameras, audio, sequence-wide settings and unused inputs remain in `changes` with their original indices.
+
+In an ordinary native comparison, wait for `view.changes.pending` to clear. Read `view.changes.shots` for the current sequence, count, error and a compact `target` with a zero-based index, placement, side, number, component count, time and neighboring placement IDs. The target can be null. Its `active` flag identifies a picture already inside the relevant range. The shot list is absent during an update decision.
+
+```json
+{"op":"visit_changed_shot","sequence":"film","placement":"passengers"}
+```
+
+Pass an optional `side` of `"a"` or `"b"` for a specific clock. A jump to a different position on A aligns the monitors by time. An already active target keeps the alignment. The default prefers a retained frame on B and uses A if the affected ranges only survive there. Inactive tabs and placements outside the current comparison are rejected. Opening a comparison or navigating these shots leaves both documents intact.
 
 ### Expand playback in the current window
 

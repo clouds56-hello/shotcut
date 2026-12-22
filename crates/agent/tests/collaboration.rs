@@ -87,10 +87,20 @@ fn inspect_and_render_the_combined_picture_before_advancing_a_working_file() -> 
   let focus = json!({"object":"take","part":"camera"});
   let diff = run(
     &detached,
-    json!({"op":"describe_changes","from":old,"to":work,"focus":focus}),
+    json!({"op":"describe_changes","from":old,"to":work,"focus":focus,"sequence":"film"}),
   )?;
   assert_eq!(diff["changes"].as_array().unwrap().len(), 2);
   assert_eq!(diff["uses"]["after"][1]["placement"], "b");
+  assert_eq!(diff["sequence"], "film");
+  assert_eq!(diff["shots"].as_array().unwrap().len(), 2);
+  assert_eq!(diff["shots"][1]["placement"], "b");
+  assert_eq!(diff["shots"][1]["components"], json!([0, 1]));
+  assert_eq!(diff["shots"][1]["before"]["number"], 2);
+  assert_eq!(
+    diff["shots"][1]["after"]["at"],
+    json!({"ticks":3,"scale":1})
+  );
+  assert_eq!(initial, bytes());
   let target = json!({"token":local["token"],"branch":"main","head":head["base"]});
   let report = run(
     &a,

@@ -144,24 +144,7 @@ fn poster(cuts: &[Cut], i: usize, step: Time) -> Time {
   let end = cuts
     .get(i + 1)
     .map_or_else(|| cut.span.end().unwrap_or(start), |c| c.span.start);
-  if start >= end {
-    return start;
-  }
-  let middle = end
-    .sample_since(start)
-    .and_then(|span| span.portion(1, 2))
-    .and_then(|half| start.sample_plus(half))
-    .ok()
-    .filter(|t| *t < end)
-    .unwrap_or(start);
-  let on_grid = middle
-    .index_of(step)
-    .and_then(|n| step.times(n))
-    .and_then(|t| if t < start { t.plus(step) } else { Ok(t) });
-  on_grid
-    .ok()
-    .filter(|t| *t >= start && *t < end)
-    .unwrap_or(middle)
+  step.middle_frame(start, end)
 }
 
 pub const CARD_HEIGHT: f32 = 75.;
@@ -183,7 +166,7 @@ pub struct OrderScroll {
   pub opened_hidden: bool,
   sequence: Option<Id>,
   side: ShotSide,
-  previous: Option<usize>,
+  centered: bool,
   top: Option<(Id, usize, f32)>,
   restore: bool,
 }
@@ -213,7 +196,7 @@ impl OrderScroll {
   pub fn follow(&mut self) {
     self.manual = false;
     self.top = None;
-    self.previous = None;
+    self.centered = false;
   }
 
   /// Moving the playhead should never fight a reader who has scrolled
@@ -253,15 +236,16 @@ impl OrderScroll {
       let y = f32::from(-self.scroll.0.borrow().base_handle.offset().y).max(0.);
       let i = ((y / CARD_HEIGHT) as usize).min(list.cuts.len() - 1);
       self.top = Some((list.cuts[i].placement.clone(), i, y % CARD_HEIGHT));
-    } else if let Some(i) = list.active
-      && Some(i) != self.previous
-    {
-      if self.previous.is_none() {
-        self.scroll.scroll_to_item_strict(i, ScrollStrategy::Center);
-      } else {
+    } else if let Some(i) = list.active {
+      if self.centered {
+        // The row can be clipped when the timeline grows, without any
+        // change to the active placement. GPUI checks the new bounds
+        // during layout. Nearest leaves fully visible rows untouched.
         self.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+      } else {
+        self.scroll.scroll_to_item_strict(i, ScrollStrategy::Center);
+        self.centered = true;
       }
-      self.previous = Some(i);
     }
     self.restore = false;
   }

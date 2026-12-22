@@ -1,6 +1,7 @@
 //! History works on the snapshots shown in the monitor. Only an explicit
 //! update review freezes the working side. Ordinary A/B follows the editor.
 mod changes;
+mod shots;
 use crate::job::Job;
 use crate::model::{Model, Reference, ReferenceSource};
 use anyhow::{Context, Result, ensure};
@@ -11,6 +12,7 @@ use review_core::{
 };
 use review_store::{HistoryInfo, RebasePlan, RebaseTarget, Snapshot};
 use serde_json::{Value, json};
+pub use shots::ShotLink;
 use std::{
   collections::{BTreeMap, BTreeSet},
   sync::Arc,
@@ -200,6 +202,7 @@ pub struct Versions {
   pair: Option<Pair>,
   compare: Option<Job<Comparison>>,
   comparison: Comparison,
+  shots: shots::FilmChanges,
   scope: Option<ChangeScope>,
   pub focus: Option<Address>,
   links: Option<Job<Vec<Destination>>>,
@@ -265,7 +268,7 @@ impl Versions {
     self
       .proposal
       .as_ref()
-      .map_or(&self.comparison.rows, |u| &u.changes)
+      .map_or(self.comparison.rows.as_ref(), |u| u.changes.as_slice())
   }
   pub fn stale(&self, m: &Model) -> Option<&'static str> {
     let u = self.proposal.as_ref()?;
@@ -345,6 +348,7 @@ impl Versions {
     self.pair = None;
     self.compare = None;
     self.comparison = Comparison::default();
+    self.shots = shots::FilmChanges::default();
     self.scope = None;
     self.change_scroll = Default::default();
     self.focus = None;
@@ -368,7 +372,7 @@ impl Versions {
         changed = true;
       }
       if !valid
-        && visible
+        && (visible || (m.source.is_none() && !m.preview_pair()))
         && let Some(reference) = &m.reference
       {
         let a = reference.project.clone();
@@ -394,6 +398,7 @@ impl Versions {
         changed = true;
       }
     }
+    changed |= self.follow_shots(m);
     if let Some(result) = Job::take(&mut self.links) {
       match result {
         Ok(rows) => self.destinations = rows,
@@ -423,7 +428,8 @@ impl Versions {
     let sequence = self.scoped_sequence(m);
     let list = self.change_list(m);
     json!({
-      "pending":self.busy() || self.comparing() || self.finding(),
+      "pending":self.busy() || self.comparing() || self.finding()||self.shots.pending(),
+      "shots":self.shots_status(m),
       "writing":self.writing.map(Write::label),
       "at_playhead":self.at_playhead(m).map(|[a,b]|json!({"a":a,"b":b})),
       "reference_destinations":self.destinations.iter().filter(|d|d.reference).count(),

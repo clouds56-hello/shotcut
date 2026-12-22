@@ -64,6 +64,7 @@ impl Session {
     from: &Origin,
     to: &Origin,
     focus: Option<&Address>,
+    sequence: Option<&review_core::Id>,
   ) -> Result<Value> {
     let a = self.read_version(from)?;
     let b = self.read_version(to)?;
@@ -89,7 +90,12 @@ impl Session {
         })
       })
       .collect::<Vec<_>>();
-    Ok(json!({"from":from,"to":to,"changes":items,"uses":uses}))
+    let mut reply = json!({"from":from,"to":to,"changes":items,"uses":uses});
+    if let Some(id) = sequence {
+      reply["sequence"] = json!(id);
+      reply["shots"] = json!(a.project.changed_shots(&b.project, id, &changes)?);
+    }
+    Ok(reply)
   }
 
   pub(crate) fn inspect_rebase(

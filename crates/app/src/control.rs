@@ -280,6 +280,12 @@ pub enum Action {
   ChangeScope {
     scope: crate::versions::ChangeScope,
   },
+  VisitChangedShot {
+    sequence: Id,
+    placement: Id,
+    #[serde(default)]
+    side: Option<crate::library::ShotSide>,
+  },
   InspectChange {
     at: Option<review_core::Address>,
   },

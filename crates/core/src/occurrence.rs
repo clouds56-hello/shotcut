@@ -3,6 +3,8 @@
 use crate::{Effect, Error, Id, Layer, Motion, Object, Project, Span, Time, TimeMap, invalid};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+mod changes;
+pub use changes::*;
 mod point;
 pub use point::*;
 mod tracks;
@@ -214,9 +216,9 @@ impl Project {
       remaining: 65_536,
       visit: &mut |id, item| {
         if !item.enabled {
-          return false;
+          return Ok(false);
         }
-        match self.get(id).map(|entry| &entry.object) {
+        Ok(match self.get(id).map(|entry| &entry.object) {
           Ok(Object::Media(media)) => {
             if matches!(media.media, crate::MediaKind::Video { .. }) {
               paths.push((id.clone(), item.clone()));
@@ -225,7 +227,7 @@ impl Project {
           }
           Ok(Object::Shot(_) | Object::Clip(_) | Object::Scene2D(_) | Object::Scene3D(_)) => true,
           _ => false,
-        }
+        })
       },
     };
     trace.record(&cut.shot, Occurrence::placed(sequence, cut))?;
@@ -233,11 +235,13 @@ impl Project {
   }
 }
 
+type Visit<'a> = dyn FnMut(&Id, &Occurrence) -> Result<bool, Error> + 'a;
+
 struct Trace<'a> {
   project: &'a Project,
   origin: &'a Id,
   remaining: usize,
-  visit: &'a mut dyn FnMut(&Id, &Occurrence) -> bool,
+  visit: &'a mut Visit<'a>,
 }
 
 impl Project {
@@ -257,9 +261,9 @@ impl Project {
       visit: &mut |current, item| {
         if current == id {
           uses.push(item.clone());
-          false
+          Ok(false)
         } else {
-          users.contains(current)
+          Ok(users.contains(current))
         }
       },
     };
@@ -309,7 +313,7 @@ impl Project {
         remaining,
         visit: &mut |id, _| {
           *counts.counts.entry(id.clone()).or_default() += 1;
-          true
+          Ok(true)
         },
       };
       trace.sequence(sequence, s)?;
@@ -427,7 +431,7 @@ impl Trace<'_> {
       .remaining
       .checked_sub(1)
       .ok_or_else(|| invalid(self.origin, "too many placements to expand"))?;
-    if !(self.visit)(id, &item) {
+    if !(self.visit)(id, &item)? {
       return Ok(());
     }
     match &self.project.get(id)?.object {
@@ -535,28 +539,9 @@ impl Project {
           .cut_list(&at.object)?
           .iter()
           .filter(|c| at.part == Part::Grade || matches(&c.placement))
-          .cloned()
-          .map(|mut cut| {
-            if at.part == Part::Transition {
-              // A hard cut has no overlap. Its first frame is the
-              // counterpart of a dissolve or a wipe on the other side.
-              cut.span.duration = cut
-                .transition
-                .map_or(s.frame_duration.min(cut.span.duration), |t| t.duration);
-            }
-            Occurrence {
-              sequence: at.object.clone(),
-              placement: cut.placement,
-              shot: Some(cut.shot),
-              post: None,
-              layers: vec![],
-              binding: None,
-              grade: None,
-              span: cut.span,
-              offset: Time::ZERO,
-              clocks: vec![],
-              enabled: true,
-            }
+          .map(|cut| Occurrence {
+            span: changes::placement_span(cut, s.frame_duration, at.part),
+            ..Occurrence::placed(&at.object, cut)
           })
           .collect(),
       );

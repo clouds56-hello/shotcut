@@ -12,7 +12,7 @@ pub enum ChangeScope {
 
 #[derive(Default)]
 pub(super) struct Comparison {
-  pub rows: Vec<ComponentChange>,
+  pub rows: Arc<[ComponentChange]>,
   pub cuts: BTreeMap<Id, Vec<usize>>,
 }
 
@@ -81,7 +81,10 @@ impl Comparison {
       sorted.sort_by_key(|&(i, time)| (time.is_none(), time, rows[i].working.is_none(), i));
       cuts.insert(id.clone(), sorted.into_iter().map(|(i, _)| i).collect());
     }
-    Self { rows, cuts }
+    Self {
+      rows: rows.into(),
+      cuts,
+    }
   }
 }
 
@@ -267,7 +270,7 @@ mod tests {
       assert!(!first.contains(&"orphan"));
       assert_eq!(list("discard"), ["blue", "discard"]);
       assert!(comparison.rows.iter().any(|c| c.at.object == id("orphan")));
-      assert_eq!(comparison.rows, base.component_changes(working));
+      assert_eq!(comparison.rows.as_ref(), base.component_changes(working));
     }
     Ok(())
   }

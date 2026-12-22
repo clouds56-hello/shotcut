@@ -92,29 +92,27 @@ fn find_film(
 ) -> Result<Occurrence, Error> {
   p.shot(&film.shot)?;
   let mut clock = None;
-  let mut ambiguous = false;
   let mut walker = Trace {
     project: p,
     origin: shot,
     remaining: 65_536,
     visit: &mut |id, item| {
       if item.post.is_some() || !film.via.starts_with(&item.layers) {
-        return false;
+        return Ok(false);
       }
       if id == &film.shot && item.layers == film.via {
-        ambiguous |= clock.replace(item.clone()).is_some();
-        return false;
+        if clock.replace(item.clone()).is_some() {
+          return Err(invalid(
+            &film.shot,
+            "more than one filmed use at this layer path",
+          ));
+        }
+        return Ok(false);
       }
-      true
+      Ok(true)
     },
   };
   walker.record(shot, root)?;
-  if ambiguous {
-    return Err(invalid(
-      &film.shot,
-      "more than one filmed use at this layer path",
-    ));
-  }
   clock.ok_or_else(|| {
     invalid(
       &film.shot,
