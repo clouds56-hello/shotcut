@@ -352,6 +352,7 @@ impl Model {
     self.inspect_outgoing = None;
     // cut_at already checked this instant on the reference clock.
     self.at = at;
+    self.reconcile_shot_loop();
     Ok(())
   }
   pub fn reference_cuts(&self) -> Option<&[Cut]> {
@@ -428,8 +429,7 @@ impl Model {
       (&self.project, Alignment::Timeline)
     };
     let outgoing = self
-      .inspect_outgoing
-      .as_ref()
+      .outgoing_choice()
       .filter(|_| self.mode != Mode::Camera || alignment == Alignment::Placement);
     let original = reference && self.shot_original_pair();
     let outgoing = if original {
@@ -554,6 +554,7 @@ impl Model {
     if self.at >= self.total() {
       self.restore_anchor(None, self.at);
     }
+    self.reconcile_shot_loop();
     Ok(restored)
   }
 }

@@ -850,6 +850,8 @@ mod comparison;
 
 #[path = "native/readout.rs"]
 mod readout;
+#[path = "native/repeat.rs"]
+mod repeat;
 #[path = "native/retime.rs"]
 mod retime;
 #[path = "native/viewport.rs"]

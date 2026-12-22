@@ -63,6 +63,8 @@ pub(super) struct Resume {
   /// transition needs its own transient side for the replacement.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   reference_outgoing: Option<Id>,
+  #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+  shot_loops: std::collections::BTreeMap<Id, Id>,
   visibility: Visibility,
   clip_view: ClipView,
   table_space: TableSpace,
@@ -107,6 +109,7 @@ impl Resume {
       } else {
         None
       },
+      shot_loops: m.navigation.shot_loops.clone(),
       visibility: m.visibility.clone(),
       clip_view: m.clip_view,
       table_space: m.table_space,
@@ -217,6 +220,8 @@ impl Resume {
       // own time and inspector must not be disturbed by the restore.
       m.inspect_outgoing = Some(outgoing);
     }
+    m.navigation.shot_loops = self.shot_loops;
+    m.reconcile_shot_loop();
     m.visibility = self.visibility;
     m.visibility.reconcile(&m.project);
     m.clip_view = self.clip_view;

@@ -329,6 +329,9 @@ impl Review {
   fn keyboard(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let key = event.keystroke.key.as_str();
     let cmd = event.keystroke.modifiers.platform;
+    let shift_only = event.keystroke.modifiers.shift
+      && !event.keystroke.modifiers.alt
+      && !event.keystroke.modifiers.control;
     if self.proxies.open {
       self.proxies.close();
       cx.notify();
@@ -436,6 +439,12 @@ impl Review {
           center: None,
         }
       }
+      (false, "0" | ")") if shift_only && !self.cinema => {
+        if self.model.repeat_candidate().is_none() || event.is_held || self.drag.is_some() {
+          return;
+        }
+        Action::FitShot {}
+      }
       (false, "-" | "=" | "+" | "0") if !self.cinema => {
         let factor = match key {
           "-" => 0.5,
@@ -504,8 +513,16 @@ impl Review {
       (false, "m") => Action::Mute {
         muted: !self.transport.muted,
       },
-      (false, "l") => Action::Loop {
-        enabled: !self.transport.looping,
+      (false, "l" | "L") if shift_only => {
+        if event.is_held || self.model.repeat_candidate().is_none() {
+          return;
+        }
+        Action::LoopShot {
+          enabled: self.model.shot_loop().is_none(),
+        }
+      }
+      (false, "l") if !event.is_held => Action::Loop {
+        enabled: !self.transport.looping || self.model.shot_loop().is_some(),
       },
       (false, "escape") if self.show_library && self.files.open && self.folders.open => {
         self.leave_folders(window, cx);

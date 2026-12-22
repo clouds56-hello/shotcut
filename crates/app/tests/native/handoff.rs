@@ -35,7 +35,7 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
       "viewport":[2.0,0.25],"panels":[true,true,true],"muted":false,"looping":false
     },
     "resume":{
-      "token":token,"sequence":"film","sequence_at":at,
+      "token":token,"sequence":"film","sequence_at":at,"shot_loops":{"film":"valley"},
       "visibility":{"hidden":[],"unlit":[],"bypassed":[],"solo":null},
       "clip_view":"original","table_space":"srgb","alignment":"timeline",
       "reference":{"kind":"revision","revision":revision},"prior":null,"choices":[],
@@ -58,6 +58,7 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
   assert_eq!(v["dirty"], true);
   assert_eq!(v["update_supported"], false);
   assert_eq!(v["placement"], "valley");
+  assert_eq!(v["shot_loop"]["placement"], "valley");
   assert_eq!(v["at"], at);
   assert_eq!(v["shown_at"], at);
   assert_eq!(v["shown_a_at"], at);

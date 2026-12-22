@@ -140,6 +140,9 @@ pub struct Navigation {
   parents: Vec<Parent>,
   parked: Detail,
   tabs: BTreeMap<Id, TabPosition>,
+  /// Only a live update carries a temporary repeat to a replacement window.
+  #[serde(skip)]
+  pub(crate) shot_loops: BTreeMap<Id, Id>,
 }
 
 /// A background tab holds only local review choices. Resolve the shot
@@ -158,7 +161,7 @@ struct TabPosition {
 
 impl Navigation {
   pub fn same_tabs(&self, other: &Self) -> bool {
-    self.tabs == other.tabs
+    self.tabs == other.tabs && self.shot_loops == other.shot_loops
   }
 }
 
@@ -245,6 +248,7 @@ impl Model {
       self.restore_detail(detail);
       self.reveal_part();
     }
+    self.reconcile_shot_loop();
     self.follow_playhead();
     known
   }
@@ -584,6 +588,16 @@ impl Model {
       .navigation
       .tabs
       .retain(|id, _| self.project.sequence(id).is_ok());
+    self.navigation.shot_loops.retain(|sequence, placement| {
+      self.project.placement(sequence, placement).is_ok()
+        || self.parked.is_some()
+          && self.sequence.as_ref() == Some(sequence)
+          && self
+            .reference
+            .as_ref()
+            .is_some_and(|a| a.project.placement(sequence, placement).is_ok())
+    });
+    self.reconcile_shot_loop();
     self.navigation.poses.retain(|id, pose| {
       Viewpoints::of(&self.project, id)
         .modes()

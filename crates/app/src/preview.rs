@@ -1140,7 +1140,7 @@ impl Preview {
       self.scheduled.clear();
       self.future.clear();
     }
-    let duration = m.duration();
+    let duration = m.playback_end();
     let playing = playing && duration > Time::ZERO;
     let step = m.step();
     let screen = Screen::new(self.quality, m.reference.is_some());
@@ -1204,7 +1204,7 @@ impl Preview {
           clip_view: m.clip_view,
           camera_pair: m.camera_pair(),
           mode: m.view_mode(),
-          inspect_outgoing: m.inspect_outgoing.clone(),
+          inspect_outgoing: m.outgoing_choice().cloned(),
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           path: self.framing.requests(m, at),

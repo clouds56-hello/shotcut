@@ -1,7 +1,7 @@
 use super::*;
 use review_core::Time;
 
-fn update(app: &Hidden, edits: Value) -> Result<Value> {
+pub(super) fn update(app: &Hidden, edits: Value) -> Result<Value> {
   let changed = app.send(json!({"op":"apply","token":app.view()?["token"],"edits":edits}))?;
   app.wait(|v| v["token"] == changed["token"])?;
   app.ready()
@@ -18,7 +18,7 @@ fn placement<'a>(v: &'a Value, id: &str) -> &'a Value {
     .unwrap_or_else(|| panic!("missing {id} in {:?}", rows(v)))
 }
 
-fn assembly(ids: &[&str]) -> Value {
+pub(super) fn assembly(ids: &[&str]) -> Value {
   let shots: Vec<_> = ids
     .iter()
     .map(|id| json!({"id":id,"shot":"opening"}))

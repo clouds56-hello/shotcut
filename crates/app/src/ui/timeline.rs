@@ -64,6 +64,7 @@ fn ruler(
   layout: Layout,
   time: Time,
   frame: Option<Time>,
+  repeat: Option<review_core::Span>,
   hint: Option<&readout::CurveHint>,
 ) -> Div {
   let clear = |start: f32, length: f32| {
@@ -74,6 +75,24 @@ fn ruler(
   let length = time.as_seconds() as f32;
   if length <= 0. {
     return surface;
+  }
+  if let Some(span) = repeat
+    && let Ok(end) = span.end()
+  {
+    let x = |at: Time| layout.x((at.as_seconds() / time.as_seconds()) as f32);
+    let left = x(span.start).max(0.);
+    let right = x(end).min(width);
+    if right > left {
+      surface = surface.child(
+        div()
+          .absolute()
+          .left(px(left))
+          .bottom_0()
+          .h(px(2.))
+          .w(px((right - left).max(1.)))
+          .bg(rgb(MINT)),
+      );
+    }
   }
   // At frame-level zoom the ruler names the exact output samples.
   if let Some(frame) = frame {
@@ -819,15 +838,16 @@ impl Review {
       .flex_none()
       .overflow_hidden()
       .gap(px(5.))
-      .child(
-        self.trace_control(
-          "timeline-ruler",
-          div()
-            .w_full()
-            .flex_none()
-            .child(ruler(layout, duration, grid, hint.as_ref())),
-        ),
-      )
+      .child(self.trace_control(
+        "timeline-ruler",
+        div().w_full().flex_none().child(ruler(
+          layout,
+          duration,
+          grid,
+          m.shot_loop().map(|cut| cut.span),
+          hint.as_ref(),
+        )),
+      ))
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
       .when(show_camera || speed_total > 0., |col| {

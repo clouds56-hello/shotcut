@@ -104,7 +104,10 @@ impl Review {
           self.update_waveforms(effect.waveform, effect.source_wave);
         }
         let changed_mix = self.sync_sounds();
-        if changed_mix || (effect.clock && (effect.remapped || !was_a || !same_pair)) {
+        if changed_mix
+          || (self.transport.playing() && self.transport.end != self.model.playback_end())
+          || (effect.clock && (effect.remapped || !was_a || !same_pair))
+        {
           self.transport.warning = None;
           if self.transport.playing() {
             self.play();

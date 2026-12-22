@@ -94,13 +94,17 @@ When comparing by time, use **A · Shots** or **B · Shots** to open that film's
 
 Use space to play or pause, left and right to step, and 1, 2 and 3 for the camera, canvas and observer. Drag in the observer to orbit and scroll to zoom. Once a drag starts in the preview, you can keep dragging over a side panel. The image, angle, camera guides and motion path update together while the mouse is down. If a frame takes longer, the previous view stays visible. Both sides of a comparison turn together. B toggles comparison. L loops and M mutes. The eye and solo controls change the review overlay. When following links, Escape goes up one input at a time. The back button over the timeline goes straight to the parked sequence. Outside an input, Escape can end comparison and reset preview controls.
 
+Press **Shift-L** or the repeat icon with a **1** to loop the shot under the playhead. The mint line on the ruler marks its boundaries. Press Space to play from the current picture. Both monitors follow the sequence clock, including the selected mix. At a dissolve, select the side to inspect first. Camera shows the blend. Canvas and Scene follow the selected shot through its edge.
+
+**Shift-L** again releases the shot. Stepping or seeking outside it, choosing the other side of a join or resetting the preview also releases it. **L** selects whole-sequence or source repeat. A shot temporarily overrides whole-sequence repeat. Opening an input or switching tabs parks the shot loop with that sequence. A normal close clears shot loops.
+
 Previous cut and Next shot follow the sequence in the timeline. When you open a sequence that exists only in history, both controls follow its cuts. Closing the comparison returns you to the working sequence where you left it.
 
 Each shot's filmstrip samples different points of its own time range. At high magnification the ruler shows frame numbers and the pictures align with the output grid. When comparing different frame rates, each strip uses its own grid and the ruler follows the working sequence.
 
 When there's room beside an individual picture, the camera icon shows that frame's zoom. **In** gives the shot's direct input time, including the shot offset and any change of speed. A pause icon marks a hold. A bare still has no input clock. At a transition the outgoing picture is above the incoming one, each with its own values. These readings belong to the picture beside them. The values at the left of Camera and Speed follow the playhead even between output frames.
 
-Press **+** or **−** to zoom around the playhead. Pinch over a shot or hold **Option** while scrolling to zoom around the pointer. Press **0** to fit the sequence.
+Press **+** or **−** to zoom around the playhead. Pinch over a shot or hold **Option** while scrolling to zoom around the pointer. Press **Shift-0** to fit the current shot. The ruler leaves room for the adjacent cuts where possible. **0** fits the sequence again. Fitting the ruler keeps the playhead and the monitor in place.
 
 Scroll sideways or use the wheel to follow the Camera line while the picture stays paused. The target beside the timeline scale turns amber when the playhead leaves the visible range. Click the scale or target to center the playhead and keep the same zoom. A vertical scroll over a long list of layers still browses its rows.
 

@@ -37,6 +37,20 @@ impl Viewport {
       start: start.clamp(0., 1. - 1. / zoom),
     })
   }
+  /// Reserve one tenth of the visible ruler on each side at interior
+  /// cuts. At the ends of the sequence shift the excess space inwards.
+  pub fn fit_range(span: review_core::Span, total: Time) -> Result<Self> {
+    ensure!(
+      span.duration > Time::ZERO && span.end()? <= total,
+      "invalid timeline range"
+    );
+    let length = total.as_seconds();
+    let width = span.duration.as_seconds() / length;
+    let center = span.start.as_seconds() / length + width / 2.;
+    let zoom = (0.8 / width).clamp(1., 256.) as f32;
+    Self::new(zoom, (center - 0.5 / f64::from(zoom)) as f32)
+  }
+
   pub fn centered(self, at: f32, factor: f32) -> Self {
     let zoom = (self.zoom * factor).clamp(1., 256.);
     Self::new(zoom, at - 0.5 / zoom).unwrap_or_default()
@@ -404,6 +418,26 @@ pub fn overlay_rows(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn fit_shot_preserves_context_and_clamps_at_both_ends() {
+    let fit = |start, duration| {
+      let span = review_core::Span {
+        start: Time::millis(start),
+        duration: Time::millis(duration),
+      };
+      Viewport::fit_range(span, Time::millis(10_000))
+    };
+    let middle = fit(4_000, 2_000).unwrap();
+    assert_eq!(middle.zoom, 4.);
+    assert_eq!(middle.start, 0.375);
+    assert_eq!(fit(0, 2_000).unwrap().start, 0.);
+    assert_eq!(fit(8_000, 2_000).unwrap().start, 0.75);
+    assert_eq!(fit(0, 10_000).unwrap(), Viewport::default());
+    assert_eq!(fit(5_000, 1).unwrap().zoom, 256.);
+    assert!(fit(5_000, 0).is_err());
+    assert!(fit(8_500, 2_000).is_err());
+  }
 
   #[test]
   fn browsing_keeps_the_pointer_on_the_same_instant_until_a_boundary() {

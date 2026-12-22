@@ -126,6 +126,19 @@ impl Review {
         false,
         timeline(view.centered(at, 2.)),
       ))
+      .when(self.model.repeat_candidate().is_some(), |row| {
+        row.child(self.trace_control(
+          "fit-shot",
+          div().flex_none().child(button(
+            cx,
+            "fit-shot",
+            Icon::FitShot,
+            "Fit current shot in timeline    ⇧0",
+            false,
+            Action::FitShot {},
+          )),
+        ))
+      })
       .child(button(
         cx,
         "fit",

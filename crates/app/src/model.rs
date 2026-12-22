@@ -4,6 +4,7 @@ mod comparison;
 mod navigation;
 mod parts;
 mod ranges;
+mod repeat;
 mod visibility;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
@@ -386,6 +387,7 @@ impl Model {
     } else {
       self.at = at;
       self.retain_transition_side();
+      self.follow_shot_loop();
     }
   }
   pub fn step_by(&mut self, forward: bool) {
@@ -481,6 +483,7 @@ impl Model {
       "expected one of the two active placements"
     );
     self.inspect_outgoing = (placement == pair.outgoing.placement).then_some(placement);
+    self.reconcile_shot_loop();
     Ok(())
   }
 
@@ -492,6 +495,7 @@ impl Model {
       .span
       .start;
     self.inspect_outgoing = None;
+    self.reconcile_shot_loop();
     self.select_source(None)
   }
   fn map_occurrences(&mut self) {

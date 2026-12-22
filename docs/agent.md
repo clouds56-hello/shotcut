@@ -325,6 +325,20 @@ Read `view.shot_order`. It is null when hidden. The response names the sequence,
 
 Opening the list again centers the active shot and resumes following. `{"op":"shot_order","open":false}` closes the list. Merely opening or closing it keeps the playback clock and both project files unchanged.
 
+### Repeat and enlarge one placement
+
+In the native viewer, select a placement or inspect a side of a transition. Send these requests separately.
+
+```json
+{"op":"fit_shot"}
+{"op":"loop_shot","enabled":true}
+{"op":"play"}
+```
+
+`fit_shot` changes only the timeline viewport. `loop_shot` keeps the current play or pause state. Both use the active placement of the primary sequence, including a history-only sequence, and require the sequence monitor. Check `view.shot_loop` for its `sequence`, `placement`, `shot` and half-open `span` on the sequence clock. A null value means the current monitor has no shot repeat. The active comparison still follows its alignment. `view.duration` remains the full duration.
+
+Use `{"op":"loop_shot","enabled":false}` to release the override or navigate outside the placement. Use `{"op":"loop","enabled":true}` to switch directly to full playback repeat. `view.looping` reports the effective whole-sequence or source setting. These native view requests leave the working token and project history alone.
+
 ### Follow the inputs of the displayed picture
 
 The frame icon in Library replaces the lists with a temporary view of the working picture. These requests use the native connection. Read the actual index and ID before following a row.

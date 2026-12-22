@@ -171,6 +171,7 @@ pub enum Action {
     scene: Option<Id>,
     branch: Option<Id>,
   },
+  FitShot {},
   Timeline {
     zoom: f32,
     start: f32,
@@ -351,6 +352,9 @@ pub enum Action {
     muted: bool,
   },
   Loop {
+    enabled: bool,
+  },
+  LoopShot {
     enabled: bool,
   },
   Focus {},
@@ -692,6 +696,8 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
             | "ctrl-tab"
             | "ctrl-shift-tab"
             | "shift-f"
+            | "shift-0"
+            | "shift-l"
             | "cmd-1"
             | "cmd-3"
             | "tab"

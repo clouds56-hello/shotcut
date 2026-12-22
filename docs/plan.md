@@ -1151,3 +1151,9 @@ Click a visible piece to reveal its root instance in the existing inspector. Kee
 V1 distinguished clicks from orbit drags and tested projected rectangles. The V2 renderer records the outer instance at each visible pixel while drawing the observer. It uses the same texture orientation, deformation, transparency, paint order, surface depth and facing as the displayed picture. Coverage below eight percent passes through. Keep these IDs on the GPU with their frame and read one texel on a background task after a click. Avoid probing video files again, reading full frames into the UI, or adding this target to film output.
 
 Check overlapping translucent layers in both blend spaces, a cutout exposing the far plane, nested instances, two intersecting surfaces, an expanded stack and a late click against an earlier frame. Verify selection in an inactive native window during playback and with guides hidden, including tiny pointer motion and an orbit returning to its origin. Check the audio clock, working token and both files.
+
+### Review one short shot in the full sequence
+
+A reviewer following a brief movement needs the full shot on the ruler and a bounded playback clock in the same window. Resolve the placement at the inspected side of the join. Use its entire span, including its transitions, for the monitor queue, the audio device and silent playback. Keep the existing alignment between edits. A shot can appear more than once, so each tab stores a placement ID and resolves its limits after updates. Transfer temporary loops when replacing the app and clear them on normal close.
+
+Verify a pair of monitors at the smallest window width, fit and reset shortcuts, first and last cuts, a dissolve, a source detour, two uses of one shot, tab changes, a reorder and a deletion. Check both file contents and the playhead. Include a manual audio sink and observe a wrap without presenting a pure picture or playing a sample from the next cut.

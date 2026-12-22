@@ -239,15 +239,37 @@ impl Review {
           })),
       );
     }
+    let repeating = m.shot_loop().is_some();
+    if let Some(cut) = m.repeat_candidate() {
+      let verb = if repeating { "Stop looping" } else { "Loop" };
+      let label = format!("{verb} this shot · {}    ⇧L", m.timeline_label(&cut.shot));
+      tools = tools.child(self.trace_control(
+        "loop-shot",
+        div().flex_none().child(button(
+          cx,
+          "loop-shot",
+          Icon::LoopShot,
+          label,
+          repeating,
+          Action::LoopShot {
+            enabled: !repeating,
+          },
+        )),
+      ));
+    }
     let tools = tools
       .child(button(
         cx,
         "loop",
         Icon::Loop,
-        "Loop playback    L",
-        t.looping,
+        if m.source.is_some() {
+          "Loop source    L"
+        } else {
+          "Loop whole sequence    L"
+        },
+        t.looping && !repeating,
         Action::Loop {
-          enabled: !t.looping,
+          enabled: !t.looping || repeating,
         },
       ))
       .child(button(

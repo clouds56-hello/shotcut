@@ -463,7 +463,7 @@ impl Review {
       && !self.transport.video_buffering
       && let Ok(next) = m.frame_start(m.current()).sample_plus(m.step())
     {
-      let wake = self.transport.wake_for(next.min(m.duration()), now);
+      let wake = self.transport.wake_for(next.min(m.playback_end()), now);
       return if inspecting {
         wake.min(now + Duration::from_millis(8))
       } else {
@@ -682,7 +682,10 @@ impl Review {
     }
     let changed_mix = self.sync_sounds();
     if self.transport.playing()
-      && (changed_mix || restored || auditioning_a || self.transport.end != self.model.duration())
+      && (changed_mix
+        || restored
+        || auditioning_a
+        || self.transport.end != self.model.playback_end())
     {
       self.play();
     }
@@ -895,9 +898,13 @@ impl Review {
         (Some(earlier), model::Audition::A) if m.audio_pair() => &earlier.project,
         _ => &m.project,
       };
-      self
-        .transport
-        .play(project.clone(), subject, m.current(), m.duration(), solo);
+      self.transport.play(
+        project.clone(),
+        subject,
+        m.current(),
+        m.playback_end(),
+        solo,
+      );
     }
   }
 
@@ -990,11 +997,11 @@ impl Review {
       self.preview.current_slot(),
       !self.transport.preparing() || self.preview.first_motion_ready(),
     ) {
-      let end = self.model.duration();
+      let end = self.model.playback_end();
       let old = self.model.current();
       if at >= end {
-        if self.transport.looping {
-          self.model.seek(Time::ZERO);
+        if self.transport.looping || self.model.shot_loop().is_some() {
+          self.model.seek(self.model.playback_start());
           self.play();
         } else {
           self.transport.stop();
@@ -1319,6 +1326,8 @@ impl Review {
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
+      "looping":t.looping && m.shot_loop().is_none(),
+      "shot_loop":m.shot_loop().map(|c|json!({"sequence":m.sequence,"placement":c.placement,"shot":c.shot,"span":c.span})),
       "playing":t.playing(),"clock_generation":t.generation(),"audio_clock":t.uses_audio(),"audio_queued":t.queued,
       "preparing_playback":t.preparing(),
       "video_buffering":t.video_buffering,"video_rebuffers":t.video_rebuffers,
@@ -1449,7 +1458,7 @@ impl Review {
     let mut sources = false;
     let mut sequence = false;
     let mut thumbs = false;
-    let browsing_timeline = matches!(action, Timeline { .. });
+    let browsing_timeline = matches!(action, Timeline { .. } | FitShot {});
     let scrubbing = matches!(action, Scrub { .. });
     let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
     let inspecting_side = matches!(action, InspectTransition { .. });
@@ -1555,8 +1564,8 @@ impl Review {
           self.model.duration() > Time::ZERO,
           "no timed input selected"
         );
-        if self.model.current() >= self.model.last_frame() {
-          self.model.seek(Time::ZERO);
+        if self.model.at_last_picture() {
+          self.model.seek(self.model.playback_start());
           reframe = true;
         }
         self.play();
@@ -1789,8 +1798,12 @@ impl Review {
         self.scene_scroll = Default::default();
         self.reveal_selected_lane();
       }
-      Timeline { zoom, start } => {
-        let view = crate::timeline::Viewport::new(zoom, start)?;
+      Timeline { .. } | FitShot {} => {
+        let view = if let Timeline { zoom, start } = action {
+          crate::timeline::Viewport::new(zoom, start)?
+        } else {
+          self.model.fit_shot()?
+        };
         if self.model.viewport != view {
           self.cancel_scrub();
         }
@@ -2125,6 +2138,9 @@ impl Review {
         }
       }
       ResetPreview {} => {
+        if self.model.source.is_none() {
+          self.model.set_shot_loop(false)?;
+        }
         self.model.motion_trails = false;
         self.model.clip_view = model::ClipView::Original;
         if self.model.framing_pair()
@@ -2224,7 +2240,16 @@ impl Review {
           self.play();
         }
       }
-      Loop { enabled } => self.transport.looping = enabled,
+      Loop { enabled } => {
+        if self.model.source.is_none() {
+          self.model.set_shot_loop(false)?;
+        }
+        self.transport.looping = enabled;
+      }
+      LoopShot { enabled } => {
+        ensure!(self.model.source.is_none(), "Return to the sequence first");
+        self.model.set_shot_loop(enabled)?;
+      }
       MixerPanel { open, placement } => {
         self.open_mix(open, placement)?;
       }
@@ -2606,8 +2631,20 @@ impl Review {
       }
     }
     let changed_mix = self.sync_sounds();
-    if (reposition || changed_mix) && self.transport.playing() {
+    let limit_changed = self.transport.playing() && self.transport.end != self.model.playback_end();
+    if self.transport.playing() && (reposition || changed_mix || limit_changed) {
       self.play();
+      if limit_changed && !reposition && !reframe {
+        // Pictures already in the queue may have followed the other
+        // side of a dissolve. Preserve the last complete pair while
+        // rescheduling from the new playback interval.
+        let change = if self.model.inspection_changes_picture() {
+          FrameChange::Seek
+        } else {
+          FrameChange::Continue
+        };
+        self.preview.request(&self.model, change, true);
+      }
     }
     reframe |= self.sync_scopes();
     let side_changed = prior_overlap != self.model.inspect_outgoing;

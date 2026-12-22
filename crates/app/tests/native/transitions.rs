@@ -1,6 +1,6 @@
 use super::*;
 
-fn overlap(token: &Value) -> Value {
+pub(super) fn overlap(token: &Value) -> Value {
   json!({"op":"apply","token":token,"edits":[
     {"op":"set_audio","id":"film","audio":[
       {"id":"music","source":"bells","span":{"start":{"ticks":0,"scale":1},"duration":{"ticks":15,"scale":2}},"gain":0.87}

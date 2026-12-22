@@ -22,6 +22,7 @@ pub(super) enum Icon {
   ZoomIn,
   ZoomOut,
   Fit,
+  FitShot,
   FrameInputs,
   PanelLeft,
   PanelRight,
@@ -55,6 +56,7 @@ pub(super) enum Icon {
   Volume,
   Muted,
   Loop,
+  LoopShot,
   Back,
   Arrow,
   Down,
@@ -137,6 +139,7 @@ impl Icon {
       ),
       Self::ZoomIn => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6M8 5v6"),
       Self::ZoomOut => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5M5 8h6"),
+      Self::FitShot => glyph!("M2 4v12M18 4v12M6 5h8v10H6zM2 10h4m8 0h4"),
       Self::Fit => glyph!("M3 4v12m14-12v12M1 10h18M6 7l-3 3 3 3m8-6 3 3-3 3"),
       Self::FrameInputs => {
         glyph!("M2 7V3h4 M14 3h4v4 M18 13v4h-4 M6 17H2v-4 M5 9l5-3 5 3-5 3z M5 12l5 3 5-3")
@@ -175,6 +178,9 @@ impl Icon {
       Self::History => glyph!("M2 3v5h5 M2 8a8 8 0 1 1 1 7M10 5v5l3 2"),
       Self::Volume => glyph!("M2 7h3l5-4v14l-5-4H2z M13 7q3 3 0 6 M15.5 4q5.8 6 0 12"),
       Self::Muted => glyph!("M2 7h3l5-4v14l-5-4H2z M13.5 7.5l5 5 M13.5 12.5l5-5"),
+      Self::LoopShot => {
+        glyph!("M2 9V7q0-3 3-3h12M14 1l3 3-3 3M18 11v2q0 3-3 3H3M6 13l-3 3 3 3M8.5 9l2-2v6")
+      }
       Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
       Self::Back => glyph!("M2 10h15 M8 4l-6 6 6 6"),
       Self::Arrow => glyph!("M7 5l5 5-5 5"),
