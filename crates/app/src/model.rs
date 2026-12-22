@@ -57,7 +57,10 @@ pub enum ClipView {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReferenceSource {
-  ShotCameras,
+  ShotCameras {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    guides: bool,
+  },
   ClipFraming {
     clip: Id,
   },
@@ -106,7 +109,7 @@ impl ReferenceSource {
       Self::Candidate { .. }
         | Self::BeforeGrade { .. }
         | Self::ClipFraming { .. }
-        | Self::ShotCameras
+        | Self::ShotCameras { .. }
     )
   }
 }

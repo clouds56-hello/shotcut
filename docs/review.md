@@ -92,6 +92,12 @@ In a new First Light project open Clips and select Dawn over the ridge. A camera
 
 Press B from Gate or Framed for a synchronized pair. The left side shows the full frame with guides and the right side shows the framed picture. Use 2 in a pair to put the full frame beside the gate. Press B again to return to a single monitor. The ordinary version comparison remains available through History. Following the source link ends the framing comparison and preserves your place. Escape returns to the clip and its selected view. These controls are for review. Only a [camera edit](agent.md#try-a-suggested-camera-on-a-clip) changes a shot. An adopted path shows Clip time in the shot inspector.
 
+### Check a shot against the proposed lens
+
+In Camera, choose **Compare suggestion** in the inspector. Both sides show the same edit. The left uses the proposed lens where available and the right keeps the shot camera. Press **G** to show the recorded subject mark in both pictures. A mint mark fits inside the frame. Amber means some of the mark extends beyond an edge. For a narrow measurement the dashes indicate its span and short caps mark its visible ends. No line appears in a gap between measurements.
+
+The arrows beside **Guide outside** visit the largest overrun in each marked interval. During a dissolve choose a shot in the inspector to see its own mark. The measurement comes from the clip and can be approximate. Judge the composition by the pictures. Press **B** to return. Nothing here changes the edit or appears in an export.
+
 ## Inspect a speed change
 
 In [the timed example](../README.md#hold-one-window-while-the-others-play), pause at three seconds. The orange lane shows the filmed shots' input speed on a common scale. When two retimed shots overlap, both curves are visible. The horizontal rule marks normal speed. A flat bottom interval holds a frame. The vertical red line is the current output time.

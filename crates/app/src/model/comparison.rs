@@ -117,13 +117,38 @@ impl Model {
       .is_some_and(|pair| pair.source.is_preview())
   }
 
+  /// The filmed composite is identical when inspecting either side,
+  /// except for a pane aligned to a particular placement.
+  pub fn inspection_changes_picture(&self) -> bool {
+    self.view_mode() != Mode::Camera
+      || (self.alignment == Alignment::Placement
+        && self
+          .reference
+          .as_ref()
+          .is_some_and(|r| !r.source.is_preview()))
+  }
+
   pub fn shot_camera_pair(&self) -> bool {
     matches!(
       self.reference.as_ref().map(|r| &r.source),
-      Some(ReferenceSource::ShotCameras)
+      Some(ReferenceSource::ShotCameras { .. })
     )
   }
 
+  /// Framing guides are opt-in for this pair. Spatial inspection has
+  /// its own preference, which must survive a camera comparison.
+  pub fn visible_guides(&self) -> bool {
+    match self.reference.as_ref().map(|r| &r.source) {
+      Some(ReferenceSource::ShotCameras { guides }) => *guides,
+      _ => self.guides,
+    }
+  }
+  pub fn set_guides(&mut self, visible: bool) {
+    match self.reference.as_mut().map(|r| &mut r.source) {
+      Some(ReferenceSource::ShotCameras { guides }) => *guides = visible,
+      _ => self.guides = visible,
+    }
+  }
   pub fn suggested_shots(&self) -> usize {
     if let Some(id) = &self.source {
       usize::from(self.project.shot_has_suggestion(id))

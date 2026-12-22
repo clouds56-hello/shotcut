@@ -20,6 +20,7 @@ pub use video::VideoMatrix;
 
 use anyhow::{Result, bail};
 pub use gpu::{Gpu, Input, Pixels};
+pub use graph::fitted_gate;
 use graph::{Graph, Pass, Quad};
 use pipeline::Pipeline;
 use pool::{Image, Pool};

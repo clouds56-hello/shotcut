@@ -296,13 +296,26 @@ fn compare_shot_cameras_through_a_hold_and_both_sides_of_a_join() -> Result<()> 
     let actual = app.send(json!({"op":"picture","shot":shot,"at":t(local)}))?;
     assert_eq!(r["framing"]["authored"], actual["camera"]);
   }
+  app.send(json!({"op":"guides","visible":true}))?;
+  assert_eq!(app.ready()?["shown_guide"]["placement"], "in");
   app.send(json!({"op":"inspect_transition","placement":"out"}))?;
   let inspected = app.ready()?;
+  assert_eq!(inspected["shown_guide"]["placement"], "out");
+  assert_eq!(inspected["presented"], join["presented"]);
+  assert_eq!(inspected["shown_guide"]["at"], json!(t(1100)));
   assert_eq!(inspected["shown_shot_cameras"], join["shown_shot_cameras"]);
-  let partial = goto(3100)?;
+  app.send(json!({"op":"delay_video_test","blocked":true,"paused":true}))?;
+  app.send(json!({"op":"seek","at":t(3100)}))?;
+  let late = app.view()?;
+  assert_eq!(late["ready"], false);
+  assert_eq!(late["shown_guide"], inspected["shown_guide"]);
+  assert_eq!(late["shown_shot_cameras"], inspected["shown_shot_cameras"]);
+  app.send(json!({"op":"delay_video_test","blocked":false,"paused":true}))?;
+  let partial = app.ready()?;
   assert_eq!(partial["shown_shot_cameras"][0]["placement"], "in");
   assert!(partial["shown_shot_cameras"][1]["framing"].is_null());
   app.capture("one")?;
+  assert!(partial["shown_guide"].is_null());
   let other = goto(3600)?;
   assert_eq!(other["shown_a_at"], other["shown_b_at"]);
   assert_eq!(other["shown_shot_cameras"][0]["placement"], "other");
@@ -342,6 +355,9 @@ fn refresh_a_suggestion_in_the_visible_pair_without_changing_the_shot() -> Resul
   let pair = app.click_control("compare-shot-cameras")?;
   let sample = |v: &Value| v["shown_shot_cameras"][0]["framing"].clone();
   let original = sample(&pair);
+  let marked = key(&app, "g")?;
+  assert!(marked["shown_guide"].is_object());
+  key(&app, "g")?;
   app.wait(|v| {
     v["inspector_rows"]["links"]["guide-reading"].is_array()
       && v["inspector_rows"]["links"]["compare-shot-cameras"].is_array()
@@ -486,5 +502,97 @@ fn visit_both_guide_peaks_at_one_output_time_and_refresh_after_an_edit() -> Resu
   app.send(json!({"op":"compare","revision":null}))?;
   assert!(app.ready()?["framing_review"].is_null());
   assert!(step(true).is_err());
+  app.quit()
+}
+
+#[test]
+fn compare_the_same_recorded_line_inside_a_letterboxed_gate() -> Result<()> {
+  let (_tmp, project, app) = fixture("guide-gate", 1400, 803)?;
+  let start = app.ready()?;
+  let t = review_core::Time::millis;
+  let edits = json!([
+    {"op":"set_suggested_camera","id":"summit","suggestion":{
+      "keys":[{"at":t(0),"center":[0.5,0.5],"zoom":1.18,"roll":-6.}],
+      "guides":[{"at":t(0),"bounds":[0.53,0.25,0.5301,0.7]},{"at":t(800),"bounds":null},
+        {"at":t(1200),"bounds":[0.3,0.41,0.65,0.68]}]}},
+    {"op":"create","id":"portrait","name":"Vertical","object":{"kind":"shot","source":"summit",
+      "size":{"width":360,"height":640},"duration":t(1800),"camera":{"zoom":1.1,"roll":8.}}},
+    {"op":"create","id":"letterbox","name":"Portrait on film","object":{"kind":"sequence",
+      "size":{"width":1280,"height":720},"frame_duration":t(40),"shots":[{"id":"only","shot":"portrait"}]}}
+  ]);
+  let result = app.send(json!({"op":"apply","token":start["token"],"edits":edits}))?;
+  app.wait(|v| v["token"] == result["token"])?;
+  let saved = documents(&project)?;
+  app.send(json!({"op":"select_sequence","id":"letterbox"}))?;
+  app.send(json!({"op":"guides","visible":false}))?;
+  app.send(seek(1, 5))?;
+  app.ready()?;
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  let open = app.ready()?;
+  assert_eq!(open["guides"], false);
+  assert!(open["shown_guide"].is_null());
+  let clean = app.capture("clean")?;
+  let show = app.click_control("guides")?;
+  assert_eq!(show["guides"], true);
+  assert_eq!(show["presented"], open["presented"]);
+  assert_eq!(show["shown_guide"]["placement"], "only");
+  for side in ["a", "b"] {
+    let extent = &show["shown_guide"][side]["extent"];
+    assert!((0.31..0.32).contains(&extent[0].as_f64().unwrap()));
+    assert_eq!(extent[1], 1.);
+  }
+  assert_ne!(
+    show["shown_guide"]["a"]["corners"],
+    show["shown_guide"]["b"]["corners"]
+  );
+  let guided = app.capture("recorded")?;
+  let pane = |im: &image::RgbImage| image::imageops::crop_imm(im, 265, 164, 840, 290).to_image();
+  for center in [473u32, 899] {
+    let mut changed = 0;
+    for y in 164..454 {
+      for x in center - 200..=center + 200 {
+        if guided.get_pixel(x, y) != clean.get_pixel(x, y) {
+          ensure!(
+            x.abs_diff(center) <= 68,
+            "guide spilled past the portrait gate at {x}"
+          );
+          changed += 1;
+        }
+      }
+    }
+    ensure!(changed > 30, "no line at {center}");
+  }
+  let hide = key(&app, "g")?;
+  assert_eq!(hide["guides"], false);
+  assert!(hide["shown_guide"].is_null());
+  ensure!(pane(&clean) == pane(&app.capture("hidden")?));
+  app.send(json!({"op":"guides","visible":true}))?;
+  app.send(json!({"op":"delay_video_test","blocked":true,"paused":true}))?;
+  app.send(seek(9, 10))?;
+  let held = app.view()?;
+  assert_eq!(held["ready"], false);
+  assert_eq!(held["shown_guide"], show["shown_guide"]);
+  ensure!(pane(&guided) == pane(&app.readback("held")?));
+  app.send(json!({"op":"delay_video_test","blocked":false,"paused":true}))?;
+  let missing = app.ready()?;
+  assert_eq!(missing["guides"], true);
+  assert!(missing["shown_guide"].is_null());
+  let gap = app.capture("missing")?;
+  key(&app, "g")?;
+  ensure!(pane(&gap) == pane(&app.capture("no-measure")?));
+  app.send(seek(7, 5))?;
+  key(&app, "g")?;
+  assert!(app.ready()?["shown_guide"].is_object());
+  app.capture("wide")?;
+  let canvas = key(&app, "2")?;
+  assert!(canvas["reference"].is_null() && canvas["shown_guide"].is_null());
+  assert_eq!(canvas["guides"], false);
+  key(&app, "g")?;
+  key(&app, "1")?;
+  app.send(json!({"op":"compare_shot_cameras"}))?;
+  assert_eq!(app.ready()?["guides"], false);
+  let closed = key(&app, "b")?;
+  assert_eq!(closed["guides"], true);
+  assert_eq!(saved, documents(&project)?);
   app.quit()
 }

@@ -478,12 +478,20 @@ fn shot_framing_samples_both_lenses_on_the_same_retimed_input() {
   assert_eq!(reading.suggested.at, t(2));
   assert_eq!(reading.suggested.source_at, t(4));
   near(reading.authored_guide_margins_px.unwrap().left, 128.);
+  let projected = reading.authored_projected_subject.unwrap();
+  let left = projected
+    .into_iter()
+    .map(|uv| uv[0])
+    .fold(f64::INFINITY, f64::min);
+  near(left * f64::from(shot.size.width), 128.);
+  assert_ne!(Some(projected), reading.suggested.projected_subject);
   assert_ne!(
     reading.authored_guide_margins_px,
     reading.suggested.guide_margins_px
   );
   assert_eq!(inspect(ms(1100)).suggested, inspect(ms(1900)).suggested);
   assert_eq!(inspect(ms(1500)).authored_guide_margins_px, None);
+  assert_eq!(inspect(ms(1500)).authored_projected_subject, None);
   assert!(p.shot_framing_at(&tracked, t(4)).is_err());
   assert!(p.shot_framing_at(&id("selection"), ms(1)).is_err());
   let outer = edit(
@@ -498,6 +506,10 @@ fn shot_framing_samples_both_lenses_on_the_same_retimed_input() {
   let copy = apply(&p, "tracked", "selection", false).unwrap();
   let copied = copy.shot_framing_at(&tracked, ms(500)).unwrap().unwrap();
   assert_eq!(copied.suggested, reading.suggested);
+  assert_eq!(
+    copied.authored_projected_subject,
+    copied.suggested.projected_subject
+  );
   assert_eq!(
     copied.authored_guide_margins_px,
     copied.suggested.guide_margins_px
@@ -542,6 +554,11 @@ fn measured_ranges_preserve_both_placements_and_the_output_clock() {
   assert_eq!(first.clip_at, t(1));
   assert_eq!(first.edge, "left");
   near(first.pixels, 192.);
+  let pair = p
+    .shot_framing_at(&first.shot, first.shot_at)
+    .unwrap()
+    .unwrap();
+  near(pair.authored_projected_subject.unwrap()[0][0], -0.3);
   let second = &all.ranges[1];
   assert_eq!(second.placement, Some(id("two")));
   assert_eq!(second.start, ms(3040));

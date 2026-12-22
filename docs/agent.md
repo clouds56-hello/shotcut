@@ -284,6 +284,20 @@ In Camera view, choose **Compare suggestion**. Amber marks on the Camera track o
 
 Wait for `view.framing_review.state` to reach `ready` on the intended `id`. The native scan runs independently of image loading and can also report `scanning` or `error`. The summary includes coverage, the number of ranges, the one-based `current` peak if selected and nullable `previous` and `next` targets. Only step when the respective target exists. Wait for `view.ready` and check `shown_shot_cameras` before reading the displayed pair. Leaving the comparison clears this summary. No edit or checkpoint is created.
 
+### Inspect the same guide through both cameras
+
+In a shot camera comparison press G or toggle the guide icon to see the inspected placement's measured subject in each output. The pair starts with the overlay off. Its setting is independent of the Canvas and Scene controls.
+
+```json
+{"op":"guides","visible":true}
+{"op":"view"}
+{"op":"guides","visible":false}
+```
+
+`shown_guide` refers to the visible picture, even while a seek holds an earlier pair. It names the `placement`, `shot` and local `at`. Each of `a` and `b` is null without a projection. Otherwise `corners` are unclamped, normalized points inside the shot gate, with the origin at the top left. `extent` gives the centered gate's width and height as fractions of the complete pane image before monitor zoom. `outside` reports whether any corner extends past the gate. The entire result is null when guides are off or neither projection is available.
+
+`shot_framing_at` reports the same corners as `suggested.projected_subject` and `authored_projected_subject` independently of the monitor. No recorded mark means no line. These measurements describe the saved guide, which can differ from the subject's outline. They leave the exported picture, scopes and thumbnails unchanged.
+
 ## Animate a subject and track a point
 
 The [motion project](../README.md#follow-an-articulated-subject) includes a `downhill` scene, a `carve` animation and two cameras. Try these queries in the headless client or an isolated viewer. Each line is a separate request.

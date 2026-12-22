@@ -110,6 +110,9 @@ pub struct ShotFraming {
   pub at: Time,
   pub authored: Camera,
   pub suggested: SuggestedFrame,
+  /// Same source corners as suggested.projected_subject, in normalized
+  /// authored gate coordinates. Keep off-frame points unclamped.
+  pub authored_projected_subject: Option<[[f64; 2]; 4]>,
   /// No reading when the guide is absent or crosses the projection plane.
   pub authored_guide_margins_px: Option<FrameMargins>,
 }
@@ -149,14 +152,16 @@ impl Project {
     let input = shot.timing(at)?.input;
     let suggested = self.camera_suggestion_at(&shot.source, input, Some(shot.size))?;
     let authored = self.camera_at(shot, at)?;
+    let authored_projected_subject =
+      project_guide(authored, suggested.size, shot.size, suggested.subject);
     let authored_guide_margins_px =
-      project_guide(authored, suggested.size, shot.size, suggested.subject)
-        .map(|corners| FrameMargins::measure(corners, shot.size));
+      authored_projected_subject.map(|corners| FrameMargins::measure(corners, shot.size));
     Ok(Some(ShotFraming {
       shot: id.clone(),
       at,
       authored,
       suggested,
+      authored_projected_subject,
       authored_guide_margins_px,
     }))
   }

@@ -10,6 +10,21 @@ use review_core::{
 };
 use std::collections::BTreeMap;
 
+/// Size of the shot gate inside a delivery or preview surface. Keep
+/// monitor guides aligned with the rounded intermediate image.
+pub fn fitted_gate(size: Size, target: Size) -> Result<Size> {
+  ensure!(
+    target.width > 0 && target.height > 0 && size.width > 0 && size.height > 0,
+    "empty canvas"
+  );
+  let scale =
+    (target.width as f64 / size.width as f64).min(target.height as f64 / size.height as f64);
+  Ok(Size {
+    width: (size.width as f64 * scale).round().max(1.) as u32,
+    height: (size.height as f64 * scale).round().max(1.) as u32,
+  })
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Space {
   center: [f64; 2],
@@ -279,10 +294,7 @@ impl Graph {
 
   fn fit(&mut self, picture: &Picture, target: Size) -> Result<usize> {
     let size = picture.size;
-    ensure!(
-      target.width > 0 && target.height > 0 && size.width > 0 && size.height > 0,
-      "empty canvas"
-    );
+    let inner = fitted_gate(size, target)?;
     if u64::from(size.width) * u64::from(target.height)
       == u64::from(size.height) * u64::from(target.width)
     {
@@ -290,12 +302,6 @@ impl Graph {
     } else {
       // Film the complete gate before fitting it to a different delivery
       // aspect. Moving a camera cannot reveal material in the letterbox.
-      let scale =
-        (target.width as f64 / size.width as f64).min(target.height as f64 / size.height as f64);
-      let inner = Size {
-        width: (size.width as f64 * scale).round().max(1.) as u32,
-        height: (size.height as f64 * scale).round().max(1.) as u32,
-      };
       let input = self.picture(picture, inner)?;
       let quad = Quad {
         x: [2. * inner.width as f32 / target.width as f32, 0.],

@@ -743,6 +743,8 @@ impl Review {
         } else {
           panel = panel.child(detail("No suggestion for this shot."));
         }
+      } else if self.preview.ready(m) && m.overlap().is_some() {
+        panel = panel.child(detail("Only the outgoing shot is visible here."));
       }
     }
     // A held frame may still show the previous placement. Let the

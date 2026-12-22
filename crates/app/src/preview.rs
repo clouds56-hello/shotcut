@@ -66,6 +66,7 @@ pub enum Overlay {
   },
   Scene(Arc<Guides>, Option<Arc<trails::Reading>>),
   Framing(Arc<review_core::SuggestedFrame>),
+  Subject(Box<ProjectedGuide>),
 }
 #[derive(Clone)]
 pub struct Still {
@@ -80,6 +81,7 @@ pub struct Still {
 }
 
 mod cameras;
+pub use cameras::ProjectedGuide;
 mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
@@ -643,6 +645,7 @@ struct Displayed {
   image: Option<MonitorImage>,
   reference: Option<MonitorImage>,
   cameras: Box<[cameras::CameraSample]>,
+  guide_outgoing: bool,
 }
 
 enum Ready {
@@ -828,6 +831,7 @@ fn run(
       };
       Ready::Frame(Displayed {
         cameras,
+        guide_outgoing: false,
         observer: (job.mode == Mode::Scene).then(|| job.pose.into()),
         cost,
         prefetched: false,
@@ -1125,7 +1129,7 @@ impl Preview {
     {
       self.hits += 1;
       frame.prefetched = true;
-      self.present(frame);
+      self.present(frame, m);
     }
     self.future.retain(|t, _| *t > now && *t <= until);
     let wake = if self.orbit.rendering {
@@ -1202,7 +1206,8 @@ impl Preview {
 
   /// Swap both panes and their overlays in one operation. The front
   /// surfaces stay immutable for as long as GPUI retains them.
-  fn present(&mut self, frame: Displayed) {
+  fn present(&mut self, mut frame: Displayed, m: &Model) {
+    frame.select_camera(m);
     self.presented += 1;
     self.latest = Some(frame);
   }
@@ -1361,7 +1366,7 @@ impl Preview {
             || (playing && self.current_slot().is_none_or(|at| at < frame.at))
           {
             scrubbed |= std::mem::take(&mut self.scrub_in_flight);
-            self.present(frame);
+            self.present(frame, m);
           } else {
             continue;
           }

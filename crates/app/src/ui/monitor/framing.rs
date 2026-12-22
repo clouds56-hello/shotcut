@@ -62,44 +62,122 @@ fn segment((mut a, mut b): (Point, Point)) -> Option<(Point, Point)> {
   Some((a, b))
 }
 
-/// Below one display stroke a rectangle would read as a solid line
-/// through the subject. Preserve its extent with two caps and a light
-/// dashed span. Do not infer width or height for the missing dimension.
-fn guide_segments([l, t, r, b]: [f32; 4], [w, h]: [f32; 2]) -> Vec<(Point, Point)> {
-  let width = (r - l) * w;
-  let height = (b - t) * h;
+/// Work in the displayed gate, including for a rolled lens. A narrow
+/// source measurement stays a capped line. Only real, visible endpoints
+/// get caps. Never close a missing side on the border of the picture.
+fn projected_segments(corners: Outline, [w, h]: [f32; 2]) -> Vec<(Point, Point)> {
+  let [a, b, c, d] = corners;
+  let delta = |a: Point, b: Point| [(b[0] - a[0]) * w, (b[1] - a[1]) * h];
+  let distance = |a, b| {
+    let [dx, dy] = delta(a, b);
+    dx.hypot(dy)
+  };
+  let midpoint = |a: Point, b: Point| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+  let width = distance(a, b).max(distance(d, c));
+  let height = distance(a, d).max(distance(b, c));
   if width >= 2. && height >= 2. {
-    return ring([[l, t], [r, t], [r, b], [l, b]]).collect();
+    return ring(corners).filter_map(segment).collect();
   }
-  let x = (l + r) * 0.5;
-  let y = (t + b) * 0.5;
-  let dx = 5. / w.max(1.);
-  let dy = 5. / h.max(1.);
-  let horizontal = |at| ([x - dx, at], [x + dx, at]);
-  let vertical = |at| ([at, y - dy], [at, y + dy]);
+
+  let (start, end) = if height > width {
+    (midpoint(a, b), midpoint(d, c))
+  } else {
+    (midpoint(a, d), midpoint(b, c))
+  };
+  let inside = |p: Point| p.iter().all(|v| (0.0..=1.).contains(v));
   let mut lines = Vec::new();
-  let mut line = |pair| lines.extend(segment(pair));
-  if width < 2. && height < 2. {
-    line(horizontal(y));
-    line(vertical(x));
+  let offset = |[x, y]: Point, dx: f32, dy: f32| [x + dx / w.max(1.), y + dy / h.max(1.)];
+  let mut mark = |p: Point, dx: f32, dy: f32| {
+    if inside(p) {
+      lines.extend(segment((offset(p, -dx, -dy), offset(p, dx, dy))));
+    }
+  };
+  if width.max(height) < 2. {
+    let center = midpoint(start, end);
+    mark(center, 5., 0.);
+    mark(center, 0., 5.);
     return lines;
   }
-  let tall = height > width;
-  let (start, end) = if tall { (t, b) } else { (l, r) };
-  for at in [start, end] {
-    line(if tall { horizontal(at) } else { vertical(at) });
-  }
-  let pos = |f: f32| {
-    let at = start + f * (end - start);
-    if tall { [x, at] } else { [at, y] }
+
+  let Some((from, to)) = segment((start, end)) else {
+    return lines;
   };
-  let count = (width.max(height) / 9.).ceil().clamp(1., 512.) as usize;
-  for i in 0..count {
-    let a = i as f32 / count as f32;
-    let b = (i as f32 + 0.55) / count as f32;
-    line((pos(a), pos(b)));
+  let [dx, dy] = delta(start, end);
+  let span = dx.hypot(dy);
+  if span <= f32::EPSILON || !span.is_finite() {
+    return lines;
+  }
+  for p in [start, end] {
+    mark(p, 5. * dy / span, -5. * dx / span);
+  }
+  let pos = |t: f32| {
+    [
+      from[0] + (to[0] - from[0]) * t,
+      from[1] + (to[1] - from[1]) * t,
+    ]
+  };
+  let count = (distance(from, to) / 9.).ceil().clamp(1., 512.);
+  for i in 0..count as usize {
+    let a = i as f32 / count;
+    let b = (i as f32 + 0.55) / count;
+    lines.push((pos(a), pos(b)));
   }
   lines
+}
+
+fn guide_segments([l, t, r, b]: [f32; 4], size: [f32; 2]) -> Vec<(Point, Point)> {
+  projected_segments([[l, t], [r, t], [r, b], [l, b]], size)
+}
+
+/// Keep the direction visible when the whole recorded mark leaves one
+/// side of the image. The pointer is inset and never crosses a letterbox.
+fn offscreen(corners: Outline, [w, h]: [f32; 2]) -> Vec<(Point, Point)> {
+  if w < 22. || h < 22. {
+    return Vec::new();
+  }
+  let center = corners
+    .into_iter()
+    .fold([0., 0.], |[x, y], [u, v]| [x + u * 0.25, y + v * 0.25]);
+  let mut lines = Vec::new();
+  for axis in 0..2 {
+    let perp = 1 - axis;
+    let dim = [w, h];
+    let low = corners.iter().all(|p| p[axis] < 0.);
+    if !low && !corners.iter().all(|p| p[axis] > 1.) {
+      continue;
+    }
+    let point = |inset: f32, across: f32| {
+      let mut v = center;
+      let distance = inset / dim[axis];
+      v[axis] = if low { distance } else { 1. - distance };
+      v[perp] = (v[perp] * dim[perp]).clamp(8., dim[perp] - 8.) / dim[perp] + across / dim[perp];
+      v
+    };
+    for shift in [-4., 4.] {
+      lines.push((point(7., shift), point(3., 0.)));
+    }
+  }
+  lines
+}
+
+pub(super) fn subject(window: &mut Window, rect: Rect, guide: &crate::preview::ProjectedGuide) {
+  let [x, y] = guide.extent;
+  let size = size(rect.size.width * x, rect.size.height * y);
+  let gate = Rect::new(pos(rect, [(1. - x) * 0.5, (1. - y) * 0.5]), size);
+  let dimensions = [f32::from(size.width), f32::from(size.height)];
+  let mut lines = projected_segments(guide.corners, dimensions);
+  if lines.is_empty() && guide.outside {
+    lines = offscreen(guide.corners, dimensions);
+  }
+  let color = if guide.outside {
+    0xffc268ff
+  } else {
+    0x63e6cbff
+  };
+  window.with_content_mask(Some(gpui::ContentMask { bounds: gate }), |window| {
+    path(window, gate, lines.iter().copied(), 0x0a1220e0, 3.4);
+    path(window, gate, lines, color, 1.55);
+  });
 }
 
 pub(super) fn draw(window: &mut Window, rect: Rect, frame: &review_core::SuggestedFrame) {
@@ -182,5 +260,39 @@ mod tests {
     assert_eq!(ring(enclosing).filter_map(segment).count(), 0);
     assert_eq!(visible_gate(enclosing).len(), 4);
     assert_eq!(visible_gate(IMAGE), IMAGE);
+  }
+  #[test]
+  fn projection_respects_rotation_clipping_and_unseen_endpoints() {
+    let dim = [400., 200.];
+    let quad = [[0.30, -0.3], [0.301, -0.3], [0.601, 0.6], [0.60, 0.6]];
+    let lines = projected_segments(quad, dim);
+    assert!(lines.len() > 3);
+    // One cap centered at the bottom. All remaining pieces follow
+    // the oblique source line, with no cap invented at the top.
+    let (s, t) = lines[0];
+    assert!(((s[0] + t[0]) * 0.5 - 0.6005).abs() < 1e-5);
+    assert!(((s[1] + t[1]) * 0.5 - 0.6).abs() < 1e-5);
+    // Clipping can reverse a segment. Measure the cap in display pixels.
+    let x = (t[0] - s[0]) * dim[0];
+    let y = (t[1] - s[1]) * dim[1];
+    assert!((x.hypot(y) - 10.).abs() < 1e-4);
+    assert!((x * 120. + y * 180.).abs() < 0.01);
+    for &(a, b) in &lines[1..] {
+      assert!(a[0] < b[0] && a[1] < b[1]);
+      for p in [a, b] {
+        assert!(p[1] >= 0. && p[1] <= 0.6);
+        assert!((p[0] - (0.4005 + p[1] / 3.)).abs() < 1e-5);
+      }
+    }
+    let absent = [[-0.4, 0.2], [-0.3, 0.2], [-0.3, 0.9], [-0.4, 0.9]];
+    assert!(projected_segments(absent, dim).is_empty());
+    let arrow = offscreen(absent, dim);
+    assert_eq!(arrow.len(), 2);
+    assert!(
+      arrow
+        .iter()
+        .all(|(a, b)| b[0] > 0. && b[0] < a[0] && a[0] < 0.02)
+    );
+    assert!(offscreen(quad, dim).is_empty());
   }
 }

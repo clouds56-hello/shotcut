@@ -1114,6 +1114,7 @@ impl Review {
       "camera_keys":m.camera_track.count,
       "suggested_shots":m.suggested_shots(),
       "shown_shot_cameras":p.shown_cameras(),
+      "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
@@ -1140,7 +1141,7 @@ impl Review {
       "solo":m.visibility.solo.as_ref().map(|s|s.key()),
       "solo_scope":m.visibility.solo.as_ref().map(|s|s.scope()),
       "solo_frame":{"a":p.solo_frame(true),"b":p.solo_frame(false)},
-      "guides":m.guides,"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
+      "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
     });
     let playback = json!({
       "proxy":self.proxies.status(m), "a_inputs":p.inputs(true), "b_inputs":p.inputs(false),
@@ -1381,9 +1382,7 @@ impl Review {
       }
       InspectTransition { placement } => {
         self.model.inspect_side(placement)?;
-        reframe = self.model.mode != model::Mode::Camera
-          || (self.model.reference.is_some()
-            && self.model.alignment == model::Alignment::Placement);
+        reframe = self.model.inspection_changes_picture();
       }
       SelectShot { placement } => {
         self.model.select_shot(&placement)?;
@@ -1646,7 +1645,7 @@ impl Review {
         self.model.alignment = model::Alignment::Placement;
         self.model.alignment_pinned = false;
         self.model.reference = Some(model::Reference {
-          source: model::ReferenceSource::ShotCameras,
+          source: model::ReferenceSource::ShotCameras { guides: false },
           project: self.model.project.clone(),
         });
         self.comparison_changed();
@@ -1790,7 +1789,7 @@ impl Review {
           .preview(&self.model.project, owner, layer, scope, mode)?;
         reframe = true;
       }
-      Guides { visible } => self.model.guides = visible,
+      Guides { visible } => self.model.set_guides(visible),
       MotionTrails { enabled } => {
         ensure!(
           !enabled || self.can_show_trails(),
@@ -1856,7 +1855,7 @@ impl Review {
               "layer belongs to another scene"
             );
             self.model.inspect_side(target)?;
-            reframe |= self.model.mode != model::Mode::Camera;
+            reframe |= self.model.inspection_changes_picture();
           } else {
             ensure!(
               self.model.inspected_scene() == Some(&scene),
@@ -2290,17 +2289,24 @@ impl Review {
       self.play();
     }
     reframe |= self.sync_scopes();
+    let side_changed = prior_overlap != self.model.inspect_outgoing;
+    if side_changed && self.model.shot_camera_pair() {
+      self.preview.inspect_camera(&self.model);
+    }
     if reposition || reframe {
       self.pending_steps = 0;
       if scrubbing {
         self.preview.scrub(&self.model);
       } else {
-        let change =
-          if time_only && !new_view && !reframe && prior_overlap == self.model.inspect_outgoing {
-            FrameChange::Seek
-          } else {
-            FrameChange::Replace
-          };
+        let change = if time_only
+          && !new_view
+          && !reframe
+          && (!side_changed || !self.model.inspection_changes_picture())
+        {
+          FrameChange::Seek
+        } else {
+          FrameChange::Replace
+        };
         self
           .preview
           .request(&self.model, change, self.transport.playing());

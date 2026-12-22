@@ -437,7 +437,7 @@ impl Review {
         }
       }
       (false, "g") if self.model.guide_view() => Action::Guides {
-        visible: !self.model.guides,
+        visible: !self.model.visible_guides(),
       },
       (false, "1" | "2" | "3")
         if self.model.suggestion().is_some()

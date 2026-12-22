@@ -91,6 +91,7 @@ fn draw_overlay(
   match overlay {
     Overlay::None => (),
     Overlay::Framing(frame) => framing::draw(window, rect, frame),
+    Overlay::Subject(guide) => framing::subject(window, rect, guide),
     Overlay::Gate { ratio: k, target } => {
       let a = (1. - k) * 0.5;
       let b = 1. - a;
@@ -560,17 +561,23 @@ impl Review {
       ));
     }
     if m.guide_view() {
-      bar = bar.child(button(
-        cx,
+      let on = m.visible_guides();
+      let title = match (m.shot_camera_pair(), on) {
+        (true, true) => "Hide recorded guides    G",
+        (true, false) => "Show the recorded guide through both cameras    G",
+        (false, true) => "Hide guides    G",
+        (false, false) => "Show guides    G",
+      };
+      bar = bar.child(self.trace_control(
         "guides",
-        Icon::Guides,
-        if m.guides {
-          "Hide guides    G"
-        } else {
-          "Show guides    G"
-        },
-        m.guides,
-        Action::Guides { visible: !m.guides },
+        div().flex_none().child(button(
+          cx,
+          "guides",
+          Icon::Guides,
+          title,
+          on,
+          Action::Guides { visible: !on },
+        )),
       ));
     }
     if let Some(solo) = &m.visibility.solo {
@@ -717,7 +724,7 @@ impl Review {
       .items_center();
     if let Some(other) = &m.reference {
       let choice = match (&other.source, reference) {
-        (ReferenceSource::ShotCameras, side) => self.shot_camera_label(side),
+        (ReferenceSource::ShotCameras { .. }, side) => self.shot_camera_label(side),
         (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {
           "Full frame · Gate"
         } else {
@@ -945,7 +952,15 @@ impl Review {
       surface = match self.preview.image(reference) {
         Some(Ok(frame)) => {
           let mut image = frame.clone();
-          if !m.guides && !matches!(&image.overlay, Overlay::Framing(_)) {
+          if m.shot_camera_pair() {
+            if let Some(guide) = self
+              .preview
+              .guide_sample(m)
+              .and_then(|s| s.guide(reference, image.size))
+            {
+              image.overlay = Overlay::Subject(Box::new(guide));
+            }
+          } else if !m.guides && !matches!(&image.overlay, Overlay::Framing(_)) {
             image.overlay = Overlay::None;
           }
           let hit: Option<PointerFrame> = self.can_zoom_monitor().then(Default::default);
