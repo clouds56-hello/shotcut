@@ -183,9 +183,13 @@ impl Model {
   }
 
   pub fn cut_zoom(&self, cut: &Cut) -> Option<f64> {
+    self.cut_zoom_at(cut, self.at)
+  }
+
+  pub fn cut_zoom_at(&self, cut: &Cut, at: Time) -> Option<f64> {
     let project = self.sequence_project();
     let shot = project.shot(&cut.shot).ok()?;
-    let local = self.at.sample_since(cut.span.start).ok()?;
+    let local = at.sample_since(cut.span.start).ok()?;
     project.camera_zoom_at(shot, local).ok()
   }
 }

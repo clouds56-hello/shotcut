@@ -108,6 +108,10 @@ Build movies privately, recheck the recording, working token, folder generation 
 
 A source return link can remember a camera comparison that the destination cannot display. Store only its owner, comparison kind and guide setting in the local navigation state. Resolve the parent against the live graph on return, including across a viewer update. A comparison that remains available in the child stays under the reviewer's control. Historical snapshots and their audition settings stay with the revision comparison.
 
+### Read the curves without seeking
+
+A pointer over the sequence curves carries only a window coordinate. Use the same timeline geometry and time conversion as a free scrub. Resolve up to two adjacent placements on the timeline being inspected, even while the monitor shows a source. Each placement evaluates the effective camera and input rate at its own local time. A key keeps its exact authored target. Keep these readings out of playback, thumbnail requests, project history and workspace restoration.
+
 ### Keep the player clock independent of decoding
 
 A decoder thread mixes the requested range into a bounded queue. The device thread owns the sink, meters samples as they pass and reports the playback cursor. It can answer while a slow source read is still in progress. Each play or seek replaces the receiver. A blocked producer wakes up when the previous receiver goes away. At most one source read can still be in progress on that thread. A late block cannot enter the new stream. The device starts after three blocks or at the end of a shorter selection. While playing it aims to schedule six blocks ahead and can finish scheduling a block already started. The mix queue holds at most thirty blocks. Each block contains up to 4,096 stereo sample frames with the output and unclipped meter values.

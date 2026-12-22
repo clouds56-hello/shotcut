@@ -98,6 +98,7 @@ pub struct Review {
   pub error: Option<String>,
   pub document_error: Option<String>,
   pub drag: Option<crate::ui::Drag>,
+  pub curve_x: Option<gpui::Pixels>,
   pub layout: crate::timeline::Layout,
   pub sequence_menu: bool,
   pub tab_strip: crate::ui::TabStrip,
@@ -253,6 +254,7 @@ impl Review {
       error: None,
       document_error: None,
       drag: None,
+      curve_x: None,
       layout: Default::default(),
       sequence_menu: false,
       tab_strip: Default::default(),
@@ -1357,6 +1359,7 @@ impl Review {
     #[cfg(feature = "visual-tests")]
     if self.offscreen {
       status["inspector_rows"] = self.inspector_thumbnails.status(p);
+      status["curve_reading"] = json!(self.curve_reading());
       status["overlay_rows"] = self.overlay_thumbnails.status(p);
       if m.scene_lanes.is_some() && !self.mixing() && m.source.is_none() {
         status["scene_lanes"]["thumbnails"] = status["overlay_rows"].take();
@@ -2492,6 +2495,7 @@ impl Review {
           .map(payload);
       }
     }
+    self.curve_x = None;
     if needs_panel {
       self.reveal_editor();
     }

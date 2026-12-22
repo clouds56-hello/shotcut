@@ -307,7 +307,7 @@ impl Review {
         format!("lane-name-{index}"),
         div().min_w_0().flex_1().child(name),
       ));
-    let x0 = layout.label + 15. + layout.x(0.);
+    let x0 = layout.origin();
     let strip = div()
       .relative()
       .flex_none()

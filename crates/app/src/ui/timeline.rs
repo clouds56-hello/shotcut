@@ -1,6 +1,7 @@
 mod comments;
 mod frames;
 mod overlays;
+mod readout;
 mod scene;
 mod speed;
 
@@ -43,6 +44,7 @@ pub(super) fn key_button(
     .size(px(9.))
     .rounded(px(3.))
     .hover(|el| el.bg(rgb(HOVER)))
+    .on_mouse_move(cx.listener(Review::over_key))
     .on_mouse_down(MouseButton::Left, |_, _, c| c.stop_propagation())
     .on_click(cx.listener(move |v, _, win, c| {
       v.focus_timeline(win, c);
@@ -57,7 +59,15 @@ fn timeline(view: Viewport) -> Action {
   }
 }
 
-fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
+fn ruler(
+  layout: Layout,
+  time: Time,
+  frame: Option<Time>,
+  hint: Option<&readout::CurveHint>,
+) -> Div {
+  let clear = |start: f32, length: f32| {
+    hint.is_none_or(|h| start + length <= h.span.start || start >= h.span.end)
+  };
   let width = layout.width;
   let mut surface = div().w_full().h(px(23.)).relative().flex_none();
   let length = time.as_seconds() as f32;
@@ -82,7 +92,7 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
         }
         let x = layout.x((t.as_seconds() / time.as_seconds()) as f32);
         let major = i.is_multiple_of(stride);
-        if i == first && x < -0.5 && x + slot >= label_width {
+        if i == first && x < -0.5 && x + slot >= label_width && clear(3., label_width) {
           surface = surface.child(
             mono(timecode(t, frame), DIM, 10.5)
               .absolute()
@@ -100,7 +110,7 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
               .h(px(if major { 7. } else { 4. }))
               .bg(rgb(if major { DIM } else { EDGE })),
           );
-          if major && x + label_width - 2. < width {
+          if major && x + label_width - 2. < width && clear(x + 3., label_width) {
             surface = surface.child(
               mono(timecode(t, frame), SOFT, 10.5)
                 .absolute()
@@ -130,7 +140,8 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
     } else {
       format!("{:02}:{:02}", second as usize / 60, second as usize % 60)
     };
-    if left >= -0.5 && left + label.len() as f32 * 6.5 + 6. < width {
+    let text_width = label.len() as f32 * 6.5;
+    if left >= -0.5 && left + text_width + 6. < width && clear(left + 3., text_width) {
       surface = surface.child(
         mono(label, DIM, 10.5)
           .absolute()
@@ -478,6 +489,13 @@ impl Review {
     picker
   }
 
+  fn show_camera_lane(&self) -> bool {
+    let m = &self.model;
+    !self.mixing()
+      && (m.camera_track.visible()
+        || (m.source.is_none() && self.framing.report(m).is_some_and(|r| !r.spans.is_empty())))
+  }
+
   pub(super) fn timeline(&self, compact: bool, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let source = m.source.is_some();
@@ -487,7 +505,7 @@ impl Review {
     let pair = m.shared_timeline();
     let listen_a = m.time_compare() && self.audition == Audition::A;
     let label = layout.label;
-    let x0 = label + 15. + layout.x(0.);
+    let x0 = layout.origin();
     let width = layout.width;
     let duration = m.total();
     let mut header = row()
@@ -615,9 +633,8 @@ impl Review {
           .child(icon.draw(color, 15.))
           .child(body)
       };
-    let has_guides =
-      m.source.is_none() && self.framing.report(m).is_some_and(|r| !r.spans.is_empty());
-    let show_camera = (m.camera_track.visible() || has_guides) && !self.mixing();
+    let show_camera = self.show_camera_lane();
+    let lens = show_camera.then(|| m.camera_zoom()).flatten();
     let camera_h = if compact { 28. } else { 34. };
     let speed_h = if compact { 22. } else { 30. };
     let audio_rows = self.mix_rows(compact);
@@ -627,6 +644,10 @@ impl Review {
     } else {
       (m.speed_track.rows.len() as f32 * (speed_h + 2.) - 2.).max(0.)
     };
+    let timing = (speed_total > 0.)
+      .then(|| m.timeline_timing())
+      .flatten()
+      .map(|i| i.timing);
     let lanes = m.scene_lanes.as_ref().filter(|_| !self.mixing() && !source);
     let (scene_lane_h, max_rows) = scene::lane_dimensions(compact);
     let scene_h = lanes.map_or(0, |l| l.rows.len().min(max_rows)) as f32 * scene_lane_h;
@@ -706,7 +727,7 @@ impl Review {
         } else {
           "Camera"
         };
-        let zoom = m.camera_zoom().map(super::camera::zoom_label);
+        let zoom = lens.map(super::camera::zoom_label);
         col.child(value_track(Icon::Camera, label, zoom, camera_h, MINT))
       })
       .when(speed_total > 0., |col| {
@@ -717,7 +738,7 @@ impl Review {
         } else {
           "Speed"
         };
-        let speed = m.timeline_timing().map(|t| retime::label(t.timing));
+        let speed = timing.map(retime::label);
         col.child(value_track(Icon::Clock, label, speed, speed_total, AMBER))
       })
       .when(overlays > 0, |col| {
@@ -816,6 +837,7 @@ impl Review {
         .min(n);
       audio = audio.child(plots::waveform(wave.data[start..end].to_vec(), color));
     }
+    let hint = self.curve_hint(show_camera);
     let mut tracks = column()
       .relative()
       .w(px(width))
@@ -828,16 +850,23 @@ impl Review {
           div()
             .w_full()
             .flex_none()
-            .child(ruler(layout, duration, grid)),
+            .child(ruler(layout, duration, grid, hint.as_ref())),
         ),
       )
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
-      .when(show_camera, |col| {
-        col.child(self.camera_lane(layout, camera_h, cx))
-      })
-      .when(speed_total > 0., |col| {
-        col.child(self.speed_tracks(speed_h, cx))
+      .when(show_camera || speed_total > 0., |col| {
+        let lanes = column()
+          .w_full()
+          .flex_none()
+          .gap(px(5.))
+          .when(show_camera, |c| {
+            c.child(self.camera_lane(camera_h, lens, cx))
+          })
+          .when(speed_total > 0., |c| {
+            c.child(self.speed_tracks(speed_h, timing.map(|t| t.speed as f32), cx))
+          });
+        col.child(self.read_curves(lanes, cx))
       })
       .when(overlays > 0, |col| {
         let group = div()
@@ -890,6 +919,7 @@ impl Review {
         );
       tracks = tracks
         .child(cursor)
+        .children(hint.map(|h| h.overlay))
         .children(self.comment_marks(layout, duration, cx))
         .cursor_pointer()
         .on_mouse_down(
@@ -906,7 +936,7 @@ impl Review {
       .bg(rgb(PANEL))
       .border_t_1()
       .border_color(rgb(EDGE))
-      .px(px(15.))
+      .px(px(Layout::MARGIN))
       .pb(px(if compact { 9. } else { 14. }))
       .child(header)
       .child(

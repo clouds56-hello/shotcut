@@ -830,6 +830,8 @@ mod update;
 #[path = "native/comparison.rs"]
 mod comparison;
 
+#[path = "native/readout.rs"]
+mod readout;
 #[path = "native/retime.rs"]
 mod retime;
 

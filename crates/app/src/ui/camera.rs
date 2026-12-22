@@ -2,7 +2,6 @@
 //! The core resolves both to local cues. The inspector and sequence use
 //! the same times and choose the last playable sample for an end key.
 use super::*;
-use crate::timeline::Layout;
 mod values;
 use values::{Labels, Marker};
 
@@ -209,7 +208,8 @@ impl Review {
     )
   }
 
-  pub(super) fn camera_lane(&self, layout: Layout, height: f32, cx: &mut Context<Self>) -> Div {
+  pub(super) fn camera_lane(&self, height: f32, zoom: Option<f64>, cx: &mut Context<Self>) -> Div {
+    let layout = self.layout;
     let m = &self.model;
     let total = m.total().as_seconds();
     let cuts = m.picture_cuts();
@@ -406,7 +406,12 @@ impl Review {
     .top_0()
     .left_0()
     .size_full();
-    lane = lane.child(lines).children(labels).children(marks);
+    let point = zoom.and_then(|z| self.curve_point(track.y(z, height), MINT, "camera-point"));
+    lane = lane
+      .child(lines)
+      .children(labels)
+      .children(point)
+      .children(marks);
     if m.source.is_none() {
       lane = self.guide_marks(lane, x, layout.width, height - 2.);
     }

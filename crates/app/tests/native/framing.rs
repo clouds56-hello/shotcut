@@ -166,15 +166,7 @@ fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()
   small.quit()
 }
 
-#[test]
-fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
-  let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-  let project = dir.join("sample");
-  review_demo::create(&project)?;
-  let out = capture_directory("camera-keys")?;
-  let work = review_store::WorkingCopy::open(project.join("take.changes"))?;
+pub(super) fn repeated_camera() -> Value {
   let time = review_core::Time::millis;
   let range = json!({"start":time(0),"duration":time(6000)});
   let size = json!({"width":640,"height":360});
@@ -185,7 +177,7 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
       "at":time(ms),"value":1.7+ms as f64/10000.,"easing":"monotone"
     })
   });
-  let edits = json!([
+  json!([
     {"op":"create","id":"still","name":"Still","object":{"kind":"clip","source":"cabin","span":range}},
     {"op":"create","id":"reframe","name":"Reframe","object":{"kind":"shot","source":"still","size":size,
       "duration":time(4000),"offset":time(1000),"camera":{"keep_covered":true},
@@ -197,7 +189,20 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
     {"op":"create","id":"twice","name":"Two passes","object":{"kind":"sequence","size":size,
       "frame_duration":time(40),"shots":[{"id":"out","shot":"reframe"},{"id":"back","shot":"reframe",
       "transition":{"from":"out","duration":time(500)}}]}}
-  ]);
+  ])
+}
+
+#[test]
+fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let out = capture_directory("camera-keys")?;
+  let work = review_store::WorkingCopy::open(project.join("take.changes"))?;
+  let time = review_core::Time::millis;
+  let edits = repeated_camera();
   let status = work
     .apply(
       work.status()?.token,

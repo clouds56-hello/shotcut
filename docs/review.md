@@ -130,6 +130,8 @@ The number under **Camera** shows the zoom at the sequence playhead. The Camera 
 
 A rising line means the shot zooms in. A flat line can still contain a pan or a roll. Hover a diamond to read the zoom at a key. Click to visit it. A hollow diamond represents several nearby keys. Keep clicking it to step through them. Pause and zoom into the timeline to read values next to individual diamonds where space allows. An end key takes you to the last playable frame, so its target may differ slightly from the current value.
 
+A ring marks the value on the current curve. Move across **Camera** or **Speed** between keys to read a different instant on the ruler while keeping your picture in place. The time is elapsed sequence time. The shot number precedes its zoom and speed. At a dissolve the outgoing shot comes first. The numbers at the left edge stay with the playhead. Move onto a key for its own target.
+
 All shots in a sequence share one scale. At a dissolve select **Outgoing** or **Incoming** in the inspector to highlight that camera and read its value. Zooming the timeline or magnifying the monitor leaves the shot zoom unchanged.
 
 ### Check a shot against the proposed lens

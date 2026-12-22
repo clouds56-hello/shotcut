@@ -2,7 +2,7 @@
 use super::*;
 
 impl Review {
-  pub(super) fn speed_tracks(&self, height: f32, cx: &mut Context<Self>) -> Div {
+  pub(super) fn speed_tracks(&self, height: f32, rate: Option<f32>, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let duration = m.total().as_seconds();
     let layout = self.layout;
@@ -28,6 +28,7 @@ impl Review {
           .is_ok_and(|t| t.as_seconds() <= left)
       });
       let mut targets = Vec::new();
+      let mut marker = None;
       for strip in &lane[first..] {
         let cut = &cuts[strip.index];
         let x = layout.x((cut.span.start.as_seconds() / duration) as f32);
@@ -40,6 +41,13 @@ impl Review {
         }
         let active = selected.is_some_and(|s| s.placement == cut.placement);
         let color = if active { AMBER } else { 0xc79770 };
+        if active && let Some(rate) = rate {
+          marker = self.curve_point(
+            retime::rate_y(rate, speed.peak) * height,
+            AMBER,
+            "speed-point",
+          );
+        }
         // Leave a gap in the background at the cut. The curve itself
         // needs its full width to align the speed keys with the ruler.
         let bg = div()
@@ -133,7 +141,17 @@ impl Review {
           });
         }
       }
-      rows = rows.child(track.children(targets));
+      // A hold sits close to the bottom of the row. Keep the ring
+      // outside the curve clip while clipping key targets to their row.
+      rows = rows.child(
+        div()
+          .relative()
+          .w_full()
+          .flex_none()
+          .h(px(height))
+          .child(track.children(targets))
+          .children(marker),
+      );
     }
     self.trace_control("timeline-speed", rows)
   }

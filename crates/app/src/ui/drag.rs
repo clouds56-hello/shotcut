@@ -20,13 +20,30 @@ pub(crate) enum Drag {
   },
 }
 
-fn at_x(x: Pixels, start: f32, width: f32, duration: Time) -> Time {
-  let fraction = ((f32::from(x) - start) / width).clamp(0., 1.);
-  Time::new(
-    (f64::from(fraction) * duration.as_seconds() * 1_000_000.) as u64,
-    1_000_000,
-  )
-  .unwrap_or_default()
+/// GPUI uses f32 coordinates. A painted grid tick can round just
+/// below the frame it represents. Recover the exact rational instant
+/// inside coordinate precision and leave free positions between ticks.
+pub(super) fn at_x(x: Pixels, start: f32, width: f32, duration: Time, grid: Option<Time>) -> Time {
+  let fraction = ((f64::from(f32::from(x)) - f64::from(start)) / f64::from(width)).clamp(0., 1.);
+  if fraction >= 1. {
+    return duration;
+  }
+  let length = duration.as_seconds();
+  let seconds = fraction * length;
+  if let Some(step) = grid {
+    let frames = seconds / step.as_seconds();
+    let nearest = frames.round();
+    // An extremely long film may have several frame starts in one
+    // coordinate. Never turn this correction into whole-frame snapping.
+    let error = (length * f64::from(f32::EPSILON)).min(step.as_seconds() / 1024.);
+    if (seconds - nearest * step.as_seconds()).abs() <= error
+      && let Ok(t) = step.times(nearest as u64)
+      && t < duration
+    {
+      return t;
+    }
+  }
+  Time::new((seconds * 1_000_000.).round() as u64, 1_000_000).unwrap_or_default()
 }
 
 impl Review {
@@ -55,7 +72,13 @@ impl Review {
     else {
       return;
     };
-    let at = at_x(x, *left, *width, self.model.duration());
+    let m = &self.model;
+    let grid = if m.source.is_some() {
+      m.cadence
+    } else {
+      crate::timeline::sequence_grid(m, m.reference_only())
+    };
+    let at = at_x(x, *left, *width, m.duration(), grid);
     if *last != Some(at) {
       *last = Some(at);
       self.apply(Action::Scrub { at }, w, c);
@@ -137,5 +160,44 @@ impl Review {
   ) {
     self.move_drag(e.position, w, c);
     self.finish_drag(c);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use gpui::px;
+
+  #[test]
+  fn a_grid_tick_keeps_its_frame_without_rounding_both_neighbors() {
+    for (step, count, frame) in [
+      (Time::new(1, 30).unwrap(), 1806, 1236),
+      (Time::new(1001, 30000).unwrap(), 6123, 4157),
+      (Time::new(1, 24).unwrap(), 216, 60),
+    ] {
+      let total = step.times(count).unwrap();
+      let tick = step.times(frame).unwrap();
+      for zoom in [1., 18., 201.] {
+        let fraction = (tick.as_seconds() / total.as_seconds()) as f32;
+        let offset = (fraction - 0.6 / zoom).max(0.);
+        let span = 1265. * zoom;
+        let left = 120. - offset * span;
+        let x = 120. + (fraction - offset) * span;
+        let delta = (0.25 * span / count as f32).min(0.25);
+        let sample = |dx| at_x(px(x + dx), left, span, total, Some(step));
+        assert_eq!(sample(0.), tick);
+        assert!(sample(-delta) < tick && sample(delta) > tick);
+        assert_eq!(sample(-delta).index_of(step).unwrap(), frame - 1);
+        assert_eq!(sample(delta).index_of(step).unwrap(), frame);
+      }
+    }
+  }
+
+  #[test]
+  fn preserve_an_unindexed_scrub_and_both_limits() {
+    let at = |x| at_x(px(x), 14., 832., Time::seconds(9), None);
+    assert_eq!(at(-1.), Time::ZERO);
+    assert_eq!(at(430.), Time::millis(4500));
+    assert_eq!(at(900.), Time::seconds(9));
   }
 }

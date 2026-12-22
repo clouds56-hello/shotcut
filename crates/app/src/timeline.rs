@@ -177,6 +177,17 @@ pub fn sequence_grid(m: &Model, reference: bool) -> Option<Time> {
 }
 
 impl Layout {
+  pub const MARGIN: f32 = 15.;
+
+  pub fn track_left(self) -> f32 {
+    self.label + Self::MARGIN
+  }
+
+  /// Window coordinate of sequence time zero, possibly far offscreen.
+  pub fn origin(self) -> f32 {
+    self.track_left() + self.x(0.)
+  }
+
   pub fn from_window(w: &Window) -> Self {
     let size = w.viewport_size();
     let label = if f32::from(size.width) < 1100. {
@@ -187,7 +198,7 @@ impl Layout {
     Self {
       view: Viewport::default(),
       label,
-      width: (f32::from(size.width) - label - 30.).max(1.),
+      width: (f32::from(size.width) - label - 2. * Self::MARGIN).max(1.),
       height: if f32::from(size.height) < 730. {
         57.
       } else {
