@@ -1086,6 +1086,19 @@ impl Review {
     }
   }
 
+  /// A missing stage may still be comparable through the parent shot.
+  /// A direct shared input is the shorter route when both are available.
+  pub(crate) fn compare_shot_return(&self) -> Option<crate::model::ShotReturn<'_>> {
+    let m = &self.model;
+    m.source.as_ref()?;
+    let shown = self.preview.shown_time(m, false)?;
+    if m.gap_at(true, shown) != Some(crate::model::Gap::NoSource) || m.shared_input(shown).is_some()
+    {
+      return None;
+    }
+    m.shared_shot_return()
+  }
+
   /// Use the failed sample on its own side. Looking up a selected source
   /// in B can suggest the wrong card after a replacement in the edit.
   pub(crate) fn missing_original(&self, reference: bool) -> Option<&review_media::MissingOriginal> {
@@ -1288,6 +1301,7 @@ impl Review {
       "reference":m.reference.as_ref().map(|r|&r.source),
       "reference_only":m.reference_only(),
       "shown_compare_input":self.compare_input().map(|(id,at)|json!({"id":id,"at":at})),
+      "shown_shot_return":self.compare_shot_return(),
       "alignment":m.reference.as_ref().filter(|_|m.source.is_none()).map(|_|m.alignment),
       "a_at":m.monitor_time(true),"a_placement":reference.as_ref().map(|p|&p.cut.placement),
       "a_shot":reference.as_ref().map(|p|&p.cut.shot),"a_local":reference.as_ref().map(|p|p.local),

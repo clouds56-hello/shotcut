@@ -9,7 +9,7 @@ mod visibility;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
-pub(crate) use comparison::{CameraPair, CameraReturn};
+pub(crate) use comparison::{CameraPair, CameraReturn, ShotReturn};
 pub use navigation::{Navigation, Viewpoints};
 pub use parts::{MotionPoint, PartList, PartRow, part_label, part_name};
 pub use ranges::Occurrences;

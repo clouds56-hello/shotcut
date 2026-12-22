@@ -118,6 +118,12 @@ Scroll sideways or use the wheel to follow the Camera line while the picture sta
 
 Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+### Return from a rebuilt scene
+
+A shot can move to a new scene between revisions. Open the scene in B and you may see **Scene changed · 2D → 3D** or the earlier scene name in A. If both names match, the two IDs identify the change. Hover over that row for the input on each side. The earlier revision has no copy of the new scene. Use **Compare shot** to return to the parked placement, **Back to shot** for an open shot, or **Back to clip** for a filmed selection. The earlier scene appears through its own camera alongside the current one. Hover over the link for the return time.
+
+Playing or seeking inside the scene leaves the parent clock parked. Returning restores the parent's view and selected point. The link appears only if both sides have the same shot there. A new clip or shot with a direct input available on both sides offers **Compare input** first.
+
 ### Open a shot from inside a selection
 
 In [Four views](../README.md#inspect-a-layered-cut), open **Clips** and choose **Close to the car**. Scrub the selection to 0.5 seconds. **Camera** (1) shows the finished shot. **Canvas** (2) shows the wider picture and its gate before shot finishing. **Scene** (3) puts you outside the lens. Expand the gondola in Layers and use F to follow it or P to see its route and the camera path. All three views play on the selection's clock.

@@ -80,6 +80,44 @@ impl LensLabel {
   }
 }
 
+struct InputChange {
+  heading: &'static str,
+  caption: String,
+  detail: String,
+}
+
+impl InputChange {
+  fn new(m: &crate::model::Model, link: &crate::model::ShotReturn<'_>) -> Option<Self> {
+    let a = m.reference.as_ref()?.project.get(link.a_source).ok()?;
+    let b = m.project.get(link.b_source).ok()?;
+    let heading = match (&a.object, &b.object) {
+      (Object::Scene2D(_), Object::Scene3D(_)) => "Scene changed · 2D → 3D",
+      (Object::Scene3D(_), Object::Scene2D(_)) => "Scene changed · 3D → 2D",
+      (Object::Scene2D(_) | Object::Scene3D(_), _) => "A uses another scene",
+      _ => "A uses another input",
+    };
+    let caption = if a.name == b.name {
+      format!("{} → {}", link.a_source, link.b_source)
+    } else {
+      a.name.clone()
+    };
+    let detail = format!(
+      "A · {} · {} ({})    B · {} · {} ({})",
+      panels::kind(&a.object).1,
+      a.name,
+      link.a_source,
+      panels::kind(&b.object).1,
+      b.name,
+      link.b_source,
+    );
+    Some(Self {
+      heading,
+      caption,
+      detail,
+    })
+  }
+}
+
 impl Review {
   pub(super) fn lens_label(&self, reference: bool) -> Option<LensLabel> {
     let mut value = LensLabel::from_cameras(self.preview.shown_optics(reference))?;
@@ -134,6 +172,12 @@ impl Review {
       m.reference.as_ref().map(|r| &r.source),
       Some(ReferenceSource::Update { .. })
     );
+    let back = if reference && gap == Gap::NoSource {
+      self.compare_shot_return()
+    } else {
+      None
+    };
+    let change = back.as_ref().and_then(|link| InputChange::new(m, link));
     let label = match gap {
       Gap::NoOriginal => "No single original",
       Gap::NoPlacement => "No matching shot",
@@ -171,6 +215,30 @@ impl Review {
           mode: Alignment::Timeline,
         },
       ))
+    } else if let Some(parent) = back {
+      let name = m.label(parent.shot);
+      let destination = if parent.id == parent.shot {
+        "Back to shot"
+      } else if parent.placement.is_some() {
+        "Compare shot"
+      } else {
+        "Back to clip"
+      };
+      let at = elapsed(parent.at);
+      let help = if parent.placement.is_some() {
+        format!("Compare {name} in {} at {at}", m.label(parent.id))
+      } else if parent.id == parent.shot {
+        format!("Compare both versions of {name} at {at}")
+      } else {
+        format!("Return to {} at {at} to compare {name}", m.label(parent.id))
+      };
+      Some((
+        "gap-back-shot",
+        destination,
+        help,
+        Icon::Back,
+        Action::SourceBack {},
+      ))
     } else if reference && let Some((id, at)) = self.compare_input() {
       let name = m
         .project
@@ -187,7 +255,7 @@ impl Review {
     } else {
       None
     };
-    if link.is_none() || gap != Gap::End {
+    if change.is_none() && (link.is_none() || gap != Gap::End) {
       let icon = if gap == Gap::End {
         Icon::Clock
       } else {
@@ -196,7 +264,13 @@ impl Review {
       panel = panel.child(icon.draw(color, 19.));
     }
     panel
-      .child(strong(label, TEXT, 13.).flex_none())
+      .child(strong(change.as_ref().map_or(label, |c| c.heading), TEXT, 13.).flex_none())
+      .when_some(change, |s, change| {
+        let caption = txt(change.caption, color, 12.).max_w_full();
+        s.child(
+          icons::hinted(caption, "gap-inputs", change.detail.clone()).aria_label(change.detail),
+        )
+      })
       .when_some(
         m.monitor_duration(reference).filter(|_| gap == Gap::End),
         |s, t| s.child(mono(seconds(t), SOFT, 12.).flex_none()),

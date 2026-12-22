@@ -94,6 +94,20 @@ pub enum Gap {
   End,
 }
 
+/// One step back from a replaced input. The destination is either a
+/// filmed source or a specific use in a sequence, never a name match.
+#[derive(Serialize)]
+pub(crate) struct ShotReturn<'a> {
+  pub id: &'a Id,
+  pub at: Time,
+  pub placement: Option<&'a Id>,
+  pub shot: &'a Id,
+  pub a_source: &'a Id,
+  pub b_source: &'a Id,
+  pub a_shot_at: Time,
+  pub b_shot_at: Time,
+}
+
 impl Gap {
   /// An absent object and a shorter input are valid differences between
   /// revisions. File errors on an existing sample still go to the reader.
@@ -534,6 +548,74 @@ impl Model {
       return None;
     }
     Some((input, at))
+  }
+
+  /// The source clock runs independently. Follow the actual stored
+  /// parent time rather than trying to invert a trim, hold or speed curve.
+  pub(crate) fn shared_shot_return(&self) -> Option<ShotReturn<'_>> {
+    if self.reference_only() || self.preview_pair() {
+      return None;
+    }
+    let earlier = &self.reference.as_ref()?.project;
+    let source = self.source.as_ref()?;
+    let (id, Some(at)) = self.back_target()? else {
+      return None;
+    };
+    let (placement, shot, a_shot_at, b_shot_at) = if self.parent_id().is_some() {
+      let a = earlier.filmed_input(id)?;
+      let b = self.project.filmed_input(id)?;
+      if a.id != b.id {
+        return None;
+      }
+      (None, b.id, a.shot_at(at).ok()?, b.shot_at(at).ok()?)
+    } else {
+      let b = self.inspected_cut()?;
+      let a = self
+        .alignment
+        .locate(earlier, &self.project, id, at, Some(&b.placement))
+        .ok()?;
+      if a.cut.placement != b.placement || a.cut.shot != b.shot {
+        return None;
+      }
+      if self.mode == Mode::Camera {
+        // On the first frame of an overlap, the incoming placement
+        // can be selected before it has contributed an image.
+        let contributes = |project: &Project, t| {
+          let Ok(current) = project.cut_at(id, t) else {
+            return false;
+          };
+          match current.transition_at(t) {
+            Some((join, weight)) if join.from == b.placement => weight < 1.,
+            Some((_, weight)) => current.placement == b.placement && weight > 0.,
+            None => current.placement == b.placement,
+          }
+        };
+        if !contributes(&self.project, at) || !contributes(earlier, a.at) {
+          return None;
+        }
+      }
+      (
+        Some(&b.placement),
+        &b.shot,
+        a.local,
+        at.sample_since(b.span.start).ok()?,
+      )
+    };
+    let current = &self.project.shot(shot).ok()?.source;
+    let previous = &earlier.shot(shot).ok()?.source;
+    if source != current || current == previous {
+      return None;
+    }
+    Some(ShotReturn {
+      id,
+      at,
+      placement,
+      shot,
+      a_source: previous,
+      b_source: current,
+      a_shot_at,
+      b_shot_at,
+    })
   }
 
   pub fn gap(&self, reference: bool) -> Option<Gap> {

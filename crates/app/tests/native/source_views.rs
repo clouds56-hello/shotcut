@@ -1,6 +1,9 @@
 use super::*;
 use review_core::Time;
 
+#[path = "source_views/paired.rs"]
+mod paired;
+
 fn path_ready(v: &Value) -> bool {
   let path = &v["motion_trails"]["b"];
   v["ready"] == true && path["pending"] == false && path["exact"]["at"] == v["at"]
@@ -520,6 +523,7 @@ fn compare_a_new_source_through_its_common_input_and_back() -> Result<()> {
   };
   let absent = source("new-view", 800)?;
   assert_eq!(absent["a_gap"], "no_source");
+  assert!(absent["shown_shot_return"].is_null());
   assert!(absent["comparison_error"].is_null() && absent["error"].is_null());
   assert!(absent["shown_a_at"].is_null() && absent["a_at"].is_null());
   assert_eq!(absent["shown_b_at"], json!(t(800)));
