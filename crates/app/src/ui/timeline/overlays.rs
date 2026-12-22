@@ -196,10 +196,7 @@ impl Review {
           let start = x - left;
           let full = (right - left).max(1.);
           let frame = sequence_grid(m, reference);
-          let detailed = frame.is_some_and(|step| {
-            step.as_seconds() * f64::from(full) / duration.as_seconds() >= f64::from(slot)
-          });
-          let samples = filmstrip(
+          let film = filmstrip(
             block.start,
             duration,
             frame,
@@ -207,17 +204,17 @@ impl Review {
             slot,
             start..(start + inner),
           );
-          if detailed {
+          if film.detailed {
             caption.end = 0.;
           }
           let mut named = false;
-          for (offset, len, at) in samples {
+          for (offset, len, at) in film.samples {
             let a = (offset - start).max(0.);
             let b = (offset + len - start).min(inner);
             if b - a < 3. {
               continue;
             }
-            if detailed {
+            if film.detailed {
               let Some(tile) = tile_at(at) else {
                 continue;
               };

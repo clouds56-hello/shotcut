@@ -401,6 +401,8 @@ Play and seek near both ends of a selection, through retimes, transitions, held 
 
 When four output frames fill the screen, dense thumbnails can suggest dozens of changes that will never appear in the movie. Derive the detailed ruler and pictures from each sequence's output grid. Only show one thumbnail per visible output frame at high zoom and preserve its aspect ratio. Handle an unaligned trim, a partial last frame, a pan into the middle of a single frame and different rates in a comparison. The input clock still has to go through layer offsets and speed curves. Avoid changing the authored times or the seek policy.
 
+Keep the natural bounds of a frame when scrolling past either edge. A frame wider than the viewport should keep its picture in view. Leave enough space to identify each sample, including a still whose zoom changes, a held clip with an independent camera move, and both clocks in a dissolve. Read the input and zoom at each sample before and after a sub-frame seek. Confirm the labels and pictures stay together with independent frame rates in a comparison. Check the [native readback](../crates/app/tests/native/framing.rs) and [sample geometry](../crates/app/src/timeline.rs).
+
 ### Show the clock of each displayed picture
 
 When the renderer is late, the playhead and the current image can refer to different samples. Keep the requested time on the transport. The caption, comparison gap and time on each side of the monitor must refer to the picture actually on screen, including under a stall and placement alignment. Preserve both observations in the agent response. Recheck clock changes when seeking, crossing unequal edits and resuming sound.

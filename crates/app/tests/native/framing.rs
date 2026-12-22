@@ -233,6 +233,34 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   assert_eq!(v["timeline_speed"], 0.);
   app.send(seek(3, 2))?;
   assert_eq!(zoom(&app.ready()?), zoom(&v));
+  // Six full output slots inside one hold. Each picture should have
+  // an amber input clock and a separate mint camera symbol next to it.
+  app.send(json!({"op":"timeline","zoom":31.25,"start":1.4/7.5}))?;
+  let held = app.capture("frame-clock")?;
+  let v = app.view()?;
+  let track = &v["inspector_rows"]["links"]["timeline-shots"];
+  let middle = track[0].as_f64().context("shot lane center")?;
+  let y = track[1].as_f64().context("shot lane height")?.round() as u32;
+  let step = (f64::from(held.width()) - middle - 15.) / 3.;
+  for slot in [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5] {
+    let center = (middle + slot * step).round() as u32;
+    let mut clock = 0;
+    let mut lens = 0;
+    for pixel in image::imageops::crop_imm(&held, center + 6, y - 3, 82, 30)
+      .to_image()
+      .pixels()
+    {
+      let [r, g, b] = pixel.0.map(i16::from);
+      clock += usize::from(r > 170 && r > g + 30 && g > b + 24);
+      lens += usize::from(g > 145 && g > r + 54 && b > r + 40);
+    }
+    ensure!(
+      clock > 20 && lens > 4,
+      "missing frame details in slot {slot}: {clock}, {lens}"
+    );
+  }
+  assert_eq!(v["at"], json!(time(1500)));
+  app.send(json!({"op":"timeline","zoom":1.,"start":0.}))?;
   let v = app.click_control("next-camera-key")?;
   assert_eq!(v["at"], json!(time(3000)));
   let v = app.click_control("next-camera-key")?;
@@ -242,6 +270,9 @@ fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   // An exclusive key navigates to the last playable frame.
   assert!((zoom(&v) - 2.196).abs() < 1e-8);
   assert_eq!(v["timeline_speed"], 1.);
+  app.send(json!({"op":"timeline","zoom":31.25,"start":3.8/7.5}))?;
+  app.capture("frame-join")?;
+  app.send(json!({"op":"timeline","zoom":1.,"start":0.}))?;
   app.send(json!({"op":"inspect_transition","placement":"back"}))?;
   let incoming = app.ready()?;
   assert_eq!(incoming["at"], v["at"]);

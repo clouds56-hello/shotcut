@@ -68,6 +68,7 @@ pub struct Cell {
   pub left: f32,
   pub width: f32,
   pub overlap: bool,
+  pub detailed: bool,
   pub tiles: Vec<CellTile>,
 }
 
@@ -107,6 +108,13 @@ pub fn strip_samples(
   })
 }
 
+pub struct Filmstrip {
+  pub detailed: bool,
+  /// Complete slot bounds, relative to the shot interval, and its local
+  /// sample time. The viewport selects slots without resizing their images.
+  pub samples: Vec<(f32, f32, Time)>,
+}
+
 /// Once individual output frames are wider than the picture slots, use
 /// the sequence grid instead. Keep each sample at the beginning of its
 /// frame even if the viewport only intersects its right edge.
@@ -117,15 +125,21 @@ pub fn filmstrip(
   width: f32,
   target: f32,
   visible: std::ops::Range<f32>,
-) -> Vec<(f32, f32, Time)> {
+) -> Filmstrip {
   let pixels = f64::from(width) / duration.as_seconds();
   let Some(step) = frame.filter(|t| t.as_seconds() * pixels >= f64::from(target)) else {
-    return strip_samples(duration, width, target, visible).collect();
+    return Filmstrip {
+      detailed: false,
+      samples: strip_samples(duration, width, target, visible).collect(),
+    };
   };
   let from = visible.start.max(0.);
   let until = visible.end.min(width);
   if until <= from {
-    return vec![];
+    return Filmstrip {
+      detailed: true,
+      samples: vec![],
+    };
   }
   let index =
     |px: f32| ((origin.as_seconds() + f64::from(px) / pixels) / step.as_seconds()).floor() as u64;
@@ -140,13 +154,16 @@ pub fn filmstrip(
     let (Some(at), Some(next)) = (edge(i), edge(i.saturating_add(1))) else {
       continue;
     };
-    let left = ((at.as_seconds() * pixels) as f32).max(from);
-    let right = ((next.as_seconds() * pixels) as f32).min(until);
-    if right > left && at < duration {
+    let left = (at.as_seconds() * pixels) as f32;
+    let right = ((next.as_seconds() * pixels) as f32).min(width);
+    if right > from && left < until && right > left && at < duration {
       samples.push((left, right - left, at));
     }
   }
-  samples
+  Filmstrip {
+    detailed: true,
+    samples,
+  }
 }
 
 pub fn sequence_grid(m: &Model, reference: bool) -> Option<Time> {
@@ -239,14 +256,15 @@ impl Layout {
         let mut tiles = vec![];
         let previous = overlap.then(|| &cuts[index - 1]);
         let origin = cut.span.start.sample_plus(offset).unwrap_or(cut.span.start);
-        for (start, step, at) in filmstrip(
+        let film = filmstrip(
           origin,
           duration,
           sequence_grid(m, reference),
           to_x(duration),
           tile_height * 16. / 9.,
           -x..(self.width - x).min(width),
-        ) {
+        );
+        for (start, step, at) in film.samples {
           let incoming = Tile {
             reference,
             id: cut.shot.clone(),
@@ -275,6 +293,7 @@ impl Layout {
           width,
           tiles,
           overlap,
+          detailed: film.detailed,
         });
       }
     }
@@ -364,7 +383,9 @@ mod tests {
   fn a_clipped_strip_preserves_output_frame_boundaries_and_trimmed_ends() {
     let ms = Time::millis;
     let film = |step, visible| filmstrip(ms(10), ms(85), Some(ms(step)), 850., 48., visible);
-    let all = film(40, 0. ..850.);
+    let whole = film(40, 0. ..850.);
+    assert!(whole.detailed);
+    let all = whole.samples;
     assert_eq!(
       all,
       vec![
@@ -373,13 +394,13 @@ mod tests {
         (700., 150., ms(70))
       ]
     );
-    assert_eq!(
-      film(40, 560. ..799.),
-      vec![(560., 140., ms(30)), (700., 99., ms(70))]
-    );
-    assert_eq!(film(40, 360. ..422.), vec![(360., 62., ms(30))]);
-    assert_eq!(film(20, 0. ..850.).len(), 5);
-    assert!(film(20, 850. ..920.).is_empty());
+    // An edge of the viewport must never become a new frame boundary.
+    assert_eq!(film(40, 560. ..799.).samples, all[1..]);
+    assert_eq!(film(40, 360. ..422.).samples, all[1..2]);
+    assert_eq!(film(40, 300. ..700.).samples, all[1..2]);
+    assert_eq!(film(20, 0. ..850.).samples.len(), 5);
+    assert!(film(20, 850. ..920.).samples.is_empty());
+    assert!(!film(4, 0. ..850.).detailed);
     let step = Time::new(1001, 30000).unwrap();
     let span = step.times(10).unwrap();
     let a = filmstrip(
@@ -391,7 +412,7 @@ mod tests {
       420. ..850.,
     );
     assert_eq!(
-      a.iter().map(|t| t.2).collect::<Vec<_>>(),
+      a.samples.iter().map(|t| t.2).collect::<Vec<_>>(),
       [2, 3, 4].map(|i| step.times(i).unwrap())
     );
   }

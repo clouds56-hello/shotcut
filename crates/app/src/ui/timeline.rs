@@ -1,4 +1,5 @@
 mod comments;
+mod frames;
 mod overlays;
 mod scene;
 
@@ -133,34 +134,6 @@ fn ruler(layout: Layout, time: Time, frame: Option<Time>) -> Div {
 }
 
 impl Review {
-  fn tile_picture(
-    &self,
-    key: &crate::preview::Tile,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-  ) -> Div {
-    let frame = row()
-      .absolute()
-      .left(px(x + 1.))
-      .top(px(y))
-      .h(px(height))
-      .w(px((width - 1.).max(1.)))
-      .overflow_hidden()
-      .bg(rgb(if width > height * 2.15 {
-        0x191d23
-      } else {
-        DARK
-      }))
-      .justify_center();
-    match self.preview.tile(key) {
-      Some(Ok(sample)) => frame.child(monitor::surface(sample.clone(), width <= height * 2.15)),
-      Some(Err(_)) => frame.child(Icon::Hidden.draw(AMBER, 14.)),
-      None => frame,
-    }
-  }
-
   fn shot_strip(&self, reference: bool) -> Div {
     let m = &self.model;
     let height = self.layout.track_height(m);
@@ -294,21 +267,7 @@ impl Review {
         }
       }
       item = item.child(caption);
-      let mut pictures = row().w_full().flex_1().overflow_hidden().relative();
-      if cell.width > 5. {
-        let h = height - 25.;
-        for tile in cell.tiles {
-          if let Some(out) = tile.outgoing {
-            let row = (h - 1.) / 2.;
-            pictures = pictures
-              .child(self.tile_picture(&out, tile.left, 0., tile.width, row))
-              .child(self.tile_picture(&tile.incoming, tile.left, row + 1., tile.width, row));
-          } else {
-            pictures =
-              pictures.child(self.tile_picture(&tile.incoming, tile.left, 0., tile.width, h));
-          }
-        }
-      }
+      let pictures = self.shot_pictures(project, &cell);
       let (tag, hint) = if cell.overlap {
         let join = cut.transition.as_ref().unwrap();
         (
@@ -365,6 +324,10 @@ impl Review {
         );
       }
     }
+    // Measure the lane viewport. At frame zoom the first cut can
+    // extend several screens past the visible part of the track.
+    #[cfg(feature = "visual-tests")]
+    let strip = div().w_full().flex_none().h(px(height)).child(strip);
     self.trace_control(
       if reference {
         "reference-shots"
