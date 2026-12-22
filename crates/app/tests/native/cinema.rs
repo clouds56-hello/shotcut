@@ -111,10 +111,11 @@ fn compare_and_orbit_through_a_live_change_in_the_same_window() -> Result<()> {
   expanded(&large);
   same_frame(&large, &parked);
   assert_eq!(large["sides"], 2);
+  let painted = app.capture_layout("pair")?;
+  same_frame(&painted, &large);
   for side in ["a", "b"] {
-    assert!(large["inspector_rows"]["links"][format!("monitor-zoom-{side}")].is_array());
+    assert!(painted["inspector_rows"]["links"][format!("monitor-zoom-{side}")].is_array());
   }
-  app.capture("pair")?;
   let canvas = key(&app, "2")?;
   assert_eq!(canvas["mode"], "canvas");
   let scene = key(&app, "3")?;

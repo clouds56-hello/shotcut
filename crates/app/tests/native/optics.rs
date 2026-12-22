@@ -175,9 +175,10 @@ fn two_retimed_shots_do_not_squeeze_the_compared_scenes_out_of_the_window() -> R
 }
 
 fn check_both_pictures(small: &Hidden) -> Result<()> {
-  let both = lens_ready(small)?;
-  assert_eq!(both["sides"], 2);
+  lens_ready(small)?;
   let left = small.capture("compact-pair")?;
+  let both = small.view()?;
+  assert_eq!(both["sides"], 2);
   small.send(json!({"op":"orbit","yaw":42.,"pitch":-12.,"zoom":1.14}))?;
   let right = small.capture("compact-turn")?;
   // A crowded timeline used to leave only a twenty-pixel sliver for

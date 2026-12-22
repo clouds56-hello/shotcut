@@ -128,6 +128,7 @@ impl LensPlots {
               inside: None,
             },
             target: Some(target.clone()),
+            camera_only: false,
             at: None,
             samples: Some(512),
           };

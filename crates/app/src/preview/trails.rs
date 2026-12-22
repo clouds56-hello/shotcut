@@ -37,11 +37,29 @@ struct Key {
   target: Option<Anchor>,
 }
 
+/// A bare scene can be present even though there is nothing to trace.
+/// Keep this separate from an absent picture or a pending path.
+enum Selection<'a> {
+  Path(Choice<'a>),
+  MissingPart,
+  NoCamera,
+}
+
+impl<'a> Selection<'a> {
+  fn path(self) -> Option<Choice<'a>> {
+    match self {
+      Self::Path(want) => Some(want),
+      Self::MissingPart | Self::NoCamera => None,
+    }
+  }
+}
+
 struct Choice<'a> {
   graph: &'a Arc<Project>,
   scope: PathScope,
   target: Option<Anchor>,
   at: Time,
+  unmatched: bool,
   reading: Option<Arc<Reading>>,
 }
 
@@ -69,6 +87,18 @@ impl Reading {
 }
 
 impl Choice<'_> {
+  /// Both the immediate sample and the background path must use
+  /// exactly the same subject, including an explicit camera-only read.
+  fn request(self, samples: Option<u16>) -> PathRequest {
+    PathRequest {
+      scope: self.scope,
+      camera_only: self.target.is_none(),
+      target: self.target,
+      at: Some(self.at),
+      samples,
+    }
+  }
+
   fn matches(&self, key: &Key) -> bool {
     key.graph.ptr_eq(&Arc::downgrade(self.graph))
       && key.scope == self.scope
@@ -78,7 +108,7 @@ impl Choice<'_> {
 
 /// Only a scene exposed by the displayed shot has selectable parts.
 /// In the outer shot a filmed insert is a single flat image.
-fn choice<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Choice<'a>> {
+fn selection<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Selection<'a>> {
   let still = p.latest.as_ref()?;
   if still.epoch != p.epoch || !m.observing() {
     return None;
@@ -86,28 +116,34 @@ fn choice<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Choice<'a>> 
   let Overlay::Scene(_, reading) = &p.image(reference)?.as_ref().ok()?.overlay else {
     return None;
   };
-  let mut want = at_time(m, reference, still.at)?;
-  want.reading = reading
-    .as_ref()
-    .filter(|r| r.scope == want.scope && r.target == want.target && r.sample.at == want.at)
-    .cloned();
-  Some(want)
+  let mut selection = at_time(m, reference, still.at)?;
+  if let Selection::Path(want) = &mut selection {
+    want.reading = reading
+      .as_ref()
+      .filter(|r| r.scope == want.scope && r.target == want.target && r.sample.at == want.at)
+      .cloned();
+  }
+  Some(selection)
 }
 
-fn at_time(m: &Model, reference: bool, time: Time) -> Option<Choice<'_>> {
+fn choice<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Choice<'a>> {
+  selection(m, p, reference)?.path()
+}
+
+fn at_time(m: &Model, reference: bool, time: Time) -> Option<Selection<'_>> {
   let graph = if reference {
     &m.reference.as_ref()?.project
   } else {
     &m.project
   };
-  let (scope, at, owner, shot) = if let Some(id) = &m.source {
+  let (scope, at, owner, filming) = if let Some(id) = &m.source {
     let film = graph.filmed_input(id);
     let owner = film.map_or(id, |film| &film.shot.source);
     (
       PathScope::Source { id: id.clone() },
       time,
       owner,
-      film.map(|film| film.shot),
+      film.map(|film| (film.id, film.shot)),
     )
   } else {
     let pos = m.position_at(reference, time)?.ok()?;
@@ -120,47 +156,73 @@ fn at_time(m: &Model, reference: bool, time: Time) -> Option<Choice<'_>> {
       },
       pos.at,
       &shot.source,
-      Some(shot),
+      Some((&pos.cut.shot, shot)),
     )
   };
-  let following = shot
-    .and_then(|s| s.tracking.as_ref())
-    .map(|track| &track.target);
-  let target = if let Some((_, id)) = m
-    .expanded_layer
-    .as_ref()
-    .filter(|(scene, _)| scene == owner)
-  {
-    let stage = graph.get(owner).ok()?.object.stage()?;
-    let part = stage.layers.iter().find(|l| l.id == *id);
-    part.map(|layer| {
-      following
-        .filter(|a| a.layer == *id)
-        .cloned()
-        .unwrap_or_else(|| Anchor {
-          layer: id.clone(),
-          depth: 0.5,
-          uv: [0.5; 2],
-          space: if layer.mesh.is_some() {
-            AnchorSpace::Surface
-          } else {
-            AnchorSpace::Rigid
-          },
-        })
-    })
-  } else {
-    following.cloned()
-  };
-  if target.is_none() && shot.is_none() {
-    return None;
+  let (target, unmatched) = subject(m, reference, graph, owner, filming);
+  if target.is_none() && filming.is_none() {
+    return if reference && m.selected_part().is_some() {
+      Some(Selection::MissingPart)
+    } else if reference && m.viewpoints() == crate::model::Viewpoints::Film {
+      Some(Selection::NoCamera)
+    } else {
+      None
+    };
   }
-  Some(Choice {
+  Some(Selection::Path(Choice {
     graph,
     scope,
     target,
     at,
+    unmatched,
     reading: None,
-  })
+  }))
+}
+
+/// The selected layer can survive a replacement of the shot's stage.
+/// Use the same correspondence as the outline, then measure the
+/// reference's own tracking anchor or artwork center. A missing match
+/// must not silently fall back to an unrelated tracked layer.
+fn subject(
+  m: &Model,
+  reference: bool,
+  graph: &Project,
+  owner: &review_core::Id,
+  filming: Option<(&review_core::Id, &review_core::Shot)>,
+) -> (Option<Anchor>, bool) {
+  let following = filming
+    .and_then(|(_, shot)| shot.tracking.as_ref())
+    .map(|t| &t.target);
+  let Some(part @ (scene, id)) = m.expanded_layer.as_ref() else {
+    return (following.cloned(), false);
+  };
+  if scene != owner {
+    let Some((shot, _)) = filming
+      .filter(|(shot, _)| reference && m.project.shot(shot).is_ok_and(|s| s.source == *scene))
+    else {
+      return (following.cloned(), false);
+    };
+    if super::matching_layer(&m.project, graph, shot, part).is_none() {
+      return (None, true);
+    }
+  }
+  let Some(layer) = graph.get(owner).ok().and_then(|e| e.object.layer(id)) else {
+    return (None, true);
+  };
+  let target = following
+    .filter(|a| a.layer == *id)
+    .cloned()
+    .unwrap_or_else(|| Anchor {
+      layer: id.clone(),
+      depth: 0.5,
+      uv: [0.5; 2],
+      space: if layer.mesh.is_some() {
+        AnchorSpace::Surface
+      } else {
+        AnchorSpace::Rigid
+      },
+    });
+  (Some(target), false)
 }
 
 fn stationary(path: &MotionPath) -> bool {
@@ -219,12 +281,7 @@ impl Pane {
       return changed;
     }
     let graph = want.graph.clone();
-    let query = PathRequest {
-      scope: want.scope,
-      target: want.target,
-      at: Some(want.at),
-      samples: Some(192),
-    };
+    let query = want.request(Some(192));
     self.key = Some(Key {
       scope: query.scope.clone(),
       target: query.target.clone(),
@@ -244,6 +301,7 @@ pub struct Trail {
   pub data: Arc<MotionPath>,
   pub at: Time,
   pub show_part: bool,
+  pub unmatched: bool,
   pub fixed: bool,
   reading: Option<Arc<Reading>>,
 }
@@ -262,9 +320,14 @@ impl Trail {
   }
 }
 impl Trails {
-  pub fn error(&self, m: &Model, p: &Preview, reference: bool) -> Option<&str> {
+  pub fn path_message(&self, m: &Model, p: &Preview, reference: bool) -> Option<&str> {
+    let want = match selection(m, p, reference)? {
+      Selection::MissingPart => return Some("No match"),
+      Selection::NoCamera => return Some("No camera path in A"),
+      Selection::Path(want) => want,
+    };
     let pane = &self.panes[usize::from(reference)];
-    if !choice(m, p, reference)?.matches(pane.key.as_ref()?) {
+    if !want.matches(pane.key.as_ref()?) {
       return None;
     }
     pane.data.as_ref()?.as_ref().err().map(String::as_str)
@@ -328,6 +391,7 @@ impl Trails {
       reading: desired.reading,
       fixed: pane.fixed,
       show_part,
+      unmatched: desired.unmatched,
     })
   }
 
@@ -335,17 +399,27 @@ impl Trails {
     let side = |reference: bool| {
       let pane = &self.panes[usize::from(reference)];
       let Some(trail) = self.get(m, p, reference) else {
-        if !m.motion_trails || !m.guides || choice(m, p, reference).is_none() {
+        if !m.motion_trails || !m.guides {
           return Value::Null;
         }
-        let error = self.error(m, p, reference);
+        match selection(m, p, reference) {
+          Some(Selection::MissingPart) => {
+            return json!({
+              "pending":false,"unmatched":true,"show_part":false,"source":m.source,
+              "samples":0,"target":null,"exact":null
+            });
+          }
+          Some(Selection::Path(_)) => {}
+          _ => return Value::Null,
+        }
+        let error = self.path_message(m, p, reference);
         return json!({"pending":error.is_none(),"error":error});
       };
       let path = &trail.data;
       let exact = trail.exact();
       json!({"pending":pane.resolving.is_some(),"scope":path.scope,"shot":path.shot,"source":path.source,
         "at":trail.at,"span":path.span,"target":path.target,"show_part":trail.show_part,
-        "samples":path.samples.len(),"sparse":path.sparse,"exact":exact})
+        "unmatched":trail.unmatched,"samples":path.samples.len(),"sparse":path.sparse,"exact":exact})
     };
     json!({"enabled":m.motion_trails,"a":side(true),"b":side(false)})
   }

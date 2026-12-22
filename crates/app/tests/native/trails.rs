@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "trails/rebuilt.rs"]
+mod rebuilt;
+
 fn settled(v: &Value) -> bool {
   let b = &v["motion_trails"]["b"];
   b["pending"] == false && b["exact"]["at"] == v["shown_at"] && v["ready"] == true

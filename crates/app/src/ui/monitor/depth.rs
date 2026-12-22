@@ -25,6 +25,7 @@ impl Review {
     let mut label = row().gap_1().flex_none().max_w(px(room)).overflow_hidden();
     let Some(sample) = self.preview.layer_depth(m, reference) else {
       if m.reference.is_none()
+        || self.show_paths()
         || room < 76.
         || !matches!(self.preview.image(reference),Some(Ok(f)) if matches!(f.overlay,Overlay::Scene(..)))
       {

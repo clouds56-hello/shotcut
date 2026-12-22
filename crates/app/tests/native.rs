@@ -152,6 +152,12 @@ impl Hidden {
     self.ready()?;
     self.readback(label)
   }
+  /// A decoded picture can be ready one event before GPUI prepaint
+  /// publishes its control positions. Read the layout of a painted frame.
+  fn capture_layout(&self, label: &str) -> Result<Value> {
+    self.capture(label)?;
+    self.view()
+  }
   fn readback(&self, label: &str) -> Result<image::RgbImage> {
     let frame = self.send(json!({"op":"window_frame"}))?;
     let path = self

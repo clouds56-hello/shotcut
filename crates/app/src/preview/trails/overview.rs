@@ -93,18 +93,13 @@ impl Framing {
       return [None, None];
     }
     [false, true].map(|reference| {
-      let want = at_time(m, reference, at)?;
+      let want = at_time(m, reference, at)?.path()?;
       let frame = self.sides[usize::from(reference)]
         .as_mut()
         .filter(|view| want.matches(&view.key))
         .map(|view| view.project(m.pose()));
       Some(Box::new(Inspection {
-        query: PathRequest {
-          scope: want.scope,
-          target: want.target,
-          at: Some(want.at),
-          samples: None,
-        },
+        query: want.request(None),
         frame,
       }))
     })

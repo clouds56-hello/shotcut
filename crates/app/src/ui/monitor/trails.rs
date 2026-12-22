@@ -219,7 +219,7 @@ impl Review {
             .contains(&Mode::Scene)
         {
           txt("No camera path in A", SOFT, 11.)
-        } else if let Some(e) = self.trails.error(m, &self.preview, reference) {
+        } else if let Some(e) = self.trails.path_message(m, &self.preview, reference) {
           txt(e.to_owned(), AMBER, 11.)
         } else {
           txt("Reading motion…", SOFT, 11.)
@@ -239,7 +239,9 @@ impl Review {
     let sample = t.exact();
     let part = sample.and_then(|v| v.point.as_ref());
     let gate = part.and_then(|p| p.gate);
-    let state = if label.is_some() && !t.show_part {
+    let state = if t.unmatched {
+      Some("No match")
+    } else if label.is_some() && !t.show_part {
       Some("Hidden")
     } else if part.is_some_and(|v| !v.active) {
       Some("Inactive")
@@ -262,15 +264,24 @@ impl Review {
       )
       .when_some(state, |b, value| b.child(txt(value, AMBER, 11.)))
       .when_some(gate.filter(|_| state.is_none()), |b, [x, y]| {
+        let (x, y) = (x * 100., y * 100.);
+        let values = if width < 116. {
+          mono(format!("X{x:.1}% Y{y:.1}%"), SOFT, 10.)
+        } else {
+          mono(format!("X {x:.1}%  Y {y:.1}%"), SOFT, 11.)
+        };
         b.when(width > 315., |b| b.child(txt("Frame", DIM, 11.)))
-          .child(mono(format!("X {:.1}%  Y {:.1}%", x * 100., y * 100.), SOFT, 11.).flex_none())
+          .child(values.flex_none())
       })
-      .when_some(camera.filter(|_| t.data.target.is_none()), |b, c| {
-        b.when(m.reference.is_none(), |b| {
-          b.child(mono(camera::zoom_label(c.zoom), LENS, 11.))
-        })
-        .when(t.fixed, |b| b.child(txt("Fixed position", SOFT, 11.)))
-      })
+      .when_some(
+        camera.filter(|_| t.data.target.is_none() && !t.unmatched),
+        |b, c| {
+          b.when(m.reference.is_none(), |b| {
+            b.child(mono(camera::zoom_label(c.zoom), LENS, 11.))
+          })
+          .when(t.fixed, |b| b.child(txt("Fixed position", SOFT, 11.)))
+        },
+      )
       .when(t.data.sparse && width > 375., |b| {
         b.child(txt("Sampled", DIM, 10.))
       })
@@ -280,6 +291,13 @@ impl Review {
     let m = &self.model;
     let pose = self.displayed_angle();
     let pair = m.reference.is_some();
+    let room = width - if width > 735. { 356. } else { 208. };
+    let depth = if !pair && m.expanded_layer.is_some() {
+      self.layer_depth_label(false, (room - 185.).min(205.))
+    } else {
+      None
+    };
+    let path_width = room - depth.as_ref().map_or(0., |(_, used)| *used + 8.);
     row()
       .h(px(self.layout.heights(m).legend()))
       .px_2()
@@ -291,8 +309,9 @@ impl Review {
         v.child(Icon::Camera.draw(LENS, 14.))
           .when(pair || width > 528., |b| b.child(txt("Camera", LENS, 11.)))
       })
+      .when_some(depth, |v, (label, _)| v.child(label))
       .when(!pair, |v| {
-        v.child(self.path_reading(false, (width - 190.).max(170.)))
+        v.child(self.path_reading(false, path_width.max(140.)))
       })
       .child(rule())
       .child(txt("━━  Past", TEXT, 11.))

@@ -332,6 +332,8 @@ pub enum Request {
   MotionPath {
     scope: review_core::PathScope,
     target: Option<review_core::Anchor>,
+    #[serde(default)]
+    camera_only: bool,
     samples: Option<u16>,
     at: Option<Time>,
     revision: Option<Uuid>,
@@ -874,6 +876,7 @@ impl Session {
       MotionPath {
         scope,
         target,
+        camera_only,
         samples,
         at,
         revision,
@@ -882,6 +885,7 @@ impl Session {
         let path = project.motion_path(&review_core::PathRequest {
           scope,
           target,
+          camera_only,
           samples,
           at,
         })?;

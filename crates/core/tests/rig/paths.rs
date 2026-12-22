@@ -82,6 +82,38 @@ fn a_motion_path_belongs_to_one_camera_even_where_both_contribute() -> Result<()
 }
 
 #[test]
+fn a_camera_only_reading_keeps_tracking_without_substituting_its_subject() -> Result<(), Error> {
+  let project=pair().edit(&batch(json!([
+    {"op":"set_tracking","id":"close","tracking":{"target":{"layer":"glove","uv":[1,0.25]},"screen":[0.73,0.21]}}
+  ])))?;
+  let mut req = request(use_shot("second"), None);
+  req.samples = Some(6);
+  let normal = project.motion_path(&req)?;
+  assert_eq!(normal.target.as_ref().unwrap().layer, id("glove"));
+  req.camera_only = true;
+  let camera = project.motion_path(&req)?;
+  assert!(camera.target.is_none());
+  assert_eq!(camera.samples.len(), normal.samples.len());
+  for (a, b) in camera.samples.iter().zip(&normal.samples) {
+    assert!(a.point.is_none() && b.point.is_some());
+    assert!(a.tracked.is_some());
+    assert_eq!(a.tracked, b.tracked);
+    assert_eq!(a.eye, b.eye);
+    assert_eq!(a.camera, b.camera);
+    req.at = Some(a.at);
+    let frame = project.picture(&id("close"), a.shot_at.unwrap())?;
+    assert_eq!(project.picture_motion(&req, &frame)?, *a);
+  }
+  req.target = normal.target;
+  assert!(project.motion_path(&req).is_err());
+  req.target = None;
+  req.at = None;
+  req.scope = serde_json::from_value(source("stage")).unwrap();
+  assert!(project.motion_path(&req).is_err());
+  Ok(())
+}
+
+#[test]
 fn a_trimmed_lens_uses_its_own_space_after_outer_retiming() -> Result<(), Error> {
   let mut inner = use_shot("third");
   inner["inside"] = json!({"shot":"close","via":[]});

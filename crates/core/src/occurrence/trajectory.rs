@@ -40,6 +40,10 @@ pub struct PathRequest {
   pub scope: PathScope,
   /// Defaults to the point tracked by the shot camera, if any.
   pub target: Option<Anchor>,
+  /// Keep the solved camera but do not choose its tracking point as
+  /// the inspected subject. Incompatible with an explicit target.
+  #[serde(default)]
+  pub camera_only: bool,
   /// Optional exact time on the sequence or source clock.
   pub at: Option<Time>,
   /// Maximum number of regular samples, apart from the exact time.
@@ -120,10 +124,16 @@ impl<'a> Plan<'a> {
       _ => None,
     };
     let input = shot.map_or(&scope.owner, |s| &s.source).clone();
-    let target = request
-      .target
-      .as_ref()
-      .or_else(|| shot?.tracking.as_ref().map(|t| &t.target));
+    let target = match (request.camera_only, request.target.as_ref()) {
+      (true, Some(_)) => {
+        return Err(invalid(
+          &input,
+          "choose either camera_only or a layer target",
+        ));
+      }
+      (true, None) => None,
+      (false, target) => target.or_else(|| shot?.tracking.as_ref().map(|t| &t.target)),
+    };
     let target = if let Some(target) = target {
       let entry = &project.get(&input)?.object;
       let stage = entry.stage().ok_or_else(|| {

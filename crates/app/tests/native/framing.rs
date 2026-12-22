@@ -399,8 +399,10 @@ fn compare_shot_cameras_through_a_hold_and_both_sides_of_a_join() -> Result<()> 
   assert_eq!(inspected["shown_guide"]["at"], json!(t(1100)));
   assert_eq!(inspected["shown_shot_cameras"], join["shown_shot_cameras"]);
   assert_eq!(inspected["shown_zoom"], join["shown_zoom"]);
+  let painted = app.capture_layout("inspected-lenses")?;
+  assert_eq!(painted["shown_zoom"], inspected["shown_zoom"]);
   for key in ["monitor-zoom-a", "monitor-zoom-b"] {
-    assert!(inspected["inspector_rows"]["links"][key].is_array());
+    assert!(painted["inspector_rows"]["links"][key].is_array());
   }
   app.send(json!({"op":"delay_video_test","blocked":true,"paused":true}))?;
   app.send(json!({"op":"seek","at":t(3100)}))?;

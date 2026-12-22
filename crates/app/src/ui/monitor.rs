@@ -1174,9 +1174,11 @@ impl Review {
       .when(scene_caption, |b| {
         // The reading stays below the picture with guides on or off.
         // Both sides keep their image bounds when a path appears.
-        let available = pair_width.unwrap_or_default() - if lens.is_some() { 70. } else { 0. };
+        let available = pair_width.unwrap_or_default() - if lens.is_some() { 62. } else { 0. };
         let room = if self.show_paths() {
-          available - 104.
+          // On small paired monitors reserve a compact XY reading and
+          // its gap before deciding how much depth information fits.
+          available - if available < 180. { 96. } else { 122. }
         } else {
           available
         };

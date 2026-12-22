@@ -1199,3 +1199,9 @@ Check an animated aperture and focus at constant zoom against the saved settings
 V1 displayed the shot handle number and kept visibility overrides by placement. Its filtered tracks could change the preview. V2 keeps the original order and looks up the same placement by ID after an edit. Filtering the browser only changes which cards appear. Reuse the compiled setup and filtered indices for the native list and the agent's paged overview.
 
 Read counts before seeking. Test a filmed insert, a 2D scene with multiple depths, an orthographic 3D scene, a configured lens with a closed aperture and repeated uses of one shot. Check an inactive result, an empty result, a reference with different matches, live edits, a manually parked list and returning from frame inputs. Opening or clearing the filter during playback must preserve both the audio clock and the authored files. Check the narrowest layout with camera curves and both timeline strips open.
+
+### Follow a selected part after a stage replacement
+
+V1 projected motion in the observer and measured a track in a second monitor plan. V2 resolves the selected part separately in each filmed scene with the same identity check used for picking, framing and depth. The path and per-frame sample share one request. A missing correspondence requests the solved camera alone, so the other version's tracking target cannot stand in for the missing artwork.
+
+Compare a rebuilt shot, including a layer with two different anchors, an untracked part, a new part, a layer ID reused for a different input and an inactive part. Check independent visibility, observer spacing, a delayed projection and the exact path in both panes. Verify that the compact readout preserves the image area while showing position and depth together.

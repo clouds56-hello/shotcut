@@ -31,7 +31,7 @@ fn compare_the_two_posed_centers_on_the_frames_that_are_actually_visible() -> Re
   let bytes = documents(&project)?;
   let part = |id: &str| app.send(json!({"op":"layer_details","scene":"crossing","layer":id}));
   let key = |name: &str| app.send(json!({"op":"key_test","key":name}));
-  let check = |at: u64, v: &Value| -> Result<()> {
+  let check = |at: u64, v: &Value, label: &str| -> Result<()> {
     let a = depth(v, "a");
     let b = depth(v, "b");
     let shot = app.send(json!({"op":"frame","sequence":"film","at":Time::seconds(at)}))?;
@@ -53,8 +53,13 @@ fn compare_the_two_posed_centers_on_the_frames_that_are_actually_visible() -> Re
     assert_eq!(v["shown_optics"]["b"][0]["camera"], pic["camera"]);
     assert_eq!(v["shown_optics"]["b"][0]["at"], pic["at"]);
     assert_eq!(v["shown_optics"]["a"][0]["placement"], "passengers");
+    let painted = app.capture_layout(label)?;
+    assert_eq!(painted["shown_layer_depth"], v["shown_layer_depth"]);
     for name in ["layer-depth-a", "layer-depth-b"] {
-      assert!(v["inspector_rows"]["links"][name].is_array(), "{name}");
+      assert!(
+        painted["inspector_rows"]["links"][name].is_array(),
+        "{label}: {name}"
+      );
     }
     Ok(())
   };
@@ -64,8 +69,7 @@ fn compare_the_two_posed_centers_on_the_frames_that_are_actually_visible() -> Re
   app.wait(|v| v["sides"] == 2 && v["ready"] == true)?;
   part("cabin")?;
   let start = app.ready()?;
-  check(7, &start)?;
-  app.capture("center")?;
+  check(7, &start, "center")?;
   app.send(json!({"op":"orbit","yaw":-47.,"pitch":13.,"zoom":1.3}))?;
   for cmd in ["x", "f", "g", "g", "p", "p", "f"] {
     key(cmd)?;
@@ -84,16 +88,15 @@ fn compare_the_two_posed_centers_on_the_frames_that_are_actually_visible() -> Re
   assert_eq!(held["shown_optics"], start["shown_optics"]);
   delay(false)?;
   let next = app.ready()?;
-  check(8, &next)?;
+  check(8, &next, "moved")?;
   assert_ne!(next["shown_layer_depth"], start["shown_layer_depth"]);
-  app.capture("moved")?;
   let see = |mode: &str| {
     app.send(json!({"op":"preview_layer","owner":"crossing","layer":"cabin","mode":mode}))
   };
   see("hidden")?;
   assert!(depth(&app.ready()?, "b").is_null());
   see("shown")?;
-  check(8, &app.ready()?)?;
+  check(8, &app.ready()?, "revealed")?;
   part("reflection")?;
   let new = app.ready()?;
   assert!(depth(&new, "a").is_null());

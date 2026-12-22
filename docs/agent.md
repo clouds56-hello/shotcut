@@ -54,7 +54,8 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
-| `motion_path` | `scope`, optional `target`, `at` and `samples` | [Camera and part positions](#inspect-a-camera-and-a-moving-part) for one filmed use or one source |
+| `describe_shots` | `sequence`, optional `feature`, `offset`, `limit` | [Read placement counts and camera setups](#find-filmed-stages-and-camera-settings) |
+| `motion_path` | `scope`, optional `target`, `camera_only`, `at` and `samples` | [Camera and part positions](#inspect-a-camera-and-a-moving-part) for one filmed use or one source |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
 | `color_at` | `sequence` or `source`, `at`, optional `revision` | List grade IDs and paths through the evaluated picture, including both sides of active joins |
@@ -71,7 +72,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `describe_shots`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 Each `occurrences` row includes an `input_window` on the requested source clock. The window has `start`, `end` and `includes_end`. Ordinary intervals exclude their end. A final hold can include it, and a freeze can reduce the whole use to one instant. Untimed inputs and routes outside the playable input clock have a null window. Disabled routes retain this information. The original `span` stays on the sequence clock.
 
@@ -619,10 +620,11 @@ These examples refer to the moving clouds on the first sample project. Probe a p
 
 ### Inspect a camera and a moving part
 
-Choose one placement and supply the sequence time to measure a particular frame. At a transition the incoming and outgoing placements expose independent lenses. A source query uses source time and a 30 Hz inspection grid. Valid sources are a scene, a shot and a clip cut from a shot. The scene needs a target. For a shot, omit `target` to follow its tracking anchor or inspect only an untracked camera.
+Choose one placement and supply the sequence time to measure a particular frame. At a transition the incoming and outgoing placements expose independent lenses. A source query uses source time and a 30 Hz inspection grid. Valid sources are a scene, a shot and a clip cut from a shot. The scene needs a target. For a shot, omit `target` to follow its tracking anchor or inspect only an untracked camera. Set `camera_only` to true to measure just the camera even if it tracks a layer. The camera still follows its anchor. The sample retains `tracked`, with no inspected `point`. A camera-only query cannot also specify a target or address a camera-free scene.
 
 ```json
 {"op":"motion_path","scope":{"kind":"placement","sequence":"film","placement":"pursuit"},"target":{"layer":"lead-glove"},"at":{"ticks":7,"scale":1},"samples":96}
+{"op":"motion_path","scope":{"kind":"placement","sequence":"film","placement":"pursuit"},"camera_only":true,"at":{"ticks":7,"scale":1}}
 {"op":"motion_path","scope":{"kind":"source","id":"downhill"},"target":{"layer":"lead-coat","uv":[0.53,0.74]}}
 ```
 
@@ -634,6 +636,8 @@ The result includes `from` and `path`. Supply `revision` to examine an older sta
 - Each sample has its own `at`, `shot_at` and `timing`. Read `timing.input` for scene or input time. The optional `tracked` coordinate follows the camera's own anchor even if a different part was selected. The optional `point` gives `world`, normalized `gate` coordinates, `active`, layer `local` time and layer `timing`. Speeds include the enclosing edits. A held input can still have a moving camera.
 - An inactive layer can still drive a rig. `active` covers authored visibility, span and opacity. It does not test occlusion. `gate` is null without a lens or behind a perspective camera. Values outside the unit square lie outside the frame. A parallel camera has no finite `eye`.
 - `path.connect[i].camera` and `.point` say whether to draw the respective segment from sample `i - 1` to sample `i`. They separate visibility gaps, stepped channels and role boundaries even on a sparse path. The first pair is false. A sampled path can miss finer motion between evaluations.
+
+In a comparison of a rebuilt stage, the same shot can retain a part by layer ID and input. Each pane measures its own camera and anchor. An `unmatched` pane has no corresponding selected part. For a shot, its `target` and `exact.point` are null. In a camera-free scene it has no path to compute, so `pending` is false, `samples` is zero and `exact` is null. If the entire source is missing, the pane reading is null and `a_gap` is `no_source`. Repeat a camera-only reading with `camera_only` set to true. A hidden counterpart can still have a measured point with `show_part` false. A layer outside its active span has `exact.point.active` false.
 
 The native socket also accepts `{"op":"motion_trails","enabled":true}` in [Scene](review.md#inspect-a-moving-subject). In `view.motion_trails`, A and B report their own scope, sample count and `exact` reading for the current picture. While a new path is pending, avoid using a previous placement's values. `show_part` includes the reviewer's temporary visibility choice. This display state is independent of an edit or export.
 
