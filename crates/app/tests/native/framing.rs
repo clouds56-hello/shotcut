@@ -637,3 +637,52 @@ fn compare_the_same_recorded_line_inside_a_letterboxed_gate() -> Result<()> {
   assert_eq!(saved, documents(&project)?);
   app.quit()
 }
+
+/// A hollow diamond must stay under the pointer while its successive
+/// members visit different zoom factors and sub-frame times.
+#[test]
+fn cycle_grouped_zoom_keys_without_moving_the_pointer() -> Result<()> {
+  let (_tmp, project, app) = fixture("camera-group", 1020, 690)?;
+  let initial = app.ready()?;
+  let t = review_core::Time::millis;
+  let size = json!({"width":640,"height":360});
+  let keys = [
+    (0, 1.1),
+    (1000, 1.15),
+    (1010, 1.85),
+    (1025, 1.34),
+    (2800, 1.53),
+    (9000, 1.22),
+  ]
+  .map(|(ms, value)| json!({"at":t(ms),"value":value}));
+  let change=app.send(json!({"op":"apply","token":initial["token"],"edits":[
+    {"op":"create","id":"moves","name":"Several turns","object":{
+      "kind":"shot","source":"sky","size":size,"duration":t(9000),
+      "motion":{"kind":"inline","animation":{"duration":t(9000),"channels":[{"property":"zoom","keys":keys}]}}
+    }},
+    {"op":"create","id":"tight","name":"Tight keys","object":{
+      "kind":"sequence","size":size,"frame_duration":t(20),
+      "shots":[{"id":"turn","shot":"moves"}]
+    }}
+  ]}))?;
+  app.wait(|v| v["token"] == change["token"])?;
+  let saved = documents(&project)?;
+  app.send(json!({"op":"select_sequence","id":"tight"}))?;
+  app.capture("overview")?;
+  let link = |v: &Value| v["inspector_rows"]["links"]["timeline-camera-key"].clone();
+  let point = link(&app.view()?);
+  assert!(point.is_array());
+  for (ms, value) in [(1000, 1.15), (1010, 1.85), (1025, 1.34), (1000, 1.15)] {
+    app.send(json!({"op":"pointer_test","from":point}))?;
+    let v = app.ready()?;
+    assert_eq!(v["at"], json!(t(ms)));
+    assert_eq!(v["camera_zoom"], value);
+    assert_eq!(link(&v), point);
+  }
+  app.send(json!({"op":"timeline","zoom":90.,"start":0.1085}))?;
+  app.capture("spaced")?;
+  assert_ne!(link(&app.view()?), point);
+  assert_eq!(app.click_control("next-camera-key")?["at"], json!(t(1010)));
+  assert_eq!(documents(&project)?, saved);
+  app.quit()
+}

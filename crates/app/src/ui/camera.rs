@@ -3,6 +3,8 @@
 //! the same times and choose the last playable sample for an end key.
 use super::*;
 use crate::timeline::Layout;
+mod values;
+use values::{Labels, Marker};
 
 fn diamond(color: u32, clustered: bool) -> impl IntoElement {
   canvas(
@@ -229,7 +231,8 @@ impl Review {
     let strips = &track.strips;
     let mut curves = Vec::new();
     let mut marks = Vec::new();
-    let mut last_marks = Vec::<(f32, f32)>::new();
+    let mut last_marks = Vec::<Marker>::new();
+    let mut labels = Vec::new();
     let project = m.sequence_project();
     let selected = m.timeline_camera();
     let start = strips.partition_point(|s| cuts[s.index].span.end().is_ok_and(|t| x(t) < 0.));
@@ -271,7 +274,6 @@ impl Review {
         .iter()
         .map(|p| (place(p.at), track.y(p.zoom, height)))
         .collect::<Vec<_>>();
-      curves.push((selected, color, points));
       let keys = &strip.curve.keys;
       let mut this_marks = Vec::new();
       // Group dense keys at screen resolution. Zoom reveals individual
@@ -296,25 +298,36 @@ impl Review {
           first = end;
           continue;
         };
-        let y = track.y(zoom, height);
+        // The hollow diamond belongs to the whole group. Keep its hit
+        // target on the first cue as successive clicks visit other keys.
+        let anchor = if index == 0 {
+          zoom
+        } else {
+          strip.curve.key_zoom(group[0]).unwrap_or(zoom)
+        };
+        let y = track.y(anchor, height);
         let mut center = (left + pad)
-          .max(place(local))
+          .max(x)
           .min(left + w - pad)
           .clamp(4., (layout.width - 4.).max(4.));
         // Only move a colliding hit target horizontally. Both cameras
         // keep the same zoom scale through a dissolve.
-        let near = last_marks.partition_point(|&(x, _)| x < center - 7.);
-        if let Some(&(other, _)) = last_marks[near..]
+        let near = last_marks.partition_point(|p| p.x < center - 7.);
+        if let Some(other) = last_marks[near..]
           .iter()
-          .take_while(|&&(x, _)| x < center + 7.)
-          .find(|&&(_, h)| (h - y).abs() < 7.)
+          .take_while(|p| p.x < center + 7.)
+          .find(|p| (p.y - y).abs() < 7.)
         {
-          center = (other + 7.)
+          center = (other.x + 7.)
             .min(left + w - pad)
             .min(layout.width - 4.)
             .max(4.);
         }
-        this_marks.push((center, y));
+        this_marks.push(Marker {
+          x: center,
+          y,
+          zoom: (group.len() == 1).then_some(zoom),
+        });
         let value = zoom_label(zoom);
         let title = if group.len() > 1 {
           format!(
@@ -369,6 +382,27 @@ impl Review {
         });
         first = end;
       }
+      if selected && layout.view.zoom > 1. && !self.transport.playing() {
+        // A label must fit inside this placement's non-overlapping part.
+        let start = strip
+          .index
+          .checked_sub(1)
+          .and_then(|i| cuts[i].span.end().ok())
+          .map_or(origin, |at| origin.max(x(at)));
+        let right = origin + shown;
+        let end = cuts
+          .get(strip.index + 1)
+          .map_or(right, |next| right.min(x(next.span.start)));
+        labels = Labels {
+          points: &points,
+          keys: &this_marks,
+          visible: start..end,
+          height,
+          playhead: x(m.at),
+        }
+        .draw();
+      }
+      curves.push((selected, color, points));
       last_marks = this_marks;
     }
     // Paint all backgrounds first so the incoming shot never hides the
@@ -409,7 +443,7 @@ impl Review {
     .top_0()
     .left_0()
     .size_full();
-    lane = lane.child(lines).children(marks);
+    lane = lane.child(lines).children(labels).children(marks);
     if m.source.is_none() {
       lane = self.guide_marks(lane, x, layout.width, height - 2.);
     }

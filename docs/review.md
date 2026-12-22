@@ -102,7 +102,7 @@ Press **G** to see the shot boundary on the original. Mint shows a frame inside 
 
 The number under **Camera** shows the zoom at the sequence playhead. The Camera header in the inspector shows the zoom of the shot you are looking at, even when its settings are collapsed. When you open a shot from the library the inspector follows that shot and the timeline keeps its place.
 
-A rising line means the shot zooms in. A flat line can still contain a pan or a roll. Hover a diamond to read the zoom at a key. Click to visit it. An end key takes you to the last playable frame, so its target may differ slightly from the current value.
+A rising line means the shot zooms in. A flat line can still contain a pan or a roll. Hover a diamond to read the zoom at a key. Click to visit it. A hollow diamond represents several nearby keys. Keep clicking it to step through them. Pause and zoom into the timeline to read values next to individual diamonds where space allows. An end key takes you to the last playable frame, so its target may differ slightly from the current value.
 
 All shots in a sequence share one scale. At a dissolve select **Outgoing** or **Incoming** in the inspector to highlight that camera and read its value. Zooming the timeline or magnifying the monitor leaves the shot zoom unchanged.
 

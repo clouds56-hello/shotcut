@@ -244,7 +244,7 @@ Read a filmed input's camera cues in shot-local time. The result groups simultan
 
 The Camera line plots the zoom of each shot. `view.camera_zoom` gives its multiplier at the sequence playhead. At a join it follows `inspect_transition`. The value uses the rendered shot's time mapping, camera animation and coverage correction. Opening a source parks the sequence playhead. In an A-only sequence the reference supplies its own camera. `view.camera_zoom_range` gives the minimum and maximum sampled for the line, including end keys. A missing shot gives a null multiplier. A sequence with no shots has a null range.
 
-Camera diamonds use the same cue times as the inspector's previous and next key controls. At a join, each row keeps its own side of the blend. Close keys share a marker until you zoom in. Click a group again to cycle its keys. The inspector arrows can also step through individual keys. Navigating a camera key never changes the project or working token.
+Camera diamonds use the same cue times as the inspector's previous and next key controls. At a join each camera path keeps its own side of the blend. Close keys share a marker anchored to the first key. Click repeatedly at the same position to cycle through the group. Magnifying the paused timeline reveals individual values for the selected placement where they fit. The inspector arrows can also step through individual keys. Navigating a camera key never changes the project or working token.
 
 ### Follow the recording used by the edit
 

@@ -181,7 +181,7 @@ The [ordering test](../crates/core/src/reconcile/order.rs) walks all 8,450 order
 
 A reviewer should recognize a push, hold or pullback in the Camera lane and read its factor at the playhead. Keep a shared scale, draw a separate path for every placement and follow the inspected side during a dissolve. Keep V1's summary of the current zoom next to the key controls and its convention of seeking an exclusive end key at the last playable frame. Use the V2 shot evaluator for values between keys, at time map boundaries and under automatic coverage.
 
-Compare the readout with rendered camera samples for a trimmed shot, a freeze, a rotating crop and both placements of a repeated shot. A fixed zoom can have no keys. Stepping keys, changing view, zooming the timeline and switching sides must leave the working copy untouched.
+Compare the readout with rendered camera samples for a trimmed shot, a freeze, a rotating crop and both placements of a repeated shot. A fixed zoom can have no keys. Cycle a group containing large changes in zoom from one fixed pointer position, then magnify the same interval. Take V1's spacing rule for group counts and reserve clear space around the diamonds before placing numeric values. Keep the non-overlapping part of each placement available for its own labels. Stepping keys, changing view, zooming the timeline and switching sides must leave the working copy untouched.
 
 ### Compare a finished shot to its recording
 
