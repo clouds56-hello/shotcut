@@ -4,6 +4,7 @@ use crate::graph::Quad;
 use anyhow::{Result, ensure};
 use review_core::{Id, LinkKind, Picture, Projection, Size, Transform};
 
+mod artwork;
 mod framing;
 mod stack;
 use framing::CameraShape;
@@ -55,6 +56,8 @@ impl Observer {
 /// rectangle illustrates the beam. Perspective rays meet at the eye.
 #[derive(Clone, Debug)]
 pub struct Guides {
+  /// Identity of the picture on screen, including during a delayed comparison.
+  pub shot: Id,
   map: Orbit,
   pub(crate) stack: Stack,
   extent: Size,
@@ -76,6 +79,8 @@ pub struct GuideLayer {
   pub scene: Id,
   pub layer: Id,
   pub outline: Outline,
+  /// Coverage inside a filmed insert, in the same space as the outer card.
+  pub artwork: Option<Outline>,
   pub back: Option<Outline>,
   pub mesh: Option<review_core::Mesh>,
 }
@@ -250,6 +255,12 @@ impl Orbit {
       focal_plane,
     } = shape;
     let (tw, th) = (f64::from(target.width), f64::from(target.height));
+    let margin = if stack.count() > 1 {
+      0.82 + 0.11 * f64::from(pose.spread.min(1.))
+    } else {
+      0.82
+    };
+    let overview = (tw / (max[0] - min[0])).min(th / (max[1] - min[1])) * margin;
     let scale = if let Some(part) = pose.focus {
       let extent = part.width.hypot(part.height).hypot(part.depth);
       ensure!(
@@ -259,20 +270,15 @@ impl Orbit {
         "invalid observer focus"
       );
       map.origin = map.raw([part.x, part.y, part.z]);
-      // Estimate from the unrotated diagonal to avoid breathing while a limb turns.
-      tw.min(th) * 0.48 / extent.max(w.min(h) * 0.025)
+      map.detail_scale(part, overview, w.min(h), [tw, th])
     } else {
       map.origin = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
-      let margin = if stack.count() > 1 {
-        0.82 + 0.11 * f64::from(pose.spread.min(1.))
-      } else {
-        0.82
-      };
-      (tw / (max[0] - min[0])).min(th / (max[1] - min[1])) * margin
+      overview
     } * pose.zoom;
     map.scale = [scale / tw, scale / th];
     let target = p.target.map(|at| map.point(stack.tracked(at)));
     let guides = Guides {
+      shot: p.shot.clone(),
       map,
       stack,
       extent: size,

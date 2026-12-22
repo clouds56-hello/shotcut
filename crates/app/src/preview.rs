@@ -90,6 +90,7 @@ pub(crate) use transitions::ShownTransition;
 mod observer;
 use observer::Orbit;
 pub use observer::ViewAngle;
+pub(crate) use observer::matching_layer;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Wake {
@@ -360,28 +361,21 @@ impl Request {
     let mut pose = self.pose;
     pose.include_camera = views == model::Viewpoints::Film;
     if mode == Mode::Scene
-      && let Some((owner, selected)) = &self.frame_layer
+      && let Some(part @ (owner, selected)) = &self.frame_layer
       && let review_core::Content::Scene {
-        scene,
-        at,
-        layers,
-        lighting,
-        ..
+        scene, at, layers, ..
       } = &picture.content
-      && scene == owner
+      && (scene == owner
+        || (reference
+          && matching_layer(&self.project, project, &picture.shot, part)
+            .is_some_and(|(id, _)| *scene == id)))
     {
       // Resolve the inspection center before hide/solo. A controller may be
       // disabled in the document, with no corresponding plane in the picture.
       pose.focus = layers
         .iter()
         .find(|l| l.layer == *selected)
-        .map(|l| {
-          if lighting.is_some() || l.mesh.is_some() {
-            l.inspection_box()
-          } else {
-            l.transform
-          }
-        })
+        .map(Observer::artwork_bounds)
         .or_else(|| {
           project
             .scene_pose(scene, *at)

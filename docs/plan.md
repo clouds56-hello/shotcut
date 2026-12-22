@@ -1135,3 +1135,11 @@ Use keyed blur and exposure on the filmed insert and a separate grade on the seq
 Reuse one drawing on two layers. Give each use its own name and find the correct layer by that name in the scene browser, current frame, inspector and timeline. Retain stable addresses through a rename and a simultaneous movement edit. Verify the selected rig pose and source remain the same. Clear one name and check the automatic fallback. Test the same operation on a shot overlay and a sequence overlay.
 
 In a layered cut, park the sequence in an observer view. Inspect a shot and a trimmed clip of it. Open Color from Canvas, trace the active grades and compare both pictures at a common instant. Check the contribution of a deeper insert, both scopes, a temporary bypass and the return path. Opening the color of a filmed input must leave the parent clock, working token and both documents intact. Recheck compact layouts using actual control bounds and scroll a clipped inspector before clicking.
+
+### Inspect a drawing placed through a filmed clip
+
+Select a small drawing on one side of a large transparent shot, then press F. The observer should bring the drawing to the center and enlarge it. Use projected part bounds in the inner shot, account for its crop, blur and screen overlays, then place the result through the outer layer. Preserve authored coordinates and selection across temporary layer spacing, playback, hide and solo. Use a stable distance for turning parts and leave room for a wide sheet. Return to the same overview on the second F.
+
+The V1 observer used a stable distance over a shot. Keep that principle for context and use the evaluated V2 scene for each selected subject. Check the result on the GPU for a flat stack, a tilted card and a large layer in a wide window. Include off-camera parts, an empty shot and an off-center pivot. Review the same transition in the native application.
+
+For a shot restaged between revisions, outline and follow the same part in both panes when its ID and source match. Evaluate each pose independently and keep the other overview when no such part exists. Check an unrelated layer reusing the same local ID and confirm that each shot still owns its own visibility and motion settings.

@@ -267,6 +267,9 @@ impl Visit<'_> {
         self.graph.layers.push(GuideLayer {
           scene: scene.clone(),
           layer: layer.layer.clone(),
+          artwork: crate::Observer::filmed_bounds(layer).map(|bounds| {
+            [[0., 0.], [1., 0.], [1., 1.], [0., 1.]].map(|uv| orbit.point(bounds.point(uv)))
+          }),
           outline: if layer.mesh.is_some() {
             [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
               .map(|uv| orbit.point(layer.transform.point(uv)))

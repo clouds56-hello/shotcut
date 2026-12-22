@@ -656,6 +656,10 @@ impl Graph {
             scene: scene.clone(),
             layer: layer.layer.clone(),
             outline,
+            artwork: Observer::filmed_bounds(layer).map(|bounds| {
+              [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+                .map(|uv| orbit.point(space.point(bounds.point(uv))))
+            }),
             back: None,
             mesh: layer.mesh.clone(),
           });

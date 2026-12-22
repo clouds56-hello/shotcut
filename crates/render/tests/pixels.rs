@@ -738,6 +738,9 @@ mod optics;
 #[path = "pixels/spacing.rs"]
 mod spacing;
 
+#[path = "pixels/framing.rs"]
+mod framing;
+
 #[path = "pixels/spatial.rs"]
 mod spatial;
 

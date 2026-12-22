@@ -214,8 +214,9 @@ fn draw_overlay(
               path(window, rect, sides.iter().copied(), 0x121a28ae, 2.8);
               path(window, rect, sides, 0xc5dcf7c4, 1.3);
             }
-            path(window, rect, ring(item.outline), 0x121a28ed, 4.);
-            path(window, rect, ring(item.outline), 0xf4f9ffff, 1.6);
+            let artwork = item.artwork.unwrap_or(item.outline);
+            path(window, rect, ring(artwork), 0x121a28ed, 4.);
+            path(window, rect, ring(artwork), 0xf4f9ffff, 1.6);
           }
         }
       }
@@ -1071,10 +1072,21 @@ impl Review {
                 }),
               );
           }
+          let selected = m.expanded_layer.as_ref().map(|part| {
+            if reference
+              && let Some(other) = &m.reference
+              && let Overlay::Scene(guides, _) = &image.overlay
+              && let Some(pair) =
+                crate::preview::matching_layer(&m.project, &other.project, &guides.shot, part)
+            {
+              return pair;
+            }
+            part.clone()
+          });
           surface.child(selected_surface(
             image,
             false,
-            m.expanded_layer.clone(),
+            selected,
             self.preview.monitor_paint(m, &self.transport, reference),
             self.image_zoom,
             hit,

@@ -1,8 +1,29 @@
 //! Scheduling for Scene inspection. One pair is on screen while the
 //! worker draws its replacement. The model holds the newest input, so
 //! later mouse moves need neither a queue of their own nor a cancellation.
-use super::{Model, Observer};
+use super::{Id, Model, Observer, Project};
 use std::time::{Duration, Instant};
+
+/// A shot can have been rebuilt on another stage. Pair its retained
+/// layers by identity and input. Names and local IDs alone are ambiguous.
+pub(crate) fn matching_layer(
+  from: &Project,
+  to: &Project,
+  shot: &Id,
+  part: &(Id, Id),
+) -> Option<(Id, Id)> {
+  let (scene, id) = part;
+  if from.shot(shot).ok()?.source != *scene {
+    return None;
+  }
+  let other = &to.shot(shot).ok()?.source;
+  let previous = from.get(scene).ok()?.object.layer(id)?;
+  let next = to.get(other).ok()?.object.layer(id)?;
+  if scene != other && previous.source != next.source {
+    return None;
+  }
+  Some((other.clone(), id.clone()))
+}
 
 /// The controls shared by both panes. Focus and motion bounds are
 /// evaluated independently in the pictures for each side.
@@ -75,6 +96,38 @@ impl Orbit {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_same_shot_can_retain_a_layer_when_rebuilt_on_a_new_stage() -> anyhow::Result<()> {
+    use review_core::{Edit, Time};
+    use serde_json::json;
+    let make = |stage: &str, input: &str| -> anyhow::Result<Project> {
+      let size = json!({"width":64,"height":32});
+      let duration = Time::seconds(1);
+      let edits: Vec<Edit> = serde_json::from_value(json!([
+        {"op":"create","id":input,"name":"Illustration","object":{"kind":"media","path":"panel.png","media":{"kind":"image","size":size}}},
+        {"op":"create","id":stage,"name":"Room","object":{"kind":"scene_2d","size":size,"duration":duration,
+          "layers":[{"id":"panel","source":input,"span":{"start":Time::ZERO,"duration":duration},"transform":size}]}},
+        {"op":"create","id":"view","name":"Through the doorway","object":{"kind":"shot","source":stage,"size":size,"duration":duration}}
+      ]))?;
+      Ok(Project::default().edit(&edits)?)
+    };
+    let a = make("flat", "art")?;
+    let b = make("set", "art")?;
+    let c = make("set", "other")?;
+    let shot = "view".parse::<Id>().unwrap();
+    let old = ("flat".parse().unwrap(), "panel".parse().unwrap());
+    let new = ("set".parse().unwrap(), "panel".parse().unwrap());
+    assert_eq!(matching_layer(&a, &b, &shot, &old).as_ref(), Some(&new));
+    assert_eq!(matching_layer(&b, &a, &shot, &new).as_ref(), Some(&old));
+    assert_eq!(matching_layer(&a, &c, &shot, &old), None);
+    assert_eq!(matching_layer(&a, &b, &shot, &new), None);
+    assert_eq!(
+      matching_layer(&a, &b, &"different".parse().unwrap(), &old),
+      None
+    );
+    Ok(())
+  }
 
   #[test]
   fn only_the_next_playback_slot_is_needed_between_turns() {
