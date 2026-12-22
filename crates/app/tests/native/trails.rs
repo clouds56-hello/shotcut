@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "trails/follow.rs"]
 mod follow;
+#[path = "trails/live.rs"]
+mod live;
 #[path = "trails/monitor.rs"]
 mod monitor;
 #[path = "trails/point.rs"]

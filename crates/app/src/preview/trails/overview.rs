@@ -57,6 +57,12 @@ impl Published {
 }
 
 impl Framing {
+  pub(super) fn reuse(&mut self, old: &Arc<super::Project>, want: &super::Choice<'_>) {
+    if let Some(side) = &mut self.sides[0] {
+      side.key.reuse(old, want);
+    }
+  }
+
   /// Publish both sides together. Keep the previous frame on screen
   /// until the new camera and surface are ready.
   pub(super) fn sync(&mut self, panes: &[Pane; 2], m: &Model) {

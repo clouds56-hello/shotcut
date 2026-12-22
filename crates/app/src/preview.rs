@@ -27,6 +27,7 @@ pub use budget::Quality;
 use budget::Screen;
 mod files;
 mod incoming;
+mod live;
 mod measurement;
 mod trace;
 mod trails;
@@ -106,6 +107,8 @@ pub(crate) enum Wake {
 pub(crate) enum FrameChange {
   Continue,
   Seek,
+  QueueOnly,
+  Refresh,
   Replace,
 }
 
@@ -968,6 +971,7 @@ pub struct Preview {
   delay_start: bool,
   batch: u64,
   latest: Option<Displayed>,
+  held: Option<live::Held>,
   framing: trails::overview::Framing,
   screen_time: trace::ScreenTime,
   pub thumbs: BTreeMap<Id, Image>,
@@ -1027,6 +1031,7 @@ impl Preview {
       delay_start: false,
       batch: 0,
       latest: None,
+      held: None,
       framing: Default::default(),
       screen_time: Default::default(),
       thumbs: BTreeMap::new(),
@@ -1074,8 +1079,7 @@ impl Preview {
   pub fn set_quality(&mut self, m: &Model, quality: Quality, playing: bool) {
     if self.quality != quality {
       self.quality = quality;
-      self.advance_epoch();
-      self.request(m, FrameChange::Continue, playing);
+      self.request(m, FrameChange::Refresh, playing);
     }
   }
 
@@ -1128,7 +1132,11 @@ impl Preview {
       || ((!playing || leaving_scrub) && now != self.target)
     {
       #[cfg(feature = "visual-tests")]
-      let holding_move = (demand == Demand::Scrub || change == FrameChange::Seek)
+      let holding_move = (demand == Demand::Scrub
+        || matches!(
+          change,
+          FrameChange::Seek | FrameChange::Refresh | FrameChange::QueueOnly
+        ))
         && self.delay_start
         && self.withheld == Some(self.epoch);
       self.advance_epoch();
@@ -1136,7 +1144,7 @@ impl Preview {
       if holding_move {
         self.withheld = Some(self.epoch);
       }
-      // A seek discards old work but the last complete picture can
+      // A seek or refresh retires queued work but the last complete picture can
       // remain on screen. Never relabel an error as a different shot.
       if change == FrameChange::Replace
         || self.latest.as_ref().is_some_and(|frame| {
@@ -1145,6 +1153,13 @@ impl Preview {
         })
       {
         self.latest = None;
+        self.held = None;
+      } else if change == FrameChange::QueueOnly
+        && let Some(front) = &mut self.latest
+      {
+        // The active shot survived the edit. Its lookahead did not.
+        front.epoch = self.epoch;
+        self.scheduled.insert(front.at);
       }
     }
     self.target = now;
@@ -1191,7 +1206,9 @@ impl Preview {
       Some(Wake::Turn)
     } else if demand == Demand::Scrub {
       Some(Wake::Scrub)
-    } else if !playing && (change == FrameChange::Seek || leaving_scrub) {
+    } else if !playing
+      && (matches!(change, FrameChange::Seek | FrameChange::Refresh) || leaving_scrub)
+    {
       Some(Wake::Seek)
     } else {
       None
@@ -1263,6 +1280,7 @@ impl Preview {
   fn present(&mut self, mut frame: Displayed, m: &Model) {
     frame.select_camera(m);
     self.presented += 1;
+    self.held = None;
     self.latest = Some(frame);
   }
 

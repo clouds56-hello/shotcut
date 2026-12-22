@@ -1351,6 +1351,7 @@ impl Review {
       "quality_menu":self.quality_menu && self.can_choose_quality(),
       "frame_member":p.shown_member(m,false),"reference_member":p.shown_member(m,true),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
+      "held_token":p.held_token(),
       "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"shown_a_at":p.shown_time(m,true),"shown_b_at":p.shown_time(m,false),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),

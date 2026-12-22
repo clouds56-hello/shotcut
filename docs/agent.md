@@ -35,6 +35,14 @@ edit_cut '{"op":"history"}'
 
 The example exercises an offline image reference. Frame evaluation returns a render plan and source times. Media decoding is a separate operation. Use fractional seconds for all times. Ranges include the in point and exclude the out point. The first sample has time `{"ticks":0,"scale":1}`.
 
+### Distinguish an applied edit from its displayed picture
+
+A native `view` can report the new working `token` before the next picture arrives. For a parked frame wait for the expected `token`, `ready: true`, the requested `shown_at` and no reported error. Check `motion_trails` separately if you need the full paths. The two monitors and their optical readings change together.
+
+While a compatible live edit renders, `held_token` is the older working token for the visible picture. It stays the same through successive edits until the new pair arrives. `shown_optics`, `shown_motion_point`, `point_follow` and `point_sampling` describe the displayed image. Use the current working token for writes. A null `held_token` alone does not indicate readiness. Ordinary seeks, resolution changes and switches to unrelated inputs can also be pending.
+
+A camera edit in another placement of the same sequence can retire old preloaded frames without requesting the visible picture. In this case the active shot remains ready and `presented` need not increase. Do not wait for a frame counter change to confirm such an edit.
+
 ## Commands
 
 Use `{"op":"operations"}` to discover exact names before sending a request. A direct call works without a project or working file. Send the same request to a running viewer to include its controls. A case-sensitive prefix narrows each group. For example, use `{"op":"operations","prefix":"compare"}` over the viewer socket or `{"op":"operations","prefix":"set_"}` to find edits.

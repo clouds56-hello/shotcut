@@ -678,18 +678,8 @@ impl Model {
     let visuals_changed = moved
       || old_cut.is_some() != new_cut.is_some()
       || old_cut.zip(new_cut).is_some_and(|(a, b)| {
-        a.size != b.size
-          || a.frame_duration != b.frame_duration
+        screen_changed(a, b, &affected)
           || a.shots != b.shots
-          || a.post != b.post
-          || b.post.iter().filter_map(Effect::grade).any(|(_, g)| {
-            g.active_table()
-              .is_some_and(|l| affected.contains(&l.source))
-          })
-          || b.post.iter().filter_map(Effect::overlay).any(|l| {
-            affected.contains(&l.source)
-              || matches!(&l.motion,Some(review_core::Motion::Asset{id}) if affected.contains(id))
-          })
           || b.shots.iter().any(|p| affected.contains(&p.shot))
       });
     let source_changed = self.source.as_ref().is_some_and(|id| affected.contains(id));
@@ -937,6 +927,25 @@ pub fn is_picture(p: &Project, id: &Id) -> bool {
 
 pub fn is_audio(p: &Project, id: &Id) -> bool {
   !is_picture(p, id) && p.source_sound(id).ok().flatten().is_some()
+}
+
+/// Changes that can reach every frame, regardless of active placement.
+pub(super) fn screen_changed(
+  a: &review_core::Sequence,
+  b: &review_core::Sequence,
+  affected: &BTreeSet<Id>,
+) -> bool {
+  a.size != b.size
+    || a.frame_duration != b.frame_duration
+    || a.post != b.post
+    || b.post.iter().filter_map(Effect::grade).any(|(_, g)| {
+      g.active_table()
+        .is_some_and(|l| affected.contains(&l.source))
+    })
+    || b.post.iter().filter_map(Effect::overlay).any(|l| {
+      affected.contains(&l.source)
+        || matches!(&l.motion,Some(review_core::Motion::Asset{id}) if affected.contains(id))
+    })
 }
 
 pub struct Refresh {

@@ -52,6 +52,7 @@ impl Review {
     let before_mode = self.model.view_mode();
     let paired = self.model.audio_pair();
     let was_a = self.audition == model::Audition::A;
+    let before = self.preview.before_edit(&self.model);
     match self.model.refresh(state) {
       Ok(effect) => {
         self.document_error = None;
@@ -89,10 +90,14 @@ impl Review {
         self.library.reconcile(&mut self.model);
         if effect.picture {
           self.pending_steps = 0;
-          self
-            .preview
-            .request(&self.model, FrameChange::Replace, self.transport.playing());
         }
+        self.preview.follow_edit(
+          &self.model,
+          before,
+          &effect,
+          &mut self.trails,
+          self.transport.playing(),
+        );
         self.thumbnails(Some(&effect.affected));
         let same_pair = paired
           && self.model.audio_pair()

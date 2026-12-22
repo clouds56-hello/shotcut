@@ -116,15 +116,16 @@ impl Choice<'_> {
 
 /// Only a scene exposed by the displayed shot has selectable parts.
 /// In the outer shot a filmed insert is a single flat image.
-fn selection<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Selection<'a>> {
+fn selection<'a>(m: &'a Model, p: &'a Preview, reference: bool) -> Option<Selection<'a>> {
   let still = p.latest.as_ref()?;
-  if still.epoch != p.epoch || !m.observing() {
+  if (still.epoch != p.epoch && p.held.is_none()) || !m.observing() {
     return None;
   }
   let Overlay::Scene(_, reading) = &p.image(reference)?.as_ref().ok()?.overlay else {
     return None;
   };
-  let mut selection = at_time(m, reference, still.at)?;
+  let graph = p.held.as_ref().map_or(&m.project, |old| &old.project);
+  let mut selection = with_project(m, reference, still.at, graph)?;
   if let Selection::Path(want) = &mut selection {
     want.reading = reading
       .as_ref()
@@ -134,15 +135,24 @@ fn selection<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Selection
   Some(selection)
 }
 
-fn choice<'a>(m: &'a Model, p: &Preview, reference: bool) -> Option<Choice<'a>> {
+fn choice<'a>(m: &'a Model, p: &'a Preview, reference: bool) -> Option<Choice<'a>> {
   selection(m, p, reference)?.path()
 }
 
 fn at_time(m: &Model, reference: bool, time: Time) -> Option<Selection<'_>> {
+  with_project(m, reference, time, &m.project)
+}
+
+fn with_project<'a>(
+  m: &'a Model,
+  reference: bool,
+  time: Time,
+  live: &'a Arc<Project>,
+) -> Option<Selection<'a>> {
   let graph = if reference {
     &m.reference.as_ref()?.project
   } else {
-    &m.project
+    live
   };
   let (scope, at, owner, filming) = if let Some(id) = &m.source {
     let film = graph.filmed_input(id);
@@ -353,7 +363,33 @@ impl Trail {
     self.data.samples.get(sample)
   }
 }
+impl Key {
+  fn reuse(&mut self, old: &Arc<Project>, want: &Choice<'_>) {
+    if self.graph.ptr_eq(&Arc::downgrade(old))
+      && self.scope == want.scope
+      && self.target == want.target
+    {
+      self.graph = Arc::downgrade(want.graph);
+    }
+  }
+}
+
 impl Trails {
+  /// The entire active shot, including its motion, survived the edit.
+  /// Transfer the numeric path and its projected bounds together.
+  pub(super) fn reuse(&mut self, m: &Model, p: &mut Preview, old: &Arc<Project>) {
+    if !m.observing() || !m.motion_trails {
+      return;
+    }
+    let Some(want) = p.at().and_then(|at| at_time(m, false, at)?.path()) else {
+      return;
+    };
+    if let Some(key) = &mut self.panes[0].key {
+      key.reuse(old, &want);
+    }
+    p.framing.reuse(old, &want);
+  }
+
   pub fn path_message(&self, m: &Model, p: &Preview, reference: bool) -> Option<&str> {
     let want = match selection(m, p, reference)? {
       Selection::MissingPart => return Some("No match"),

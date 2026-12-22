@@ -331,6 +331,10 @@ Check failure on a changed candidate, a competing edit and a mixed import contai
 
 A rename, an unrelated import or an independent history update must leave playback and buffered pictures alone. New camera settings must replace affected pictures without restarting unchanged music. When the time mapping or sound changes, rebuild just the required clocks and waveforms. A lost history connection must leave the working document editable and show its detached state. Verify that new checkpoint names and branch heads appear on a parked window, that another project's history cannot be compared, and that the original history reconnects without a new edit.
 
+If another editor changes the lens or moves a layer in the shot you are watching, the last complete picture stays visible until the update arrives. Look for the amber refresh icon above the picture. In a comparison, B shows **Updating…** while you are still looking at the previous pair. Its mark and lens readings stay with it. Wait for the new picture before picking another point. Switching inputs or replacing the underlying recording clears the old picture.
+
+An edit in another shot can replace the upcoming frames without disturbing the one on screen. During a transition, either shot can change the picture even if the other side is selected in the inspector.
+
 ### Find the shots that changed
 
 Open **History** and choose the revision to compare. The viewer stays at the frame you are watching. The amber count shows shots with picture edits in the current sequence. The counts beside the sequence name and **All** refer to individual changes. Several changed objects, camera controls and layers can belong to a single shot.

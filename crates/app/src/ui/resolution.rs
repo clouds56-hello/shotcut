@@ -50,17 +50,27 @@ impl Review {
       _ => self.display_scale(),
     };
     let magnified = displayed != Scale::Fit;
-    let color = if active || magnified || self.preview.quality != Quality::Standard {
+    let updating = self.preview.held_token().is_some();
+    let color = if updating {
+      AMBER
+    } else if active || magnified || self.preview.quality != Quality::Standard {
       MINT
     } else {
       SOFT
     };
+    let hint = if updating {
+      "Updating · Showing the previous picture and its readings"
+    } else {
+      "Preview resolution"
+    };
+    let icon = if updating {
+      Icon::Refresh
+    } else {
+      Icon::Monitor
+    };
     icons::menu_trigger(
       "monitor-resolution",
-      format!(
-        "Preview resolution · {label} · {caption} · {}",
-        displayed.label()
-      ),
+      format!("{hint} · {label} · {caption} · {}", displayed.label()),
       self.quality_menu,
     )
     .h(px(29.))
@@ -70,10 +80,7 @@ impl Review {
     .rounded(px(5.))
     .when(active, |b| b.bg(rgb(SELECTED)))
     .hover(|s| s.bg(rgb(HOVER)))
-    .child(self.trace_control(
-      "quality",
-      div().size(px(16.)).child(Icon::Monitor.draw(color, 16.)),
-    ))
+    .child(self.trace_control("quality", div().size(px(16.)).child(icon.draw(color, 16.))))
     .when(
       width
         > if magnified || self.model.picture_point() {
@@ -85,7 +92,13 @@ impl Review {
         && !self.preview.showing_transition()
         && !self.model.observing()
         && actual.as_ref().is_some_and(|v| v.len() < 18),
-      |b| b.child(mono(caption.to_owned(), color, 11.)),
+      |b| {
+        b.child(mono(
+          if updating { "Updating…" } else { caption }.to_owned(),
+          color,
+          11.,
+        ))
+      },
     )
     .when(magnified, |b| {
       b.child(mono(displayed.label(), color, 11.).flex_none())

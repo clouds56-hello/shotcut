@@ -855,7 +855,9 @@ impl Review {
       self.trace_control(key, value.draw(reference, compact_point))
     };
     if let Some(other) = &m.reference {
+      let updating = !reference && self.preview.held_token().is_some();
       let choice = match (&other.source, reference) {
+        (_, false) if updating => "Updating…".into(),
         (ReferenceSource::ShotCameras { .. }, side) => self.shot_camera_label(side),
         (ReferenceSource::ShotOriginal { .. }, side) => self.original_label(side),
         (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {
@@ -957,7 +959,7 @@ impl Review {
       } else {
         choice
       };
-      let notice = self.solo_notice(reference);
+      let notice = self.solo_notice(reference).filter(|_| !updating);
       let title = if let Some(reason) = notice {
         if width < 585. {
           reason.to_owned()
@@ -1030,7 +1032,11 @@ impl Review {
           .child(icons::hinted(
             strong(
               title,
-              if notice.is_some() { AMBER } else { TEXT },
+              if updating || notice.is_some() {
+                AMBER
+              } else {
+                TEXT
+              },
               if width < 585. { 11. } else { 12. },
             ),
             title_id,

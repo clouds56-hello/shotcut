@@ -27,7 +27,9 @@ impl ScenePick {
   ) -> Option<Box<Self>> {
     let m = &v.model;
     let scene = m.inspected_scene()?.clone();
-    if !m.observing() || m.reference_only() {
+    // The live graph may have moved this part since the held surface
+    // was drawn. Let the drag orbit but do not pick through that image.
+    if v.preview.held_token().is_some() || !m.observing() || m.reference_only() {
       return None;
     }
     Some(Box::new(Self {
