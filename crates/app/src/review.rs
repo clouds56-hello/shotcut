@@ -1329,6 +1329,7 @@ impl Review {
       "shown_zoom":{"a":p.shown_zoom(true),"b":p.shown_zoom(false)},
       "shown_optics":{"a":p.shown_optics(true),"b":p.shown_optics(false)},
       "shown_motion_point":{"a":p.shown_motion_point(m,true),"b":p.shown_motion_point(m,false)},
+      "point_follow":p.point_follow(m),
       "shown_transition":{"a":p.shown_transition(true),"b":p.shown_transition(false)},
       "shown_shot_cameras":p.shown_cameras(),
       "can_compare_shot_original":m.can_compare_shot_original(),
@@ -1877,6 +1878,9 @@ impl Review {
           "choose a picture in Camera or Canvas to inspect pixels"
         );
         self.image_zoom.select(scale, center)?;
+        if self.model.point_scale().is_some() {
+          self.model.stop_following();
+        }
         self.quality_menu = false;
         self.cancel_pan();
       }
@@ -2121,7 +2125,38 @@ impl Review {
         reframe = self.model.frame_layer;
       }
       ClearMotionPoint {} => {
+        self.cancel_pan();
         self.model.motion_point = None;
+      }
+      FollowPoint { enabled, scale } => {
+        use crate::magnify::Scale;
+        if enabled {
+          ensure!(
+            self.model.picture_point() && self.can_zoom_monitor(),
+            "Option-click a picture layer in Scene and open Camera or Canvas first"
+          );
+          let scale = scale
+            .or(self.model.point_scale())
+            .unwrap_or(match self.image_zoom.scale {
+              Scale::Fit => Scale::Double,
+              current => current,
+            });
+          ensure!(
+            scale != Scale::Fit,
+            "Choose actual, double or quad for following a point"
+          );
+          self
+            .model
+            .motion_point
+            .as_mut()
+            .context("Mark a point in Scene first")?
+            .follow = Some(scale);
+        } else {
+          ensure!(scale.is_none(), "Omit scale when stopping point follow");
+          self.model.stop_following();
+        }
+        self.cancel_pan();
+        self.quality_menu = false;
       }
       FrameLayer { enabled } => {
         ensure!(
@@ -2729,7 +2764,9 @@ impl Review {
       if !linked_input && prior_subject != self.model.subject() {
         self.library.frame_scroll = Default::default();
       }
-      self.image_zoom = Default::default();
+      if prior_subject != self.model.subject() || self.model.point_scale().is_none() {
+        self.image_zoom = Default::default();
+      }
       self.drag = None;
       self.quality_menu = false;
       self.proxies.close();

@@ -20,6 +20,10 @@ impl Review {
     self.can_choose_quality() && !self.model.observing()
   }
 
+  fn display_scale(&self) -> Scale {
+    self.model.point_scale().unwrap_or(self.image_zoom.scale)
+  }
+
   fn monitor_dimensions(&self) -> Option<String> {
     let a = self.preview.monitor_size(true);
     let b = self.preview.monitor_size(false);
@@ -37,7 +41,7 @@ impl Review {
     let label = self.preview.quality.label();
     let caption = actual.as_deref().unwrap_or("Preparing picture");
     let active = self.quality_menu;
-    let magnified = self.image_zoom.scale != Scale::Fit;
+    let magnified = self.display_scale() != Scale::Fit;
     let color = if active || magnified || self.preview.quality != Quality::Standard {
       MINT
     } else {
@@ -47,7 +51,7 @@ impl Review {
       "monitor-resolution",
       format!(
         "Preview resolution · {label} · {caption} · {}",
-        self.image_zoom.scale.label()
+        self.display_scale().label()
       ),
       self.quality_menu,
     )
@@ -72,7 +76,7 @@ impl Review {
       |b| b.child(mono(caption.to_owned(), color, 11.)),
     )
     .when(magnified, |b| {
-      b.child(mono(self.image_zoom.scale.label(), color, 11.).flex_none())
+      b.child(mono(self.display_scale().label(), color, 11.).flex_none())
     })
     .when(width > 510., |b| b.child(Icon::Down.draw(color, 11.)))
     .on_click(cx.listener(|v, _, _, c| {
@@ -140,7 +144,7 @@ impl Review {
     if self.can_zoom_monitor() {
       let mut choices = row().w_full().gap_1().px_2().pb_1();
       for (index, scale) in Scale::ALL.into_iter().enumerate() {
-        let selected = self.image_zoom.scale == scale;
+        let selected = self.display_scale() == scale;
         choices = choices.child(
           clickable(("display-scale", index), scale.description())
             .h(px(26.))
@@ -155,9 +159,16 @@ impl Review {
             ))
             .on_click(cx.listener(move |v, _, w, c| {
               v.apply(
-                Action::MonitorZoom {
-                  scale,
-                  center: None,
+                if v.model.point_scale().is_some() && scale != Scale::Fit {
+                  Action::FollowPoint {
+                    enabled: true,
+                    scale: Some(scale),
+                  }
+                } else {
+                  Action::MonitorZoom {
+                    scale,
+                    center: None,
+                  }
                 },
                 w,
                 c,
@@ -174,7 +185,9 @@ impl Review {
             .child(strong("Display", TEXT, 12.))
             .child(space())
             .child(txt(
-              if self.image_zoom.scale == Scale::Fit {
+              if self.model.point_scale().is_some() {
+                "Stop following   F"
+              } else if self.image_zoom.scale == Scale::Fit {
                 "Actual pixels   Z"
               } else {
                 "Drag to pan  ·  Fit   Z"

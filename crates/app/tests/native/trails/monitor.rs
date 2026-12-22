@@ -1,7 +1,7 @@
 use super::*;
 use review_core::Time;
 
-fn mark(app: &Hidden, layer: &str, uv: [f64; 2]) -> Result<Value> {
+pub(super) fn mark(app: &Hidden, layer: &str, uv: [f64; 2]) -> Result<Value> {
   app.send(json!({"op":"motion_point","scene":"crossing","layer":layer,"uv":uv}))?;
   app.wait(|v| settled(v) && v["motion_trails"]["b"]["marked"] == true)
 }
@@ -116,8 +116,11 @@ fn read_contributing_placements_through_a_dissolve_and_a_wipe() -> Result<()> {
   let shown = &pair["shown_motion_point"]["b"];
   check(&scene["motion_trails"]["b"], shown, false);
   assert_eq!(shown["weight"], 0.5);
+  key("f")?;
+  assert_eq!(app.ready()?["point_follow"]["b"], shown["image"]);
   select("dawn")?;
-  assert!(app.ready()?["shown_motion_point"]["b"].is_null());
+  let gap = app.ready()?;
+  assert!(gap["shown_motion_point"]["b"].is_null() && gap["point_follow"]["b"].is_null());
   select("valley")?;
   assert_eq!(app.ready()?["shown_motion_point"]["b"], *shown);
   // Both lenses see the same stage. Only the outgoing one contributes
@@ -134,6 +137,7 @@ fn read_contributing_placements_through_a_dissolve_and_a_wipe() -> Result<()> {
   assert_eq!(mark["shot_at"], json!(Time::millis(3250)));
   assert!(mark["image"][0].as_f64().unwrap() > 0.55);
   assert_eq!(mark["weight"], 1.);
+  assert_eq!(previous["point_follow"]["b"], mark["image"]);
   app.capture("outgoing")?;
   select("passengers")?;
   assert!(app.ready()?["shown_motion_point"]["b"].is_null());
@@ -161,6 +165,8 @@ fn use_the_film_clock_inside_a_trim_and_no_lens_on_its_raw_stage() -> Result<()>
   check(&clip["motion_trails"]["b"], point, false);
   assert_eq!(point["shot"], "detail");
   assert_eq!(point["shot_at"], json!(Time::millis(750)));
+  key("f")?;
+  assert_eq!(app.ready()?["point_follow"]["b"], point["image"]);
   key("2")?;
   check(
     &clip["motion_trails"]["b"],
@@ -180,10 +186,13 @@ fn use_the_film_clock_inside_a_trim_and_no_lens_on_its_raw_stage() -> Result<()>
       && bare["gate"].is_null()
       && bare["depth"].is_null()
   );
+  assert!(raw["point_follow"].is_null());
   app.capture("raw")?;
   app.send(json!({"op":"source_back"}))?;
   key("1")?;
-  assert_eq!(app.ready()?["shown_motion_point"]["b"], *point);
+  let saved = app.ready()?;
+  assert_eq!(saved["shown_motion_point"]["b"], *point);
+  assert_eq!(saved["point_follow"]["b"], point["image"]);
   assert_eq!(documents(&project)?, bytes);
   app.quit()
 }

@@ -95,6 +95,10 @@ pub struct MotionPoint {
   /// Filmed output stays clean until requested, independent of spatial guides.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub camera: bool,
+  /// Preserve a reversible display choice with this mark and its parent
+  /// route. Camera and Canvas use independent centers for A and B.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub follow: Option<crate::magnify::Scale>,
 }
 
 impl MotionPoint {
@@ -137,6 +141,7 @@ impl Model {
       input: part.source.clone(),
       uv,
       camera: false,
+      follow: None,
     };
     self.select_part((scene, layer));
     self.motion_point = Some(mark);

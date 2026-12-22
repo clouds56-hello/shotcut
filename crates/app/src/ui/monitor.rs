@@ -10,7 +10,7 @@ mod spacing;
 mod trails;
 mod transitions;
 mod transport;
-use crate::magnify::{Frame, Pan, Scale, Zoom};
+use crate::magnify::{Align as PictureAlign, Frame, Pan, Scale, Zoom};
 use std::{cell::Cell, rc::Rc};
 type PointerFrame = Rc<Cell<Option<Frame>>>;
 use super::*;
@@ -267,7 +267,11 @@ pub(super) fn still(image: Still) -> impl IntoElement {
 pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
   selected_surface(
     image,
-    cover,
+    if cover {
+      PictureAlign::Cover
+    } else {
+      PictureAlign::Inside
+    },
     Default::default(),
     None,
     Zoom::default(),
@@ -284,7 +288,7 @@ struct Highlights {
 
 fn selected_surface(
   image: Still,
-  cover: bool,
+  align: PictureAlign,
   highlights: Highlights,
   paint: Option<crate::preview::Paint>,
   zoom: Zoom,
@@ -293,7 +297,7 @@ fn selected_surface(
   canvas(
     |_, _, _| (),
     move |bounds, _, window, _| {
-      let Some(layout) = zoom.frame(bounds, image.size, window.scale_factor(), cover) else {
+      let Some(layout) = zoom.frame(bounds, image.size, window.scale_factor(), align) else {
         return;
       };
       if let Some(hit) = hit {
@@ -399,23 +403,88 @@ impl Review {
     })
   }
 
+  fn follow_button(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    let pair = self.model.reference.is_some();
+    let follow = self.preview.point_follow(&self.model);
+    let (status, tip, color) = match follow {
+      None => (
+        "",
+        "Center each picture on the marked point    F    ·    Toggle guides    G",
+        TEXT,
+      ),
+      Some(f) if f.b.is_some() && (!pair || f.a.is_some()) => (
+        "Following",
+        "Stop following the point and restore the previous view    F",
+        MINT,
+      ),
+      Some(f) if f.a.is_some() => (
+        "A only",
+        "Only A shows the marked point. B is fitted. Stop following    F",
+        AMBER,
+      ),
+      Some(f) if f.b.is_some() => (
+        "B only",
+        "Only B shows the marked point. A is fitted. Stop following    F",
+        AMBER,
+      ),
+      Some(_) => (
+        "No point",
+        "The marked point is out of view. Showing the full picture. Stop following    F",
+        AMBER,
+      ),
+    };
+    let active = follow.is_some();
+    let show_text =
+      active && (width >= 385. && !self.preview.showing_transition() || width >= 685.);
+    let button = clickable("follow-point", tip)
+      .h(px(29.))
+      .flex_none()
+      .justify_center()
+      .gap_1()
+      .rounded(px(5.))
+      .px(px(6.5))
+      .when(active, |b| b.bg(rgb(SELECTED)))
+      .hover(|b| b.bg(rgb(HOVER)))
+      .child(Icon::Focus.draw(color, 16.))
+      .when(show_text, |b| {
+        b.child(
+          div()
+            .w(px(54.))
+            .flex_none()
+            .child(strong(status, color, 11.)),
+        )
+      })
+      .on_click(cx.listener(move |v, _, w, c| {
+        v.apply(
+          Action::FollowPoint {
+            enabled: !active,
+            scale: None,
+          },
+          w,
+          c,
+        )
+      }));
+    self.trace_control("follow-point", div().flex_none().child(button))
+  }
+
   fn view_toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let views = m.viewpoints();
     let multiple = views.modes().len() > 1;
     let near_join = self.preview.showing_transition();
-    let narrow = width
-      < if m.source.is_some() && multiple {
-        890.
-      } else if m.reference.is_some() {
-        // Leave room for two different blends without changing the
-        // size of the view buttons as playback crosses a cut.
-        if m.observing() { 812. } else { 640. }
-      } else if m.observing() {
-        668.
-      } else {
-        500.
-      };
+    let narrow = m.picture_point() && width < 755.
+      || width
+        < if m.source.is_some() && multiple {
+          890.
+        } else if m.reference.is_some() {
+          // Leave room for two different blends without changing the
+          // size of the view buttons as playback crosses a cut.
+          if m.observing() { 812. } else { 640. }
+        } else if m.observing() {
+          668.
+        } else {
+          500.
+        };
     let mut bar = row()
       .flex_none()
       .h(px(self.layout.heights(m).toolbar()))
@@ -597,6 +666,9 @@ impl Review {
           enabled: !m.frame_layer,
         },
       ));
+    }
+    if m.picture_point() && self.can_zoom_monitor() {
+      bar = bar.child(self.follow_button(width, cx));
     }
     if m.guide_view() {
       let on = m.visible_guides();
@@ -1085,6 +1157,10 @@ impl Review {
           } else if !m.guides && !matches!(&image.overlay, Overlay::Framing(_)) {
             image.overlay = Overlay::None;
           }
+          let follow = self.preview.point_follow(m);
+          let (zoom, align) = follow.map_or((self.image_zoom, PictureAlign::Inside), |f| {
+            f.display(reference)
+          });
           let mut hit: Option<PointerFrame> = None;
           if m.observing()
             && let Overlay::Scene(guides, _) = &frame.overlay
@@ -1107,7 +1183,7 @@ impl Review {
             let layout = PointerFrame::default();
             hit = Some(layout.clone());
             surface = surface
-              .when(self.image_zoom.scale != Scale::Fit, |s| s.cursor_grab())
+              .when(zoom.scale != Scale::Fit, |s| s.cursor_grab())
               .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
@@ -1118,16 +1194,20 @@ impl Review {
                     return;
                   };
                   if e.click_count == 2 {
-                    v.apply(
+                    let action = if follow.is_some() {
+                      Action::FollowPoint {
+                        enabled: false,
+                        scale: None,
+                      }
+                    } else {
                       Action::MonitorZoom {
-                        scale: v.image_zoom.scale.toggle(),
+                        scale: zoom.scale.toggle(),
                         center: Some(center),
-                      },
-                      w,
-                      c,
-                    );
+                      }
+                    };
+                    v.apply(action, w, c);
                   } else {
-                    v.drag = Pan::begin(layout, e.position, v.image_zoom).map(Drag::Pan);
+                    v.drag = Pan::begin(layout, e.position, zoom).map(Drag::Pan);
                   }
                 }),
               );
@@ -1138,7 +1218,7 @@ impl Review {
           };
           surface.child(selected_surface(
             image,
-            false,
+            align,
             Highlights {
               active: selected,
               trail: self.trails.get(m, &self.preview, reference),
@@ -1148,7 +1228,7 @@ impl Review {
                 .map(|mark| mark.image.map(|v| v as f32)),
             },
             self.preview.monitor_paint(m, &self.transport, reference),
-            self.image_zoom,
+            zoom,
             hit,
           ))
         }
@@ -1213,6 +1293,18 @@ impl Review {
         }
       };
     }
+    let surface = if m.picture_point() {
+      self.trace_control(
+        if reference {
+          "point-pane-a"
+        } else {
+          "point-pane-b"
+        },
+        surface,
+      )
+    } else {
+      surface
+    };
     pane
       .child(surface)
       .when(scene_caption, |b| {

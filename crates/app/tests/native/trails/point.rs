@@ -166,6 +166,7 @@ fn inspect_the_same_grid_coordinate_through_a_new_stage_and_a_focus_change() -> 
     );
   }
   app.capture("pair-camera")?;
+  super::follow::compare_while_paused(&app, &camera)?;
   mode("canvas")?;
   let canvas = app.ready()?;
   for side in ["a", "b"] {

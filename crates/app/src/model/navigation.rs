@@ -429,6 +429,20 @@ impl Model {
       }
   }
 
+  pub fn point_scale(&self) -> Option<crate::magnify::Scale> {
+    self
+      .motion_point
+      .as_ref()?
+      .follow
+      .filter(|scale| *scale != crate::magnify::Scale::Fit && self.picture_point())
+  }
+
+  pub fn stop_following(&mut self) {
+    if let Some(point) = self.motion_point.as_mut() {
+      point.follow = None;
+    }
+  }
+
   pub fn camera_point(&self) -> bool {
     self.view_mode() == Mode::Camera && self.picture_point()
   }

@@ -109,8 +109,17 @@ impl Review {
       None => {}
       Some(Drag::Scrub { .. }) => self.scrub_to(position.x, w, c),
       Some(Drag::Pan(pan)) => {
+        let release = self.model.point_scale().is_some();
+        if release {
+          // A click and the first press of a double-click leave the
+          // moving center in place. A drag takes over from that pane.
+          if !pan.dragged(position) {
+            return;
+          }
+          self.model.stop_following();
+        }
         let next = pan.moved(position);
-        if next != self.image_zoom {
+        if release || next != self.image_zoom {
           self.image_zoom = next;
           c.notify();
         }

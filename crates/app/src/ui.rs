@@ -429,6 +429,15 @@ impl Review {
         self.new_comment(false, window, cx);
         return;
       }
+      (false, "escape" | "z") if self.model.point_scale().is_some() => {
+        if event.is_held || self.drag.is_some() {
+          return;
+        }
+        Action::FollowPoint {
+          enabled: false,
+          scale: None,
+        }
+      }
       (false, "z") if self.can_zoom_monitor() => Action::MonitorZoom {
         scale: self.image_zoom.scale.toggle(),
         center: None,
@@ -484,6 +493,20 @@ impl Review {
       (false, "p") if !shift_only && self.can_show_trails() => Action::MotionTrails {
         enabled: !self.model.motion_trails || !self.model.guides,
       },
+      (false, "f")
+        if self.model.picture_point()
+          && self.can_zoom_monitor()
+          && !event.keystroke.modifiers.alt
+          && !event.keystroke.modifiers.control =>
+      {
+        if event.is_held || self.drag.is_some() {
+          return;
+        }
+        Action::FollowPoint {
+          enabled: self.model.point_scale().is_none(),
+          scale: None,
+        }
+      }
       (false, "f") if self.model.observing() && self.model.selected_part().is_some() => {
         Action::FrameLayer {
           enabled: !self.model.frame_layer,

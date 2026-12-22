@@ -242,6 +242,10 @@ pub enum Action {
     uv: [f64; 2],
   },
   ClearMotionPoint {},
+  FollowPoint {
+    enabled: bool,
+    scale: Option<crate::magnify::Scale>,
+  },
   FrameLayer {
     enabled: bool,
   },

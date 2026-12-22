@@ -1235,3 +1235,9 @@ Verify a shot rebuilt on a stage with the same name, a filmed range, an unrelate
 V1 returned a manually maintained set of names and capability flags. V2 derives native actions, project requests and transaction edits from their respective wire enums. Inspect names by prefix without opening a project. Route by the exact top-level tag before decoding the original bytes. Keep duplicate fields visible to validation and allow a failed batch to identify its first unreadable edit. Retain V2's fractional times in argument hints. V1 also kept pointer scrubbing local. Only a live drag can continue a scrub, while an explicit seek interrupts it.
 
 Check the standalone binary and the private connection. An invalid comparison mode should identify the accepted settings while the picture, alignment, working token and documents stay fixed. Check malformed input, a failed edit inside a batch, ambiguous tags, direct-only paths, normal commands after each failure and feature-gated controls in both build configurations.
+
+### Compare sharpness on the same marked detail
+
+V1 shared a center across comparison panes and clipped the picture after magnification. Keep that default and the display pixel scale. On request, center the already displayed projection separately in each pane. Allow space beyond a picture edge to keep both points aligned. Keep the previous manual framing independent. When a side loses the point, show its whole picture and indicate which side can still follow. Read each center even with guides hidden.
+
+Check moving mesh details near an edge at multiple display densities, unequal cameras, overlap ownership, a masked layer, a filmed range and raw Canvas. Compare crosshair pixels to the actual center of each painted pane. Hold the renderer, change the magnification, hide guides and restore the prior picture. Exercise playback, a manual drag, source return, clearing, local resume and unchanged project files.

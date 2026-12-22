@@ -674,6 +674,17 @@ In Camera and Canvas, read `view.shown_motion_point.a` and `.b`. The readings fo
 
 A hidden guide, a missing surface, a masked layer, a noncontributing placement or a point outside the displayed image returns null. The full path and comparison offset remain in Scene. Switching the crosshair on or off reuses the displayed image. Clearing it restores the initial Camera preference for the next point.
 
+To inspect sharpness at the same piece of artwork in two versions, use `follow_point` in Camera or Canvas after marking a detail in Scene. The previous manual zoom is retained separately. Start with the current scale or double when fitted. The optional scale while enabled can be `actual`, `double` or `quad`.
+
+```json
+{"op":"follow_point","enabled":true,"scale":"double"}
+{"op":"guides","visible":false}
+{"op":"view"}
+{"op":"follow_point","enabled":false}
+```
+
+While following, `view.point_follow` reports `scale` and the independent centers `a` and `b` in normalized image coordinates. A null center means that side has no projected point and displays the whole image when available. The object is null when following is inactive. Each center follows its displayed frame even when guides are hidden. `monitor_zoom` retains the manual setting. An explicit `monitor_zoom` request takes over and ends following in this view. The mark remembers its scale when returning from Scene or a nested input. Camera settings, the measured offset and the export are independent of this display choice.
+
 The native socket also accepts `{"op":"motion_trails","enabled":true}` in [Scene](review.md#inspect-a-moving-subject). In `view.motion_trails`, A and B report their own scope, sample count and `exact` reading for the current picture. While a new path is pending, avoid using a previous placement's values. `show_part` includes the reviewer's temporary visibility choice. This display state is independent of an edit or export.
 
 ## Focus the taking camera

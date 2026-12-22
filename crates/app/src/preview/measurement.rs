@@ -168,11 +168,30 @@ impl Preview {
   /// Guard a retained surface against a new choice or a clear while
   /// the next picture is in flight. There is no second overlay in Scene.
   pub(crate) fn shown_motion_point(&self, m: &Model, reference: bool) -> Option<&ShownPoint> {
-    let selected = m.motion_point.as_ref()?;
-    if !m.picture_point() || !m.visible_guides() || reference && m.reference.is_none() {
+    if !m.visible_guides() {
       return None;
     }
-    self.current_slot()?;
+    self.projected_mark(m, reference)
+  }
+
+  pub(crate) fn point_follow(&self, m: &Model) -> Option<crate::magnify::Follow> {
+    let scale = m.point_scale()?;
+    let center = |side| self.projected_mark(m, side).map(|p| p.image);
+    Some(crate::magnify::Follow {
+      scale,
+      a: center(true),
+      b: center(false),
+    })
+  }
+
+  fn projected_mark(&self, m: &Model, reference: bool) -> Option<&ShownPoint> {
+    let selected = m.motion_point.as_ref()?;
+    if !m.picture_point() || reference && m.reference.is_none() {
+      return None;
+    }
+    // A seek or quality change retires the clock before the old pair
+    // leaves the screen. Keep its matching guide and center with its
+    // own image. A new subject clears the displayed pair on replacement.
     let mark = self.details(reference)?.mark.as_deref()?;
     let (scene, layer) = m.expanded_layer.as_ref()?;
     (mark.mode == m.view_mode()
