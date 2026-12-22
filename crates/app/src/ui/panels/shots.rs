@@ -23,6 +23,26 @@ pub(super) fn opacity_field(authored: f64, now: f64) -> Div {
   field("Opacity", value)
 }
 
+fn post_value(name: &'static str, v: &review_core::PostValue, value: String) -> Div {
+  let count = v.keys().len();
+  if count == 0 {
+    field(name, value)
+  } else {
+    field(format!("{name} · {count} keys"), value)
+  }
+}
+
+fn blend_field(layer: &Layer) -> Option<Div> {
+  (layer.blend != review_core::BlendMode::Normal
+    || layer.blend_space != review_core::BlendSpace::Linear)
+    .then(|| {
+      field(
+        "Blend",
+        format!("{:?} · {}", layer.blend, layer.blend_space.label()),
+      )
+    })
+}
+
 impl Review {
   pub(super) fn scene_details(
     &self,
@@ -118,8 +138,8 @@ impl Review {
         let mut readout = column()
           .flex_none()
           .child(opacity_field(layer.opacity, sample.opacity));
-        if layer.blend != review_core::BlendMode::Normal {
-          readout = readout.child(field("Blend", format!("{:?}", layer.blend)));
+        if let Some(blend) = blend_field(layer) {
+          readout = readout.child(blend);
         }
         if let Some(mesh) = &sample.mesh {
           readout = readout.child(
@@ -215,11 +235,21 @@ impl Review {
     let mask = self.model.visibility.mask(&self.model.project, owner);
     for effect in current {
       effects = effects.child(match effect {
-        Effect::Grade { id, grade } => self.grade_row(owner, id, grade, cx),
-        Effect::Exposure { stops } => field("Exposure", format!("{stops:+.2} EV")),
-        Effect::Saturation { amount } => field("Saturation", format!("{:.0}%", amount * 100.)),
-        Effect::Contrast { amount } => field("Contrast", format!("{:.0}%", amount * 100.)),
-        Effect::Blur { sigma } => field("Gaussian blur", format!("{sigma} px")),
+        Effect::Grade { id, grade } => self.grade_row(owner, id, grade, at, cx),
+        Effect::Exposure { stops } => {
+          post_value("Exposure", stops, format!("{:+.2} EV", stops.at(at)))
+        }
+        Effect::Saturation { amount } => post_value(
+          "Saturation",
+          amount,
+          format!("{:.0}%", amount.at(at) * 100.),
+        ),
+        Effect::Contrast { amount } => {
+          post_value("Contrast", amount, format!("{:.0}%", amount.at(at) * 100.))
+        }
+        Effect::Blur { sigma } => {
+          post_value("Gaussian blur", sigma, format!("{:.2} px", sigma.at(at)))
+        }
         Effect::Overlay { layer } => self.layer_row(
           LayerRow {
             owner,
@@ -451,11 +481,10 @@ impl Review {
       None => line,
       Some(note) => column().flex_none().child(line).child(note),
     };
-    let line = if z.is_none() && layer.blend != review_core::BlendMode::Normal {
-      column()
-        .flex_none()
-        .child(line)
-        .child(field("Blend", format!("{:?}", layer.blend)))
+    let line = if z.is_none()
+      && let Some(field) = blend_field(layer)
+    {
+      column().flex_none().child(line).child(field)
     } else {
       line
     };

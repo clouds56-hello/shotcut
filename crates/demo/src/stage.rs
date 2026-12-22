@@ -28,6 +28,7 @@ impl Parts {
   ) -> &mut Layer {
     self.0.push(Layer {
       blend: Default::default(),
+      blend_space: Default::default(),
       time_map: Default::default(),
       id: id(key),
       source: id(asset),

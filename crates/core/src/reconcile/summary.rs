@@ -32,6 +32,7 @@ impl Part {
       Self::TimeMap => "Input timing",
       Self::Mesh => "Deformation",
       Self::Material => "Material",
+      Self::BlendSpace => "Blend space",
       Self::Blend => "Blend mode",
       Self::Opacity => "Opacity",
       Self::Visibility => "Visibility",

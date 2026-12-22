@@ -123,6 +123,8 @@ pub enum Edit {
     id: Id,
     layer: Id,
     blend: crate::BlendMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blend_space: Option<crate::BlendSpace>,
   },
   SetOpacity {
     id: Id,
@@ -503,7 +505,14 @@ impl Project {
           .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
         match edit {
           Edit::SetTransform { transform, .. } => item.transform = *transform,
-          Edit::SetBlend { blend, .. } => item.blend = *blend,
+          Edit::SetBlend {
+            blend, blend_space, ..
+          } => {
+            item.blend = *blend;
+            if let Some(space) = blend_space {
+              item.blend_space = *space;
+            }
+          }
           Edit::SetOpacity { opacity, .. } => item.opacity = *opacity,
           Edit::SetMesh { mesh, .. } => item.mesh.clone_from(mesh),
           Edit::SetVisibility { visible, .. } => item.visible = *visible,

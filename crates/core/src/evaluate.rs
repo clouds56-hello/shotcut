@@ -91,6 +91,8 @@ pub enum Content {
 pub struct Plane {
   #[serde(skip_serializing_if = "crate::BlendMode::normal")]
   pub blend: crate::BlendMode,
+  #[serde(skip_serializing_if = "crate::BlendSpace::linear")]
+  pub blend_space: crate::BlendSpace,
   pub layer: Id,
   pub mesh: Option<Mesh>,
   pub transform: Transform,
@@ -639,12 +641,20 @@ impl<'a> Evaluator<'a> {
       out.push(match *effect {
         Effect::Grade { ref id, ref grade } => Effect::Grade {
           id: id.clone(),
-          grade: Box::new(grade.resolve()),
+          grade: Box::new(grade.resolve(at)),
         },
-        Effect::Exposure { stops } => Effect::Exposure { stops },
-        Effect::Saturation { amount } => Effect::Saturation { amount },
-        Effect::Contrast { amount } => Effect::Contrast { amount },
-        Effect::Blur { sigma } => Effect::Blur { sigma },
+        Effect::Exposure { ref stops } => Effect::Exposure {
+          stops: stops.at(at),
+        },
+        Effect::Saturation { ref amount } => Effect::Saturation {
+          amount: amount.at(at),
+        },
+        Effect::Contrast { ref amount } => Effect::Contrast {
+          amount: amount.at(at),
+        },
+        Effect::Blur { ref sigma } => Effect::Blur {
+          sigma: sigma.at(at),
+        },
         Effect::Overlay { ref layer } => {
           let Some(plane) = self.plane(layer, at, None, PlaneMode::Composited)? else {
             continue;
@@ -693,6 +703,7 @@ impl<'a> Evaluator<'a> {
     }
     Ok(Some(Plane {
       blend: layer.blend,
+      blend_space: layer.blend_space,
       layer: layer.id.clone(),
       transform,
       opacity,

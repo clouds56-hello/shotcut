@@ -236,6 +236,18 @@ impl Channel {
 }
 
 impl Key {
+  pub(crate) fn in_range(
+    keys: &[Self],
+    duration: Time,
+    range: std::ops::RangeInclusive<f64>,
+  ) -> bool {
+    !keys.is_empty()
+      && keys.windows(2).all(|pair| pair[0].at < pair[1].at)
+      && keys
+        .iter()
+        .all(|k| k.at <= duration && range.contains(&k.value))
+  }
+
   pub fn sample(keys: &[Self], at: Time) -> Option<f64> {
     let n = keys.partition_point(|k| k.at <= at);
     if n == 0 {

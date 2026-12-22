@@ -40,9 +40,11 @@ The [reader](../crates/media/src/sources/reads.rs) can decode different cold mem
 
 ## Color and output
 
-Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied before interpolation to keep invisible colors out of transparent edges. A composite uses linear premultiplied RGBA16F. Exposure multiplies linear intensity by two raised to the requested stops. Saturation interpolates from luminance. Contrast scales about linear 18 percent gray. Each effect consumes the preceding composite. An explicit capture unpremultiplies to straight sRGB with an 8-bit alpha channel and copies aligned rows into tightly packed bytes.
+Straight RGBA inputs use sRGB transfer. Linear-space taps are premultiplied before interpolation to keep invisible colors out of transparent edges. A composite returns linear premultiplied RGBA16F. Flat layers default to linear blending. With `blend_space: "srgb"`, the renderer converts the backdrop and each incoming layer to straight sRGB and premultiplies again before applying source-over or screen. Consecutive draws in the same space share a target. The graph returns the result to linear at the next boundary. It preserves coverage and zero-alpha black. The transfer happens after sampling. Exposure multiplies linear intensity by two raised to the requested stops. Saturation interpolates from luminance. Contrast scales about linear 18 percent gray. Each effect consumes the preceding composite. An explicit capture unpremultiplies to straight sRGB with an 8-bit alpha channel and copies aligned rows into tightly packed bytes.
 
 Run `cargo test -p review-render --test pixels` with access to Metal. These tests execute actual GPU passes, check color and alpha against known values, reverse effect order, use different camera projections, verify visibility and reuse, and keep two comparison outputs alive together. They require no foreground window.
+
+The evaluator samples scalar post controls and individual grade properties before building the graph. Repeated filmed clips retain their local animation. A blur is measured in the owning canvas's pixels. The GPU sees only numeric controls. When importing display-space gains, a multiplier of two in encoded sRGB corresponds to 2.2 stops in a display grade.
 
 ### Named grades and 3D tables
 

@@ -223,6 +223,9 @@ fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
   if layers.iter().any(|l| l.visible != item.visible) {
     parts.push(if item.visible { "Shown" } else { "Hidden" }.into());
   }
+  if layers.iter().any(|l| l.blend_space != item.blend_space) {
+    parts.push(format!("{} blending", item.blend_space.label()));
+  }
   if layers.iter().any(|l| l.blend != item.blend) {
     parts.push(format!("{:?} blend", item.blend));
   }
@@ -250,24 +253,62 @@ fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
   parts.join(" · ")
 }
 
+pub(in crate::reconcile) fn curve_changes(all: [&[Key]; 3], current: &[Key]) -> String {
+  samples(all, current, "Key", |_, k| {
+    format!("{} · {} · {:?}", time(&k.at), k.value, k.easing)
+  })
+}
+
+fn scalar_effect(effect: &Effect) -> Option<&PostValue> {
+  match effect {
+    Effect::Exposure { stops } => Some(stops),
+    Effect::Saturation { amount } | Effect::Contrast { amount } => Some(amount),
+    Effect::Blur { sigma } => Some(sigma),
+    _ => None,
+  }
+}
+
 pub(in crate::reconcile) fn post(all: [&[Effect]; 3], current: &[Effect]) -> String {
   if current.is_empty() {
     return "None".into();
   }
-  samples(all, current, "Pass", |i, e| match e {
-    Effect::Grade { id, grade } => {
-      let detail = grade.lut.as_ref().map_or_else(
-        || "Correction".to_owned(),
-        |lut| format!("LUT {}", lut.source),
-      );
-      format!("{id} · {detail} · {}%", 100. * grade.amount)
-    }
-    Effect::Exposure { stops } => format!("{stops:+} EV"),
-    Effect::Saturation { amount } => format!("Saturation {amount}"),
-    Effect::Contrast { amount } => format!("Contrast {amount}"),
-    Effect::Blur { sigma } => format!("Blur {sigma}"),
-    Effect::Overlay { layer } => {
-      overlay(all.map(|list| list.get(i).and_then(Effect::overlay)), layer)
+  samples(all, current, "Pass", |i, e| {
+    let describe = |v: &PostValue, constant: fn(f64) -> String| match v {
+      PostValue::Constant(n) => constant(*n),
+      PostValue::Curve { keys } => {
+        let peers = all.map(|list| {
+          list
+            .get(i)
+            .and_then(scalar_effect)
+            .map_or(&[][..], PostValue::keys)
+        });
+        let changed = curve_changes(peers, keys);
+        if changed.is_empty() {
+          format!("{} keys", keys.len())
+        } else {
+          changed
+        }
+      }
+    };
+    match e {
+      Effect::Grade { id, grade } => {
+        let detail = grade.lut.as_ref().map_or_else(
+          || "Correction".to_owned(),
+          |lut| format!("LUT {}", lut.source),
+        );
+        format!("{id} · {detail} · {}%", 100. * grade.amount)
+      }
+      Effect::Exposure { stops } => {
+        format!("Exposure {}", describe(stops, |n| format!("{n:+} EV")))
+      }
+      Effect::Saturation { amount } => {
+        format!("Saturation {}", describe(amount, |n| n.to_string()))
+      }
+      Effect::Contrast { amount } => format!("Contrast {}", describe(amount, |n| n.to_string())),
+      Effect::Blur { sigma } => format!("Blur {}", describe(sigma, |n| n.to_string())),
+      Effect::Overlay { layer } => {
+        overlay(all.map(|list| list.get(i).and_then(Effect::overlay)), layer)
+      }
     }
   })
 }

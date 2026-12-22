@@ -441,9 +441,11 @@ To adjust just the strength, include the first edit below in an `apply` batch. S
 ```json
 [
   {"op":"set_morph_strength","id":"stage","morph":"wind","strength":0.6},
-  {"op":"set_blend","id":"stage","layer":"highlight","blend":"screen"}
+  {"op":"set_blend","id":"stage","layer":"highlight","blend":"screen","blend_space":"srgb"}
 ]
 ```
+
+The optional `blend_space` selects `linear` or `srgb` for a flat layer. Use the latter for paint and glows drawn against display colors. New layers default to linear. Omitting this field in `set_blend` preserves the layer's current choice. Use an explicit `"blend_space":"linear"` to reset it. A spatial surface or a live scene cannot choose a non-default blend or space. Film it into a clip first.
 
 The solver starts with the grid's animated amount and adds each signed contribution. The sum of absolute displacements at peak weights, including the full rest shape, must fit within sixteen layer widths and heights. `pose` reports each morph's sample, strength and effective weight. The layer mesh in the pose already includes those contributions. Use `object` for the original offsets. Scene tracks label the keys with `kind: "morph"` and the control ID. The native motion panel follows the same scene time.
 
@@ -659,6 +661,29 @@ Use `{"op":"set_text","id":"route","text":"Last descent"}` inside the next edit 
 `set_post` replaces a complete ordered list. Target a shot for local time and a single camera's output, or a sequence for processing the combined image, including joins. The list accepts exposure in stops, saturation and contrast as multipliers, Gaussian blur with a sigma of 0 to 256 canvas pixels, named color grades and timed overlays. Zero blur costs no pass. An overlay accepts a visual input or filmed clip and the [layer](../crates/core/src/model.rs) fields. It can use opacity, rotation, deformation and movement. Film a scene before putting it in this list. Its screen position has no Z component.
 
 `picture.post` contains the resolved effects of that shot. `frame.post` holds the sequence effects. Only active overlays with positive opacity are evaluated. Read `object` for the authored list, including inactive layers and keyframes. In the [four-view example](../README.md#inspect-a-layered-cut), change `heading` to update the opening and the sign in one quadrant. Change `stamp` to update only the time label after the join.
+
+### Animate a pass on its own clock
+
+In a simple pass, `sigma`, `stops` and `amount` accept a constant or an object with `keys`. A named grade can include one curve per scalar property. The supported properties are `exposure`, `temperature`, `tint`, `shadows`, `highlights`, `glow`, `contrast`, `pivot` and `saturation`. Grade and LUT mix amounts remain fixed. To hold a constant instead, remove that property from `curves` and supply the desired base value.
+
+For a shot lasting at least one second, these edits soften the opening and bring the light up before the rest of the stack.
+
+```json
+[
+  {"op":"insert_post","id":"wide","index":0,"effect":{"kind":"blur","sigma":{"keys":[
+    {"at":{"ticks":0,"scale":1},"value":6,"easing":"smooth"},
+    {"at":{"ticks":1,"scale":1},"value":0}
+  ]}}},
+  {"op":"insert_post","id":"wide","index":1,"effect":{"kind":"grade","id":"rise","grade":{"curves":[
+    {"property":"exposure","keys":[
+      {"at":{"ticks":0,"scale":1},"value":-1},
+      {"at":{"ticks":1,"scale":1},"value":0}
+    ]}
+  ]}}}
+]
+```
+
+Each nonempty list uses strictly increasing times through the owner's duration and the same value limits as the constant. A key controls the following interval with `linear`, `hold`, `smooth` or `monotone` easing. End values hold outside the keyed range. The start of a shot is time zero even when another shot uses it through a filmed clip. The parent stack keeps its own clock. Compare `object` with `frame` to inspect authored keys and evaluated controls at a particular moment.
 
 ## Grade a shot and measure the output
 

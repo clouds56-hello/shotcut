@@ -69,6 +69,7 @@ fn local(ms: u64, channels: Vec<Channel>) -> Option<Motion> {
 fn plane(source: &str, z: f64, width: f64, y: f64) -> Layer {
   Layer {
     blend: Default::default(),
+    blend_space: Default::default(),
     time_map: Default::default(),
     material: None,
     id: id(source),
@@ -314,15 +315,21 @@ fn polish_crossing() -> Vec<Edit> {
     Edit::SetPost {
       id: id("wide"),
       post: vec![
-        Effect::Contrast { amount: 1.07 },
-        Effect::Saturation { amount: 1.15 },
+        Effect::Contrast {
+          amount: 1.07.into(),
+        },
+        Effect::Saturation {
+          amount: 1.15.into(),
+        },
       ],
     },
     Edit::SetPost {
       id: id("detail"),
       post: vec![
-        Effect::Exposure { stops: 0.08 },
-        Effect::Saturation { amount: 1.06 },
+        Effect::Exposure { stops: 0.08.into() },
+        Effect::Saturation {
+          amount: 1.06.into(),
+        },
       ],
     },
   ]

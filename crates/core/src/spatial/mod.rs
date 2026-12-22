@@ -281,6 +281,7 @@ impl Geometry {
       lighting: Some(Lighting::default()),
       layers: vec![Plane {
         blend: Default::default(),
+        blend_space: Default::default(),
         layer: id.clone(),
         mesh: None,
         transform,

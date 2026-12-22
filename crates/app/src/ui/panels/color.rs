@@ -12,10 +12,19 @@ impl Review {
     &self,
     owner: &Id,
     id: &Id,
-    grade: &Grade,
+    authored: &Grade,
+    at: Time,
     cx: &mut Context<Self>,
   ) -> Div {
     let m = &self.model;
+    let grade = authored.sampled(at);
+    let keyed = |property| {
+      authored
+        .curves
+        .iter()
+        .any(|curve| curve.property == property)
+    };
+    use review_core::GradeProperty as Prop;
     let bypass = m.visibility.bypassed.contains(&(owner.clone(), id.clone()));
     let active = m.grade_comparison() == Some((owner, id));
     let icon_id = |action: &str| SharedString::from(format!("grade/{owner}/{id}/{action}"));
@@ -147,6 +156,10 @@ impl Review {
     if !expanded {
       return body;
     }
+    if !authored.curves.is_empty() {
+      let key_count = authored.curves.iter().map(|c| c.keys.len()).sum::<usize>();
+      body = body.child(field(format!("{key_count} keys"), seconds(at)));
+    }
     // Source links stay next to the bypass and comparison controls.
     if let Some(lut) = &grade.lut {
       let name = m.label(&lut.source);
@@ -189,36 +202,36 @@ impl Review {
         },
         div().w_full().flex_none().child(link),
       ));
-    } else if grade.neutral() {
+    } else if grade.neutral() && authored.curves.is_empty() {
       body = body.child(txt("Neutral", DIM, 11.));
     }
     if grade.space == GradeSpace::Display {
       body = body.child(field("Working space", "Display · SDR".to_owned()));
     }
-    for (name, value) in [
-      ("Temperature", grade.temperature),
-      ("Tint", grade.tint),
-      ("Shadows", grade.shadows),
-      ("Highlights", grade.highlights),
-      ("Glow", grade.glow),
+    for (name, property, value) in [
+      ("Temperature", Prop::Temperature, grade.temperature),
+      ("Tint", Prop::Tint, grade.tint),
+      ("Shadows", Prop::Shadows, grade.shadows),
+      ("Highlights", Prop::Highlights, grade.highlights),
+      ("Glow", Prop::Glow, grade.glow),
     ] {
-      if value != 0. {
+      if value != 0. || keyed(property) {
         body = body.child(field(name, format!("{value:+.3}")));
       }
     }
-    if grade.exposure != 0. {
+    if grade.exposure != 0. || keyed(Prop::Exposure) {
       body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));
     }
-    if grade.contrast != 1. {
+    if grade.contrast != 1. || keyed(Prop::Contrast) {
       body = body.child(field("Contrast", format!("{:.0}%", grade.contrast * 100.)));
     }
-    if grade.saturation != 1. {
+    if grade.saturation != 1. || keyed(Prop::Saturation) {
       body = body.child(field(
         "Saturation",
         format!("{:.0}%", grade.saturation * 100.),
       ));
     }
-    if grade.pivot != 0.18 && grade.contrast != 1. {
+    if grade.pivot != 0.18 && grade.contrast != 1. || keyed(Prop::Pivot) {
       body = body.child(field("Pivot", grade.pivot.to_string()));
     }
     for (label, channels, base) in [
@@ -400,7 +413,7 @@ impl Review {
           card = card.child(self.grade_path(usage));
         }
       }
-      card = card.child(self.grade_row(owner, pass, grade, cx));
+      card = card.child(self.grade_row(owner, pass, grade, first.at, cx));
       body = body.child(scroll.section(grade_key(owner, pass), card));
     }
     body

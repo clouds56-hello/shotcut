@@ -294,6 +294,7 @@ impl Orbit {
       y: axis(y),
       opacity: opacity as f32,
       blend: review_core::BlendMode::Normal,
+      transfer: crate::graph::Transfer::Identity,
     }
   }
 }

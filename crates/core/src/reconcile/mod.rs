@@ -37,6 +37,7 @@ pub enum Part {
   Mesh,
   Material,
   Blend,
+  BlendSpace,
   Opacity,
   Visibility,
   LightOrder,

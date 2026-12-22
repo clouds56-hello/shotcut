@@ -1,6 +1,6 @@
 //! A grade belongs to one point in an ordered shot or sequence post stack.
 //! Table files remain ordinary project media with portable folder identities.
-use crate::{Error, Id, Media, MediaKind, Object, Project, Sample, Time, invalid};
+use crate::{Error, Id, Key, Media, MediaKind, Object, Project, Sample, Time, invalid};
 use serde::{Deserialize, Serialize};
 
 /// The independent axes of a bounded RGB .cube table. The fastest axis is red.
@@ -32,8 +32,8 @@ pub enum TableSpace {
   Linear,
 }
 
-/// Working values for this pass. Compositing, the final mix amount and
-/// table strengths remain scene-linear in both cases.
+/// Working values for this pass. Its final mix and table strength remain
+/// scene-linear regardless of the layer blending space.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GradeSpace {
@@ -72,9 +72,45 @@ pub struct Lookup<T = Id> {
   pub amount: f64,
 }
 
+/// Each named grade can animate its correction without changing table
+/// identity, mix amount, bypass state or the order of the post stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradeProperty {
+  Exposure,
+  Temperature,
+  Tint,
+  Shadows,
+  Highlights,
+  Glow,
+  Contrast,
+  Pivot,
+  Saturation,
+}
+
+impl GradeProperty {
+  fn range(self) -> std::ops::RangeInclusive<f64> {
+    match self {
+      Self::Exposure => -16.0..=16.,
+      Self::Temperature | Self::Tint | Self::Shadows | Self::Highlights => -1.0..=1.,
+      Self::Glow | Self::Pivot => 0.0..=1.,
+      Self::Contrast | Self::Saturation => 0.0..=8.,
+    }
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradeCurve {
+  pub property: GradeProperty,
+  pub keys: std::sync::Arc<[Key]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grade<T = Id> {
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub curves: Vec<GradeCurve>,
   #[serde(default, skip_serializing_if = "GradeSpace::is_linear")]
   pub space: GradeSpace,
   #[serde(default, skip_serializing_if = "inactive")]
@@ -110,6 +146,7 @@ pub struct Grade<T = Id> {
 impl<T> Default for Grade<T> {
   fn default() -> Self {
     Self {
+      curves: vec![],
       amount: 1.,
       exposure: 0.,
       space: GradeSpace::Linear,
@@ -130,6 +167,25 @@ impl<T> Default for Grade<T> {
 }
 
 impl<T> Grade<T> {
+  fn apply_curves(&mut self, curves: &[GradeCurve], at: Time) {
+    for c in curves {
+      let value = match c.property {
+        GradeProperty::Exposure => &mut self.exposure,
+        GradeProperty::Temperature => &mut self.temperature,
+        GradeProperty::Tint => &mut self.tint,
+        GradeProperty::Shadows => &mut self.shadows,
+        GradeProperty::Highlights => &mut self.highlights,
+        GradeProperty::Glow => &mut self.glow,
+        GradeProperty::Contrast => &mut self.contrast,
+        GradeProperty::Pivot => &mut self.pivot,
+        GradeProperty::Saturation => &mut self.saturation,
+      };
+      if let Some(sample) = Key::sample(&c.keys, at) {
+        *value = sample;
+      }
+    }
+  }
+
   pub fn active_table(&self) -> Option<&Lookup<T>> {
     self
       .lut
@@ -141,7 +197,8 @@ impl<T> Grade<T> {
   /// a full screen draw or clamping an out-of-gamut component.
   pub fn neutral(&self) -> bool {
     self.amount == 0.
-      || (self.exposure == 0.
+      || (self.curves.is_empty()
+        && self.exposure == 0.
         && self.temperature == 0.
         && self.tint == 0.
         && self.shadows == 0.
@@ -157,8 +214,21 @@ impl<T> Grade<T> {
 }
 
 impl Grade {
-  pub(crate) fn resolve(&self) -> Grade<Sample> {
-    Grade {
+  pub fn sampled(&self, at: Time) -> Self {
+    self.sample_with(at, Clone::clone)
+  }
+
+  pub(crate) fn resolve(&self, at: Time) -> Grade<Sample> {
+    self.sample_with(at, |id| Sample {
+      media: id.clone(),
+      clip: None,
+      at: Time::ZERO,
+    })
+  }
+
+  fn sample_with<U>(&self, at: Time, source: impl FnOnce(&Id) -> U) -> Grade<U> {
+    let mut out = Grade {
+      curves: vec![],
       amount: self.amount,
       exposure: self.exposure,
       space: self.space,
@@ -174,30 +244,54 @@ impl Grade {
       pivot: self.pivot,
       saturation: self.saturation,
       lut: self.lut.as_ref().map(|l| Lookup {
-        source: Sample {
-          media: l.source.clone(),
-          clip: None,
-          at: Time::ZERO,
-        },
+        source: source(&l.source),
         space: l.space,
         amount: l.amount,
       }),
-    }
+    };
+    out.apply_curves(&self.curves, at);
+    out
   }
 
-  pub(crate) fn validate(&self, project: &Project, owner: &Id, pass: &Id) -> Result<(), Error> {
+  pub(crate) fn validate(
+    &self,
+    project: &Project,
+    owner: &Id,
+    pass: &Id,
+    duration: Time,
+  ) -> Result<(), Error> {
     let fail = |setting: &str| invalid(owner, format!("grade '{pass}' has invalid {setting}"));
+    let mut animated = std::collections::BTreeSet::new();
+    for curve in &self.curves {
+      if !animated.insert(curve.property)
+        || !Key::in_range(&curve.keys, duration, curve.property.range())
+      {
+        return Err(fail(&format!("{:?} keys", curve.property)));
+      }
+    }
     for (name, v, range) in [
       ("amount", self.amount, 0.0..=1.),
-      ("exposure", self.exposure, -16.0..=16.),
-      ("temperature", self.temperature, -1.0..=1.),
-      ("tint", self.tint, -1.0..=1.),
-      ("shadows", self.shadows, -1.0..=1.),
-      ("highlights", self.highlights, -1.0..=1.),
-      ("glow", self.glow, 0.0..=1.),
-      ("contrast", self.contrast, 0.0..=8.),
-      ("pivot", self.pivot, 0.0..=1.),
-      ("saturation", self.saturation, 0.0..=8.),
+      ("exposure", self.exposure, GradeProperty::Exposure.range()),
+      (
+        "temperature",
+        self.temperature,
+        GradeProperty::Temperature.range(),
+      ),
+      ("tint", self.tint, GradeProperty::Tint.range()),
+      ("shadows", self.shadows, GradeProperty::Shadows.range()),
+      (
+        "highlights",
+        self.highlights,
+        GradeProperty::Highlights.range(),
+      ),
+      ("glow", self.glow, GradeProperty::Glow.range()),
+      ("contrast", self.contrast, GradeProperty::Contrast.range()),
+      ("pivot", self.pivot, GradeProperty::Pivot.range()),
+      (
+        "saturation",
+        self.saturation,
+        GradeProperty::Saturation.range(),
+      ),
     ] {
       if !range.contains(&v) {
         return Err(fail(name));

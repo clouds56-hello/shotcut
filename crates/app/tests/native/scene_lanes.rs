@@ -457,7 +457,7 @@ fn focus_a_skier_in_both_cameras_without_hiding_the_other_rider() -> Result<()> 
   app.send(
     json!({"op":"select_source","id":"downhill","at":seek(7,2)["at"],"layer":"echo-glove"}),
   )?;
-  super::parts::find(&app, 1294, "jump-uses")?;
+  app.click_inspector("jump-uses")?;
   app.wait(|v| v["inspector_rows"]["links"]["group-use-0"].is_array())?;
   app.capture("uses")?;
   app.click_control("group-use-0")?;

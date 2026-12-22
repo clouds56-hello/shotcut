@@ -40,6 +40,16 @@ struct Corner {
     if (value.a<=0.) {return vec4<f32>(0.);}
     return vec4<f32>(value.rgb/value.a,value.a);
   }
+  // Transfer functions operate on straight color. Blending and coverage
+  // are premultiplied in both spaces, including at a translucent edge.
+  if (p.grid.w != 0.) {
+    if (value.a <= 0.) {return vec4<f32>(0.);}
+    let straight=value.rgb/value.a;
+    if (p.grid.w > 0.) {
+      return vec4<f32>(encode(straight)*value.a,value.a);
+    }
+    return vec4<f32>(decode(straight)*value.a,value.a);
+  }
   let rgb=value.rgb*p.post.x;
   let luma=dot(rgb,vec3<f32>(0.2126,0.7152,0.0722));
   let saturated=mix(vec3<f32>(luma),rgb,p.post.y);

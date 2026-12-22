@@ -21,6 +21,7 @@ fn image(name: &str) -> Content {
 fn plane(name: &str, x: f64, z: f64, width: f64) -> Plane {
   Plane {
     blend: Default::default(),
+    blend_space: Default::default(),
     mesh: None,
     layer: id(name),
     transform: Transform {
@@ -82,6 +83,48 @@ fn near(actual: &[u8], expected: [u8; 4]) {
       .all(|(&a, b)| a.abs_diff(b) <= 2),
     "{actual:?} vs {expected:?}"
   );
+}
+
+#[test]
+fn display_blending_converts_straight_color_at_each_boundary() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut capture = |p: &Picture| -> Result<Pixels> {
+    let output = renderer.render(p, p.size, &mut colors)?;
+    renderer.capture(&output)
+  };
+  let mut p = room();
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers[1].blend_space = BlendSpace::Srgb;
+  let over = capture(&p)?;
+  near(over.pixel(9, 4), [127, 0, 128, 255]);
+  near(over.pixel(6, 4), [255, 0, 0, 255]);
+  near(over.pixel(0, 0), [0; 4]);
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers[0].blend_space = BlendSpace::Srgb;
+  layers[0].opacity = 0.5;
+  layers[1].blend = BlendMode::Screen;
+  near(capture(&p)?.pixel(9, 4), [170, 0, 170, 192]);
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers[0].opacity = 1.;
+  let mut half = plane("red", 2., 8., 4.);
+  half.opacity = 0.5;
+  layers.push(half);
+  // The last layer uses linear light, leaving half the linear value
+  // of the display-encoded blue channel underneath it.
+  near(capture(&p)?.pixel(9, 4), [255, 0, 92, 255]);
+  let mut panel = plane("blue", 2., 0., 4.);
+  panel.blend_space = BlendSpace::Srgb;
+  p.post = vec![Effect::Overlay {
+    layer: Box::new(panel),
+  }];
+  near(capture(&p)?.pixel(9, 4), [127, 0, 174, 255]);
+  Ok(())
 }
 
 #[test]
@@ -559,6 +602,7 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
   };
   let mut root = Layer {
     blend: Default::default(),
+    blend_space: Default::default(),
     time_map: Default::default(),
     material: None,
     id: id("root"),

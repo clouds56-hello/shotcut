@@ -29,6 +29,7 @@ pub(super) fn lettering(
 fn layer(key: &str, source: &str, start: u64, duration: u64, transform: Transform) -> Layer {
   Layer {
     blend: Default::default(),
+    blend_space: Default::default(),
     time_map: Default::default(),
     material: None,
     id: id(key),
@@ -123,8 +124,10 @@ fn opening(edits: &mut Vec<Edit>) {
   edits.push(Edit::SetPost {
     id: id("opening"),
     post: vec![
-      Effect::Blur { sigma: 9. },
-      Effect::Exposure { stops: -1.15 },
+      Effect::Blur { sigma: 9.0.into() },
+      Effect::Exposure {
+        stops: (-1.15).into(),
+      },
       Effect::Overlay {
         layer: Box::new(name),
       },
@@ -178,8 +181,10 @@ fn windows(edits: &mut Vec<Edit>) {
   edits.push(Edit::SetPost {
     id: id("sign"),
     post: vec![
-      Effect::Saturation { amount: 0.3 },
-      Effect::Exposure { stops: -0.55 },
+      Effect::Saturation { amount: 0.3.into() },
+      Effect::Exposure {
+        stops: (-0.55).into(),
+      },
     ],
   });
   edits.push(filmed("wide-view", "Across the valley", "wide", 500));

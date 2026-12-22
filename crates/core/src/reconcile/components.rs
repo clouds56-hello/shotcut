@@ -249,6 +249,9 @@ impl Member for Layer {
       transform: owner.field(P::Transform, v.map(|l| &l.transform), |t| {
         show::transform(v.map(|l| &l.transform), t)
       }),
+      blend_space: owner.field(P::BlendSpace, v.map(|l| &l.blend_space), |s| {
+        s.label().to_owned()
+      }),
       blend: owner.field(P::Blend, v.map(|l| &l.blend), |mode| format!("{mode:?}")),
       opacity: owner.field(P::Opacity, v.map(|l| &l.opacity), |v| {
         format!("{:.1}%", v * 100.)

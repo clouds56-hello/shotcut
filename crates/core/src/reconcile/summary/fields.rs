@@ -177,6 +177,32 @@ pub(in crate::reconcile) fn grade(all: [&Grade; 3], value: &Grade) -> String {
   f.show(|g| g.tint, |v| format!("Tint {v:+}"));
   f.show(|g| g.shadows, |v| format!("Shadows {v:+}"));
   f.show(|g| g.highlights, |v| format!("Highlights {v:+}"));
+  f.show(
+    |g| &g.curves,
+    |curves| {
+      if curves.is_empty() {
+        return "Static controls".to_string();
+      }
+      let mut details = Vec::new();
+      for curve in curves {
+        let keys = all.map(|g| {
+          g.curves
+            .iter()
+            .find(|c| c.property == curve.property)
+            .map_or(&[][..], |c| c.keys.as_ref())
+        });
+        let changes = curve_changes(keys, &curve.keys);
+        if !changes.is_empty() {
+          details.push(format!("{:?} · {changes}", curve.property));
+        }
+      }
+      if details.is_empty() {
+        format!("{} curves", curves.len())
+      } else {
+        details.join(" · ")
+      }
+    },
+  );
   f.show(|g| g.glow, |v| format!("Glow {v:+}"));
   f.show(|g| g.exposure, |v| format!("{v:+} EV"));
   for (i, name) in ["R", "G", "B"].into_iter().enumerate() {

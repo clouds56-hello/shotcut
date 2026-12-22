@@ -27,6 +27,7 @@ pub fn fitted_gate(size: Size, target: Size) -> Result<Size> {
 
 #[derive(Clone, Copy, Debug)]
 struct Space {
+  blend_space: review_core::BlendSpace,
   center: [f64; 2],
   x: [f64; 2],
   y: [f64; 2],
@@ -37,6 +38,7 @@ struct Space {
 
 impl Space {
   const ROOT: Self = Self {
+    blend_space: review_core::BlendSpace::Linear,
     center: [0., 0.],
     x: [1., 0.],
     y: [0., 1.],
@@ -68,12 +70,30 @@ impl Space {
       z: self.z + t.z,
       opacity: self.opacity * plane.opacity,
       blend: plane.blend,
+      blend_space: plane.blend_space,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Transfer {
+  Identity,
+  Encode,
+  Decode,
+}
+
+impl From<review_core::BlendSpace> for Transfer {
+  fn from(space: review_core::BlendSpace) -> Self {
+    match space {
+      review_core::BlendSpace::Linear => Self::Identity,
+      review_core::BlendSpace::Srgb => Self::Encode,
     }
   }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Quad {
+  pub transfer: Transfer,
   pub center: [f32; 2],
   pub x: [f32; 2],
   pub y: [f32; 2],
@@ -83,6 +103,7 @@ pub(crate) struct Quad {
 
 impl Quad {
   pub const FULL: Self = Self {
+    transfer: Transfer::Identity,
     center: [0., 0.],
     x: [2., 0.],
     y: [0., -2.],
@@ -118,6 +139,7 @@ impl View {
         space.opacity,
       );
       quad.blend = space.blend;
+      quad.transfer = space.blend_space.into();
       ensure!(
         quad
           .x
@@ -168,6 +190,7 @@ impl View {
       y,
       opacity: space.opacity as f32,
       blend: space.blend,
+      transfer: space.blend_space.into(),
     }))
   }
 }
@@ -260,7 +283,7 @@ impl Graph {
     guides.layers = std::mem::take(&mut graph.layers);
     draws.sort_by(Draw::by_depth);
     guides.planes = draws.iter().map(|d| d.quad.outline()).collect();
-    graph.add(Pass::Composite { size, draws });
+    graph.composite(size, draws);
     Ok((graph, guides))
   }
 
@@ -327,6 +350,46 @@ impl Graph {
         }],
       }))
     }
+  }
+
+  /// Inputs, finished pictures and downstream effects are always linear.
+  /// Screen and source-over can share the same target while the working
+  /// space is unchanged. Only a boundary needs the accumulated backdrop.
+  fn composite(&mut self, size: Size, draws: Vec<Draw>) -> usize {
+    if draws.iter().all(|d| d.quad.transfer == Transfer::Identity) {
+      return self.add(Pass::Composite { size, draws });
+    }
+    let mut layers = draws.into_iter().peekable();
+    let mut last = None;
+    while let Some(first) = layers.next() {
+      let transfer = first.quad.transfer;
+      debug_assert_ne!(transfer, Transfer::Decode);
+      let mut run = Vec::new();
+      if let Some(input) = last {
+        let mut background = Self::full(input);
+        background.quad.transfer = if transfer == Transfer::Encode {
+          Transfer::Encode
+        } else {
+          Transfer::Decode
+        };
+        run.push(background);
+      }
+      run.push(first);
+      while let Some(layer) = layers.next_if(|d| d.quad.transfer == transfer) {
+        run.push(layer);
+      }
+      let input = self.add(Pass::Composite { size, draws: run });
+      if layers.peek().is_none() && transfer == Transfer::Encode {
+        let mut decode = Self::full(input);
+        decode.quad.transfer = Transfer::Decode;
+        return self.add(Pass::Composite {
+          size,
+          draws: vec![decode],
+        });
+      }
+      last = Some(input);
+    }
+    last.expect("non-empty blend stack")
   }
 
   fn add(&mut self, pass: Pass) -> usize {
@@ -467,7 +530,7 @@ impl Graph {
             plane = next.overlay().unwrap();
           }
           if draws.len() > 1 {
-            input = self.add(Pass::Composite { size, draws });
+            input = self.composite(size, draws);
           }
           continue;
         }

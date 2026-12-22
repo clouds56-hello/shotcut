@@ -1113,3 +1113,9 @@ Two alternating runs per build used 180 moves per case with Standard and UHD mon
 Check a narrow ribbon and a cloth sharing a signed wind control. Add a second independent wave to the cloth and animate the rest grid through a role. A mark on the surface should follow both deformations. Inspect it at a trim, on a repeated filmed insert and after seeking backwards. A strength edit must change the sample without changing the original grid or other controls. Reject mismatched grids and excessive summed offsets atomically.
 
 Check a translucent highlight over an opaque panel, over a second translucent panel and as a screen overlay. Verify alpha coverage, painter order, observer framing, a return to normal blending, temporary visibility, a historical comparison and playback through a spatial cut. Inspect the input paths and the effective weights in the same native session. Keep these workflows available through the editing API.
+
+### Preserve the light and focus of layered pictures
+
+Build a shot from a translucent painting, a highlight and a filmed insert. Compare half coverage over black in linear and sRGB, cross back into linear light, and restore the original operator without losing the chosen space. Verify alpha separately. Check a masked edge beside a transparent region and a bright stroke against a dark backdrop. A full-length review should catch a wrong blend even when every frame successfully loads.
+
+Use keyed blur and exposure on the filmed insert and a separate grade on the sequence. Sample before the first key, between keys and after the last one. Repeat the insert with a trim. Verify the inspector and the resolved frame against the owner clocks. Reject empty or duplicate curves and invalid samples in one atomic edit. Compare the resulting movie against the reference across cuts and check temporary bypass without writing a revision.

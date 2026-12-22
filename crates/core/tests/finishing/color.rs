@@ -250,3 +250,83 @@ fn display_controls_follow_one_pass_in_history_and_render_plans() -> Result<(), 
   assert_eq!(next.edit(&patch(json!({})))?, base);
   Ok(())
 }
+
+#[test]
+fn keyed_passes_use_shot_and_output_clocks_even_inside_an_insert() -> Result<(), Error> {
+  let base = project();
+  let keys = json!([{"at":Time::ZERO,"value":0},{"at":Time::seconds(3),"value":1}]);
+  let p = base.edit(&batch(json!([
+    {"op":"insert_post","id":"first","index":0,"effect":{"kind":"blur","sigma":{"keys":keys}}},
+    {"op":"set_grade","id":"first","pass":"sky","grade":{
+      "space":"display","curves":[{"property":"glow","keys":keys},{"property":"exposure","keys":[
+        {"at":Time::ZERO,"value":-1,"easing":"hold"},{"at":Time::seconds(2),"value":0}
+      ]}]}},
+    {"op":"insert_post","id":"film","index":0,"effect":{"kind":"exposure","stops":{"keys":keys}}}
+  ])))?;
+  let inspect = |pic: &Picture, exposure: f64, expected: f64| {
+    let Effect::Blur { sigma } = pic.post[0] else {
+      panic!()
+    };
+    assert!((sigma - expected).abs() < 1e-10);
+    let (_, grade) = pic.post[2].grade().unwrap();
+    assert_eq!(grade.exposure, exposure);
+    assert!((grade.glow - expected).abs() < 1e-10);
+    assert!(grade.curves.is_empty());
+  };
+  inspect(&p.picture(&id("first"), Time::millis(1500))?, -1., 0.5);
+  let frame = p.frame(&id("film"), Time::seconds(3))?;
+  let Content::Filmed { picture, .. } = &frame.picture.post[0].overlay().unwrap().content else {
+    panic!()
+  };
+  assert_eq!(picture.at, Time::millis(1750));
+  inspect(picture, -1., 1.75 / 3.);
+  assert!(matches!(frame.post[0], Effect::Exposure { stops: 1. }));
+  inspect(&p.picture(&id("first"), Time::seconds(2))?, 0., 2. / 3.);
+  let serialized = serde_json::to_string(&p.get(&id("first"))?.object).unwrap();
+  let restored: Object = serde_json::from_str(&serialized).unwrap();
+  assert_eq!(p.get(&id("first"))?.object, restored);
+  let change = base.reconcile(&p, &base, &[])?;
+  assert!(change.changes.iter().any(|c| {
+    c.working
+      .as_deref()
+      .is_some_and(|v| v.contains("Glow") && v.contains("Key"))
+  }));
+  Ok(())
+}
+
+#[test]
+fn post_curves_validate_shape_limits_and_owner_duration() {
+  let p = project();
+  for keys in [
+    json!([]),
+    json!([{"at":Time::ZERO,"value":1},{"at":Time::ZERO,"value":2}]),
+    json!([{"at":Time::seconds(4),"value":1}]),
+    json!([{"at":Time::ZERO,"value":-1}]),
+    json!([{"at":Time::ZERO,"value":257}]),
+  ] {
+    let blur = json!({"kind":"blur","sigma":{"keys":keys}});
+    assert!(
+      p.edit(&batch(
+        json!([{"op":"insert_post","id":"first","index":0,"effect":blur}])
+      ))
+      .is_err()
+    );
+    let curve = json!({"property":"glow","keys":keys});
+    assert!(
+      p.edit(&batch(
+        json!([{"op":"set_grade","id":"first","pass":"sky","grade":{"curves":[curve]}}])
+      ))
+      .is_err()
+    );
+  }
+  let curve = json!({"property":"saturation","keys":[{"at":Time::ZERO,"value":1}]});
+  assert!(
+    p.edit(&batch(
+      json!([{"op":"set_grade","id":"film","pass":"print","grade":{"curves":[curve,curve]}}])
+    ))
+    .is_err()
+  );
+  assert!(
+    serde_json::from_value::<Effect>(json!({"kind":"blur","sigma":{"keys":[],"speed":1}})).is_err()
+  );
+}

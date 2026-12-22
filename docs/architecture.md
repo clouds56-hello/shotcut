@@ -82,6 +82,10 @@ A scene rig can share a signed morph curve across several pieces of artwork. Eac
 
 Normal alpha compositing and screen are independent of visibility. The flat renderer preserves paint order at equal depth and uses premultiplied values with source-over coverage for both operators. Screen uses the same color equation as the V1 artwork renderer. A live scene contributes its own planes to the parent. Film it first to blend the entire result as one picture. Spatial materials retain their depth and lighting model.
 
+A flat picture chooses a blend operator and a working space independently. Linear is the default. The optional sRGB path follows the V1 compositor's display-referred paint and light overlays. V2 keeps a linear result between composites and processes adjacent layers together when their spaces agree. Only color changes encoding. Opacity and coverage stay independent of the transfer function.
+
+A post control can animate on the shot or sequence that owns its pass. A filmed insert resolves the inner controls at the insert's sampled time and the outer controls at the parent's own time. An ordered pass remains one edit even when several properties move. Preserve its identity, table and stack position while sampling. Inspection, comparison, scopes and delivery all consume the resolved values.
+
 ### Time, animation and sound
 
 Map sequence time to each active shot, shot time to scene time, then placement time to clip and source time. Transitions can sample two shots simultaneously. Use exact time values, half-open ranges and explicit frame rates. Round at frame or audio sample selection. Preserve the actual timestamps of variable-rate media. Seeking, stepping, playback and export must agree at boundaries. A hold and a speed ramp belong to the relevant mapping.

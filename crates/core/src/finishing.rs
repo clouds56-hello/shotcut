@@ -1,6 +1,6 @@
 //! Text is an editable input. Ordered effects are authored in the space of
 //! an already filmed shot or the entire sequence after its joins.
-use crate::{Error, Id, Layer, Plane, Size, invalid};
+use crate::{Error, Id, Key, Layer, Plane, Size, Time, invalid};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -90,20 +90,58 @@ impl Title {
   }
 }
 
+/// A scalar post control uses its owner's clock. Filmed inputs therefore
+/// keep their own timing through trims, freezes and repeated placements.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum PostValue {
+  Constant(f64),
+  Curve { keys: std::sync::Arc<[Key]> },
+}
+
+impl From<f64> for PostValue {
+  fn from(value: f64) -> Self {
+    Self::Constant(value)
+  }
+}
+
+impl PostValue {
+  pub fn at(&self, at: Time) -> f64 {
+    match self {
+      Self::Constant(x) => *x,
+      Self::Curve { keys } => Key::sample(keys, at).unwrap_or_default(),
+    }
+  }
+
+  pub(crate) fn valid(&self, duration: Time, range: std::ops::RangeInclusive<f64>) -> bool {
+    match self {
+      Self::Constant(x) => range.contains(x),
+      Self::Curve { keys } => Key::in_range(keys, duration, range),
+    }
+  }
+
+  pub fn keys(&self) -> &[Key] {
+    match self {
+      Self::Constant(_) => &[],
+      Self::Curve { keys } => keys,
+    }
+  }
+}
+
 /// The evaluator substitutes an active plane for each timed overlay. Film
 /// passes cannot consult the original document or its untrimmed clocks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Effect<L = Layer, T = Id> {
+pub enum Effect<L = Layer, T = Id, V = PostValue> {
   Grade { id: Id, grade: Box<crate::Grade<T>> },
-  Exposure { stops: f64 },
-  Saturation { amount: f64 },
-  Contrast { amount: f64 },
-  Blur { sigma: f64 },
+  Exposure { stops: V },
+  Saturation { amount: V },
+  Contrast { amount: V },
+  Blur { sigma: V },
   Overlay { layer: Box<L> },
 }
 
-impl<L, T> Effect<L, T> {
+impl<L, T, V> Effect<L, T, V> {
   pub fn grade(&self) -> Option<(&Id, &crate::Grade<T>)> {
     match self {
       Self::Grade { id, grade } => Some((id, grade)),
@@ -118,7 +156,7 @@ impl<L, T> Effect<L, T> {
   }
 }
 
-pub type ResolvedEffect = Effect<Plane, crate::Sample>;
+pub type ResolvedEffect = Effect<Plane, crate::Sample, f64>;
 
 impl crate::Object {
   pub fn post(&self) -> &[Effect] {

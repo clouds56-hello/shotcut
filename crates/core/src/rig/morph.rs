@@ -49,12 +49,7 @@ impl Morph {
     if self.name.as_ref().is_some_and(|s| s.trim().is_empty())
       || !(0.0..=2.).contains(&self.strength)
       || self.targets.is_empty()
-      || self.keys.is_empty()
-      || self.keys.windows(2).any(|ab| ab[0].at >= ab[1].at)
-      || self
-        .keys
-        .iter()
-        .any(|k| k.at > duration || !(-1.0..=1.).contains(&k.value))
+      || !Key::in_range(&self.keys, duration, -1.0..=1.)
     {
       return Err(invalid(
         id,

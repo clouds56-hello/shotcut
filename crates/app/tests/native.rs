@@ -119,6 +119,24 @@ impl Hidden {
     );
     Ok(v)
   }
+  /// macOS can shorten a hidden window to fit the current display. Use the
+  /// actual inspector size and on-screen links, including for a folded group.
+  fn reveal_inspector(&self, key: &str) -> Result<()> {
+    let x = self.view()?["width"].as_f64().context("window width")? - 106.;
+    let scroll = |delta: f32| self.send(json!({"op":"scroll_test","at":[x,228],"delta":delta}));
+    scroll(8000.)?;
+    for _ in 0..40 {
+      if self.view()?["inspector_rows"]["links"][key].is_array() {
+        return Ok(());
+      }
+      scroll(-154.)?;
+    }
+    bail!("Missing inspector control {key}")
+  }
+  fn click_inspector(&self, key: &str) -> Result<Value> {
+    self.reveal_inspector(key)?;
+    self.click_control(key)
+  }
   fn press_control(&self, key: &str) -> Result<()> {
     let v = self
       .wait(|v| v["inspector_rows"]["links"][key].is_array())

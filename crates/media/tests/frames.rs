@@ -298,6 +298,7 @@ fn distinct_clocks_share_a_bounded_set_of_reads_without_leaking_across_views() -
     .enumerate()
     .map(|(i, n)| Layer {
       blend: Default::default(),
+      blend_space: Default::default(),
       id: id(&format!("tile{i}")),
       source: id("plate"),
       span: Span {

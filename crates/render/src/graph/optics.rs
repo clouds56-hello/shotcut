@@ -1,7 +1,7 @@
 //! Approximate the aperture's disc with a Gaussian of the same second
 //! moment. Composite coplanar art before defocusing the premultiplied
 //! result. Padding gives the lens access to contributions outside the gate.
-use super::{Draw, Graph, Pass};
+use super::{Draw, Graph};
 use anyhow::{Context, Result};
 use review_core::{Picture, Size};
 
@@ -10,7 +10,7 @@ impl Graph {
     // A nested scene contributes real space, unlike a flattened shot clip.
     draws.sort_by(Draw::by_depth);
     if p.camera.lens.is_none_or(|l| l.aperture == 0.) {
-      return Ok(self.add(Pass::Composite { size, draws }));
+      return Ok(self.composite(size, draws));
     }
     let output_scale = (f64::from(size.width) / f64::from(p.size.width))
       .min(f64::from(size.height) / f64::from(p.size.height));
@@ -27,24 +27,25 @@ impl Graph {
       // Blur each run of coplanar pictures with the same blend operator.
       // The result must still screen against everything behind the run.
       let blend = first.quad.blend;
+      let transfer = first.quad.transfer;
       let mut group = vec![first];
-      while let Some(item) = iter.next_if(|d| d.z == z && d.quad.blend == blend) {
+      while let Some(item) =
+        iter.next_if(|d| d.z == z && d.quad.blend == blend && d.quad.transfer == transfer)
+      {
         group.push(item);
       }
       // Collapse each finished stack so a long shot needs a bounded set
       // of full-size soft layers in flight at any point in the graph.
       if stack.len() > 1 {
-        let index = self.add(Pass::Composite {
-          size,
-          draws: std::mem::take(&mut stack),
-        });
+        let index = self.composite(size, std::mem::take(&mut stack));
         stack.push(Self::full(index));
       }
       let mut softened = self.defocus(size, group, sigma)?;
       softened.quad.blend = blend;
+      softened.quad.transfer = transfer;
       stack.push(softened);
     }
-    Ok(self.add(Pass::Composite { size, draws: stack }))
+    Ok(self.composite(size, stack))
   }
 
   fn defocus(&mut self, size: Size, mut group: Vec<Draw>, sigma: f64) -> Result<Draw> {
@@ -68,10 +69,7 @@ impl Graph {
         draw.quad.y[i] *= k;
       }
     }
-    let input = self.add(Pass::Composite {
-      size: padded,
-      draws: group,
-    });
+    let input = self.composite(padded, group);
     // The composite already filters in normalized UVs. Crop and upsample
     // together, avoiding a full-sized intermediate for a wide aperture.
     let (output, _) = self.blur(input, padded, padded, sigma)?;

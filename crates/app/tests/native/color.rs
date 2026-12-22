@@ -62,7 +62,7 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   let back = app.ready()?;
   assert_eq!(back["at"], view["at"]);
   app.click_control("shot-table")?;
-  let use_at = app.click_control("first-use")?;
+  let use_at = app.click_inspector("first-use")?;
   assert!(use_at["source"].is_null());
   assert_eq!(use_at["at"], view["at"]);
   assert_eq!(use_at["color_panel"], true);

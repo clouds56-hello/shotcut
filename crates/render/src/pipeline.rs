@@ -1,7 +1,7 @@
 use crate::{
   Gpu, Input,
   gpu::{LINEAR, SRGB},
-  graph::Quad,
+  graph::{Quad, Transfer},
 };
 use review_core::{BlendMode, Mesh};
 use wgpu::{TextureFormat as Format, util::DeviceExt};
@@ -29,7 +29,14 @@ impl Pipeline {
   pub fn new(gpu: &Gpu, output: bool) -> Self {
     let device = &gpu.device;
     let format: Format = if output { SRGB } else { LINEAR };
-    let shader = gpu.image_shader("plane shading", include_str!("picture.wgsl"));
+    let shader = gpu.image_shader(
+      "plane shading",
+      concat!(
+        include_str!("transfer.wgsl"),
+        "\n",
+        include_str!("picture.wgsl")
+      ),
+    );
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
       mag_filter: wgpu::FilterMode::Linear,
       min_filter: wgpu::FilterMode::Linear,
@@ -117,6 +124,11 @@ impl Pipeline {
       contrast,
       if self.output { 1. } else { 0. },
     ];
+    let transfer = match q.transfer {
+      Transfer::Identity => 0.,
+      Transfer::Encode => 1.,
+      Transfer::Decode => -1.,
+    };
     let p = Params {
       axes: [q.x[0], q.x[1], q.y[0], q.y[1]],
       center_opacity_straight: [
@@ -128,8 +140,8 @@ impl Pipeline {
       post,
       orientation: input.orientation,
       video: input.video_params(),
-      grid: mesh.map_or([2., 2., 0., 0.], |m| {
-        [m.columns as f32, m.rows as f32, m.amount as f32, 0.]
+      grid: mesh.map_or([2., 2., 0., transfer], |m| {
+        [m.columns as f32, m.rows as f32, m.amount as f32, transfer]
       }),
     };
     let params = gpu

@@ -1,19 +1,5 @@
 use super::*;
 
-/// Follow controls by their on-screen bounds. The inspector can be quite
-/// short with scene lanes pinned, and the pose itself varies with time.
-pub(super) fn find(app: &Hidden, x: u32, key: &str) -> Result<Value> {
-  let scroll = |delta: f32| app.send(json!({"op":"scroll_test","at":[x,228],"delta":delta}));
-  scroll(8000.)?;
-  for _ in 0..40 {
-    if app.view()?["inspector_rows"]["links"][key].is_array() {
-      return app.click_control(key);
-    }
-    scroll(-154.)?;
-  }
-  bail!("Missing inspector control {key}")
-}
-
 fn portraits_ready(v: &Value, at: &Value) -> bool {
   let rows = &v["inspector_rows"];
   v["pending"] == 0
@@ -87,12 +73,12 @@ fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> 
   let folded = app.click_control("branch-lead-skis")?;
   assert!(!listed(&folded, "lead-skis"));
   app.send(json!({"op":"layer_details","scene":"downhill","layer":null}))?;
-  find(&app, 1294, "binding-lead-turns")?;
-  let flat = find(&app, 1294, "layer-tree")?;
+  app.click_inspector("binding-lead-turns")?;
+  let flat = app.click_inspector("layer-tree")?;
   assert_eq!(flat["layer_browser"]["tree"], false);
   assert_eq!(flat["layer_browser"]["shown"], count);
   app.capture("stack")?;
-  let tree = find(&app, 1294, "layer-tree")?;
+  let tree = app.click_inspector("layer-tree")?;
   assert_eq!(tree["layer_browser"]["shown"], initial["shown"]);
   let both = app.wait(|v| portraits_ready(v, &seek(9, 2)["at"]))?;
   let roots = app.capture("roots")?;
@@ -109,14 +95,14 @@ fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> 
   let parent = app.ready()?;
   assert_eq!(parent["at"], start["at"]);
   assert_eq!(parent["layer_browser"], tree["layer_browser"]);
-  let pose = find(&app, 1294, "pose-downhill-lead-skis")?;
+  let pose = app.click_inspector("pose-downhill-lead-skis")?;
   assert_eq!(pose["expanded_layer"][1], "lead-skis");
   let collapsed = app.click_control("pose-downhill-lead-skis")?;
   assert!(collapsed["expanded_layer"].is_null());
-  let arms = find(&app, 1294, "branch-lead-skis")?;
+  let arms = app.click_inspector("branch-lead-skis")?;
   assert!(listed(&arms, "lead-skis"));
   app.capture("children")?;
-  find(&app, 1294, "binding-echo-turns")?;
+  app.click_inspector("binding-echo-turns")?;
   let echo = app.click_control("role-echo-turns-grip")?;
   assert_eq!(echo["expanded_layer"][1], "echo-glove");
   assert_eq!(echo["layer_browser"]["root"], "echo-skis");
@@ -124,15 +110,15 @@ fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> 
   app.send(json!({"op":"mode","mode":"scene"}))?;
   app.send(json!({"op":"frame_layer","enabled":true}))?;
   let focus = app.capture("focus")?;
-  let closed = find(&app, 1294, "branch-echo-skis")?;
+  let closed = app.click_inspector("branch-echo-skis")?;
   assert_eq!(closed["expanded_layer"], echo["expanded_layer"]);
   assert_eq!(closed["frame_layer"], true);
   assert!(!listed(&closed, "echo-skis"));
   ensure!(monitor_distance(&focus, &app.capture("folded")?) < 0.5);
-  let reopen = find(&app, 1294, "folded-selection")?;
+  let reopen = app.click_inspector("folded-selection")?;
   assert!(listed(&reopen, "echo-skis"));
   assert_eq!(reopen["expanded_layer"], echo["expanded_layer"]);
-  let curve = find(&app, 1294, "cue-echo-turns")?;
+  let curve = app.click_inspector("cue-echo-turns")?;
   assert_eq!(curve["source"], "carve");
   assert_eq!(curve["at"], json!({"ticks":101,"scale":20}));
   app.send(json!({"op":"source_back"}))?;
@@ -144,7 +130,7 @@ fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> 
   app.send(json!({"op":"select_source","id":"downhill","at":seek(1,1)["at"]}))?;
   app.send(json!({"op":"layer_details","scene":"downhill","layer":null}))?;
   app.send(json!({"op":"layer_branch","scene":"downhill","layer":"echo-skis","open":false}))?;
-  app.send(json!({"op":"scroll_test","at":[1294,228],"delta":8000.0}))?;
+  app.reveal_inspector("portrait-lead-glove")?;
   let partial = app.wait(|v| {
     v["inspector_rows"]["links"]["portrait-lead-glove"].is_array() && v["pending"] == 0
   })?;
@@ -156,6 +142,7 @@ fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> 
       .any(|s| s["layer"] == "echo-skis")
   );
   app.send(json!({"op":"layer_branch","scene":"downhill","layer":"lead-skis","open":false}))?;
+  app.reveal_inspector("portrait-echo-skis")?;
   let parked = app.wait(|v| portraits_ready(v, &seek(1, 1)["at"]))?;
   app.send(json!({"op":"play"}))?;
   let playing = app.wait(|v| {

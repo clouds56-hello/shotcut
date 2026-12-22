@@ -60,6 +60,7 @@ fn fixture(dir: &Path) -> Result<MediaRoot> {
 fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
   let plane = |name: &str| Layer {
     blend: Default::default(),
+    blend_space: Default::default(),
     time_map: Default::default(),
     material: None,
     id: id(name),
@@ -117,8 +118,10 @@ fn project(root: &MediaRoot, layered: bool) -> Result<Project> {
       motion: None,
       post: if layered {
         vec![
-          Effect::Exposure { stops: -0.25 },
-          Effect::Contrast { amount: 1.1 },
+          Effect::Exposure {
+            stops: (-0.25).into(),
+          },
+          Effect::Contrast { amount: 1.1.into() },
         ]
       } else {
         vec![]

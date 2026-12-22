@@ -40,7 +40,7 @@ fn inspect_one_skier_and_restore_every_individual_eye() -> Result<()> {
   assert!(red > 500 && teal > 300, "{red} and {teal}");
   app.send(change("layer", "lead-glove", "hidden"))?;
   let gloved = app.capture("one-glove-off")?;
-  let group = super::parts::find(&app, 1294, "branch-solo-downhill-lead-skis")?;
+  let group = app.click_inspector("branch-solo-downhill-lead-skis")?;
   assert_eq!(group["solo_scope"], "branch");
   assert_eq!(group["solo"], json!(["downhill", "lead-skis"]));
   let lead = app.capture("lead-only")?;

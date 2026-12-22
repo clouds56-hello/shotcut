@@ -444,7 +444,7 @@ impl Project {
         "place solid geometry and tilted layers in a 3D scene or film them before use",
       )?;
     }
-    if !layer.blend.normal() {
+    if !layer.blend.normal() || !layer.blend_space.linear() {
       ensure(
         id,
         !spatial && object.stage().is_none(),
@@ -525,12 +525,14 @@ impl Project {
             seen.insert(pass),
             "duplicate grade, overlay or placement ID",
           )?;
-          grade.validate(self, id, pass)?;
+          grade.validate(self, id, pass, duration)?;
           true
         }
-        Effect::Exposure { stops } => (-16.0..=16.0).contains(stops),
-        Effect::Saturation { amount } | Effect::Contrast { amount } => (0.0..=8.0).contains(amount),
-        Effect::Blur { sigma } => (0.0..=256.0).contains(sigma),
+        Effect::Exposure { stops } => stops.valid(duration, -16.0..=16.0),
+        Effect::Saturation { amount } | Effect::Contrast { amount } => {
+          amount.valid(duration, 0.0..=8.0)
+        }
+        Effect::Blur { sigma } => sigma.valid(duration, 0.0..=256.0),
         Effect::Overlay { layer } => {
           ensure(
             id,

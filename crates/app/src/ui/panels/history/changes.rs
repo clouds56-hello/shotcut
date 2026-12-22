@@ -29,6 +29,7 @@ fn change_icon(part: Part) -> Icon {
     | Part::LayerInput
     | Part::LayerOrder
     | Part::Material
+    | Part::BlendSpace
     | Part::Blend
     | Part::Opacity
     | Part::Visibility => Icon::Layers,

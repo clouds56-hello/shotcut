@@ -240,6 +240,28 @@ pub enum BlendMode {
   Screen,
 }
 
+/// Which numeric color values the layer operator combines. Coverage
+/// remains linear in both spaces. The composited image leaves in linear RGB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendSpace {
+  #[default]
+  Linear,
+  Srgb,
+}
+
+impl BlendSpace {
+  pub(crate) fn linear(&self) -> bool {
+    *self == Self::Linear
+  }
+  pub fn label(self) -> &'static str {
+    match self {
+      Self::Linear => "Linear",
+      Self::Srgb => "sRGB",
+    }
+  }
+}
+
 impl BlendMode {
   pub(crate) fn normal(&self) -> bool {
     *self == Self::Normal
@@ -251,6 +273,8 @@ impl BlendMode {
 pub struct Layer {
   #[serde(default, skip_serializing_if = "BlendMode::normal")]
   pub blend: BlendMode,
+  #[serde(default, skip_serializing_if = "BlendSpace::linear")]
+  pub blend_space: BlendSpace,
   #[serde(default, skip_serializing_if = "crate::TimeMap::is_empty")]
   pub time_map: crate::TimeMap,
   #[serde(default, skip_serializing_if = "Option::is_none")]

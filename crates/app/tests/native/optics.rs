@@ -94,7 +94,7 @@ fn compare_a_focus_pull_and_refocus_while_listening() -> Result<()> {
   );
   let pending = files()?;
   app.capture("target")?;
-  app.send(json!({"op":"pointer_test","from":[1352,396]}))?;
+  app.click_inspector("related-Focus target-cabin")?;
   assert_eq!(app.ready()?["expanded_layer"], json!(["crossing", "cabin"]));
   app.capture("locked")?;
   key("f")?;
