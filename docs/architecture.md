@@ -114,6 +114,8 @@ Keep the resolved blend, eased progress and placement IDs with a completed surfa
 
 ### Read the curves without seeking
 
+The timeline uses the dominant scroll axis and pointer anchoring from V1. The native hit test for pinch follows the scroll region so keyboard focus does not suppress a gesture after a shortcut. Convert window coordinates through the same track origin and width used for key hits. A wheel, pinch or center action sends the existing timeline view command, which updates the visible thumbnails without seeking the monitor. A long layer list keeps vertical scrolling within its own rows.
+
 A pointer over the sequence curves carries only a window coordinate. Use the same timeline geometry and time conversion as a free scrub. Resolve up to two adjacent placements on the timeline being inspected, even while the monitor shows a source. Each placement evaluates the effective camera and input rate at its own local time. A key keeps its exact authored target. Keep these readings out of playback, thumbnail requests, project history and workspace restoration.
 
 ### Keep the player clock independent of decoding

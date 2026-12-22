@@ -246,6 +246,8 @@ Read a filmed input's camera cues in shot-local time. The result groups simultan
 {"op":"camera_keys","id":"opening"}
 ```
 
+Send `{"op":"timeline","zoom":4,"start":0.25}` to view the second quarter of the sequence without seeking. `view.zoom` is the timeline scale from 1 to 256. `view.timeline_start` is a fraction of the whole sequence clamped to keep the right edge in range. Both A/B strips use the same viewport in time alignment. This command also works while a library item is open.
+
 The Camera line plots the zoom of each shot. `view.camera_zoom` gives its multiplier at the sequence playhead. At a join it follows `inspect_transition`. The value uses the rendered shot's time mapping, camera animation and coverage correction. Opening a source parks the sequence playhead. In an A-only sequence the reference supplies its own camera. `view.camera_zoom_range` gives the minimum and maximum sampled for the line, including end keys. A missing shot gives a null multiplier. A sequence with no shots has a null range.
 
 Read `view.shown_zoom.a` and `view.shown_zoom.b` for the visible surfaces. Each array holds one factor per contributing camera in compositing order, outgoing first. A zero-weight side contributes no value. An empty array indicates that no filmed picture or framed proposal is visible on that pane. Both arrays stay with the retained surfaces while a new request is pending. Canvas and Scene report the taking lens before the monitor expands the gate or places the observer. The timeline continues to report the requested position through `camera_zoom`.

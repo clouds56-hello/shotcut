@@ -387,7 +387,10 @@ impl Review {
             if hidden
               && matches!(
                 command.action,
-                Action::PointerTest { .. } | Action::ScrollTest { .. } | Action::KeyTest { .. }
+                Action::PointerTest { .. }
+                  | Action::ScrollTest { .. }
+                  | Action::PinchTest { .. }
+                  | Action::KeyTest { .. }
               )
             {
               let answer =
@@ -1427,6 +1430,7 @@ impl Review {
     let mut sources = false;
     let mut sequence = false;
     let mut thumbs = false;
+    let browsing_timeline = matches!(action, Timeline { .. });
     let scrubbing = matches!(action, Scrub { .. });
     let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
     let inspecting_side = matches!(action, InspectTransition { .. });
@@ -2381,7 +2385,7 @@ impl Review {
         }
       }
       #[cfg(feature = "visual-tests")]
-      PointerTest { .. } | ScrollTest { .. } | KeyTest { .. } => {
+      PointerTest { .. } | ScrollTest { .. } | PinchTest { .. } | KeyTest { .. } => {
         bail!("gestures require a hidden test window")
       }
       #[cfg(feature = "visual-tests")]
@@ -2496,7 +2500,11 @@ impl Review {
           .map(payload);
       }
     }
-    self.curve_x = None;
+    // A pan changes the time under a stationary pointer. Keep its
+    // window coordinate so the next draw reads the newly visible curve.
+    if !browsing_timeline {
+      self.curve_x = None;
+    }
     if needs_panel {
       self.reveal_editor();
     }

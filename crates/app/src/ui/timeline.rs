@@ -1,5 +1,6 @@
 mod comments;
 mod frames;
+mod navigation;
 mod overlays;
 mod readout;
 mod scene;
@@ -586,33 +587,7 @@ impl Review {
     };
     header = header.child(length).child(rule());
     if duration > Time::ZERO {
-      let at = fraction(m);
-      header = header
-        .child(button(
-          cx,
-          "zoom-out",
-          Icon::ZoomOut,
-          "Zoom out of timeline    −",
-          false,
-          timeline(self.model.viewport.centered(at, 0.5)),
-        ))
-        .child(mono(format!("{:.0}×", self.model.viewport.zoom), SOFT, 11.))
-        .child(button(
-          cx,
-          "zoom-in",
-          Icon::ZoomIn,
-          "Zoom into timeline    +",
-          false,
-          timeline(self.model.viewport.centered(at, 2.)),
-        ))
-        .child(button(
-          cx,
-          "fit",
-          Icon::Fit,
-          "Fit whole sequence    0",
-          false,
-          timeline(Viewport::default()),
-        ));
+      header = header.child(self.timeline_scale(cx));
     }
     let track = |icon: Icon, text: &'static str, h: f32, color: u32| {
       row()
@@ -873,6 +848,9 @@ impl Review {
           .w_full()
           .h(px(overlay_h))
           .flex_none()
+          .when(m.overlay_rows.len() > overlays, |d| {
+            d.on_scroll(navigation::list_scroll)
+          })
           .child(self.overlay_tracks(overlay_h, overlay_lane_h, cx));
         col.child(self.trace_control("timeline-overlays", group))
       })
@@ -943,6 +921,8 @@ impl Review {
         row()
           .relative()
           .items_start()
+          .on_scroll(cx.listener(Self::scroll_timeline))
+          .child(Self::timeline_pinch(cx))
           .child(labels)
           .child(tracks)
           .when(scene_h > 0., |base| {
@@ -953,6 +933,9 @@ impl Review {
                 .bottom(px(audio_h + 5.))
                 .w_full()
                 .h(px(scene_h))
+                .when(lanes.is_some_and(|l| l.rows.len() > max_rows), |d| {
+                  d.on_scroll(navigation::list_scroll)
+                })
                 .child(self.scene_rows(scene_h, scene_lane_h, cx)),
             )
           }),

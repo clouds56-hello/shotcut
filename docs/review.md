@@ -100,7 +100,11 @@ Each shot's filmstrip samples different points of its own time range. At high ma
 
 When there's room beside an individual picture, the camera icon shows that frame's zoom. **In** gives the shot's direct input time, including the shot offset and any change of speed. A pause icon marks a hold. A bare still has no input clock. At a transition the outgoing picture is above the incoming one, each with its own values. These readings belong to the picture beside them. The values at the left of Camera and Speed follow the playhead even between output frames.
 
-Zoom with + or −, scroll along a zoomed timeline and press 0 to fit the entire sequence. Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
+Press **+** or **−** to zoom around the playhead. Pinch over a shot or hold **Option** while scrolling to zoom around the pointer. Press **0** to fit the sequence.
+
+Scroll sideways or use the wheel to follow the Camera line while the picture stays paused. The target beside the timeline scale turns amber when the playhead leaves the visible range. Click the scale or target to center the playhead and keep the same zoom. A vertical scroll over a long list of layers still browses its rows.
+
+Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
 ### Open a shot from inside a selection
 

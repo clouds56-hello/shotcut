@@ -369,6 +369,15 @@ pub enum Action {
   ScrollTest {
     at: [f32; 2],
     delta: f32,
+    #[serde(default)]
+    horizontal: f32,
+    #[serde(default)]
+    alt: bool,
+  },
+  #[cfg(feature = "visual-tests")]
+  PinchTest {
+    at: [f32; 2],
+    delta: f32,
   },
   #[cfg(feature = "visual-tests")]
   KeyTest {
@@ -620,7 +629,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         );
       }
     }
-    Action::ScrollTest { at, delta } => {
+    Action::ScrollTest { at, delta, .. } | Action::PinchTest { at, delta } => {
       let position = point(px(at[0]), px(at[1]));
       let size = w.viewport_size();
       ensure!(
@@ -631,22 +640,43 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
           && delta.is_finite(),
         "invalid test scroll"
       );
-      w.dispatch_event(
-        PlatformInput::MouseMove(MouseMoveEvent {
-          position,
-          pressed_button: None,
-          modifiers: Default::default(),
-        }),
-        c,
-      );
-      w.dispatch_event(
-        PlatformInput::Scroll(gpui::ScrollEvent {
-          position,
-          delta: gpui::ScrollDelta::Pixels(point(px(0.), px(*delta))),
+      if let Action::ScrollTest {
+        horizontal, alt, ..
+      } = action
+      {
+        ensure!(horizontal.is_finite(), "invalid horizontal scroll");
+        let modifiers = gpui::Modifiers {
+          alt: *alt,
           ..Default::default()
-        }),
-        c,
-      );
+        };
+        w.dispatch_event(
+          PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+          }),
+          c,
+        );
+        w.dispatch_event(
+          PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(*horizontal), px(*delta))),
+            modifiers,
+            ..Default::default()
+          }),
+          c,
+        );
+      } else {
+        // A real pinch can arrive after a key without a fresh mouse move.
+        w.dispatch_event(
+          PlatformInput::Pinch(gpui::PinchEvent {
+            position,
+            delta: *delta,
+            ..Default::default()
+          }),
+          c,
+        );
+      }
     }
     Action::KeyTest { key } => {
       ensure!(
@@ -692,6 +722,7 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
       let keystroke = Keystroke {
         key: key
           .rsplit_once('-')
+          .filter(|(_, name)| !name.is_empty())
           .map_or(key.as_str(), |(_, name)| name)
           .to_owned(),
         modifiers: gpui::Modifiers {

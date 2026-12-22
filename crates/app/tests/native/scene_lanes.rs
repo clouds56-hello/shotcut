@@ -80,6 +80,13 @@ fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
   assert_ne!(scrub["at"], start["at"]);
   assert!(scrub["source"].is_null());
   app.send(json!({"op":"timeline","zoom":2.,"start":0.25}))?;
+  scroll(-1600.)?;
+  let last = app.wait(|v| ready(v) && sampled(v, "sky") && !sampled(v, "cabin"))?;
+  assert_eq!(last["timeline_start"], 0.25);
+  scroll(-1600.)?;
+  assert_eq!(app.view()?["timeline_start"], 0.25);
+  scroll(1600.)?;
+  app.wait(|v| ready(v) && sampled(v, "cabin"))?;
   app.send(json!({"op":"select_source","id":"ridge"}))?;
   let source = app.ready()?;
   assert_eq!(source["scene_lanes"]["visible"], false);

@@ -212,6 +212,20 @@ impl Layout {
   pub fn x(self, fraction: f32) -> f32 {
     (fraction - self.view.start) * self.scaled()
   }
+  /// Both gestures use the visible track rectangle, without the lane names.
+  /// A positive scroll delta moves existing content towards the right.
+  pub fn pan(self, pixels: f32) -> Viewport {
+    let left = self.view.start - pixels / self.scaled();
+    Viewport::new(self.view.zoom, left).unwrap_or(self.view)
+  }
+
+  pub fn zoom_at(self, window_x: f32, factor: f32) -> Viewport {
+    let anchor = ((window_x - self.track_left()) / self.width).clamp(0., 1.);
+    let zoom = (self.view.zoom * factor).clamp(1., 256.);
+    let left = self.view.start + anchor * (self.view.zoom.recip() - zoom.recip());
+    Viewport::new(zoom, left).unwrap_or(self.view)
+  }
+
   pub fn track_height(&self, m: &Model) -> f32 {
     if m.shared_timeline() {
       (self.height * 0.76).max(48.)
@@ -390,6 +404,33 @@ pub fn overlay_rows(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn browsing_keeps_the_pointer_on_the_same_instant_until_a_boundary() {
+    let mut l = Layout {
+      label: 105.,
+      width: 980.,
+      ..Default::default()
+    };
+    for x in [120., 350., 682., 1100.] {
+      let at = (x - l.track_left()) / l.width;
+      for factor in [3.75, 1.06, 4096., 1.2, 0.7, 0.] {
+        l.view = l.zoom_at(x, factor);
+        assert!((l.track_left() + l.x(at) - x).abs() < 0.03);
+      }
+      assert_eq!(l.view, Viewport::default());
+    }
+    assert_eq!(l.pan(-720.), Viewport::default());
+    l.view = l.zoom_at(610., 4.);
+    let x = l.x(0.5);
+    l.view = l.pan(-147.);
+    assert!((l.x(0.5) - (x - 147.)).abs() < 0.001);
+    assert_eq!(l.pan(10000.).start, 0.);
+    assert_eq!(l.pan(-10000.).start, 0.75);
+    assert_eq!(l.zoom_at(300., 100.).zoom, 256.);
+    assert_eq!(l.zoom_at(610., f32::NAN), l.view);
+    assert_eq!(l.pan(f32::NAN), l.view);
+  }
 
   #[test]
   fn a_clipped_strip_preserves_output_frame_boundaries_and_trimmed_ends() {

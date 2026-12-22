@@ -834,6 +834,8 @@ mod comparison;
 mod readout;
 #[path = "native/retime.rs"]
 mod retime;
+#[path = "native/viewport.rs"]
+mod viewport;
 
 #[path = "native/mix.rs"]
 mod mix;
