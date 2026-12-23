@@ -10,9 +10,12 @@ pub use observer::{
   GridLines, GuideLayer, GuideLight, GuideLink, Guides, LayerHit, Observer, Outline, Overview,
   Point,
 };
+mod artwork;
+mod measure;
 mod pipeline;
 mod pool;
 mod scopes;
+pub use artwork::AlphaBounds;
 mod spatial;
 pub use scopes::{ColorReport, Excursions, Histogram};
 mod transition;
@@ -35,7 +38,8 @@ pub struct Renderer {
   transition: transition::Transition,
   blur: blur::Blur,
   grading: color::Grading,
-  meter: Option<scopes::Meter>,
+  meter: measure::Meter<ColorReport>,
+  artwork: measure::Meter<AlphaBounds>,
   export: Pipeline,
   targets: Pool,
   layer_targets: observer::picking::LayerTargets,
@@ -73,7 +77,8 @@ impl Renderer {
       transition,
       blur,
       grading,
-      meter: None,
+      meter: scopes::meter(),
+      artwork: artwork::meter(),
       export,
       targets: Pool::default(),
       layer_targets: Default::default(),

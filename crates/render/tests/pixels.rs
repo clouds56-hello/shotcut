@@ -732,6 +732,9 @@ fn rendered_pose_matches_the_tracking_point_and_orbit_guides_across_aspects() ->
   Ok(())
 }
 
+#[path = "pixels/artwork.rs"]
+mod artwork;
+
 #[path = "pixels/optics.rs"]
 mod optics;
 

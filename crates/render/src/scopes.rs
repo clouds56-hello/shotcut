@@ -1,10 +1,9 @@
 //! An optional reduction of the same linear surface used for presentation.
 //! The CPU receives 4 KiB of counters irrespective of the picture size.
-use crate::{Gpu, Rendered, Renderer};
-use anyhow::{Result, bail, ensure};
+use crate::{Gpu, Rendered, Renderer, measure::Meter};
+use anyhow::{Result, ensure};
 use review_core::Size;
 use serde::Serialize;
-use wgpu::BufferUsages as Uses;
 
 const COUNTERS: u64 = 4 * 256 + 9;
 const BYTES: u64 = COUNTERS * 4;
@@ -68,87 +67,13 @@ impl ColorReport {
     })
   }
 }
-
-pub(super) struct Meter {
-  pipeline: wgpu::ComputePipeline,
-  bins: wgpu::Buffer,
-  output: wgpu::Buffer,
-}
-
-impl Meter {
-  fn new(gpu: &Gpu) -> Result<Self> {
-    let d = &gpu.device;
-    let errors = d.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = d.create_shader_module(wgpu::include_wgsl!("scopes.wgsl"));
-    let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-      label: Some("SDR histogram"),
-      layout: None,
-      module: &module,
-      entry_point: Some("measure"),
-      compilation_options: Default::default(),
-      cache: None,
-    });
-    let buffer = |label, usage| {
-      d.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: BYTES,
-        usage,
-        mapped_at_creation: false,
-      })
-    };
-    let bins = buffer(
-      "Color counts",
-      Uses::STORAGE | Uses::COPY_SRC | Uses::COPY_DST,
-    );
-    let output = buffer("Color readback", Uses::MAP_READ | Uses::COPY_DST);
-    if let Some(error) = pollster::block_on(errors.pop()) {
-      bail!("color scopes unavailable: {error}");
-    }
-    Ok(Self {
-      pipeline,
-      bins,
-      output,
-    })
-  }
-
-  fn measure<T>(
-    &mut self,
-    gpu: &Gpu,
-    frame: &Rendered,
-    present: impl FnOnce(&Gpu) -> T,
-  ) -> (T, Result<ColorReport>) {
-    let view = frame.linear_view();
-    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-      label: Some("Picture and counters"),
-      layout: &self.pipeline.get_bind_group_layout(0),
-      entries: &[
-        wgpu::BindGroupEntry {
-          binding: 0,
-          resource: wgpu::BindingResource::TextureView(&view),
-        },
-        wgpu::BindGroupEntry {
-          binding: 1,
-          resource: self.bins.as_entire_binding(),
-        },
-      ],
-    });
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    encoder.clear_buffer(&self.bins, 0, None);
-    let size = frame.size;
-    {
-      let mut compute = encoder.begin_compute_pass(&Default::default());
-      compute.set_pipeline(&self.pipeline);
-      compute.set_bind_group(0, &binding, &[]);
-      compute.dispatch_workgroups(size.width.div_ceil(64), size.height.div_ceil(64), 1);
-    }
-    encoder.copy_buffer_to_buffer(&self.bins, 0, &self.output, 0, BYTES);
-    let transfer = gpu.download(encoder, &self.output);
-    let output = present(gpu);
-    (
-      output,
-      transfer.read(|bytes| ColorReport::parse(size, bytes)),
-    )
-  }
+pub(super) fn meter() -> Meter<ColorReport> {
+  Meter::new(
+    "SDR histogram",
+    || wgpu::include_wgsl!("scopes.wgsl"),
+    BYTES,
+    ColorReport::parse,
+  )
 }
 
 impl Renderer {
@@ -159,14 +84,7 @@ impl Renderer {
     frame: &Rendered,
     present: impl FnOnce(&Gpu) -> T,
   ) -> (T, Result<ColorReport>) {
-    let meter = match &mut self.meter {
-      Some(meter) => meter,
-      None => match Meter::new(&self.gpu) {
-        Ok(meter) => self.meter.insert(meter),
-        Err(err) => return (present(&self.gpu), Err(err)),
-      },
-    };
-    meter.measure(&self.gpu, frame, present)
+    self.meter.measure(&self.gpu, frame, present)
   }
 
   pub fn measure_color(&mut self, frame: &Rendered) -> Result<ColorReport> {
