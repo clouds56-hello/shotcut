@@ -1,6 +1,7 @@
 //! Rectilinear views taken directly from the two calibrated sensors.
 //! Only the final gate is rasterized. No intermediate panorama is needed.
 mod level;
+mod readout;
 use crate::{Gpu, Input, fullscreen::Fullscreen};
 use anyhow::{Context, Result, ensure};
 use euclid::{
@@ -8,6 +9,7 @@ use euclid::{
   default::{Rotation3D, Vector3D},
 };
 pub use level::HeadingFilter;
+pub use readout::RowOrientations;
 use review_core::{Camera, Horizon, Stitch, WaterCalibration, WaterLens};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -37,6 +39,7 @@ pub struct Capture {
 pub(crate) struct Eyes {
   front: wgpu::Texture,
   pub(super) capture: Capture,
+  rows: Option<RowOrientations>,
 }
 
 type R = Rotation3D<f64>;
@@ -75,7 +78,16 @@ impl Input {
 
   /// Retain both sampled decoder textures. No copy is required when the
   /// platform has imported their backing surfaces on this device.
-  pub fn dual_fisheye(mut rear: Self, front: Self, capture: Capture) -> Result<Self> {
+  pub fn dual_fisheye(rear: Self, front: Self, capture: Capture) -> Result<Self> {
+    Self::dual_fisheye_with_readout(rear, front, capture, None)
+  }
+
+  pub fn dual_fisheye_with_readout(
+    mut rear: Self,
+    front: Self,
+    capture: Capture,
+    rows: Option<RowOrientations>,
+  ) -> Result<Self> {
     for eye in [&rear, &front] {
       ensure!(
         eye.straight
@@ -96,6 +108,7 @@ impl Input {
     rear.eyes = Some(Arc::new(Eyes {
       front: front.texture,
       capture,
+      rows,
     }));
     Ok(rear)
   }
@@ -250,7 +263,7 @@ impl Projector {
     );
     let capture = eyes.capture;
     let rays = capture.rays(camera, view.horizon, w, tangent)?;
-    let mut params = [[0_f32; 4]; 16];
+    let mut params = [[0_f32; 4]; 16 + 2 * readout::COUNT];
     params[0] = [
       w as f32 * 0.5,
       h as f32 * 0.5,
@@ -283,6 +296,10 @@ impl Projector {
         0.5 / input.texture.width() as f32,
         0.,
       ];
+    }
+    if let Some(rows) = &eyes.rows {
+      params[15][3] = 1.;
+      readout::encode(&mut params[16..], capture, rows)?;
     }
     let buffer = gpu
       .device

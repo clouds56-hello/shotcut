@@ -1,6 +1,14 @@
 mod selections;
 use super::*;
 use review_core::Alignment;
+pub(super) fn readout_field(timing: Option<review_core::PanoramaReadout>) -> Div {
+  let value = timing.map_or_else(
+    || "Off".to_owned(),
+    |v| format!("{:.2} → {:.2} ms", v.first_row_ms, v.last_row_ms),
+  );
+  field("Row correction", value)
+}
+
 pub(super) fn water_fields(panel: Div, fit: Option<review_core::WaterCalibration>) -> Div {
   let model = fit.unwrap_or_default();
   panel
@@ -423,6 +431,7 @@ impl Review {
               "Frame rate",
               format!("{:.3} fps", 1. / frame_duration.as_seconds()),
             ));
+          info = info.child(readout_field(media.media.panorama_readout()));
           if let Some(pass) = media.media.panorama_tracking() {
             info = info
               .child(field(

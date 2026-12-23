@@ -594,12 +594,16 @@ impl Sources {
           }
           let video = Video::open(path)?;
           let mut detected = video.kind()?;
-          // Lens calibration and person paths are authored metadata.
+          // Optical fits, readout times and person paths are authored metadata.
           if let MediaKind::Panorama {
-            water, tracking, ..
+            water,
+            tracking,
+            readout,
+            ..
           } = &mut detected
           {
             *tracking = media.media.panorama_tracking().cloned();
+            *readout = media.media.panorama_readout();
             *water = media.media.water_calibration();
           }
           if matches!(media.media, MediaKind::Panorama { .. })

@@ -206,6 +206,10 @@ impl Index {
     Ok(Self { step, samples })
   }
 
+  pub fn count(&self) -> usize {
+    self.samples.len()
+  }
+
   pub fn frame(&self, at: Time) -> Result<usize> {
     let frame = at.units_floor(self.step.scale())? / self.step.ticks();
     ensure!(

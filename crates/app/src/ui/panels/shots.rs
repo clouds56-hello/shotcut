@@ -1159,8 +1159,13 @@ impl Review {
             .child(field("Horizon", format!("{:?}", view.horizon)))
             .child(field("Stitch", format!("{:?}", view.stitch)))
             .map(|panel| match &pic.content {
-              Content::Panorama { water, .. } if view.stitch == review_core::Stitch::Water => {
-                super::inputs::water_fields(panel, *water)
+              Content::Panorama { water, readout, .. } => {
+                let panel = panel.child(super::inputs::readout_field(*readout));
+                if view.stitch == review_core::Stitch::Water {
+                  super::inputs::water_fields(panel, *water)
+                } else {
+                  panel
+                }
               }
               _ => panel,
             })

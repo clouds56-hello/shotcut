@@ -184,6 +184,7 @@ impl Video {
         eye_size: self.info.width,
         water: None,
         tracking: None,
+        readout: None,
         frame_duration: pair.recording.frame_duration(),
         duration,
         has_audio: self.info.audio == 1,
@@ -299,6 +300,16 @@ impl Video {
     at: Time,
     stats: &mut Option<ReaderCost>,
   ) -> Result<Input> {
+    self.frame_with_readout(gpu, at, None, stats)
+  }
+
+  pub(crate) fn frame_with_readout(
+    &mut self,
+    gpu: &Gpu,
+    at: Time,
+    timing: Option<review_core::PanoramaReadout>,
+    stats: &mut Option<ReaderCost>,
+  ) -> Result<Input> {
     self.check_time(at)?;
     let rear = self.single_frame(gpu, at, stats)?;
     let Some(pair) = &mut self.pair else {
@@ -310,7 +321,9 @@ impl Video {
       pair.front.selected_time() == Some(pts),
       "OSV lens timestamps disagree"
     );
-    Input::dual_fisheye(rear, front, pair.recording.capture(pts)?)
+    let capture = pair.recording.capture(pts)?;
+    let rows = timing.map(|t| pair.recording.readout(pts, t)).transpose()?;
+    Input::dual_fisheye_with_readout(rear, front, capture, rows)
   }
 
   fn single_frame(&mut self, gpu: &Gpu, at: Time, stats: &mut Option<ReaderCost>) -> Result<Input> {

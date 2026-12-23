@@ -309,3 +309,48 @@ fn tracking_validation_rejects_ambiguous_or_out_of_range_data() {
     .is_err()
   );
 }
+
+#[test]
+fn readout_is_explicit_per_recording_and_preserves_the_camera_and_tracking() -> Result<(), Error> {
+  let project = setup().edit(&[set_tracking(Some(tracking()))])?;
+  let timing = PanoramaReadout {
+    first_row_ms: 1.,
+    last_row_ms: 18.,
+  };
+  let edit = |target, readout| Edit::SetPanoramaReadout {
+    id: id(target),
+    readout,
+  };
+  let op = edits(json!([{"op":"set_panorama_readout","id":"pair","readout":timing}]));
+  let saved = project.edit(&op)?;
+  let saved: Project = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+  let pics = |p: &Project| -> Result<_, Error> {
+    Ok([
+      p.source_picture(&id("pair"), Time::seconds(3))?,
+      p.source_picture(&id("section"), Time::seconds(1))?,
+      p.frame(&id("edit"), Time::ZERO)?.picture,
+    ])
+  };
+  for (mut after, before) in pics(&saved)?.into_iter().zip(pics(&project)?) {
+    let Content::Panorama { readout, .. } = &mut after.content else {
+      panic!("missing panorama")
+    };
+    assert_eq!(readout.take(), Some(timing));
+    assert_eq!(after, before);
+  }
+  assert_eq!(saved.edit(&[edit("pair", None)])?, project);
+  assert!(
+    serde_json::from_value::<Edit>(json!({"op":"set_panorama_readout","id":"pair"})).is_err()
+  );
+  for target in ["section", "look", "insert", "edit"] {
+    assert!(project.edit(&[edit(target, Some(timing))]).is_err());
+  }
+  for (first_row_ms, last_row_ms) in [(-1., 2.), (0., 34.), (f64::NAN, 1.), (4., f64::INFINITY)] {
+    let invalid = PanoramaReadout {
+      first_row_ms,
+      last_row_ms,
+    };
+    assert!(project.edit(&[edit("pair", Some(invalid))]).is_err());
+  }
+  Ok(())
+}

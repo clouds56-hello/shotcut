@@ -293,6 +293,7 @@ impl Project {
           eye_size,
           water,
           ref tracking,
+          readout,
           frame_duration,
           duration,
           ..
@@ -314,6 +315,11 @@ impl Project {
             id,
             water.is_none_or(WaterCalibration::valid),
             "invalid underwater lens fit or margin",
+          )?;
+          ensure(
+            id,
+            readout.is_none_or(|v| v.valid(frame_duration)),
+            "panorama row times must lie within the frame period",
           )?;
           if let Some(track) = tracking {
             track.validate(id, duration)?;

@@ -68,6 +68,8 @@ pub enum Content {
     #[serde(skip_serializing_if = "Option::is_none")]
     water: Option<WaterCalibration>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    readout: Option<crate::PanoramaReadout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tracking: Option<Box<FollowFrame>>,
   },
   Media {
@@ -933,6 +935,7 @@ impl<'a> Evaluator<'a> {
           MediaKind::Frames(ref frames) => frames.size,
           MediaKind::Panorama {
             water,
+            readout,
             ref tracking,
             ..
           } => {
@@ -943,6 +946,7 @@ impl<'a> Evaluator<'a> {
             return Ok(Content::Panorama {
               input,
               water,
+              readout,
               tracking,
             });
           }

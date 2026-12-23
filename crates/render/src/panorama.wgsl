@@ -14,6 +14,7 @@ struct View {
   wet_rear:vec4<f32>,
   wet_front:vec4<f32>,
   bounds:vec4<f32>,
+  rows:array<vec4<f32>,18>,
 }
 @group(0) @binding(0) var rear:texture_2d<f32>;
 @group(0) @binding(1) var front:texture_2d<f32>;
@@ -58,6 +59,20 @@ fn address(l:Lens,d:vec3<f32>,wet:vec4<f32>,limit:f32)->vec2<f32>{
   return l.intrinsics.zw+uv*l.intrinsics.xy;
 }
 
+fn row_ray(d:vec3<f32>,row:f32,base:u32)->vec3<f32>{
+  let t=clamp(row,0.,1.)*8.;
+  let k=min(u32(t),7u);
+  let q=normalize(mix(view.rows[base+k],view.rows[base+k+1u],t-f32(k)));
+  return d+2.*cross(q.xyz,cross(q.xyz,d)+q.w*d);
+}
+
+fn readout(l:Lens,d:vec3<f32>,wet:vec4<f32>,limit:f32,base:u32)->vec3<f32>{
+  // The row depends on the corrected ray. Refine once using the actual
+  // sensor ordinate, independent of roll or crop in the output gate.
+  let first=row_ray(d,address(l,d,wet,limit).y,base);
+  return row_ray(d,address(l,first,wet,limit).y,base);
+}
+
 fn inside(uv:vec2<f32>)->bool{
   let padding=view.bounds.z;
   return all(uv>=vec2(padding)) && all(uv<=vec2(1.-padding));
@@ -65,8 +80,12 @@ fn inside(uv:vec2<f32>)->bool{
 
 @fragment fn fragment(@builtin(position) point:vec4<f32>)->@location(0) vec4<f32>{
   let p=point.xy-view.gate.xy;
-  let a=direction(view.rear,p);
-  let b=direction(view.front,p);
+  var a=direction(view.rear,p);
+  var b=direction(view.front,p);
+  if view.bounds.w>0. {
+    if a.z> -0.4 {a=readout(view.rear,a,view.wet_rear,view.bounds.x,0u);}
+    if b.z> -0.4 {b=readout(view.front,b,view.wet_front,view.bounds.y,9u);}
+  }
   var w=0.;
   var rear_uv=vec2(0.);
   var front_uv=vec2(0.);

@@ -98,6 +98,22 @@ The analyzer projects overlapping perspective views, detects full bodies with Vi
 
 Saved samples contain source times, local numbers, angular bounds and damped camera directions. Colors and source pixels stay out of the pass. Seeking, trimming, retiming and export sample those directions on the same recording clock. They do not run the detector again.
 
+## Correct rolling shutter
+
+Horizon control sets the virtual camera's orientation. Person tracking chooses where to aim it. If the background still wobbles during a fast turn, check the sensor scan. A single body orientation for an entire frame cannot represent motion between the top and bottom of a sensor.
+
+For a recording with high-rate attitude packets, measure the first and last row times in milliseconds. Use the first motion timestamp of the recording plus each frame's presentation time as the origin. The example values below are illustrative. Fit against several rapid turns with textured, distant backgrounds. Check other turns before publishing. A different capture mode can have different timing.
+
+```json
+{"op":"apply","token":"$token","edits":[
+  {"op":"set_panorama_readout","id":"sphere","readout":{"first_row_ms":1,"last_row_ms":15}}
+]}
+```
+
+Use the original media ID. Both times must lie within one video frame. A decreasing pair represents reverse scan. Review shows **Row correction** on the source and in the panorama shot inspector. The same times apply to the entire recording and its trims. Both lenses use their own sensor coordinates. Source inspection, tracking analysis, sequence playback and export all use the same correction. The correction leaves the field of view, saved tracking path and audio timing intact.
+
+The reader samples nine orientations across the scan using the measured packet cadence. The GPU interpolates by physical sensor row, then refines the row using the corrected ray. Missing high-rate data, a broken clock or a scan outside available samples causes an explicit rendering error. Send `"readout":null` to return to the original single pose per frame. Earlier revisions and uncalibrated recordings keep that behavior. Correcting the scan cannot remove motion blur, recover occluded pixels or cancel translation past nearby objects.
+
 ## Set a recording-specific underwater fit
 
 Use `set_panorama_calibration` inside `apply`. This targets the original media ID. Each eye has its own coefficients, constant over the recording. Trims share them. For a recording that surfaces, choose Water and Air on separate shots when necessary. A frame split by a waterline can require spatial correction outside this model. Raw views and implicit panorama cameras select Water when the source has a fit. An explicit `stitch` on a shot takes precedence. Set `water` to `null` to clear the fit.

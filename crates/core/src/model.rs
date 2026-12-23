@@ -184,6 +184,8 @@ pub enum MediaKind {
     water: Option<crate::WaterCalibration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tracking: Option<crate::PanoramaTracking>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    readout: Option<crate::PanoramaReadout>,
     duration: Time,
     #[serde(default)]
     has_audio: bool,

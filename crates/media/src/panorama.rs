@@ -1,6 +1,7 @@
 //! The source file owns the calibration, attitude and frame clock. A
 //! filtered heading belongs to a source time regardless of the playback order.
 mod index;
+mod readout;
 mod telemetry;
 use anyhow::{Context, Result};
 use review_core::Time;
@@ -17,6 +18,7 @@ pub(crate) struct Recording {
   file: File,
   index: index::Index,
   first: Capture,
+  motion_start: Option<u64>,
   filter: HeadingFilter,
   // A small ring shared by readers of this recording. An ordinary
   // playback step needs only one new packet, even across a vertical turn.
@@ -43,6 +45,7 @@ impl Recording {
       file,
       index,
       first,
+      motion_start: telemetry::motion_time(&packet).ok(),
       filter,
       poses,
     })

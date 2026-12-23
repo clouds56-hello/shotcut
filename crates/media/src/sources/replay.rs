@@ -188,7 +188,7 @@ impl Sources {
         "inconsistent preview duration"
       );
     }
-    let input = cursor.measured_frame(gpu, at, stats)?;
+    let input = cursor.frame_with_readout(gpu, at, media.media.panorama_readout(), stats)?;
     let selected = cursor.selected_time().context("missing video timestamp")?;
     if observing {
       let bytes = cursor.selected_bytes();

@@ -25,24 +25,34 @@ fn varint(rest: &mut &[u8]) -> Result<u64> {
 #[derive(Clone, Copy)]
 struct Message<'a>(&'a [u8]);
 impl<'a> Message<'a> {
+  /// Borrow one field, including repeated pose samples. Wire-zero payloads
+  /// retain the encoded integer until the caller asks for the clock.
+  fn next(rest: &mut &'a [u8]) -> Result<(u64, u64, &'a [u8])> {
+    let tag = varint(rest)?;
+    ensure!(tag >> 3 != 0, "invalid OSV metadata tag");
+    let ty = tag & 7;
+    let data = match ty {
+      0 => {
+        let before = *rest;
+        varint(rest)?;
+        &before[..before.len() - rest.len()]
+      }
+      1 => take(rest, 8)?,
+      2 => {
+        let n = usize::try_from(varint(rest)?)?;
+        take(rest, n)?
+      }
+      5 => take(rest, 4)?,
+      _ => bail!("unknown OSV metadata encoding"),
+    };
+    Ok((tag >> 3, ty, data))
+  }
+
   fn find(self, id: u64, wire: u64) -> Result<Option<&'a [u8]>> {
     let mut rest = self.0;
     while !rest.is_empty() {
-      let tag = varint(&mut rest)?;
-      ensure!(tag >> 3 != 0, "invalid OSV metadata tag");
-      let ty = tag & 7;
-      let n = match ty {
-        0 => {
-          varint(&mut rest)?;
-          continue;
-        }
-        1 => 8,
-        2 => usize::try_from(varint(&mut rest)?)?,
-        5 => 4,
-        _ => bail!("unknown OSV metadata encoding"),
-      };
-      let data = take(&mut rest, n)?;
-      if tag >> 3 == id {
+      let (field, ty, data) = Self::next(&mut rest)?;
+      if field == id {
         ensure!(ty == wire, "unexpected OSV metadata field type");
         return Ok(Some(data));
       }
@@ -110,6 +120,31 @@ impl<'a> Message<'a> {
     lens.validate()?;
     Ok(lens)
   }
+}
+
+fn samples(data: &[u8]) -> Result<Message<'_>> {
+  Message(data).node(3)?.node(3)?.node(2)?.node(1)
+}
+
+pub(super) fn motion_time(data: &[u8]) -> Result<u64> {
+  let mut timestamp = samples(data)?
+    .find(1, 0)?
+    .context("missing OSV motion timestamp")?;
+  varint(&mut timestamp)
+}
+
+pub(super) fn motion(data: &[u8]) -> Result<Vec<[f32; 4]>> {
+  let mut rest = samples(data)?.0;
+  let mut rotations = vec![];
+  while !rest.is_empty() {
+    let (id, wire, bytes) = Message::next(&mut rest)?;
+    if id == 3 {
+      ensure!(wire == 2, "invalid OSV motion sample");
+      rotations.push(Message(bytes).quat()?);
+    }
+  }
+  ensure!(rotations.len() >= 2, "missing high-rate OSV motion samples");
+  Ok(rotations)
 }
 
 pub(super) fn attitude(data: &[u8]) -> Result<[f32; 4]> {

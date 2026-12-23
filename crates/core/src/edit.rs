@@ -102,6 +102,11 @@ pub enum Edit {
     #[serde(default)]
     replace: bool,
   },
+  SetPanoramaReadout {
+    id: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    readout: Option<crate::PanoramaReadout>,
+  },
   SetPanoramaTracking {
     id: Id,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -482,6 +487,21 @@ impl Project {
           return Err(invalid(id, "expected a shot"));
         };
         shot.motion = Some(motion);
+      }
+      Edit::SetPanoramaReadout { id, readout } => {
+        let Object::Media(crate::Media {
+          media: crate::MediaKind::Panorama {
+            readout: current, ..
+          },
+          ..
+        }) = &mut self.mutable(id)?.object
+        else {
+          return Err(invalid(
+            id,
+            "sensor readout belongs to a panorama recording",
+          ));
+        };
+        *current = *readout;
       }
       Edit::SetPanoramaTracking { id, tracking } => {
         let Object::Media(crate::Media {

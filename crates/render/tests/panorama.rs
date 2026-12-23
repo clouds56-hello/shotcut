@@ -43,6 +43,7 @@ fn shot() -> Picture {
     },
     content: Content::Panorama {
       water: None,
+      readout: None,
       tracking: None,
       input: Sample {
         media: "pair".parse().unwrap(),
@@ -292,5 +293,61 @@ fn a_person_projects_back_through_roll_body_pose_and_fitted_bars() -> Result<()>
     [0.5 + 0.5 * 2_f32.to_radians().tan(), 0.5],
   );
   assert!(point(Horizon::Locked, 0., 0., 0., [180., 0.])?.is_none());
+  Ok(())
+}
+
+#[test]
+fn row_correction_uses_the_physical_ordinate_of_each_eye() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let size = Size {
+    width: 128,
+    height: 128,
+  };
+  let ramp = (0..128)
+    .flat_map(|y| (0..128).flat_map(move |x| [x * 2, y * 2, 0, 255]))
+    .collect::<Vec<_>>();
+  let eye = r.gpu().upload(size, &ramp)?;
+  let pose = |degrees: f32| {
+    let (s, c) = (degrees.to_radians() * 0.5).sin_cos();
+    [c, 0., 0., s]
+  };
+  let draw = |r: &mut Renderer, yaw: f64, current, rows| {
+    let mut p = shot();
+    p.camera.yaw = yaw;
+    p.camera.projection = Projection::Panorama(Panorama {
+      horizon: Horizon::Locked,
+      ..Default::default()
+    });
+    let c = Capture {
+      current,
+      ..capture()
+    };
+    let source = Input::dual_fisheye_with_readout(eye.clone(), eye.clone(), c, rows)?;
+    let frame = r.render(&p, p.size, &mut |_, _| Ok(source.clone()))?;
+    r.capture(&frame)
+  };
+  for yaw in [0., 180.] {
+    let a = draw(&mut r, yaw, IDENTITY, None)?;
+    let fixed = draw(&mut r, yaw, pose(12.), None)?;
+    let corrected = draw(&mut r, yaw, IDENTITY, Some([pose(12.); 9]))?;
+    let moving = draw(
+      &mut r,
+      yaw,
+      IDENTITY,
+      Some(std::array::from_fn(|i| pose(6. * (i as f32 - 4.)))),
+    )?;
+    for y in [4, 45, 86] {
+      let x = |v: &review_render::Pixels| i32::from(v.pixel(80, y)[0]);
+      assert!((x(&fixed) - x(&corrected)).abs() <= 1);
+      assert!((x(&a) - x(&fixed)).abs() > 8);
+      let delta = x(&moving) - x(&a);
+      match y {
+        45 => assert!(delta.abs() <= 1),
+        4 => assert!(delta > 3, "{yaw} top {delta}"),
+        _ => assert!(delta < -3, "{yaw} bottom {delta}"),
+      }
+    }
+  }
+  assert!(draw(&mut r, 0., IDENTITY, Some([[0.; 4]; 9])).is_err());
   Ok(())
 }

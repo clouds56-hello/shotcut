@@ -201,7 +201,8 @@ pub fn analyze_panorama(
     frame_duration.times((1. / (5. * frame_duration.as_seconds())).round().max(1.) as u64)?;
   let mut t = bounds.start;
   while t < end {
-    let input = video.frame(renderer.gpu(), t)?;
+    let input =
+      video.frame_with_readout(renderer.gpu(), t, input.media.panorama_readout(), &mut None)?;
     let raw = input.level_bearing()?.to_degrees();
     let reference = previous.unwrap_or(0.);
     let heading = reference + delta(reference, raw);

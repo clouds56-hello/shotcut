@@ -143,7 +143,30 @@ impl WaterCalibration {
   }
 }
 
+/// Exposure times in milliseconds, relative to the first motion sample
+/// of the recording plus the selected frame's presentation time. The
+/// scan follows each physical sensor, independently of the virtual gate.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanoramaReadout {
+  pub first_row_ms: f64,
+  pub last_row_ms: f64,
+}
+impl PanoramaReadout {
+  pub fn valid(self, frame_duration: crate::Time) -> bool {
+    let range = 0.0..=frame_duration.as_seconds() * 1000.;
+    range.contains(&self.first_row_ms) && range.contains(&self.last_row_ms)
+  }
+}
+
 impl MediaKind {
+  pub fn panorama_readout(&self) -> Option<PanoramaReadout> {
+    match self {
+      Self::Panorama { readout, .. } => *readout,
+      _ => None,
+    }
+  }
+
   pub fn water_calibration(&self) -> Option<WaterCalibration> {
     match self {
       Self::Panorama { water, .. } => *water,
