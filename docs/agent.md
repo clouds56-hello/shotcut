@@ -546,6 +546,18 @@ Other relationships include `{"kind":"look_at","layer":"arrow","target":{"layer"
 
 A scene rig accepts a `morphs` array. Each control has one signed curve in scene time, an optional name and a strength from zero to two (default one). The keys follow ordinary easing rules and stay in the range from minus one to one. Targets use the exact rows and columns of their layer grids. Each offset is a fraction of the original width and height in row-major vertex order. A control can have multiple targets and several controls can act on the same grid.
 
+A morph can carry `opacity_targets` alongside its grid `targets` or on their own. Supply a nonzero signed delta from minus one to one per layer. The solver adds the weighted deltas to the animated opacity and clamps once to the unit interval. The layer must still be visible. For a blink, start the open drawing at opacity one and the closed drawing at zero. Include the following entry in the scene rig's `morphs` array.
+
+```json
+{
+  "id":"blink","name":"Blink","control":{"min":0,"max":1},
+  "keys":[{"at":{"ticks":0,"scale":1},"value":0}],
+  "opacity_targets":{"open":-1,"closed":1}
+}
+```
+
+An instance can now use `set_layer_control` to close the eyes at its own time. Keep shared poses in the rig and place the expression curve on the layer.
+
 For a stage with a two-by-two mesh on `cloth`, append this entry to `rig.morphs` and send the complete rig through `set_rig`.
 
 ```json
@@ -566,6 +578,8 @@ To adjust just the strength, include the first edit below in an `apply` batch. S
 ```
 
 The optional `blend_space` selects `linear` or `srgb` for a flat layer. Use the latter for paint and glows drawn against display colors. New layers default to linear. Omitting this field in `set_blend` preserves the layer's current choice. Use an explicit `"blend_space":"linear"` to reset it. A spatial surface or a live scene cannot choose a non-default blend or space. Film it into a clip first.
+
+Use `"blend":"erase"` with `set_blend` or on a flat layer. The effective alpha of the mask removes the matching fraction of every pixel below it in the current picture. Its color has no effect. To limit the scope, put the mask last inside a filmed group and place that clip over an intact background.
 
 The solver starts with the grid's animated amount and adds each signed contribution. The sum of absolute displacements at peak weights, including the full rest shape, must fit within sixteen layer widths and heights. `pose` reports each morph's sample, strength and effective weight. The layer mesh in the pose already includes those contributions. Use `object` for the original offsets. Scene tracks label the keys with `kind: "morph"` and the control ID. The native motion panel follows the same scene time.
 

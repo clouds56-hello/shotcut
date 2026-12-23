@@ -91,6 +91,7 @@ impl Project {
     let node = &plan.nodes[i];
     node.role
       || plan.morphs.contains_key(&i)
+      || plan.opacity.contains_key(&i)
       || node.attachment.is_some()
       || node.aim.is_some()
       || node.arm.is_some()

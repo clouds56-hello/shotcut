@@ -375,8 +375,8 @@ impl Graph {
   }
 
   /// Inputs, finished pictures and downstream effects are always linear.
-  /// Screen and source-over can share the same target while the working
-  /// space is unchanged. Only a boundary needs the accumulated backdrop.
+  /// All flat blend modes share the target within one working space.
+  /// Only a color space boundary needs the accumulated backdrop.
   fn composite(&mut self, size: Size, draws: Vec<Draw>) -> usize {
     if draws.iter().all(|d| d.quad.transfer == Transfer::Identity) {
       return self.add(Pass::Composite { size, draws });

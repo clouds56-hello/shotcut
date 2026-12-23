@@ -3,7 +3,7 @@
 //! result. Padding gives the lens access to contributions outside the gate.
 use super::{Draw, Graph};
 use anyhow::{Context, Result};
-use review_core::{Picture, Size};
+use review_core::{BlendMode, Picture, Size};
 
 impl Graph {
   pub(super) fn expose(&mut self, p: &Picture, size: Size, mut draws: Vec<Draw>) -> Result<usize> {
@@ -39,6 +39,13 @@ impl Graph {
       if stack.len() > 1 {
         let index = self.composite(size, std::mem::take(&mut stack));
         stack.push(Self::full(index));
+      }
+      if blend == BlendMode::Erase {
+        // Erasing an empty surface would lose the mask. Accumulate the
+        // union of coverage, soften it and erase the backdrop once.
+        for item in &mut group {
+          item.quad.blend = BlendMode::Normal;
+        }
       }
       let mut softened = self.defocus(size, group, sigma)?;
       softened.quad.blend = blend;

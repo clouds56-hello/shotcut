@@ -21,7 +21,7 @@ pub(super) fn point_label(target: &review_core::Anchor) -> Div {
 }
 
 fn morph_row(morph: &review_core::Morph, sample: &review_core::MorphSample) -> Div {
-  let count = morph.targets.len();
+  let count = morph.part_count();
   let noun = if count == 1 { "part" } else { "parts" };
   row()
     .gap_1()
@@ -347,7 +347,7 @@ impl Review {
       .gap_1()
       .child(self.pose_table(layer, spatial));
     for (morph, sample) in s.rig.morphs.iter().zip(&pose.morphs) {
-      if morph.targets.contains_key(&layer.layer) {
+      if morph.drives(&layer.layer) {
         panel = panel.child(morph_row(morph, sample));
       }
     }

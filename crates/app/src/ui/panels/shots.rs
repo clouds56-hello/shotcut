@@ -38,7 +38,10 @@ fn blend_field(layer: &Layer) -> Option<Div> {
     .then(|| {
       field(
         "Blend",
-        format!("{:?} · {}", layer.blend, layer.blend_space.label()),
+        match layer.blend {
+          review_core::BlendMode::Erase => "Erase · Alpha".to_owned(),
+          mode => format!("{mode:?} · {}", layer.blend_space.label()),
+        },
       )
     })
 }

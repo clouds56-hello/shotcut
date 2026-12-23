@@ -241,3 +241,83 @@ fn reserve_the_whole_public_range_and_reject_stale_inputs() -> Result<(), Error>
   assert!(reason.to_string().contains("invalid controls"));
   Ok(())
 }
+
+#[test]
+fn alternate_drawings_can_share_one_public_expression_without_a_grid() -> Result<(), Error> {
+  let ms = Time::millis;
+  let base = wall()?;
+  let mut rig = serde_json::to_value(&base.get(&id("stage"))?.object.stage().unwrap().rig).unwrap();
+  rig["morphs"].as_array_mut().unwrap().push(json!({
+    "id":"blink","name":"Blink","control":{"min":0,"max":1},
+    "keys":[{"at":ms(0),"value":0},{"at":ms(500),"value":1}],
+    "opacity_targets":{"cloth":-1,"pin":1}
+  }));
+  let mut expression = set(
+    "last",
+    json!({"keys":[{"at":ms(0),"value":0},{"at":ms(1000),"value":1}]}),
+  );
+  expression["control"] = json!("blink");
+  let p = base.edit(&batch(json!([
+    {"op":"set_rig","id":"stage","rig":rig},
+    {"op":"set_opacity","id":"stage","layer":"pin","opacity":0},
+    expression
+  ])))?;
+  assert!(p.rig_drives(&id("stage"), &id("pin")));
+  let read = |n: u64| -> Result<Vec<(Id, f64)>, Error> {
+    let frame = p.frame(&id("cut"), ms(n))?;
+    let views = layers(&frame.picture.content);
+    assert_eq!(layers(&views[0].content).len(), 1);
+    assert_eq!(layers(&views[0].content)[0].layer, id("pin"));
+    Ok(
+      layers(&views[3].content)
+        .iter()
+        .map(|l| (l.layer.clone(), l.opacity))
+        .collect(),
+    )
+  };
+  assert_eq!(read(500)?, [(id("cloth"), 1.)]);
+  assert_eq!(read(1000)?, [(id("cloth"), 0.5), (id("pin"), 0.5)]);
+  assert_eq!(read(1500)?, [(id("pin"), 1.)]);
+  let tracks = p.scene_tracks(&id("film"), &id("stage"))?;
+  assert!(tracks.layers[1].intervals.iter().any(|i| {
+    i.keys
+      .iter()
+      .any(|k| matches!(&k.source,LayerKeySource::Morph {morph} if *morph==id("blink")))
+  }));
+  let q: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+  assert_eq!(p, q);
+  for invalid in [
+    json!({"pin":1.2}),
+    json!({"pin":0}),
+    json!({"absent":1}),
+    json!({}),
+  ] {
+    let mut broken = rig.clone();
+    broken["morphs"][2]["opacity_targets"] = invalid;
+    assert!(
+      p.edit(&batch(json!([{"op":"set_rig","id":"stage","rig":broken}])))
+        .is_err()
+    );
+  }
+  Ok(())
+}
+
+#[test]
+fn opacity_deltas_add_before_clamping_and_count_a_shared_target_once() -> Result<(), Error> {
+  let p = wall()?;
+  let mut rig = serde_json::to_value(&p.get(&id("stage"))?.object.stage().unwrap().rig).unwrap();
+  rig["morphs"][0]["opacity_targets"] = json!({"cloth":1});
+  rig["morphs"][1]["opacity_targets"] = json!({"cloth":-0.5});
+  rig["morphs"][1]["keys"][0]["value"] = json!(0.75);
+  let apply = |r: &Value| p.edit(&batch(json!([{"op":"set_rig","id":"stage","rig":r}])));
+  let a = apply(&rig)?;
+  let stage = a.get(&id("stage"))?.object.stage().unwrap();
+  assert_eq!(stage.rig.morphs[0].part_count(), 1);
+  rig["morphs"].as_array_mut().unwrap().reverse();
+  let b = apply(&rig)?;
+  for (n, alpha) in [(0, 0.625), (1500, 0.875), (3000, 1.)] {
+    near(at(&a, n).layers[0].opacity, alpha);
+    near(at(&b, n).layers[0].opacity, alpha);
+  }
+  Ok(())
+}

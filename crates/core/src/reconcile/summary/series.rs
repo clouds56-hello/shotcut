@@ -435,16 +435,26 @@ pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
     all.map(|r| r.morphs.as_slice()),
     &value.morphs,
     "Morph",
-    |_, v| {
-      format!(
+    |i, v| {
+      let mut notes = format!(
         "{} ×{} · {} keys · {} layers{}",
         v.id,
         v.strength,
         v.keys.len(),
-        v.targets.len(),
+        v.part_count(),
         v.control
           .map_or_else(String::new, |r| format!(" · Public {}…{}", r.min, r.max))
-      )
+      );
+      let peers = all.map(|r| r.morphs.get(i).unwrap_or(v));
+      for (id, gain) in &v.opacity_targets {
+        if peers
+          .iter()
+          .any(|m| m.opacity_targets.get(id) != Some(gain))
+        {
+          notes.push_str(&format!(" · {id} opacity {gain:+}"));
+        }
+      }
+      notes
     },
   );
   [cues, morphs, links]

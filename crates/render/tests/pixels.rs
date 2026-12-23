@@ -128,6 +128,53 @@ fn display_blending_converts_straight_color_at_each_boundary() -> Result<()> {
 }
 
 #[test]
+fn erase_reads_only_mask_alpha_and_stays_inside_a_filmed_picture() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut capture = |p: &Picture| -> Result<Pixels> {
+    let output = renderer.render(p, p.size, &mut colors)?;
+    renderer.capture(&output)
+  };
+  let mut matte = room();
+  let Content::Scene { layers, .. } = &mut matte.content else {
+    unreachable!()
+  };
+  layers[1].blend = BlendMode::Erase;
+  let cut = capture(&matte)?;
+  near(cut.pixel(9, 4), [255, 0, 0, 127]);
+  near(cut.pixel(6, 4), [255, 0, 0, 255]);
+  near(cut.pixel(0, 0), [0; 4]);
+  let Content::Scene { layers, .. } = &mut matte.content else {
+    unreachable!()
+  };
+  let mut second = layers[1].clone();
+  second.blend_space = BlendSpace::Srgb;
+  second.opacity = 0.5;
+  matte.post.push(Effect::Overlay {
+    layer: Box::new(second),
+  });
+  near(capture(&matte)?.pixel(9, 4), [255, 0, 0, 95]);
+  let Content::Scene { layers, .. } = &mut matte.content else {
+    unreachable!()
+  };
+  layers[1].content = image("opaque");
+  let mut parent = room();
+  let Content::Scene { layers, .. } = &mut parent.content else {
+    unreachable!()
+  };
+  layers[0].content = image("background");
+  layers[1] = plane("insert", 0., 1., 16.);
+  layers[1].transform.height = 8.;
+  layers[1].content = Content::Filmed {
+    clip: id("window"),
+    picture: Box::new(matte),
+  };
+  let isolated = capture(&parent)?;
+  near(isolated.pixel(9, 4), [80, 160, 240, 255]);
+  near(isolated.pixel(6, 4), [255, 0, 0, 255]);
+  Ok(())
+}
+
+#[test]
 fn screen_uses_premultiplied_light_and_independent_coverage() -> Result<()> {
   let mut renderer = Renderer::new()?;
   let mut capture = |p: &Picture| -> Result<Pixels> {

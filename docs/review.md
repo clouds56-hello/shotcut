@@ -492,6 +492,8 @@ Inside a scene, a placed model has a preview of its own. Two layers made from th
 
 Expand the layer to see its opacity and the grid amount above its transform values. An arrow between percentages shows the change from the authored opacity to the value at this instant. The eye only controls preview visibility. Crossing translucent layers can change order across the frame, so compare both sides of the intersection in Camera, then orbit the same layers in Scene.
 
+A single expression can fade one drawing out as another fades in. Check its reading on the layer that places the scene and open the scene to see the shared values. For a cutout, inspect the film that contains the **Erase** layer. An opaque area of that mask makes a hole in the film. Return to the placement to see the background through it.
+
 Open the station at four seconds, drag around to the rear, then open the trail sign and expand `ink`. Follow the lettering and return. Each input has a separate view. The sign keeps its own orientation and selection, and the station keeps the rear view. A direct library selection starts a fresh path. The local workspace keeps these views through a restart. When a collaborator removes the current input, the closest surviving parent takes its place.
 
 The uses of an input show the sequence, shot, layer path and destination time. A still keeps the parked time inside that use or lands at its midpoint elsewhere. Following a scene use opens the corresponding outer layer. The current camera mode stays selected. A collaborator can continue editing another shot without moving this view.

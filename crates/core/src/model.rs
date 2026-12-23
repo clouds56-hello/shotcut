@@ -238,6 +238,8 @@ pub enum BlendMode {
   #[default]
   Normal,
   Screen,
+  /// Porter-Duff destination-out. Only the source coverage participates.
+  Erase,
 }
 
 /// Which numeric color values the layer operator combines. Coverage

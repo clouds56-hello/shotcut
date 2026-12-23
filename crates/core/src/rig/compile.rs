@@ -12,6 +12,7 @@ pub(crate) struct Plan {
   pub(super) tree_order: Vec<usize>,
   pub(super) grouped: bool,
   pub(super) morphs: BTreeMap<usize, Vec<super::morph::Contribution>>,
+  pub(super) opacity: BTreeMap<usize, Vec<(usize, f64)>>,
   pub(super) bindings: Vec<Vec<usize>>,
 }
 

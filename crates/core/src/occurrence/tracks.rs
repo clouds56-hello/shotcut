@@ -257,7 +257,7 @@ impl Project {
           }
         }
         for morph in &stage.rig.morphs {
-          if morph.targets.contains_key(&layer.id) {
+          if morph.drives(&layer.id) {
             for key in owner.in_view(&morph.keys, |k| k.at)? {
               if key.at >= layer.span.start && key.at <= layer.span.end()? {
                 mark(

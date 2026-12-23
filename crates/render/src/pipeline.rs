@@ -21,6 +21,7 @@ struct Params {
 pub(crate) struct Pipeline {
   pipeline: wgpu::RenderPipeline,
   screen: Option<wgpu::RenderPipeline>,
+  erase: Option<wgpu::RenderPipeline>,
   pick: std::sync::OnceLock<wgpu::RenderPipeline>,
   shader: wgpu::ShaderModule,
   sampler: wgpu::Sampler,
@@ -67,9 +68,26 @@ impl Pipeline {
         }),
       )
     });
+    // Destination-out attenuates premultiplied color and coverage equally.
+    // Ignoring source RGB also keeps colored mattes out of the output.
+    let erase = (!output).then(|| {
+      let keep = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+      };
+      build(
+        "erase",
+        Some(wgpu::BlendState {
+          color: keep,
+          alpha: keep,
+        }),
+      )
+    });
     Self {
       pipeline,
       screen,
+      erase,
       pick: Default::default(),
       shader,
       sampler,
@@ -124,6 +142,7 @@ impl Pipeline {
     match mode {
       BlendMode::Normal => &self.pipeline,
       BlendMode::Screen => self.screen.as_ref().expect("blend only while compositing"),
+      BlendMode::Erase => self.erase.as_ref().expect("blend only while compositing"),
     }
   }
 

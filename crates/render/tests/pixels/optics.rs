@@ -190,3 +190,25 @@ fn many_planes_share_scratch_targets_and_a_wide_aperture_only_upsamples_once() -
   assert!((115..135).contains(&edge[3]), "{edge:?}");
   Ok(())
 }
+
+#[test]
+fn defocus_softens_the_union_of_two_masks_before_erasing_the_picture() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = stage();
+  let Content::Scene { layers, .. } = &mut p.content else {
+    unreachable!()
+  };
+  layers[0].transform.x = 62.;
+  layers[0].transform.width = 150.;
+  layers[1].blend = BlendMode::Erase;
+  layers.push(layers[1].clone());
+  focus(&mut p, 160.);
+  let (_, image) = render(&mut r, &p, p.size)?;
+  // Two identical half-covered planes leave a quarter of the backdrop.
+  near(image.pixel(222, 90), [255, 0, 0, 64]);
+  near(image.pixel(175, 90), [255, 0, 0, 255]);
+  let edge = image.pixel(203, 90);
+  assert!((145..183).contains(&edge[3]), "{edge:?}");
+  assert_eq!(&edge[..3], &[255, 0, 0]);
+  Ok(())
+}

@@ -1345,3 +1345,7 @@ V1 distinguished a reusable input from the display name of its local use. V2 res
 ### Direct a reusable scene per placement
 
 Place the same scene directly and through two clips at one scene time. Give one layer a constant and the other an animated public control. Hold the filmed input and check that the local curve still moves its mesh, follower, tracking camera and final picture. Check both overlay owners and the placement keys. Reset one layer and compare the unchanged scene and remaining instances. Reject missing, private, mismatched or excessive controls. Show defaults and local readings in the inspector, open the definition at the matching time and return without changing files. Compare a published revision with its working copy and verify a real material group before moving to further shots.
+
+### Keep a shared performance inside the painted boundary
+
+Use one expression curve to exchange drawings while the character moves. Verify a control on a filmed placement, multiple weighted opacity targets on one layer, a mixed grid and opacity target, invalid layers, local time, and history. Cut a character to a moving border inside its own film. Compare a colored mask, fractional coverage, overlapping masks, focused and defocused edges, and a shot overlay. Inspect the original timing in the native viewer with other placements of that character still visible in Uses.

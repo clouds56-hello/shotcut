@@ -16,8 +16,19 @@ pub struct Morph {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub control: Option<ControlRange>,
   pub keys: Vec<Key>,
-  #[serde(deserialize_with = "crate::model::unique_ids")]
+  #[serde(
+    default,
+    skip_serializing_if = "BTreeMap::is_empty",
+    deserialize_with = "crate::model::unique_ids"
+  )]
   pub targets: BTreeMap<Id, MorphTarget>,
+  /// Signed changes to the opacity after layer and role animation.
+  #[serde(
+    default,
+    skip_serializing_if = "BTreeMap::is_empty",
+    deserialize_with = "crate::model::unique_ids"
+  )]
+  pub opacity_targets: BTreeMap<Id, f64>,
 }
 
 fn unit() -> f64 {
@@ -51,7 +62,7 @@ impl Morph {
   fn peak(&self, id: &Id, duration: Time) -> Result<f64, Error> {
     if self.name.as_ref().is_some_and(|s| s.trim().is_empty())
       || !(0.0..=2.).contains(&self.strength)
-      || self.targets.is_empty()
+      || (self.targets.is_empty() && self.opacity_targets.is_empty())
       || !Key::in_range(&self.keys, duration, -1.0..=1.)
     {
       return Err(invalid(
@@ -82,6 +93,19 @@ impl Morph {
     Key::sample(&self.keys, at).expect("validated morph keys")
   }
 
+  pub fn drives(&self, id: &Id) -> bool {
+    self.targets.contains_key(id) || self.opacity_targets.contains_key(id)
+  }
+
+  pub fn part_count(&self) -> usize {
+    self.targets.len()
+      + self
+        .opacity_targets
+        .keys()
+        .filter(|id| !self.targets.contains_key(*id))
+        .count()
+  }
+
   pub fn label(&self) -> &str {
     self.name.as_deref().unwrap_or(self.id.as_str())
   }
@@ -96,6 +120,16 @@ impl Plan {
         return Err(invalid(id, format!("duplicate morph '{}'", m.id)));
       }
       let peak = m.peak(id, scene.duration)?;
+      for (layer, &delta) in &m.opacity_targets {
+        let i = self.index(id, layer)?;
+        if !(-1.0..=1.).contains(&delta) || delta == 0. {
+          return Err(invalid(
+            id,
+            format!("invalid opacity target on '{layer}' for morph '{}'", m.id),
+          ));
+        }
+        self.opacity.entry(i).or_default().push((index, delta));
+      }
       for (layer, target) in &m.targets {
         let i = self.index(id, layer)?;
         let mesh = scene.layers[i]
@@ -157,6 +191,15 @@ impl Plan {
         strength: m.strength,
         weight: value * m.strength,
       });
+    }
+    // Saturate only once so opposing controls are independent of order.
+    for (&layer, deltas) in &self.opacity {
+      let delta = deltas
+        .iter()
+        .map(|&(index, gain)| pose.morphs[index].weight * gain)
+        .sum::<f64>();
+      let p = &mut pose.layers[layer];
+      p.opacity = (p.opacity + delta).clamp(0., 1.);
     }
     for (&layer, targets) in &self.morphs {
       let mesh = pose.layers[layer]
