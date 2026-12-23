@@ -132,6 +132,13 @@ impl Review {
     self.show_inspector && !self.cinema
   }
 
+  fn following_inspected_layer(&self) -> bool {
+    self.inspector_visible()
+      && self.active_panel() == Panel::Picture
+      && self.preview.inspected_part(&self.model).is_some()
+      && self.detail_scroll().following_selection()
+  }
+
   pub fn history_open(&self) -> bool {
     self.panel == Panel::History
   }
@@ -2961,6 +2968,11 @@ impl Review {
     }
     let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();
     if new_view {
+      // Changing views can move the camera and output sections above
+      // the selected layer. Refit once when it was still in view.
+      if prior_subject == self.model.subject() && self.following_inspected_layer() {
+        self.detail_scroll().keep_layer_position();
+      }
       if !linked_input && prior_subject != self.model.subject() {
         self.library.frame_scroll = Default::default();
       }

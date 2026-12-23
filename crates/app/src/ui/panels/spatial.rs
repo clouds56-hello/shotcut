@@ -1,6 +1,6 @@
 //! Show the shared mesh, its particular material and the lights affecting it.
 use super::*;
-use review_core::{Emitter, Layer, Lighting, Material, Transform};
+use review_core::{Emitter, Layer, Lighting, Material};
 
 fn swatch(values: [f32; 3]) -> Div {
   let [r, g, b] = values.map(|c| (c.clamp(0., 1.).powf(1. / 2.2) * 255.).round() as u32);
@@ -110,65 +110,55 @@ impl Review {
     section
   }
 
-  pub(super) fn instance_details(
+  pub(super) fn instance_input(
     &self,
     layer: &Layer,
-    local: Option<Time>,
+    input: &Object,
+    at: Time,
     cx: &mut Context<Self>,
   ) -> Div {
-    let mut body = column().flex_none().gap(px(2.)).pb(px(5.));
-    let Ok(entry) = self.model.project.get(&layer.source) else {
-      return body;
-    };
-    let at = layer
-      .timing(local.unwrap_or_default())
-      .map(|t| t.input)
-      .unwrap_or(layer.offset);
-    if let Object::Geometry(g) = &entry.object {
-      let mat = layer
-        .material
-        .as_ref()
-        .cloned()
-        .unwrap_or_else(Material::default);
-      body = body
+    let body = column().flex_none().gap(px(2.)).pb(px(5.));
+    if let Object::Geometry(g) = input {
+      body
         .child(self.link(&layer.source, Time::ZERO, "instance-shape", cx))
         .child(field("Shape", g.label()))
-        .child(field(
-          "Shading",
-          if mat.unlit { "Unlit" } else { "Diffuse" },
-        ))
-        .child(field(
-          "Faces",
-          match mat.faces {
-            review_core::Faces::Both => "Both",
-            review_core::Faces::Front => "Front",
-            review_core::Faces::Back => "Back",
-          },
-        ))
-        .child(tint("Albedo", mat.albedo));
-      if let Some(id) = mat.texture {
-        body = body
-          .child(txt("Texture", SOFT, 11.))
-          .child(self.link(&id, at, "instance-map", cx));
-      }
     } else {
-      let (icon, label) = kind(&entry.object);
-      body = body
+      let (icon, label) = kind(input);
+      body
         .child(
           row()
             .gap_1()
             .child(icon.draw(SOFT, 14.))
             .child(txt(label, SOFT, 11.)),
         )
-        .child(self.link(&layer.source, at, "spatial-artwork", cx));
+        .child(self.link(&layer.source, at, "spatial-artwork", cx))
     }
-    body
   }
-}
 
-pub(super) fn angles(t: Transform) -> Div {
-  row()
-    .child(txt("Yaw / Pitch", SOFT, 10.5))
-    .child(space())
-    .child(mono(format!("{:.1}°  {:.1}°", t.yaw, t.pitch), TEXT, 10.5))
+  pub(super) fn material_details(&self, layer: &Layer, at: Time, cx: &mut Context<Self>) -> Div {
+    let default = Material::default();
+    let mat = layer.material.as_ref().unwrap_or(&default);
+    column()
+      .flex_none()
+      .gap(px(2.))
+      .pb(px(5.))
+      .child(field(
+        "Shading",
+        if mat.unlit { "Unlit" } else { "Diffuse" },
+      ))
+      .child(field(
+        "Faces",
+        match mat.faces {
+          review_core::Faces::Both => "Both",
+          review_core::Faces::Front => "Front",
+          review_core::Faces::Back => "Back",
+        },
+      ))
+      .child(tint("Albedo", mat.albedo))
+      .when_some(mat.texture.as_ref(), |body, id| {
+        body
+          .child(txt("Texture", SOFT, 11.))
+          .child(self.link(id, at, "instance-map", cx))
+      })
+  }
 }

@@ -1,6 +1,7 @@
 //! Local channels, scene relationships and their solved result are
 //! different quantities. Show all three without editing the document.
 use super::*;
+mod pose;
 use review_core::{
   BindingMode, Constraint, LayerPose, LinkKind, Motion, ScenePose, Stage, Transform,
 };
@@ -107,7 +108,10 @@ impl Review {
         .unwrap_or(b.offset);
       let (name, asset) = match &b.motion {
         Motion::Inline { .. } | Motion::Input { .. } => ("Embedded".to_owned(), None),
-        Motion::Asset { id } => (self.model.label(id), Some(id)),
+        Motion::Asset { id } => (
+          crate::model::label_in(self.preview.shown_project(&self.model), id),
+          Some(id),
+        ),
       };
       let style = if b.mode == BindingMode::Relative {
         "Relative"
@@ -230,6 +234,7 @@ impl Review {
     s: &Stage,
     layer: &LayerPose,
     pose: &ScenePose,
+    spatial: Option<&Object>,
     cx: &mut Context<Self>,
   ) -> Div {
     let mut panel = column()
@@ -238,50 +243,8 @@ impl Review {
       .rounded(px(5.))
       .px_2()
       .py_1()
-      .gap_1();
-    let project = self.preview.shown_project(&self.model);
-    let spatial_stage = project
-      .get(&pose.scene)
-      .is_ok_and(|e| e.object.lighting().is_some());
-    let subject = s
-      .layers
-      .iter()
-      .find(|l| l.id == layer.layer)
-      .and_then(|l| project.get(&l.source).ok())
-      .map(|e| &e.object);
-    let instance = spatial_stage && subject.is_some_and(|obj| obj.stage().is_some());
-    let solid = matches!(subject,Some(Object::Geometry(g)) if !matches!(g.as_ref(),review_core::Geometry::Panel));
-    let numbers = |name: &'static str, v: Transform, color: u32| {
-      column()
-        .gap(px(1.))
-        .child(
-          row()
-            .child(strong(name, color, 11.))
-            .child(space())
-            .child(mono(format!("{:.1}°", v.rotation), color, 10.5)),
-        )
-        .child(mono(
-          format!("XYZ   {:.1}   {:.1}   {:.1}", v.x, v.y, v.z),
-          SOFT,
-          10.5,
-        ))
-        .child(mono(
-          if instance {
-            format!("Frame {:.1} × {:.1}   Z ×{:.2}", v.width, v.height, v.depth)
-          } else if solid {
-            format!("Scale {:.1} × {:.1} × {:.1}", v.width, v.height, v.depth)
-          } else {
-            format!("Size  {:.1} × {:.1}", v.width, v.height)
-          },
-          SOFT,
-          10.5,
-        ))
-        .when(spatial_stage, |c| c.child(spatial::angles(v)))
-    };
-    panel = panel
-      .child(numbers("Authored", layer.authored, SOFT))
-      .child(numbers("Animated", layer.animated, BLUE))
-      .child(numbers("Scene", layer.world, MINT));
+      .gap_1()
+      .child(self.pose_table(layer, spatial));
     for (morph, sample) in s.rig.morphs.iter().zip(&pose.morphs) {
       if morph.targets.contains_key(&layer.layer) {
         panel = panel.child(morph_row(morph, sample));

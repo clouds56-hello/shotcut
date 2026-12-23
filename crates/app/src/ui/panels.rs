@@ -15,20 +15,37 @@ use super::*;
 use crate::preview::{ModelTile, Tile, TileLayer};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+struct Reveal {
+  name: SharedString,
+  /// Position within the scroll viewport before a change of view.
+  top: Option<Pixels>,
+}
+
 /// Show the selected layer in long inspectors once, then leave scrolling
 /// under the reviewer's control as time or an agent edit changes the pose.
 #[derive(Default, Clone)]
 pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
   defer_reveal: bool,
-  selected_in_view: Rc<std::cell::Cell<bool>>,
-  requested: Rc<RefCell<Option<SharedString>>>,
+  selected_top: Rc<std::cell::Cell<Option<Pixels>>>,
+  requested: Rc<RefCell<Option<Reveal>>>,
   pub(super) camera_details: Rc<std::cell::Cell<Option<bool>>>,
 }
 
 impl InspectorScroll {
   pub fn following_selection(&self) -> bool {
-    self.selected_in_view.get()
+    self.selected_top.get().is_some()
+  }
+
+  /// Preserve a visible header once. An explicit navigation request
+  /// takes priority, and scrolling the selection away releases it.
+  pub fn keep_layer_position(&self) {
+    if let Some(top) = self.selected_top.get() {
+      self.requested.borrow_mut().get_or_insert_with(|| Reveal {
+        name: "expanded-layer".into(),
+        top: Some(top),
+      });
+    }
   }
 
   pub fn reveal(&self) {
@@ -36,7 +53,7 @@ impl InspectorScroll {
   }
 
   pub(crate) fn reveal_section(&self, name: SharedString) {
-    self.requested.replace(Some(name));
+    self.requested.replace(Some(Reveal { name, top: None }));
   }
 
   pub(super) fn expanded(&self, row: Div, details: Div) -> Div {
@@ -50,30 +67,36 @@ impl InspectorScroll {
     let defer_reveal = self.defer_reveal;
     let handle = self.handle.clone();
     let requested = self.requested.clone();
-    let selected_in_view = self.selected_in_view.clone();
+    let selected_top = self.selected_top.clone();
     content.on_children_prepainted(move |rows, window, cx| {
       if name.as_ref() == "expanded-layer" {
-        selected_in_view.set(
+        selected_top.set(
           rows
             .first()
-            .is_some_and(|r| window.content_mask().bounds.contains(&r.center())),
+            .filter(|r| window.content_mask().bounds.contains(&r.center()))
+            .map(|r| r.top() - handle.bounds().top()),
         );
       }
-      if defer_reveal || requested.borrow().as_ref() != Some(&name) {
+      if defer_reveal || requested.borrow().as_ref().is_none_or(|r| r.name != name) {
         return;
       }
-      requested.take();
+      let prior = requested.take().and_then(|r| r.top);
       if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
         let visible = handle.bounds();
         let offset = handle.offset();
         let top = first.top() - px(6.);
         let bottom = last.bottom() + px(6.);
-        if top < visible.top() || bottom > visible.bottom() {
-          let dy = if top < visible.top() || bottom - top > visible.size.height {
-            visible.top() - top
-          } else {
-            visible.bottom() - bottom
-          };
+        let dy = if let Some(y) = prior {
+          let limit = (visible.size.height - first.size.height - px(6.)).max(px(6.));
+          visible.top() + y.clamp(px(6.), limit) - first.top()
+        } else if top < visible.top() || bottom - top > visible.size.height {
+          visible.top() - top
+        } else if bottom > visible.bottom() {
+          visible.bottom() - bottom
+        } else {
+          return;
+        };
+        if dy != px(0.) {
           handle.set_offset(point(offset.x, offset.y + dy));
           // An idle hidden viewer receives no platform frames. Send
           // one notification after layout so the new offset is painted.
@@ -576,7 +599,7 @@ impl Review {
       return frame.child(self.exports_panel(cx));
     }
     if self.active_panel() == Panel::Picture {
-      self.detail_scroll().selected_in_view.set(false);
+      self.detail_scroll().selected_top.set(None);
     }
     let (key, body) = if self.coloring() {
       (self.detail_key(), self.color_details(cx))

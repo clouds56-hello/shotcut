@@ -93,6 +93,10 @@ impl Review {
     let draw = |i: usize, part: Option<crate::model::PartRow<'_>>, cx: &mut Context<Self>| {
       let layer = &s.layers[i];
       let sample = &pose.layers[i];
+      let expanded = m
+        .expanded_layer
+        .as_ref()
+        .is_some_and(|(owner, key)| owner == scene && *key == layer.id);
       let members = part
         .filter(|row| row.part.descendants > 0)
         .map(|row| row.part.descendants + 1);
@@ -119,7 +123,7 @@ impl Review {
             let Some(radius) = depth.blur_radius_px else {
               return "No lens reading".into();
             };
-            let label = if illumination.is_some() {
+            let label = if expanded || illumination.is_some() {
               "Center"
             } else {
               "Blur radius"
@@ -133,11 +137,13 @@ impl Review {
         Some(item) => self.part_row(scene, item, line, cx),
         None => line,
       };
-      if m
-        .expanded_layer
-        .as_ref()
-        .is_some_and(|(owner, key)| owner == scene && *key == layer.id)
-      {
+      if expanded {
+        let spatial = illumination
+          .and_then(|_| project.get(&layer.source).ok())
+          .map(|e| &e.object);
+        let input_at = layer
+          .timing(sample.local.unwrap_or_default())
+          .map_or(layer.offset, |t| t.input);
         let mut readout = column()
           .flex_none()
           .child(opacity_field(layer.opacity, sample.opacity));
@@ -170,13 +176,16 @@ impl Review {
               c.child(LayerButtons::new(scene, layer, None, &mask).root(self, cx))
             })
             .child(self.trace_control("layer-surface", readout))
-            .when(illumination.is_some(), |c| {
-              c.child(self.instance_details(layer, sample.local, cx))
+            .when_some(spatial, |c, input| {
+              c.child(self.instance_input(layer, input, input_at, cx))
             })
             .when_some(list.selected_group(), |c, selected| {
               c.child(self.attachment_reading(scene, selected, cx))
             })
-            .child(self.pose_details(s, sample, &pose, cx)),
+            .child(self.pose_details(s, sample, &pose, spatial, cx))
+            .when(matches!(spatial, Some(Object::Geometry(_))), |c| {
+              c.child(self.material_details(layer, input_at, cx))
+            }),
         )
       } else {
         line
@@ -325,7 +334,7 @@ impl Review {
             layer.span.end().unwrap_or_default().as_seconds()
           )
         },
-        |value| format!("Z {value:+.0}"),
+        |value| format!("Z {}", monitor::signed_z(value)),
       )
     } else if layer.visible {
       if z.is_some() {
@@ -484,7 +493,11 @@ impl Review {
     // An eye switch changes preview visibility alone.
     let line = match annotation {
       None => line,
-      Some(note) => column().flex_none().child(line).child(note),
+      Some(note) => column()
+        .flex_none()
+        .child(line)
+        .child(note)
+        .when(active && opened, |el| el.children(self.inspector_point())),
     };
     let line = if z.is_none()
       && let Some(field) = blend_field(layer)

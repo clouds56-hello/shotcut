@@ -59,6 +59,8 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   key("g")?;
   details("station", "lift")?;
   let overview = app.capture("selection")?;
+  let scale = |v: &Value| v["inspector_rows"]["links"]["pose-z-scale"].is_array();
+  assert!(scale(&app.view()?), "a child scene needs a local Z scale");
   key("f")?;
   let close = app.capture("framed")?;
   ensure!(monitor_distance(&overview, &close) > 6.);
@@ -80,6 +82,8 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   details("board", "ink")?;
   let sign = app.capture("sign")?;
   let facing = app.ready()?;
+  assert!(facing["inspector_rows"]["links"]["pose-z"].is_array());
+  assert!(!scale(&facing), "a textured panel has no thickness");
   assert!(facing["observer"]["yaw"].as_f64().unwrap().abs() < 45.);
   let center=app.wait(|v|v["inspector_rows"]["links"]["instance-map"].is_array())?["inspector_rows"]["links"]["instance-map"].clone();
   app.send(json!({"op":"pointer_test","from":center}))?;
@@ -127,7 +131,10 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   assert_eq!(assembly["source"], "house");
   assert_eq!(assembly["expanded_layer"], json!(["house", "gable"]));
   assert_eq!(assembly["sequence_at"], old["at"]);
-  app.capture("geometry-in-set")?;
+  assert!(
+    scale(&app.capture_layout("geometry-in-set")?),
+    "the model scale must remain readable"
+  );
   key("escape")?;
   assert!(
     app

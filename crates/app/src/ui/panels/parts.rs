@@ -41,7 +41,7 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Div {
     let PartRow { part, open, folded } = row_data;
-    let title = part_name(&self.model.project, scene, part.layer);
+    let title = part_name(self.preview.shown_project(&self.model), scene, part.layer);
     let depth = part.depth.min(4) as f32;
     let mut line = row().w_full().flex_none().pl(px(depth * 5.)).gap(px(2.));
     if part.descendants > 0 {
@@ -83,7 +83,7 @@ impl Review {
     let line = line.child(layer);
     let mut block = column().w_full().flex_none().child(line);
     if let Some(id) = folded {
-      let name = part_name(&self.model.project, scene, id);
+      let name = part_name(self.preview.shown_project(&self.model), scene, id);
       let action = Action::LayerDetails {
         scene: scene.clone(),
         layer: Some(id.clone()),
@@ -139,7 +139,7 @@ impl Review {
       Attachment::IkRoot => "IK upper",
       Attachment::IkJoint => "IK lower",
     };
-    let name = part_name(&self.model.project, scene, part.root);
+    let name = part_name(self.preview.shown_project(&self.model), scene, part.root);
     let jump = Action::LayerDetails {
       placement: None,
       scene: scene.clone(),

@@ -175,7 +175,33 @@ fn track_a_reparented_part_during_playback_without_taking_over_scroll() -> Resul
   let old = app.wait(parts)?;
   assert_eq!(old["layer_browser"]["root"], "lead-skis");
   assert!(listed(&old, "lead-skis") && listed(&old, "lead-coat"));
-  app.capture("selected")?;
+  // The helmet is fixed in the local frame. The parent moves its
+  // scene-space X, without changing either of the first two columns.
+  let original = app.capture("selected")?;
+  let labels = app.view()?["inspector_rows"]["links"].clone();
+  assert!(labels["pose-z"].is_array());
+  let x = labels["pose-x"][0]
+    .as_f64()
+    .context("center of the X row")? as u32;
+  let y = labels["pose-x"][1].as_f64().unwrap() as u32;
+  let cells = |frame: &image::RgbImage| {
+    // Three equal columns on the compact inspector, excluding the gutters.
+    [x - 51, x - 3, x + 45]
+      .map(|left| image::imageops::crop_imm(frame, left, y - 7, 45, 14).to_image())
+  };
+  let [base, motion, scene] = cells(&original);
+  app.send(seek(7, 2))?;
+  let [base2, motion2, scene2] = cells(&app.capture("parent-moved")?);
+  assert_eq!(
+    app.view()?["inspector_rows"]["links"]["pose-x"],
+    labels["pose-x"]
+  );
+  ensure!(
+    base == base2 && motion == motion2 && scene != scene2,
+    "the pose columns did not follow the parent"
+  );
+  app.send(seek(3, 1))?;
+  app.ready()?;
   let root = app.click_control("root-pose")?;
   assert_eq!(root["expanded_layer"][1], "lead-skis");
   app.send(select.clone())?;

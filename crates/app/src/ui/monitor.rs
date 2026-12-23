@@ -1,6 +1,7 @@
 mod cinema;
 mod comparison;
 mod depth;
+pub(super) use depth::signed_z;
 mod framing;
 mod picking;
 pub(crate) use picking::ScenePick;

@@ -150,12 +150,27 @@ fn inspect_the_same_grid_coordinate_through_a_new_stage_and_a_focus_change() -> 
     );
   }
   let ui = app.capture_layout("paired")?;
+  let point_row = |view: &Value| view["inspector_rows"]["links"]["pose-point"].is_array();
+  assert!(point_row(&ui));
+  assert!(ui["inspector_rows"]["links"]["pose-z"].is_array());
   assert!(ui["inspector_rows"]["links"]["point-offset"].is_array());
   assert!(ui["inspector_rows"]["links"]["clear-motion-point"].is_array());
   let mode = |mode: &str| app.send(json!({"op":"mode","mode":mode}));
   mode("camera")?;
   let clean = app.ready()?;
   assert!(clean["shown_motion_point"]["a"].is_null() && clean["shown_motion_point"]["b"].is_null());
+  let unmarked = app.capture_layout("unmarked-camera")?;
+  assert!(!point_row(&unmarked));
+  let header = |v: &Value| {
+    v["inspector_rows"]["links"]["selected-input"][1]
+      .as_f64()
+      .unwrap()
+  };
+  assert_eq!(
+    header(&unmarked),
+    header(&ui),
+    "the Camera controls pushed the selected layer under the tab bar"
+  );
   app.send(json!({"op":"guides","visible":true}))?;
   let camera = app.ready()?;
   for side in ["a", "b"] {
@@ -165,10 +180,14 @@ fn inspect_the_same_grid_coordinate_through_a_new_stage_and_a_focus_change() -> 
       false,
     );
   }
-  app.capture("pair-camera")?;
+  let paired_camera = app.capture_layout("pair-camera")?;
+  assert!(point_row(&paired_camera));
+  assert_eq!(header(&paired_camera), header(&ui));
   super::follow::compare_while_paused(&app, &camera)?;
   mode("canvas")?;
-  let canvas = app.ready()?;
+  let canvas = app.capture_layout("pair-canvas")?;
+  assert!(point_row(&canvas));
+  assert_eq!(header(&canvas), header(&ui));
   for side in ["a", "b"] {
     super::monitor::check(
       &pair["motion_trails"][side],
@@ -181,6 +200,14 @@ fn inspect_the_same_grid_coordinate_through_a_new_stage_and_a_focus_change() -> 
   let mut with_camera = pair["motion_trails"].clone();
   with_camera["point"]["camera"] = json!(true);
   assert_eq!(restored["motion_trails"], with_camera);
+  let top = |v: &Value| v["inspector_rows"]["links"]["selected-input"].is_null();
+  app.send(json!({"op":"scroll_test","at":[774,214],"delta":8000.0}))?;
+  app.wait(top)?;
+  mode("camera")?;
+  assert!(top(&app.capture_layout("manual-camera")?));
+  mode("scene")?;
+  assert!(top(&app.capture_layout("manual-scene")?));
+  app.wait(ready)?;
   let hold = |blocked| app.send(json!({"op":"delay_video_test","blocked":blocked,"paused":true}));
   hold(true)?;
   app.send(json!({"op":"orbit","yaw":-44.,"pitch":21.,"zoom":1.2}))?;
@@ -199,6 +226,7 @@ fn inspect_the_same_grid_coordinate_through_a_new_stage_and_a_focus_change() -> 
   let hidden = app.wait(|v| ready(v) && v["motion_trails"]["b"]["show_part"] == false)?;
   assert!(hidden["motion_trails"]["offset"].is_null());
   assert!(hidden["motion_trails"]["b"]["point_depth"].is_null());
+  assert!(!point_row(&app.capture_layout("hidden-point")?));
   see("shown")?;
   let restored = app.wait(|v| ready(v) && v["motion_trails"]["b"]["show_part"] == true)?;
   assert_eq!(&restored["motion_trails"]["offset"], offset);

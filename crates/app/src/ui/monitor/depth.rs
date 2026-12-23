@@ -2,7 +2,7 @@
 //! observer can orbit, follow or separate the cards without moving it.
 use super::*;
 
-fn signed_z(z: f64) -> String {
+pub(in crate::ui) fn signed_z(z: f64) -> String {
   let z = if z.abs() < 0.05 { 0. } else { z };
   if z == 0. {
     "0".to_owned()
@@ -12,6 +12,86 @@ fn signed_z(z: f64) -> String {
 }
 
 impl Review {
+  fn scene_point_depth(&self, reference: bool) -> Option<review_core::PointDepth> {
+    let trail = self.trails.get(&self.model, &self.preview, reference)?;
+    if !trail.marked {
+      return None;
+    }
+    trail.point_depth(&self.preview, reference)
+  }
+
+  /// A rotated or deformed layer can cross the focus plane. Report the
+  /// marked surface separately from the center, using the visible guide.
+  pub(in crate::ui) fn inspector_point(&self) -> Option<Div> {
+    let m = &self.model;
+    m.motion_point.as_ref()?;
+    let depth = if m.observing() {
+      if !self.show_paths() {
+        return None;
+      }
+      self.scene_point_depth(false)
+    } else if m.picture_point() && m.visible_guides() {
+      self
+        .preview
+        .shown_motion_point(m, false)
+        .and_then(|p| p.depth)
+    } else {
+      return None;
+    };
+    let Some(depth) = depth else {
+      // The path may arrive after the first layout. Keep the same
+      // height without borrowing the center or a previous reading.
+      let (scene, layer) = m.expanded_layer.as_ref()?;
+      if !m
+        .visibility
+        .mask(self.preview.shown_project(m), scene)
+        .visible(layer)
+      {
+        return None;
+      }
+      return Some(
+        row()
+          .h(px(15.))
+          .flex_none()
+          .child(space())
+          .child(mono("Point —", DIM, 10.)),
+      );
+    };
+    let z = signed_z(depth.world_z);
+    let blur = if depth.behind_eye() {
+      "behind eye".to_string()
+    } else {
+      format!(
+        "{} px",
+        crate::ui::resolution::radius_label(depth.blur_radius_px?)
+      )
+    };
+    let help = if depth.behind_eye() {
+      format!("Marked point behind the camera · Z {z} before temporary spacing")
+    } else {
+      format!("Marked point · Z {z} before temporary spacing · Shot blur radius {blur}")
+    };
+    let line = row()
+      .pl(px(4.))
+      .h(px(15.))
+      .child(mono(format!("Z {z}"), 0x75e4ff, 10.))
+      .child(space())
+      .child(mono(
+        format!("Point {blur}"),
+        if depth.behind_eye() { AMBER } else { 0xdba4ff },
+        10.,
+      ));
+    let tag = "pose-point";
+    Some(
+      self.trace_control(
+        tag,
+        div()
+          .flex_none()
+          .child(icons::hinted(line, tag, help.clone()).aria_label(help)),
+      ),
+    )
+  }
+
   pub(super) fn layer_depth_label(&self, reference: bool, room: f32) -> Option<(Div, f32)> {
     let m = &self.model;
     if room < 40. || !m.observing() || m.expanded_layer.is_none() {
@@ -44,11 +124,7 @@ impl Review {
     };
     let marked = self.show_paths() && m.motion_point.is_some();
     let depth = if marked {
-      let t = self.trails.get(m, &self.preview, reference)?;
-      if !t.marked {
-        return None;
-      }
-      t.point_depth(&self.preview, reference)?
+      self.scene_point_depth(reference)?
     } else {
       sample.point
     };

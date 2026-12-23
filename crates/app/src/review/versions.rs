@@ -43,10 +43,7 @@ impl Review {
     }
     // Follow a visible part through reparenting and reorder. A reviewer
     // reading another section must be able to scroll away from it.
-    let following = self.show_inspector
-      && self.active_panel() == Panel::Picture
-      && self.model.selected_part().is_some()
-      && self.detail_scroll().following_selection();
+    let following = self.following_inspected_layer();
     let following_lane = self.following_lane();
     let before_subject = self.model.subject();
     let before_mode = self.model.view_mode();
