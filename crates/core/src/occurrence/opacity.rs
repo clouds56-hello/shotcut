@@ -56,7 +56,7 @@ impl<'a> Path<'a> {
         .layer(id)
         .ok_or_else(|| invalid(owner, "missing route layer"))?;
       steps.push(Step::Part(layer, OpacityTrack::new(p, owner, layer)?));
-      source = &layer.source;
+      source = layer.picture_source();
     }
     Ok(Self { start, steps })
   }

@@ -303,6 +303,18 @@ pub struct Layer {
   pub motion: Option<Motion>,
 }
 
+impl Layer {
+  /// The picture reached by following this layer's input clock. A solid
+  /// is a leaf, so any deeper picture belongs to its material.
+  pub fn picture_source(&self) -> &Id {
+    self
+      .material
+      .as_ref()
+      .and_then(|m| m.texture.as_ref())
+      .unwrap_or(&self.source)
+  }
+}
+
 /// Coordinates are in canvas pixels from the center. X points right, Y down
 /// and positive Z toward the camera. Rotation is clockwise in degrees.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

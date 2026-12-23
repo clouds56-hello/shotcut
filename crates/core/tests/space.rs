@@ -87,6 +87,62 @@ fn tracking_and_focus_use_the_oriented_anchor_on_the_correct_trimmed_frame() {
 }
 
 #[test]
+fn a_still_inside_a_film_on_two_solids_follows_each_material_clock() -> Result<(), Error> {
+  let size = json!({"width":64,"height":32});
+  let t = Time::seconds;
+  let paint = id("paint");
+  let p = setup().edit(&edits(json!([
+    {"op":"create","id":"paint","name":"Stripe","object":{
+      "kind":"media","media":{"kind":"image","size":size},"path":"paint.png"}},
+    {"op":"create","id":"finish","name":"Moving highlight","object":{
+      "kind":"scene_2d","size":size,"duration":t(3),"layers":[
+        {"id":"glint","source":"paint","span":{"start":t(0),"duration":t(3)},
+          "transform":{"width":64,"height":32},
+          "motion":{"kind":"inline","animation":{"duration":t(3),"channels":[
+            {"property":"opacity","keys":[{"at":t(0),"value":0},{"at":t(2),"value":1},{"at":t(3),"value":0}]}]}}}
+      ]}},
+    {"op":"create","id":"turn","name":"Half speed","object":{
+      "kind":"shot","source":"finish","size":size,"duration":t(6),
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(6),"input":t(3)}]}},
+    {"op":"create","id":"band","name":"Inlay","object":{
+      "kind":"clip","source":"turn","span":{"start":t(1),"duration":t(5)}}},
+    {"op":"set_material","id":"space","layer":"base","material":{"texture":"band"}},
+    {"op":"set_material","id":"space","layer":"lamp","material":{"texture":"band"}}
+  ])))?;
+  let uses = p.input_occurrences(&paint)?;
+  assert_eq!(uses.len(), 2);
+  for item in &uses {
+    let route = &item.route;
+    assert_eq!(route.layer_owners, [id("space"), id("finish")]);
+    assert_eq!(route.layers[1], id("glint"));
+    // The base advances the texture by one second relative to the lamp.
+    let at = if route.layers[0] == id("base") {
+      t(1)
+    } else {
+      t(2)
+    };
+    assert_eq!(item.opacity, Some(UseOpacity::Sample { at }));
+    assert_eq!(route.input_time(at)?, Some(t(2)));
+    assert_eq!(p.route_opacity(route, at)?, Some(1.));
+    assert!(p.route_opacity(route, t(0))?.unwrap() < 1.);
+    assert_eq!(p.route_opacity(route, t(3))?, None);
+  }
+  let muted = p.edit(&edits(json!([
+    {"op":"set_visibility","id":"space","layer":"base","visible":false}
+  ])))?;
+  let rows = muted.input_occurrences(&paint)?;
+  let base = rows
+    .iter()
+    .find(|item| item.route.layers[0] == id("base"))
+    .unwrap();
+  assert!(!base.route.enabled);
+  assert_eq!(base.opacity, None);
+  assert_eq!(muted.route_opacity(&base.route, t(1))?, Some(0.));
+  assert_eq!(rows.iter().filter(|item| item.route.enabled).count(), 1);
+  Ok(())
+}
+
+#[test]
 fn geometry_and_light_changes_are_explicit_and_bad_spatial_dependencies_are_atomic() {
   let p = setup();
   let edited=p.edit(&edits(json!([

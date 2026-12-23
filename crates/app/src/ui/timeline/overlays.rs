@@ -58,13 +58,7 @@ impl Review {
       let Some(layer) = owner.object.layer(&block.layer) else {
         continue;
       };
-      // A material can carry a moving picture on a reusable solid.
-      // Show the actual texture clock in its lane, not the unpainted model.
-      let input = layer
-        .material
-        .as_ref()
-        .and_then(|m| m.texture.as_ref())
-        .unwrap_or(&layer.source);
+      let input = layer.picture_source();
       let Ok(entry) = project.get(input) else {
         continue;
       };
