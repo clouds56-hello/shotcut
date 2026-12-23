@@ -1,11 +1,13 @@
 //! Rectilinear views taken directly from the two calibrated sensors.
 //! Only the final gate is rasterized. No intermediate panorama is needed.
+mod level;
 use crate::{Gpu, Input, fullscreen::Fullscreen};
 use anyhow::{Context, Result, ensure};
 use euclid::{
   Angle,
   default::{Rotation3D, Vector3D},
 };
+pub use level::HeadingFilter;
 use review_core::{Camera, Horizon, Stitch, WaterCalibration, WaterLens};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -28,6 +30,8 @@ pub struct Capture {
   pub front: Fisheye,
   pub initial: [f32; 4],
   pub current: [f32; 4],
+  /// Radians on the source clock. Only the level view follows this correction.
+  pub level_offset: f32,
 }
 
 pub(crate) struct Eyes {
@@ -79,21 +83,12 @@ impl Input {
     capture.front.validate()?;
     rotation(capture.initial)?;
     rotation(capture.current)?;
+    ensure!(capture.level_offset.is_finite(), "invalid panorama heading");
     rear.eyes = Some(Arc::new(Eyes {
       front: front.texture,
       capture,
     }));
     Ok(rear)
-  }
-}
-
-fn heading(q: R) -> Angle<f64> {
-  let f = q.transform_vector3d(V::new(1., 0., 0.));
-  if f.x.hypot(f.y) < 1e-5 {
-    let r = q.transform_vector3d(V::new(0., 1., 0.));
-    Angle::radians((-r.x).atan2(r.y))
-  } else {
-    Angle::radians(f.y.atan2(f.x))
   }
 }
 
@@ -107,13 +102,13 @@ impl Capture {
       .then(&R::around_z(angle(camera.yaw)));
     if horizon != Horizon::Body {
       let current = rotation(self.current)?;
-      let reference = if horizon == Horizon::Locked {
-        rotation(self.initial)?
+      let heading = if horizon == Horizon::Locked {
+        level::heading(rotation(self.initial)?)
       } else {
-        current
+        level::heading(current) + f64::from(self.level_offset)
       };
       direction = direction
-        .then(&R::around_z(heading(reference)))
+        .then(&R::around_z(Angle::radians(heading)))
         .then(&current.inverse());
     }
     let slope = 2. * tan / width;

@@ -21,6 +21,7 @@ fn capture() -> Capture {
     front,
     initial: IDENTITY,
     current: IDENTITY,
+    level_offset: 0.,
   }
 }
 
@@ -108,6 +109,10 @@ fn a_single_clock_drives_both_eyes_through_a_turn_and_a_roll() -> Result<()> {
   assert!(show(&mut r, &p, c)?.pixel(80, 1)[1] < 100);
   c.current = [0., 0., 0., 1.];
   set(&mut p, Horizon::Level);
+  assert_eq!(show(&mut r, &p, c)?.pixel(80, 45)[2], 255);
+  c.level_offset = std::f32::consts::PI;
+  assert_eq!(show(&mut r, &p, c)?.pixel(80, 45)[2], 0);
+  set(&mut p, Horizon::Body);
   assert_eq!(show(&mut r, &p, c)?.pixel(80, 45)[2], 255);
   set(&mut p, Horizon::Locked);
   assert_eq!(show(&mut r, &p, c)?.pixel(80, 45)[2], 0);

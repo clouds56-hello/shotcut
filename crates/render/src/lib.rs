@@ -14,7 +14,7 @@ mod artwork;
 mod measure;
 mod panorama;
 mod pipeline;
-pub use panorama::{Capture, Fisheye};
+pub use panorama::{Capture, Fisheye, HeadingFilter};
 mod pool;
 mod scopes;
 pub use artwork::AlphaBounds;

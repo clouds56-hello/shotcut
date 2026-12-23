@@ -1,5 +1,5 @@
 //! Locate the per-frame DJI metadata. A cursor only reads the movie
-//! tables, calibration and the selected metadata packet. In particular,
+//! tables, calibration and a bounded window of orientation packets. In particular,
 //! the video payload and the trailing camera log are never buffered.
 use anyhow::{Context, Result, bail, ensure};
 use review_core::Time;
@@ -206,15 +206,18 @@ impl Index {
     Ok(Self { step, samples })
   }
 
-  pub fn packet(&self, file: &File, at: Time) -> Result<Vec<u8>> {
+  pub fn frame(&self, at: Time) -> Result<usize> {
     let frame = at.units_floor(self.step.scale())? / self.step.ticks();
     ensure!(
       self.step.times(frame)? == at,
       "OSV lens timestamp is off the metadata clock"
     );
+    Ok(usize::try_from(frame)?)
+  }
+  pub fn packet(&self, file: &File, frame: usize) -> Result<Vec<u8>> {
     let &(offset, size) = self
       .samples
-      .get(usize::try_from(frame)?)
+      .get(frame)
       .context("OSV attitude missing for video frame")?;
     let mut data = vec![0; size as usize];
     file.read_exact_at(&mut data, offset)?;
