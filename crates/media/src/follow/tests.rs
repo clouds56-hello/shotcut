@@ -32,6 +32,7 @@ fn take(n: usize, mut f: impl FnMut(usize) -> (f64, Vec<Detection>)) -> Panorama
     framing::people(&samples, 0.2),
     0.2,
     &vec![None; samples.len()],
+    None,
   )
 }
 
@@ -49,9 +50,22 @@ fn a_crossing_and_a_short_miss_do_not_exchange_people() {
   });
   let id = pass.frames[0].leader.unwrap();
   for (i, f) in pass.frames.iter().enumerate() {
-    let p = f.people.iter().find(|p| p.id == id).unwrap();
-    assert!(p.visible && (p.yaw - i as f64).abs() < 0.01);
-    assert_eq!(f.leader, Some(id));
+    if (14..=15).contains(&i) {
+      // The foreground rider covers the predicted position at these
+      // two instants. Do not offer a second region or change subjects.
+      assert_eq!(f.leader, None);
+      assert_eq!(f.people.len(), 1);
+      assert_ne!(f.people[0].id, id);
+      let frame = pass.sample(f.at).unwrap();
+      let hidden = frame.people.iter().find(|p| p.id == id).unwrap();
+      assert!(!hidden.visible);
+      assert!((hidden.aim_yaw - i as f64).abs() < 0.01);
+    } else {
+      let p = f.people.iter().find(|p| p.id == id).unwrap();
+      assert!(p.visible && (p.yaw - i as f64).abs() < 0.01);
+      assert_eq!(f.leader, Some(id));
+    }
+    assert!((f.yaw - i as f64).abs() < 2.);
   }
 }
 
@@ -178,7 +192,7 @@ fn travel_beats_a_backwards_mount_but_never_overrides_an_explicit_pick() {
       })
     })
     .collect();
-  let new = framing::direct(old.span, frames, 0.2, &movement);
+  let new = framing::direct(old.span, frames, 0.2, &movement, None);
   let camera = Camera::default().for_panorama(false);
   for i in [0, 2, 22, 28, 45, 63, 1] {
     let f = &new.frames[i];
@@ -209,7 +223,7 @@ fn an_empty_run_stays_downhill_when_the_only_person_is_behind() {
     });
     old.frames.len()
   ];
-  let new = framing::direct(old.span, old.frames.to_vec(), 0.2, &travel);
+  let new = framing::direct(old.span, old.frames.to_vec(), 0.2, &travel, None);
   assert!(
     new
       .frames
@@ -269,4 +283,86 @@ fn an_overhead_turn_slows_azimuth_while_preserving_the_original_bounds() {
   assert_eq!(down[17].pitch, -68.);
   assert!(down.windows(2).all(|w| w[1].aim_yaw >= w[0].aim_yaw - 1e-8));
   assert!(delta(-128., down.last().unwrap().aim_yaw).abs() < 1e-6);
+}
+
+fn downhill(pass: &PanoramaTracking) -> PanoramaTracking {
+  let course = vec![
+    Some(travel::Motion {
+      heading: 0.,
+      strength: 0.8
+    });
+    pass.frames.len()
+  ];
+  framing::direct(pass.span, pass.frames.to_vec(), 0.2, &course, Some(pass))
+}
+
+#[test]
+fn prefer_a_sustained_skier_to_a_rider_who_crosses_the_course() {
+  let pass = take(30, |i| {
+    let crossing = skier((i as f64 * 13.).min(150.), [193; 3]);
+    let along = skier(17., [10, 70, 140]);
+    (0., vec![crossing, along])
+  });
+  let direct = downhill(&pass);
+  let picked = pass.frames[0].people[0].id;
+  let skier = pass.frames[0].people[1].id;
+  let camera = Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(PanoramaFollow::Person(picked)));
+  for f in direct.frames.iter() {
+    assert_eq!(f.leader, Some(skier));
+    assert!((f.yaw - 17.).abs() < 0.1);
+  }
+  assert!(direct.camera_at(camera, Time::seconds(4)).unwrap().yaw > 140.);
+}
+
+#[test]
+fn reusing_subjects_survives_a_short_size_dip_and_a_change_of_local_number() {
+  let mut pass = take(38, |_| {
+    (0., vec![skier(1., [150; 3]), skier(-25., [120, 60, 10])])
+  });
+  let old = pass.frames[0].people[0].id;
+  let next = 93;
+  pass.subjects = vec![vec![old, next]];
+  for (i, f) in std::sync::Arc::make_mut(&mut pass.frames)
+    .iter_mut()
+    .enumerate()
+  {
+    f.people[0].height = if i == 10 { 2.35 } else { 4. };
+    if i >= 11 {
+      f.people[0].id = next;
+      f.leader = Some(next);
+    }
+  }
+  let result = downhill(&pass);
+  assert_eq!(result.subjects, pass.subjects);
+  for (i, f) in result.frames.iter().enumerate() {
+    assert_eq!(f.people, pass.frames[i].people);
+    assert_eq!(f.leader, Some(if i < 11 { old } else { next }));
+    assert_eq!(result.sample(f.at).unwrap().leader, Some(old));
+  }
+}
+
+#[test]
+fn a_travel_update_preserves_manual_precision_and_the_chosen_curve() {
+  let mut original = take(25, |_| (42.718, vec![skier(9., [66; 3])]));
+  original.easing = review_core::Easing::Linear;
+  for f in std::sync::Arc::make_mut(&mut original.frames) {
+    f.heading += 0.00013;
+    let p = &mut f.people[0];
+    p.width = 4.80041;
+    p.height = 9.87654;
+    p.pitch = -5.40372;
+    p.yaw = 8.92371;
+    p.aim_yaw = 9.12345;
+    p.aim_pitch = -7.83991;
+  }
+  let updated = downhill(&original);
+  assert_eq!(updated.easing, original.easing);
+  for (a, b) in original.frames.iter().zip(updated.frames.iter()) {
+    assert_eq!(a.at, b.at);
+    assert_eq!(a.heading, b.heading);
+    assert_eq!(a.people, b.people);
+    assert_ne!(a.travel_yaw, b.travel_yaw);
+  }
 }

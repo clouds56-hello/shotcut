@@ -162,9 +162,11 @@ pub fn analyze_panorama(
     || framing::people(&samples, step.as_seconds()),
     |p| p.frames.to_vec(),
   );
-  let mut result = framing::direct(bounds, frames, step.as_seconds(), &motion);
-  if let Some(previous) = previous_pass {
-    result.subjects.clone_from(&previous.subjects);
-  }
-  Ok(result)
+  Ok(framing::direct(
+    bounds,
+    frames,
+    step.as_seconds(),
+    &motion,
+    previous_pass,
+  ))
 }

@@ -155,3 +155,81 @@ fn a_reused_person_number_or_an_authored_camera_change_releases_the_old_inspecti
   assert!(m.look.is_none());
   Ok(())
 }
+
+#[test]
+fn extending_a_track_preserves_the_local_pick_until_a_previous_box_disappears() -> anyhow::Result<()>
+{
+  let mut m = initial()?;
+  let mut pass = m
+    .project
+    .panorama_media(&id("pair"))
+    .unwrap()
+    .panorama_tracking()
+    .unwrap()
+    .clone();
+  let mut first = pass.frames[0].clone();
+  first.at = Time::seconds(1);
+  let mut last = first.clone();
+  last.at = Time::seconds(3);
+  let mut blank = pass.frames[0].clone();
+  blank.people.clear();
+  blank.leader = None;
+  pass.frames = vec![blank, first.clone(), last.clone()].into();
+  let edit = |p| Edit::SetPanoramaTracking {
+    id: id("pair"),
+    tracking: Some(p),
+  };
+  update(&mut m, &[edit(pass.clone())])?;
+  let lens = look(None, Some(PanoramaFollow::Person(2)));
+  m.look = Some(lens.clone());
+  let mut earlier = first.clone();
+  earlier.at = Time::ZERO;
+  let mut extra = first.clone();
+  extra.at = Time::seconds(2);
+  pass.frames = vec![earlier, first, extra, last].into();
+  update(&mut m, &[edit(pass.clone())])?;
+  assert_eq!(m.look.as_ref(), Some(&lens));
+  pass.frames = pass.frames[..3].into();
+  update(&mut m, &[edit(pass)])?;
+  assert!(m.look.is_none());
+  Ok(())
+}
+
+#[test]
+fn masking_an_unchanged_box_during_a_crossing_keeps_the_personal_lock() -> anyhow::Result<()> {
+  let mut m = initial()?;
+  let mut pass = m
+    .project
+    .panorama_media(&id("pair"))
+    .unwrap()
+    .panorama_tracking()
+    .unwrap()
+    .clone();
+  pass.frames = (0..5)
+    .map(|n| {
+      let mut f = pass.frames[0].clone();
+      f.at = Time::millis(n * 200);
+      f.people[0].yaw += n as f64;
+      f
+    })
+    .collect::<Vec<_>>()
+    .into();
+  let edit = |p| Edit::SetPanoramaTracking {
+    id: id("pair"),
+    tracking: Some(p),
+  };
+  update(&mut m, &[edit(pass.clone())])?;
+  let lens = look(None, Some(PanoramaFollow::Person(2)));
+  m.look = Some(lens.clone());
+  let f = &mut std::sync::Arc::make_mut(&mut pass.frames)[2];
+  f.people[0].visible = false;
+  f.leader = None;
+  update(&mut m, &[edit(pass.clone())])?;
+  assert_eq!(m.look.as_ref(), Some(&lens));
+  let first = &mut std::sync::Arc::make_mut(&mut pass.frames)[0];
+  first.people[0].visible = false;
+  first.leader = None;
+  update(&mut m, &[edit(pass)])?;
+  assert!(m.look.is_none());
+  Ok(())
+}

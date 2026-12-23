@@ -15,6 +15,57 @@ pub(crate) struct Look {
   pub camera: Camera,
 }
 
+/// A longer analysis can add observations. A reviewer can also hide a
+/// previously interpolated box during a short crossing. Keep the pick
+/// when the original bounds are still there and the same lock can run
+/// through that instant. An erased box or a different person releases it.
+fn retains_pick(
+  prev: &review_core::PanoramaTracking,
+  now: &review_core::PanoramaTracking,
+  id: u32,
+) -> bool {
+  if prev == now {
+    return true;
+  }
+  if prev.span != now.span || !now.supports(PanoramaFollow::Person(id)) {
+    return false;
+  }
+  let before = prev.subject(id);
+  let after = now.subject(id);
+  let mut updated = now.frames.iter();
+  let mut matched = false;
+  for f in prev.frames.iter() {
+    let Some(p) = f
+      .people
+      .iter()
+      .find(|p| p.visible && prev.subject(p.id) == before)
+    else {
+      continue;
+    };
+    let Some(frame) = updated.find(|entry| entry.at >= f.at) else {
+      return false;
+    };
+    let Some(q) = frame.people.iter().find(|q| q.id == p.id) else {
+      return false;
+    };
+    if frame.at != f.at
+      || now.subject(q.id) != after
+      || (p.yaw, p.pitch, p.width, p.height) != (q.yaw, q.pitch, q.width, q.height)
+    {
+      return false;
+    }
+    if !q.visible
+      && !now
+        .sample(f.at)
+        .is_some_and(|pose| pose.people.iter().any(|p| p.id == after && !p.visible))
+    {
+      return false;
+    }
+    matched = true;
+  }
+  matched
+}
+
 impl Look {
   pub fn matches(&self, placement: Option<&Id>, shot: &Id) -> bool {
     self.placement.as_ref() == placement && &self.shot == shot
@@ -36,18 +87,7 @@ impl Look {
         let (Some(prev), Some(now)) = (a.panorama_tracking(), b.panorama_tracking()) else {
           return false;
         };
-        // A revised framing pass may change aim, release and interpolation
-        // while keeping every observation of the picked person intact.
-        fn bounds(
-          pass: &review_core::PanoramaTracking,
-          id: u32,
-        ) -> impl Iterator<Item = (review_core::Time, [f64; 4])> + '_ {
-          pass.frames.iter().filter_map(move |f| {
-            let p = f.people.iter().find(|p| p.visible && p.id == id)?;
-            Some((f.at, [p.yaw, p.pitch, p.width, p.height]))
-          })
-        }
-        prev == now || (prev.span == now.span && bounds(prev, id).eq(bounds(now, id)))
+        retains_pick(prev, now, id)
       }
     }
   }

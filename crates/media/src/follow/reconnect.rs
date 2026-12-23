@@ -120,36 +120,39 @@ pub fn reconnect_panorama(
   Ok(pass)
 }
 
-// Smooth the joined observations on the same clock as a normal pass. Do
-// not pull on a different skier or interpolate across an unobserved span.
+// Fit the same person continuously across small gaps. Long absences
+// and abrupt changes of position separate independent camera moves.
 fn refit(frames: &mut [FollowFrame], numbers: &[u32]) {
-  let mut hits = vec![];
+  let mut hits = Vec::new();
   for (i, f) in frames.iter().enumerate() {
     if let Some(j) = f
       .people
       .iter()
       .position(|p| p.visible && numbers.contains(&p.id))
     {
-      hits.push((i, j));
+      hits.push((i, j, f.at.as_seconds(), f.people[j]));
     }
   }
-  for run in hits.chunk_by(|a, b| b.0 == a.0 + 1) {
+  for run in
+    hits.chunk_by(|&(i, _, t, a), &(j, _, u, b)| j == i + 1 || a.can_fit_gap(&b, j - i - 1, u - t))
+  {
     if run.len() < 2 {
       continue;
     }
-    let step = frames[run[1].0].at.as_seconds() - frames[run[0].0].at.as_seconds();
+    let first = run[0].0;
+    let last = run[run.len() - 1].0;
+    let step = frames[first + 1].at.as_seconds() - run[0].2;
     if !(0.001..=1.).contains(&step)
-      || run.windows(2).any(|w| {
-        let dt = frames[w[1].0].at.as_seconds() - frames[w[0].0].at.as_seconds();
-        (dt - step).abs() > 1e-6
-      })
+      || frames[first..=last]
+        .windows(2)
+        .any(|pair| (pair[1].at.as_seconds() - pair[0].at.as_seconds() - step).abs() > 1e-6)
     {
       continue;
     }
-    let mut bodies: Vec<_> = run.iter().map(|&(i, j)| frames[i].people[j]).collect();
-    framing::fit_person(&mut bodies, step);
-    for (&(i, j), aim) in run.iter().zip(bodies) {
+    let path = framing::fitted(run.iter().map(|&(i, _, _, p)| (i, p)), step);
+    for &(i, j, _, _) in run {
       let body = &mut frames[i].people[j];
+      let aim = &path[i - first];
       body.aim_yaw = framing::rounded(aim.aim_yaw);
       body.aim_pitch = framing::rounded(aim.aim_pitch);
     }
@@ -249,5 +252,31 @@ mod tests {
       let step = pair[1].people[1].aim_yaw - pair[0].people[1].aim_yaw;
       assert!(step > 0. && step < 1.2);
     }
+  }
+
+  #[test]
+  fn a_fast_crossing_uses_one_fit_without_inserting_a_box() {
+    let mut frames = tracking().frames.to_vec();
+    for (i, f) in frames.iter_mut().enumerate() {
+      let p = &mut f.people[1];
+      p.yaw = 128. + i as f64 * 12.;
+      p.aim_yaw = if i < 5 { 142. } else { 230. };
+    }
+    frames[5].people.truncate(1);
+    let hidden = frames[5].clone();
+    refit(&mut frames, &[7, 5, 22]);
+    assert_eq!(frames[5], hidden);
+    let a = frames[4].people[1];
+    let b = frames[6].people[1];
+    assert!(a.can_bridge_gap(&b, 1, 0.4));
+    assert!((b.aim_yaw - a.aim_yaw - 24.).abs() < 0.4);
+    let first = frames[4].people[1];
+    for f in &mut frames[6..] {
+      f.people[1].yaw += 120.;
+    }
+    refit(&mut frames, &[7, 5, 22]);
+    let left_only = frames[4].people[1];
+    assert!(left_only.aim_yaw < first.aim_yaw - 5.);
+    assert!(!left_only.can_bridge_gap(&frames[6].people[1], 1, 0.4));
   }
 }

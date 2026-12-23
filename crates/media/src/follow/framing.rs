@@ -74,44 +74,81 @@ pub(super) fn fit_person(bodies: &mut [TrackedPerson], step: f64) {
   }
 }
 
+/// Fit at a fixed cadence. Fill missing positions only in the local
+/// smoothing buffer so the two ends of a gap share a tangent. The caller
+/// decides which positions correspond to usable observations.
+pub(super) fn fitted(
+  samples: impl IntoIterator<Item = (usize, TrackedPerson)>,
+  step: f64,
+) -> Vec<TrackedPerson> {
+  let mut bodies = Vec::new();
+  let mut previous: Option<(usize, TrackedPerson)> = None;
+  for (index, b) in samples {
+    if let Some((start, a)) = previous {
+      for i in start + 1..index {
+        let t = (i - start) as f64 / (index - start) as f64;
+        let mix = |x: f64, y: f64| x + t * (y - x);
+        bodies.push(TrackedPerson {
+          yaw: a.yaw + t * delta(a.yaw, b.yaw),
+          pitch: mix(a.pitch, b.pitch),
+          width: mix(a.width, b.width),
+          height: mix(a.height, b.height),
+          visible: false,
+          ..a
+        });
+      }
+    }
+    bodies.push(b);
+    previous = Some((index, b));
+  }
+  fit_person(&mut bodies, step);
+  bodies
+}
+
 fn bounds(track: &Track, id: u32, step: f64, frames: &mut [FollowFrame]) {
-  let hits = &track.hits;
-  let first = hits[0].index;
-  let last = hits[hits.len() - 1].index;
-  let mut bodies = Vec::with_capacity(last - first + 1);
-  for pair in hits.windows(2) {
-    let (a, b) = (pair[0], pair[1]);
-    for frame in &frames[a.index..b.index] {
-      let start = frames[a.index].at.as_seconds();
-      let t = (frame.at.as_seconds() - start) / (frames[b.index].at.as_seconds() - start);
-      let mix = |a: f64, b: f64| a + (b - a) * t;
-      bodies.push(TrackedPerson {
+  let first = track.hits[0].index;
+  let samples = track.hits.iter().map(|hit| {
+    let b = hit.body;
+    (
+      hit.index,
+      TrackedPerson {
         id,
         visible: true,
-        yaw: mix(a.body.yaw, b.body.yaw),
-        pitch: mix(a.body.pitch, b.body.pitch),
-        width: mix(a.body.width, b.body.width),
-        height: mix(a.body.height, b.body.height),
-        aim_yaw: 0.,
-        aim_pitch: 0.,
-      });
-    }
-  }
-  let b = hits[hits.len() - 1].body;
-  bodies.push(TrackedPerson {
-    id,
-    visible: true,
-    yaw: b.yaw,
-    pitch: b.pitch,
-    width: b.width,
-    height: b.height,
-    aim_yaw: 0.,
-    aim_pitch: 0.,
+        yaw: b.yaw,
+        pitch: b.pitch,
+        width: b.width,
+        height: b.height,
+        aim_yaw: b.yaw,
+        aim_pitch: b.pitch,
+      },
+    )
   });
-  fit_person(&mut bodies, step);
-  for (i, p) in bodies.into_iter().enumerate() {
+  for (i, p) in fitted(samples, step).into_iter().enumerate() {
     frames[first + i].people.push(p);
   }
+}
+
+/// Keep unobstructed interpolated bounds. When an actual detection
+/// covers that position, the prediction must not steal the click.
+fn remove_hidden_predictions(frame: &mut FollowFrame) {
+  if frame.people.iter().all(|p| p.visible) {
+    return;
+  }
+  let seen: Vec<_> = frame.people.iter().filter(|p| p.visible).copied().collect();
+  frame.people.retain_mut(|p| {
+    if p.visible {
+      return true;
+    }
+    if seen.iter().any(|other| {
+      other.height >= p.height * 0.9
+        && delta(other.yaw, p.yaw).abs() <= other.width * 0.50
+        && (other.pitch - p.pitch).abs() <= other.height * 0.50
+    }) {
+      return false;
+    }
+    p.visible = true;
+    true
+  });
 }
 
 fn frame_run(frames: &mut [FollowFrame], step: f64) {
@@ -165,6 +202,9 @@ pub(super) fn people(samples: &[Observation], step: f64) -> Vec<FollowFrame> {
   for (i, t) in tracks.iter().enumerate() {
     bounds(t, (i + 1) as u32, step, &mut frames);
   }
+  for frame in &mut frames {
+    remove_hidden_predictions(frame);
+  }
   frames
 }
 
@@ -177,12 +217,13 @@ pub(super) fn direct(
   mut frames: Vec<FollowFrame>,
   step: f64,
   measurements: &[Option<super::travel::Motion>],
+  previous: Option<&PanoramaTracking>,
 ) -> PanoramaTracking {
   let bearings = super::travel::bearings(measurements, step);
   for (frame, bearing) in frames.iter_mut().zip(bearings) {
     frame.travel_yaw = bearing;
   }
-  super::director::select(&mut frames, step);
+  super::director::select(&mut frames, step, previous);
   frame_run(&mut frames, step);
 
   // A millidegree is well below a source pixel. Keep the saved pass compact.
@@ -190,8 +231,13 @@ pub(super) fn direct(
   for f in &mut frames {
     f.yaw = round(f.yaw);
     f.pitch = round(f.pitch);
-    f.heading = round(f.heading);
     f.travel_yaw = f.travel_yaw.map(round);
+    // A direction update may reuse higher precision measurements. Even
+    // subpixel changes would release a compatible monitor selection.
+    if previous.is_some() {
+      continue;
+    }
+    f.heading = round(f.heading);
     for p in &mut f.people {
       p.yaw = round(p.yaw);
       p.pitch = round(p.pitch);
@@ -203,8 +249,8 @@ pub(super) fn direct(
   }
   PanoramaTracking {
     span,
-    easing: review_core::Easing::Monotone,
-    subjects: vec![],
+    easing: previous.map_or(review_core::Easing::Monotone, |p| p.easing),
+    subjects: previous.map(|p| p.subjects.clone()).unwrap_or_default(),
     frames: frames.into(),
   }
 }

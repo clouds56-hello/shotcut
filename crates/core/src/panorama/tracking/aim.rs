@@ -54,6 +54,31 @@ struct Sighting {
   body: TrackedPerson,
 }
 
+fn turn_limit(seconds: f64) -> f64 {
+  (95. * seconds).min(32.)
+}
+
+impl TrackedPerson {
+  /// Check raw positions before fitting a confirmed subject across a
+  /// short interruption. Previous camera paths can disagree at the cut.
+  pub fn can_fit_gap(&self, next: &Self, missed: usize, seconds: f64) -> bool {
+    self.visible
+      && next.visible
+      && (1..=2).contains(&missed)
+      && seconds > 0.
+      && seconds <= 0.65
+      && turn(self.yaw, next.yaw).hypot(next.pitch - self.pitch) <= turn_limit(seconds)
+  }
+
+  /// Playback must also check the actual camera directions. An authored
+  /// or independently fitted pair of endpoints could contain a jump.
+  pub fn can_bridge_gap(&self, next: &Self, missed: usize, seconds: f64) -> bool {
+    self.can_fit_gap(next, missed, seconds)
+      && turn(self.aim_yaw, next.aim_yaw).hypot(next.aim_pitch - self.aim_pitch)
+        <= turn_limit(seconds)
+  }
+}
+
 impl Sighting {
   fn aim(self) -> Aim {
     Aim {
@@ -67,14 +92,11 @@ impl Sighting {
     if next.index == self.index + 1 {
       return true;
     }
-    // A long break, a sudden jump or a large motion under heavy damping
-    // must hold the last known direction. Check the raw position too.
-    let seconds = next.at.interval_seconds(self.at);
-    let limit = (95. * seconds).min(32.);
-    let (a, b) = (self.body, next.body);
-    seconds <= 0.65
-      && turn(a.yaw, b.yaw).hypot(b.pitch - a.pitch) <= limit
-      && turn(a.aim_yaw, b.aim_yaw).hypot(b.aim_pitch - a.aim_pitch) <= limit
+    self.body.can_bridge_gap(
+      &next.body,
+      next.index - self.index - 1,
+      next.at.interval_seconds(self.at),
+    )
   }
 }
 
