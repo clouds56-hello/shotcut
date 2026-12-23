@@ -6,6 +6,7 @@ mod parts;
 mod ranges;
 mod repeat;
 mod visibility;
+mod watch;
 use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
@@ -17,16 +18,12 @@ use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,
 };
 use review_render::Observer;
-use review_store::{History, HistoryInfo, Snapshot, Status, WorkingCopy};
+use review_store::{History, HistoryInfo, Snapshot, Status};
 use serde::{Deserialize, Serialize};
-use std::{
-  collections::BTreeSet,
-  sync::{Arc, mpsc},
-  thread,
-  time::Duration,
-};
+use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 pub use visibility::{LayerScope, Mask as VisibilityMask, SoloFrame, Switches, Visibility};
+pub use watch::{Arrival, Watcher, watch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -967,98 +964,4 @@ pub struct Refresh {
   pub remapped: bool,
   pub waveform: bool,
   pub source_wave: bool,
-}
-
-pub enum Arrival {
-  Locations(Result<review_agent::Folders>),
-  Working(Result<Snapshot>),
-  History(Option<HistoryInfo>),
-}
-pub struct Watcher {
-  pub arrivals: mpsc::Receiver<Arrival>,
-  _stop: mpsc::Sender<()>,
-}
-pub fn watch(
-  work: WorkingCopy,
-  history: Option<History>,
-  mut token: Uuid,
-  store: review_agent::FolderStore,
-  mut locations: Uuid,
-) -> Result<Watcher> {
-  let (stop, quit) = mpsc::channel();
-  let (tx, rx) = mpsc::sync_channel(1);
-  thread::Builder::new()
-    .name("working file changes".into())
-    .spawn(move || {
-      let mut previous_error = false;
-      let mut last_info = None;
-      let mut last_check = std::time::Instant::now();
-      let mut folder_check = last_check;
-      let mut folder_failed = false;
-      let mut stale = history.is_some();
-      let mut stamp = None;
-      let mut last_read = last_check;
-      while let Err(mpsc::RecvTimeoutError::Timeout) = quit.recv_timeout(Duration::from_millis(120))
-      {
-        let status = work.status();
-        if previous_error || !status.as_ref().is_ok_and(|s| s.token == token) {
-          let update = status.and_then(|_| work.state());
-          if let Ok(state) = &update {
-            token = state.status.token;
-            stale = true;
-          }
-          let failed = update.is_err();
-          if (!failed || !previous_error)
-            && tx
-              .send(Arrival::Working(update.map_err(Into::into)))
-              .is_err()
-          {
-            break;
-          }
-          previous_error = failed;
-        }
-        if folder_check.elapsed() >= Duration::from_millis(480) {
-          folder_check = std::time::Instant::now();
-          let update = store.load();
-          let changed = match &update {
-            Ok(new) => new.generation != locations || folder_failed,
-            Err(_) => !folder_failed,
-          };
-          if changed {
-            folder_failed = update.is_err();
-            if let Ok(new) = &update {
-              locations = new.generation;
-            }
-            if tx.send(Arrival::Locations(update)).is_err() {
-              break;
-            }
-          }
-        }
-        // Checkpoints and publications from other copies can change the
-        // history without touching our working token. Keep them independent.
-        if let Some(h) = &history
-          && (stale || last_check.elapsed() >= Duration::from_millis(600))
-        {
-          last_check = std::time::Instant::now();
-          let modified = h.modified().ok();
-          if !stale && modified == stamp && last_read.elapsed() < Duration::from_secs(15) {
-            continue;
-          }
-          last_read = last_check;
-          stale = false;
-          let info = h.info().ok();
-          stamp = if info.is_some() { modified } else { None };
-          if last_info.as_ref() != Some(&info) {
-            last_info = Some(info.clone());
-            if tx.send(Arrival::History(info)).is_err() {
-              break;
-            }
-          }
-        }
-      }
-    })?;
-  Ok(Watcher {
-    arrivals: rx,
-    _stop: stop,
-  })
 }

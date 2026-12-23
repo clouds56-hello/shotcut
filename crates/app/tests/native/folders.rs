@@ -496,9 +496,22 @@ fn reconnect_names_the_broken_frame_on_each_side_without_changing_the_cut() -> R
   let removed =
     app.send(json!({"op":"apply","token":saved["token"],"edits":[{"op":"remove","id":"pass"}]}))?;
   let working = import("wind", &removed["token"])?;
-  app.wait(|v| v["token"] == working["token"])?;
+  // A publication and two edits can arrive between consecutive polls.
+  // The first view at this token must already name the new revision.
+  let followed = app.wait(|v| v["token"] == working["token"])?;
+  assert_eq!(followed["base"], saved["base"]);
+  assert_eq!(
+    followed["revision_count"].as_u64(),
+    initial["revision_count"].as_u64().map(|n| n + 1)
+  );
   app.send(json!({"op":"compare","revision":saved["base"]}))?;
   app.wait(|v| v["compare"] == saved["base"])?;
+  assert!(
+    app
+      .send(json!({"op":"compare","revision":uuid::Uuid::nil()}))
+      .is_err()
+  );
+  assert_eq!(app.view()?["compare"], saved["base"]);
   let before = docs()?;
   app.send(json!({"op":"folder_panel","open":true}))?;
   fs::copy(

@@ -181,7 +181,7 @@ impl Review {
     let watcher = model::watch(
       work.clone(),
       model.history.clone(),
-      model.status.token,
+      &model.status,
       store,
       generation,
     )?;
@@ -949,7 +949,10 @@ impl Review {
         model::Arrival::Locations(Err(e)) => {
           self.folders.settings_error = Some(format!("Cannot load folder settings · {e}"))
         }
-        model::Arrival::History(info) => {
+        model::Arrival::History { info, working } => {
+          if let Some(state) = working {
+            self.incoming(Ok(*state));
+          }
           let matched = info.filter(|h| {
             h.project == self.model.status.project
               && h.revisions.iter().any(|r| r.id == self.model.status.base)
