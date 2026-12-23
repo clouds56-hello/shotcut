@@ -40,13 +40,24 @@ impl Review {
     let buttons =
       usize::from(branches) + usize::from(selected.is_some()) + usize::from(original.is_some());
     let clock = elapsed(at);
-    let available = width - 27. * buttons as f32 - 18. - clock.len() as f32 * 6.7;
+    let (inset, gap, clock_size) = if width < 220. {
+      (4., 2., 10.5)
+    } else {
+      (6., 3., 11.)
+    };
+    let timed = m.duration() > Time::ZERO;
+    let clock_width = if timed {
+      clock.len() as f32 * clock_size * 0.61
+    } else {
+      0.
+    };
+    let available = width - (24. + gap) * buttons as f32 - 2. * (inset + gap) - clock_width;
     let narrow = available < 61.;
     let mut title = row()
       .flex_none()
       .h(px(40.))
-      .px(px(6.))
-      .gap(px(3.))
+      .px(px(inset))
+      .gap(px(gap))
       .border_b_1()
       .border_color(rgb(EDGE));
     if m.source.is_some() {
@@ -79,12 +90,22 @@ impl Review {
         (false, true) => "Inputs",
         (false, false) => "This frame",
       };
-      title = title
-        .child(strong(label, MINT, 12.))
-        .child(space())
-        .when(m.duration() > Time::ZERO, |r| {
-          r.child(mono(clock, if held { AMBER } else { SOFT }, 11.).flex_none())
-        });
+      title = if available < 39. && !pair {
+        title.child(
+          icons::hinted(
+            row().child(Icon::FrameInputs.draw(MINT, 16.)),
+            "frame-title",
+            "Inputs in this frame",
+          )
+          .aria_label("Inputs in this frame")
+          .flex_none(),
+        )
+      } else {
+        title.child(strong(label, MINT, if narrow { 11.5 } else { 12. }))
+      };
+      title = title.child(space()).when(timed, |r| {
+        r.child(mono(clock, if held { AMBER } else { SOFT }, clock_size).flex_none())
+      });
     }
     if let Some(line) = selected {
       let key = "frame-locate";
