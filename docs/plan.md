@@ -1273,3 +1273,11 @@ The working shot can have a moving camera, a focus target and a separately inspe
 Reuse the placement clock and half-open extent from the V1 camera lane. In V2 the original key diamonds, their hit areas and the lens readout remain on one scale with a second line for the marked point. Keep both the lens and the plot limits available. Use the current working placement and the same bounded motion samples as Scene. Only exact displayed values may supply the playhead.
 
 Verify a continuous crossing, a gap, held focus steps, hidden art, closed apertures and a bound point. Navigate from the label and the track while a comparison and an overlap are active. Keep the selected side, layer and UV. Check Camera, Canvas and Scene on a wide and a narrow monitor. Closing the lens curves, changing the view and stepping to a sample must not change project or working bytes.
+
+### Distinguish an input change from a shot change
+
+V1 indexed the current pair once for History and respected clip out-points for source matching. Share those rules with the input view. Build one example address per affected object on the comparison worker. Prefer a local change over a change in a dependency. Keep the original address and the placement's own picture count. Select the open source before starting comparison with History closed. A changed camera, a changed canvas inside a clip, an unchanged drawing, a new scene and a removed route must lead to different labels and correct destinations.
+
+Follow a nested picture into the current sequence at two window widths. Preserve the two versions, parked observer, angle, point and side of an overlap. Check the exact trim end, a freeze, a still, a retimed input, an authored hidden layer and repeated instances across sequences. A single active use links to its own time. Multiple matches reveal the inspector and leave both clocks alone. Opening a field in History keeps the source in the monitor. Verify documents after navigation.
+
+Open a filmed shot between regular path samples and mark a detail before the picture refreshes. Follow its stage and return. The overview, sample count and exact reading must agree on each visit. Use the displayed frame for the exact value. An explicit headless path request retains its own optional inspection time.

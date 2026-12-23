@@ -262,11 +262,15 @@ fn keep_a_marked_source_through_a_save_and_a_delayed_resolution_change() -> Resu
   app.send(json!({"op":"preview_quality","quality":"compact"}))?;
   let start = app.ready()?;
   assert!(start["point_sampling"]["b"].is_object());
+  let route = &start["source_context"];
+  assert_eq!(route["target"]["placement"], "valley");
+  assert_eq!(route["target"]["at"], json!({"ticks":9,"scale":2}));
   hold(&app, true)?;
   app.send(json!({"op":"preview_quality","quality":"full_hd"}))?;
   let low = app.view()?;
   assert_eq!(low["ready"], false);
   assert!(low["held_token"].is_null());
+  assert_eq!(&low["source_context"], route);
   same_frame(&low, &start);
   hold(&app, false)?;
   let high = app.ready()?;
@@ -275,6 +279,7 @@ fn keep_a_marked_source_through_a_save_and_a_delayed_resolution_change() -> Resu
   let held = edit(&app, &work, camera(43.))?;
   same_frame(&held, &high);
   assert_eq!(held["held_token"], high["token"]);
+  assert!(held["source_context"].is_null());
   let saved = work.publish(
     work.status()?.token,
     &history,
@@ -285,9 +290,11 @@ fn keep_a_marked_source_through_a_save_and_a_delayed_resolution_change() -> Resu
   let waiting = app.wait(|v| v["token"] == json!(saved.status.token))?;
   same_frame(&waiting, &high);
   assert_eq!(waiting["held_token"], high["token"]);
+  assert!(waiting["source_context"].is_null());
   hold(&app, false)?;
   let result = app.ready()?;
   assert_eq!(result["source"], "wide");
+  assert_eq!(&result["source_context"], route);
   assert_eq!(result["dirty"], false);
   assert_eq!(result["shown_optics"]["b"][0]["camera"]["y"], 43.);
   assert!(result["held_token"].is_null());

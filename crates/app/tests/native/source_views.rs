@@ -3,6 +3,8 @@ use review_core::Time;
 
 #[path = "source_views/paired.rs"]
 mod paired;
+#[path = "source_views/uses.rs"]
+mod uses;
 
 fn path_ready(v: &Value) -> bool {
   let path = &v["motion_trails"]["b"];
@@ -382,6 +384,8 @@ fn step_between_retained_inputs_and_visit_the_right_placement() -> Result<()> {
   app.send(seek(1, 5))?;
   app.send(json!({"op":"select_source","id":"view"}))?;
   let source = app.ready()?;
+  assert_eq!(source["source_context"]["matches"], 0);
+  assert!(source["source_context"]["target"].is_null());
   let list = app.send(json!({"op":"occurrences","id":"view"}))?;
   assert_eq!(
     list[0]["input_window"],
@@ -412,6 +416,25 @@ fn step_between_retained_inputs_and_visit_the_right_placement() -> Result<()> {
   assert_eq!(visit["sequence"], "cut");
   assert_eq!(visit["placement"], "two");
   assert_eq!(visit["at"], json!(t(600)));
+  let sample = |n| -> Result<Value> {
+    app.send(json!({"op":"select_source","id":"view","at":t(n)}))?;
+    app.ready()
+  };
+  let edge = sample(475)?;
+  assert_eq!(edge["source_context"]["matches"], 0);
+  let slowed = sample(325)?;
+  let target = &slowed["source_context"]["target"];
+  assert_eq!(target["timing"], "match");
+  assert_eq!(target["at"], json!(t(300)));
+  assert_eq!(target["placement"], "one");
+  assert_eq!(click("matching-shot")?["at"], json!(t(300)));
+  let held = sample(1525)?;
+  assert_eq!(held["source_context"]["target"]["at"], json!(t(900)));
+  assert_eq!(click("matching-shot")?["at"], json!(t(900)));
+  app.send(seek(6, 5))?;
+  let here = sample(1525)?;
+  assert_eq!(here["source_context"]["target"]["timing"], "here");
+  assert_eq!(click("matching-shot")?["at"], json!(t(1200)));
   app.send(json!({"op":"select_source","id":"ridge"}))?;
   app.ready()?;
   let raw = click("next-use-start")?;

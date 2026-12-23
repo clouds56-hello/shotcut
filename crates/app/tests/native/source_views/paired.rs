@@ -53,6 +53,10 @@ fn compare_the_shot_above_a_missing_scene_at_its_parked_time() -> Result<()> {
   };
   let pair = app.wait(ready)?;
   let stage = gap(&app, "from-sequence")?;
+  // The replacement exists only in B. Its own sample can lead to
+  // a different time than the parked return above the gap in A.
+  assert_eq!(stage["source_context"]["change"], "only_in_b");
+  assert_eq!(stage["source_context"]["target"]["at"], json!(t(2625)));
   let route = &stage["shown_shot_return"];
   assert_eq!(
     route,
@@ -109,6 +113,8 @@ fn compare_the_shot_above_a_missing_scene_at_its_parked_time() -> Result<()> {
   app.wait(|v| v["token"] == changed["token"])?;
   let new = app.capture_layout("after-update")?;
   assert_eq!(new["source"], "studio");
+  assert_eq!(new["source_context"]["matches"], 0);
+  assert!(new["inspector_rows"]["links"]["matching-shot"].is_null());
   assert!(
     new["shown_shot_return"].is_null() && new["inspector_rows"]["links"]["gap-back-shot"].is_null()
   );

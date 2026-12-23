@@ -243,6 +243,19 @@ impl Versions {
     Some(&self.shots)
   }
 
+  /// The link leads to a known working placement. Count the whole
+  /// comparison there, including differences that only exist in A.
+  pub fn placement_changes(&self, m: &Model, placement: &Id) -> Option<usize> {
+    if !self.current_comparison(m) {
+      return None;
+    }
+    if self.comparison.rows.is_empty() {
+      return Some(0);
+    }
+    let index = self.film_changes(m)?.index.as_ref()?;
+    Some(index.row(placement).map_or(0, |row| row.components.len()))
+  }
+
   pub fn shot_change_count(&self, m: &Model, placement: &Id, reference: bool) -> Option<usize> {
     let row = self.film_changes(m)?.index.as_ref()?.row(placement)?;
     let side = if reference {

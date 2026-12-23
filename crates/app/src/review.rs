@@ -31,6 +31,7 @@ pub(crate) mod handoff;
 mod mix;
 mod open;
 mod proxies;
+mod sources;
 pub use exports::MovieSearch;
 pub use proxies::Proxies;
 mod versions;
@@ -1297,6 +1298,7 @@ impl Review {
         "visible":!self.mixing() && m.source.is_none()
       })),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":(!plot).then(|| m.view_mode()),"view_modes":m.viewpoints().modes(),"sequence_mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
+      "source_context":self.source_context(),
       "local":cut.and_then(|c|m.at.sample_since(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
       "reference_only":m.reference_only(),

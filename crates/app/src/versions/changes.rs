@@ -10,10 +10,39 @@ pub enum ChangeScope {
   Project,
 }
 
+/// The scope is the selected object and its inputs. A use of that
+/// object can still have a different camera, grade or placement.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceChange {
+  OnlyInB,
+  Changed,
+  InputChanged,
+  Unchanged,
+}
+
+/// An example that can be opened by its exact History address. The
+/// count belongs to the owner of this example, never to its users.
+#[derive(serde::Serialize)]
+pub struct SourceDifference<'a> {
+  pub at: &'a Address,
+  pub label: &'static str,
+  pub before: Option<&'a str>,
+  pub after: Option<&'a str>,
+  pub components: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Origin {
+  index: usize,
+  components: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Comparison {
   pub rows: Arc<[ComponentChange]>,
   pub cuts: BTreeMap<Id, Vec<usize>>,
+  origins: BTreeMap<Id, Origin>,
 }
 
 impl Comparison {
@@ -81,11 +110,71 @@ impl Comparison {
       sorted.sort_by_key(|&(i, time)| (time.is_none(), time, rows[i].working.is_none(), i));
       cuts.insert(id.clone(), sorted.into_iter().map(|(i, _)| i).collect());
     }
+    let origins = source_origins(b, &owners, &rows);
     Self {
       rows: rows.into(),
       cuts,
+      origins,
     }
   }
+
+  fn source_difference(&self, id: &Id) -> Option<SourceDifference<'_>> {
+    let origin = self.origins.get(id)?;
+    let row = &self.rows[origin.index];
+    Some(SourceDifference {
+      at: &row.at,
+      label: row.at.part.label(),
+      before: row.base.as_deref(),
+      after: row.working.as_deref(),
+      components: origin.components,
+    })
+  }
+}
+
+/// Propagate one address from the nearest edited input. Seed all
+/// directly edited owners first, then visit users in breadth-first
+/// order. An unchanged object has the same references on both sides.
+/// A removed reference therefore stops at its edited owner in B.
+fn source_origins(
+  working: &Project,
+  owners: &BTreeMap<&Id, Vec<usize>>,
+  rows: &[ComponentChange],
+) -> BTreeMap<Id, Origin> {
+  use std::collections::{VecDeque, btree_map::Entry};
+  let mut parents = BTreeMap::<&Id, Vec<&Id>>::new();
+  for (id, entry) in working.entries() {
+    for input in entry.object.references() {
+      parents.entry(input).or_default().push(id);
+    }
+  }
+  let mut origins = BTreeMap::new();
+  let mut pending = VecDeque::new();
+  for (&id, indices) in owners {
+    let Some(&index) = indices.iter().min_by_key(|&&i| match rows[i].at.part {
+      Part::Camera | Part::Lens | Part::Tracking => 0,
+      Part::Name | Part::Description | Part::ImageQuality | Part::Moments => 2,
+      _ => 1,
+    }) else {
+      continue;
+    };
+    let origin = Origin {
+      index,
+      components: indices.len(),
+    };
+    origins.insert(id.clone(), origin);
+    pending.push_back((id, origin));
+  }
+  while let Some((id, origin)) = pending.pop_front() {
+    if let Some(users) = parents.get(id) {
+      for &parent in users {
+        if let Entry::Vacant(slot) = origins.entry(parent.clone()) {
+          slot.insert(origin);
+          pending.push_back((parent, origin));
+        }
+      }
+    }
+  }
+  origins
 }
 
 fn placement_time(project: &Project, at: &Address) -> Option<Time> {
@@ -134,6 +223,30 @@ impl std::ops::Index<usize> for ChangeList<'_> {
 }
 
 impl Versions {
+  pub(super) fn current_comparison(&self, m: &Model) -> bool {
+    self.proposal.is_none()
+      && !m.preview_pair()
+      && !m.reference_only()
+      && !self.busy()
+      && !self.comparing()
+      && self.pair.as_ref().is_some_and(|p| p.matches(m))
+  }
+
+  pub fn source_change(&self, m: &Model) -> Option<(SourceChange, Option<SourceDifference<'_>>)> {
+    let id = m.source.as_ref()?;
+    if !self.current_comparison(m) {
+      return None;
+    }
+    let difference = self.comparison.source_difference(id);
+    let change = match &difference {
+      None => SourceChange::Unchanged,
+      Some(row) if row.at.object != *id => SourceChange::InputChanged,
+      Some(_) if m.reference.as_ref()?.project.get(id).is_err() => SourceChange::OnlyInB,
+      Some(_) => SourceChange::Changed,
+    };
+    Some((change, difference))
+  }
+
   pub fn available_sequence<'a>(&self, m: &'a Model) -> Option<&'a Id> {
     let id = m.sequence.as_ref()?;
     (self.proposal.is_none() && self.comparison.cuts.contains_key(id)).then_some(id)
@@ -290,6 +403,16 @@ mod tests {
       assert_eq!(first.iter().filter(|&&k| k == "blue").count(), 1);
       assert!(!first.contains(&"orphan"));
       assert_eq!(list("discard"), ["blue", "discard"]);
+      let cause = |key: &str| comparison.source_difference(&id(key)).unwrap().at;
+      assert_eq!(cause("blue").object, id("blue"));
+      assert_eq!(cause("dawn").object, id("blue"));
+      assert_eq!(cause("first").object, id("first"));
+      assert_eq!(cause("discard").object, id("discard"));
+      assert!(
+        Comparison::between(base, base)
+          .source_difference(&id("dawn"))
+          .is_none()
+      );
       assert!(comparison.rows.iter().any(|c| c.at.object == id("orphan")));
       assert_eq!(comparison.rows.as_ref(), base.component_changes(working));
     }

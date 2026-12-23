@@ -235,6 +235,14 @@ impl Review {
     self.trace_control(key, div().flex_none().child(button))
   }
 
+  pub(in crate::ui) fn show_uses(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+    self.panel = crate::review::Panel::Picture;
+    self.show_inspector = true;
+    let key = index.map_or_else(|| "uses".to_string(), |i| format!("occurrence-{i}"));
+    self.detail_scroll().reveal_section(key.into());
+    cx.notify();
+  }
+
   pub(super) fn source_details(&self, id: &Id, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let shown = self.preview.monitor_slot(m);
@@ -256,10 +264,7 @@ impl Review {
           .hover(|s| s.bg(rgb(HOVER)))
           .child(self.trace_control("jump-uses", strong(count, BLUE, 11.)))
           .child(Icon::Down.draw(BLUE, 12.))
-          .on_click(cx.listener(|v, _, _, c| {
-            v.detail_scroll().reveal_section("uses".into());
-            c.notify();
-          })),
+          .on_click(cx.listener(|v, _, _, c| v.show_uses(None, c))),
       );
     }
     let parent = match &entry.object {
@@ -530,75 +535,28 @@ impl Review {
           .child(txt(count_label(root.branch_range().len(), "part"), SOFT, 10.5).flex_none()),
       );
     }
+    use crate::model::UseTime;
+    let sample = m.source_sample(shown);
+    let scroll = self.detail_scroll();
     for (i, item) in uses.items.iter().enumerate() {
       let usage = &item.route;
       let sequence = usage.sequence.clone();
       let destination = m.label(&sequence);
-      let matched = if m.duration() == Time::ZERO {
-        None
-      } else {
-        usage.sequence_time(shown).ok().flatten()
+      let target = m.use_target(usage, sample);
+      let at = target.at;
+      let time = match target.timing {
+        UseTime::Here => "Here",
+        UseTime::Match => "Match",
+        UseTime::Middle => "Middle",
+        UseTime::Start => "Start",
+        UseTime::Disabled => "Disabled",
       };
-      let still = m.duration() == Time::ZERO;
-      // A single source frame can occupy a long hold. Keep the reviewer's
-      // exact place inside it when following the link back to this use.
-      let parked = m.sequence.as_ref() == Some(&sequence)
-        && usage
-          .input_time(m.at)
-          .ok()
-          .flatten()
-          .is_some_and(|time| still || time == shown);
-      let middle = || {
-        usage
-          .span
-          .duration
-          .portion(1, 2)
-          .and_then(|offset| usage.span.start.plus(offset))
-          .unwrap_or(usage.span.start)
-      };
-      let at = if parked {
-        m.at
-      } else if still {
-        middle()
-      } else {
-        matched.unwrap_or(usage.span.start)
-      };
-      let time = if !usage.enabled {
-        "Disabled"
-      } else if parked {
-        "Here"
-      } else if still {
-        "Middle"
-      } else if matched.is_some() {
-        "Match"
-      } else {
-        "Start"
-      };
-      let placement = usage.shot.as_ref().map(|_| usage.placement.clone());
-      let layer = usage
-        .shot
-        .as_ref()
-        .filter(|_| usage.post.is_none())
-        .and_then(|shot| {
-          let root = &m.project.shot(shot).ok()?.source;
-          let obj = &m.project.get(root).ok()?.object;
-          let layer = usage.layers.first()?;
-          (obj.stage().is_some() && obj.layer(layer).is_some()).then(|| layer.clone())
-        });
       let route = usage
         .layers
         .iter()
         .map(|i| i.as_str())
         .collect::<Vec<_>>()
         .join("  /  ");
-      let grade = usage
-        .grade
-        .as_ref()
-        .zip(usage.post.as_ref())
-        .map(|(pass, owner)| crate::control::GradeTarget {
-          owner: owner.clone(),
-          pass: pass.clone(),
-        });
       let name = if let (Some(pass), Some(owner)) = (&usage.grade, &usage.post) {
         format!("{} · {pass}", m.label(owner))
       } else {
@@ -623,7 +581,7 @@ impl Review {
         name
       };
       let thumb = match &usage.shot {
-        _ if still || usage.binding.is_some() || !usage.clocks.is_empty() => {
+        _ if sample.still || usage.binding.is_some() || !usage.clocks.is_empty() => {
           self.sample_thumbnail(&sequence, at, 52., 30.)
         }
         Some(id) => self.inspector_thumbnail(id, 52., 30.),
@@ -641,15 +599,11 @@ impl Review {
       } else {
         thumb
       };
-      let action = Action::Visit {
-        sequence: sequence.clone(),
-        at,
-        placement: placement.clone(),
-        layer: layer.clone(),
-        grade,
-        scene_lanes: None,
-        scene_branch: None,
-      };
+      let action = target.visit();
+      let matched = sample.matches_shot(item, m.sequence.as_ref());
+      let shot_number = matched
+        .then(|| m.project.shot_position(&sequence, &usage.placement))
+        .flatten();
       let link = clickable(
         ("use", i),
         if route.is_empty() {
@@ -667,16 +621,20 @@ impl Review {
       .child(
         column()
           .flex_1()
-          .child(row().gap_1().child(Icon::Video.draw(DIM, 11.)).child(txt(
-            destination.clone(),
-            SOFT,
-            11.,
-          )))
+          .child(
+            row()
+              .gap_1()
+              .when_some(shot_number, |r, number| {
+                r.child(strong(format!("Shot {:02}", number + 1), MINT, 11.).flex_none())
+              })
+              .child(Icon::Video.draw(DIM, 11.))
+              .child(txt(destination.clone(), SOFT, 11.)),
+          )
           .child(strong(name, TEXT, 12.))
           .when(!route.is_empty(), |c| c.child(txt(route, SOFT, 10.5)))
           .child(mono(
             format!("{time}  {}", seconds(at)),
-            if (parked || matched.is_some()) && usage.enabled {
+            if matched || matches!(target.timing, UseTime::Here | UseTime::Match) {
               MINT
             } else {
               SOFT
@@ -686,7 +644,8 @@ impl Review {
       )
       .child(Icon::Arrow.draw(SOFT, 14.))
       .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
-      let mut line = self.trace_control(format!("occurrence-{i}"), row().w_full().child(link));
+      let link = self.trace_control(format!("occurrence-{i}"), row().flex_1().child(link));
+      let mut line = row().w_full().child(link);
       if entry.object.stage().is_some_and(|s| !s.layers.is_empty()) {
         let title = format!(
           "Show {} layers in {destination} · {}",
@@ -702,11 +661,11 @@ impl Review {
           Action::Visit {
             sequence: sequence.clone(),
             at,
-            placement: placement.clone(),
+            placement: target.placement.clone(),
             layer: if direct && branch.is_some() {
               group.map(|part| part.layer.clone())
             } else {
-              layer.clone()
+              target.layer.clone()
             },
             grade: None,
             scene_lanes: Some(id.clone()),
@@ -736,7 +695,7 @@ impl Review {
         }
         line = line.child(pins);
       }
-      references = references.child(line);
+      references = references.child(scroll.section(format!("occurrence-{i}").into(), line));
       if let Some(window) = item.input_window {
         let start = elapsed(window.start);
         let end = elapsed(window.end);
@@ -780,6 +739,6 @@ impl Review {
     if uses.is_empty() {
       references = references.child(detail("No sequence uses this source."));
     }
-    body.child(self.detail_scroll().section("uses".into(), references))
+    body.child(scroll.section("uses".into(), references))
   }
 }

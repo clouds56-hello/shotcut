@@ -5,8 +5,8 @@ mod shots;
 use crate::job::Job;
 use crate::model::{Model, Reference, ReferenceSource};
 use anyhow::{Context, Result, ensure};
-pub use changes::ChangeScope;
 use changes::Comparison;
+pub use changes::{ChangeScope, SourceChange, SourceDifference};
 use review_core::{
   Address, ChangeSource, ComponentChange, Id, Occurrence, Project, Resolution, Side,
 };
@@ -376,7 +376,7 @@ impl Versions {
         changed = true;
       }
       if !valid
-        && (visible || (m.source.is_none() && !m.preview_pair()))
+        && (visible || !m.preview_pair())
         && let Some(reference) = &m.reference
       {
         let a = reference.project.clone();

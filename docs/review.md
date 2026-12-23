@@ -118,6 +118,14 @@ Scroll sideways or use the wheel to follow the Camera line while the picture sta
 
 Select a library source for its own scrubber. Clip notes mark the local time. Select an occurrence in the inspector to return to that placement. An alpha grid under a transparent asset is for inspection only. The program and movie use an opaque black backing.
 
+### Find the shot that uses this frame
+
+While you inspect a source, look above the Shots track. The back arrow returns to the parked sequence time. The button with a shot number takes the frame you are looking at to its place in the cut. The displayed timecode uses the sequence frame rate. Inside a freeze it keeps your parked time if the same frame is already there. **Middle** means a still with no clock of its own. In an overlap the button selects the shot that uses the input.
+
+A source can appear twice, even as two layers in one shot. Click the match count to open **Used in project** at the first match. Look for the shot numbers in mint. Other sequences, disabled layers and time ranges outside the selected frame remain available in the inspector. Only matching uses in the current sequence get a shortcut.
+
+In A/B, **Source · Frame size** means the open item has a different canvas. **Input · Frame size** means an input to it has a different canvas. Click the history icon beside the field to see the two settings without moving either clock. A number after the field counts other differences on that object. **Source unchanged** covers the item and its saved inputs. The camera above it can still move or refocus. **Shot changed** covers picture changes anywhere in that placement. The two indicators describe saved settings. Preview switches, occlusion and the pixels at one instant can tell a different story.
+
 ### Return from a rebuilt scene
 
 A shot can move to a new scene between revisions. Open the scene in B and you may see **Scene changed · 2D → 3D** or the earlier scene name in A. If both names match, the two IDs identify the change. Hover over that row for the input on each side. The earlier revision has no copy of the new scene. Use **Compare shot** to return to the parked placement, **Back to shot** for an open shot, or **Back to clip** for a filmed selection. The earlier scene appears through its own camera alongside the current one. Hover over the link for the return time.

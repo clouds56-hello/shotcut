@@ -1,7 +1,8 @@
 //! The source clock stays independent of the parked sequence. Cache
 //! merged coverage for drawing while keeping every authored use and
 //! distinct start for inspection and navigation.
-use review_core::{Id, InputOccurrence, SampleWindow, Time};
+use super::Model;
+use review_core::{GradeTarget, Id, InputOccurrence, Occurrence, SampleWindow, Time};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -60,6 +61,115 @@ impl Occurrences {
       self.starts.partition_point(|&t| t < at).checked_sub(1)?
     };
     self.starts.get(index).copied()
+  }
+}
+
+/// One use may span a long freeze in the sequence. Keep the exact
+/// parked frame there before considering the first inverse mapping.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UseTime {
+  Here,
+  Match,
+  Middle,
+  Start,
+  Disabled,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct UseTarget {
+  pub sequence: Id,
+  pub placement: Option<Id>,
+  pub at: Time,
+  pub timing: UseTime,
+  pub layer: Option<Id>,
+  pub grade: Option<GradeTarget>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SourceSample {
+  pub shown: Time,
+  pub still: bool,
+}
+
+impl SourceSample {
+  pub fn matches_shot(self, item: &InputOccurrence, sequence: Option<&Id>) -> bool {
+    item.route.enabled
+      && item.route.shot.is_some()
+      && Some(&item.route.sequence) == sequence
+      && (self.still
+        || item
+          .input_window
+          .is_some_and(|window| window.contains(self.shown)))
+  }
+
+  fn destination(self, route: &Occurrence, parked: Option<Time>) -> (Time, UseTime) {
+    if let Some(at) = parked
+      && route
+        .input_time(at)
+        .ok()
+        .flatten()
+        .is_some_and(|sample| self.still || self.shown == sample)
+    {
+      return (at, UseTime::Here);
+    }
+    if self.still {
+      let middle = route
+        .span
+        .duration
+        .portion(1, 2)
+        .and_then(|offset| route.span.start.plus(offset))
+        .unwrap_or(route.span.start);
+      (middle, UseTime::Middle)
+    } else if let Ok(Some(at)) = route.sequence_time(self.shown) {
+      (at, UseTime::Match)
+    } else {
+      (route.span.start, UseTime::Start)
+    }
+  }
+}
+
+impl Model {
+  pub fn source_sample(&self, shown: Time) -> SourceSample {
+    SourceSample {
+      shown,
+      still: self.duration() == Time::ZERO,
+    }
+  }
+
+  pub fn use_target(&self, usage: &Occurrence, sample: SourceSample) -> UseTarget {
+    let parked = (self.sequence.as_ref() == Some(&usage.sequence)).then_some(self.at);
+    let (at, timing) = sample.destination(usage, parked);
+    let layer = usage
+      .shot
+      .as_ref()
+      .filter(|_| usage.post.is_none())
+      .and_then(|shot| {
+        let root = &self.project.shot(shot).ok()?.source;
+        let obj = &self.project.get(root).ok()?.object;
+        let layer = usage.layers.first()?;
+        (obj.stage().is_some() && obj.layer(layer).is_some()).then(|| layer.clone())
+      });
+    let grade = usage
+      .grade
+      .as_ref()
+      .zip(usage.post.as_ref())
+      .map(|(pass, owner)| GradeTarget {
+        owner: owner.clone(),
+        pass: pass.clone(),
+      });
+    UseTarget {
+      sequence: usage.sequence.clone(),
+      placement: usage.shot.as_ref().map(|_| usage.placement.clone()),
+      at,
+      timing: if usage.enabled {
+        timing
+      } else {
+        UseTime::Disabled
+      },
+      layer,
+      grade,
+    }
   }
 }
 

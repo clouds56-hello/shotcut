@@ -5,6 +5,7 @@ mod overlays;
 mod readout;
 mod scene;
 mod speed;
+mod uses;
 
 use super::*;
 use crate::model::{Alignment, Audition};
@@ -598,20 +599,7 @@ impl Review {
       }
     }
     if source {
-      header = header
-        .child(button(
-          cx,
-          "timeline-return",
-          Icon::Back,
-          "Return to sequence    Esc",
-          false,
-          Action::SelectSource {
-            layer: None,
-            at: None,
-            id: None,
-          },
-        ))
-        .child(txt("Source open", AMBER, 11.));
+      header = header.child(self.source_header(cx));
     }
     header = header.child(space());
     if alignment {
