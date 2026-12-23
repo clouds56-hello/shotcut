@@ -324,7 +324,13 @@ impl Review {
             .hover(|s| s.bg(rgb(HOVER)))
             .child(glyph.draw(color, 14.))
             .child(self.trace_control(id, strong(title, TEXT, 11.)))
-            .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c))),
+            .on_click(cx.listener(move |v, _, w, c| {
+              if matches!(action, Action::InspectInput { .. }) {
+                v.apply_displayed(action.clone(), w, c)
+              } else {
+                v.apply(action.clone(), w, c)
+              }
+            })),
         )
       })
   }

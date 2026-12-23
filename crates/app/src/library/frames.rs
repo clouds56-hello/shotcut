@@ -100,9 +100,9 @@ impl FrameTree {
     }
   }
 
-  pub fn outline(&self, m: &Model, at: Time, rows: &[FrameInput]) -> Outline {
+  pub fn outline(&self, m: &Model, cut: Option<&review_core::Cut>, rows: &[FrameInput]) -> Outline {
     let subject = m.source.as_ref().or(m.sequence.as_ref());
-    let selected = selected_layer(m, at, rows);
+    let selected = selected_layer(m, cut.map(|c| &c.placement), rows);
     self.project(subject, rows, selected)
   }
 

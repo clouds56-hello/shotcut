@@ -651,8 +651,8 @@ impl Review {
         )),
       ));
     }
-    if m.observing() && m.selected_part().is_some() {
-      bar = bar.child(button(
+    if m.observing() && self.preview.inspected_part(m).is_some() {
+      bar = bar.child(picture_button(
         cx,
         "frame-part",
         Icon::Fit,
@@ -939,7 +939,7 @@ impl Review {
       let fallback = if reference
         && let Some(id) = &m.source
         && m.plot_source().is_none()
-        && m.gap_at(true, self.preview.monitor_slot(m)).is_none()
+        && self.preview.shown_gap(m, true).is_none()
         && let Some(actual) =
           crate::model::Viewpoints::of(&other.project, id).fallback(m.view_mode())
       {

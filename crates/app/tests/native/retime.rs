@@ -97,7 +97,18 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   app.capture("return")?;
   let entered = follow(&app, "prev-layer-key")?;
   assert_eq!(entered["at"], hits[0]["at"]);
-  let released = follow(&app, "next-layer-key")?;
+  // The same placement owns both samples, but the incoming wipe
+  // adds controls above the layer. The old layout must not consume
+  // the request to keep the next key visible.
+  let hold = |blocked| app.send(json!({"op":"delay_video_test","blocked":blocked,"paused":true}));
+  hold(true)?;
+  app.press_control("next-layer-key")?;
+  app.readback("before-wipe")?;
+  let pending = app.view()?;
+  assert_eq!(pending["shown_at"], entered["at"]);
+  assert_eq!(pending["inspected_picture"]["held"], true);
+  hold(false)?;
+  let released = app.ready()?;
   assert_eq!(released["at"], json!(Time::new(57, 16)?));
   assert_eq!(released["transition"]["inspecting"], "panes");
   app.wait(|v| v["inspector_rows"]["links"]["prev-layer-key"].is_array())?;

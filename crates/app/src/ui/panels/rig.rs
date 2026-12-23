@@ -55,7 +55,7 @@ impl Review {
   ) -> Div {
     let target = layer.clone();
     let scene = scene.clone();
-    let name = crate::model::part_name(&self.model.project, &scene, layer);
+    let name = crate::model::part_name(self.preview.shown_project(&self.model), &scene, layer);
     let link = clickable(id, format!("Inspect {role} · {name}    {layer}"))
       .h(px(23.))
       .w_full()
@@ -67,7 +67,7 @@ impl Review {
       .child(txt(name, BLUE, 11.))
       .child(Icon::Arrow.draw(BLUE, 11.))
       .on_click(cx.listener(move |v, _, w, c| {
-        v.apply(
+        v.apply_displayed(
           Action::LayerDetails {
             placement: None,
             scene: scene.clone(),
@@ -120,7 +120,7 @@ impl Review {
         format!("At {}", seconds(b.span.start))
       };
       let opened = list.binding_open(&b.id);
-      let toggle = button(
+      let toggle = picture_button(
         cx,
         ("binding", i),
         if opened { Icon::Down } else { Icon::Arrow },
@@ -151,7 +151,7 @@ impl Review {
         )
         .child(mono(label, if local.is_some() { MINT } else { DIM }, 10.5));
       if let Some(id) = asset {
-        let cue = button(
+        let cue = picture_button(
           cx,
           ("cue", i),
           Icon::Animation,
@@ -166,7 +166,8 @@ impl Review {
       if opened {
         let mut block = column().flex_none().child(line);
         for (role, target) in &b.targets {
-          let name = crate::model::part_name(&self.model.project, &pose.scene, target);
+          let name =
+            crate::model::part_name(self.preview.shown_project(&self.model), &pose.scene, target);
           let action = Action::LayerDetails {
             scene: pose.scene.clone(),
             layer: Some(target.clone()),
@@ -187,7 +188,7 @@ impl Review {
           .child(space())
           .child(txt(name, BLUE, 11.))
           .child(Icon::Arrow.draw(BLUE, 11.))
-          .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+          .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)));
           block = block.child(self.trace_control(
             format!("role-{}-{role}", b.id),
             div().w_full().flex_none().child(link),
@@ -238,16 +239,15 @@ impl Review {
       .px_2()
       .py_1()
       .gap_1();
-    let spatial_stage = self
-      .model
-      .project
+    let project = self.preview.shown_project(&self.model);
+    let spatial_stage = project
       .get(&pose.scene)
       .is_ok_and(|e| e.object.lighting().is_some());
     let subject = s
       .layers
       .iter()
       .find(|l| l.id == layer.layer)
-      .and_then(|l| self.model.project.get(&l.source).ok())
+      .and_then(|l| project.get(&l.source).ok())
       .map(|e| &e.object);
     let instance = spatial_stage && subject.is_some_and(|obj| obj.stage().is_some());
     let solid = matches!(subject,Some(Object::Geometry(g)) if !matches!(g.as_ref(),review_core::Geometry::Panel));

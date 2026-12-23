@@ -53,18 +53,19 @@ impl Review {
   ) -> Div {
     let m = &self.model;
     let mut body = section();
-    let Ok(entry) = m.project.get(scene) else {
+    let project = self.preview.shown_project(m);
+    let Ok(entry) = project.get(scene) else {
       return body;
     };
     let illumination = entry.object.lighting();
     let Some(s) = entry.object.stage() else {
       return body;
     };
-    let pose = match m.project.scene_pose(scene, at) {
+    let pose = match project.scene_pose(scene, at) {
       Ok(pose) => pose,
       Err(e) => return body.child(detail(e.to_string())),
     };
-    let Some(list) = m.part_list(scene) else {
+    let Some(list) = m.part_list_in(project, scene) else {
       return body;
     };
     let motion = self.rig_details(s, &pose, list, cx);
@@ -88,7 +89,7 @@ impl Review {
     );
     // Both orders address the same pose slots. Animated depth never
     // reorders controls under the pointer.
-    let mask = m.visibility.mask(&m.project, scene);
+    let mask = m.visibility.mask(project, scene);
     let draw = |i: usize, part: Option<crate::model::PartRow<'_>>, cx: &mut Context<Self>| {
       let layer = &s.layers[i];
       let sample = &pose.layers[i];
@@ -234,7 +235,8 @@ impl Review {
     if self.model.view_mode() != Mode::Camera {
       effects = effects.child(txt("Visible in Camera", BLUE, 11.));
     }
-    let mask = self.model.visibility.mask(&self.model.project, owner);
+    let project = self.preview.shown_project(&self.model);
+    let mask = self.model.visibility.mask(project, owner);
     for effect in current {
       effects = effects.child(match effect {
         Effect::Grade { id, grade } => self.grade_row(owner, id, grade, at, cx),
@@ -264,7 +266,7 @@ impl Review {
               .local(at)
               .ok()
               .flatten()
-              .and_then(|local| self.model.project.layer_at(layer, local).ok())
+              .and_then(|local| project.layer_at(layer, local).ok())
               .map_or(layer.opacity, |(_, value, _)| value),
             focus: None,
             tree: None,
@@ -298,9 +300,10 @@ impl Review {
     } else {
       38.
     }));
-    let name = m.label(&layer.source);
+    let project = self.preview.shown_project(m);
+    let name = crate::model::label_in(project, &layer.source);
     let label = if z.is_some() {
-      crate::model::part_label(&m.project, &layer.id, &layer.source, layer.name.as_deref())
+      crate::model::part_label(project, &layer.id, &layer.source, layer.name.as_deref())
     } else {
       layer.name.clone().unwrap_or_else(|| name.clone())
     };
@@ -311,7 +314,7 @@ impl Review {
     let mapped = !layer.time_map.is_empty();
     let opened = m.expanded_layer.as_ref() == Some(&key);
     let show_input =
-      active && (mapped || opened) && m.project.duration(&layer.source).ok().flatten().is_some();
+      active && (mapped || opened) && project.duration(&layer.source).ok().flatten().is_some();
     let inline = matches!(layer.motion, Some(Motion::Inline { .. }));
     let depth = if active {
       z.map_or_else(
@@ -374,7 +377,7 @@ impl Review {
     );
     if z.is_some() && tree.is_none() {
       line = line.child(
-        button(
+        picture_button(
           cx,
           element("disclose"),
           if opened { Icon::Down } else { Icon::Arrow },
@@ -387,7 +390,7 @@ impl Review {
     }
     let tile = if let Some((at, _)) = branch {
       self.detail_tile(Tile::branch(owner, &layer.id, at), 40., 40.)
-    } else if let Some(model) = ModelTile::for_layer(&m.project, owner, layer) {
+    } else if let Some(model) = ModelTile::for_layer(project, owner, layer) {
       let at = layer
         .span
         .start
@@ -424,7 +427,7 @@ impl Review {
         .rounded(px(4.))
         .hover(|s| s.bg(rgb(HOVER)))
         .child(tile)
-        .on_click(cx.listener(move |v, _, w, c| v.apply(input.clone(), w, c))),
+        .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(input.clone(), w, c))),
     );
     let (action, tip) = if z.is_some() {
       (pose, hint)
@@ -453,14 +456,14 @@ impl Review {
           .child(txt(label, color, 12.))
           .children(readout),
       )
-      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+      .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)));
     line = line.child(self.trace_control(
       format!("pose-{owner}-{}", layer.id),
       div().min_w_0().flex_1().h_full().child(toggle),
     ));
     if let Some(Motion::Asset { id }) = &layer.motion {
       line = line.child(
-        button(
+        picture_button(
           cx,
           element("motion"),
           Icon::Animation,
@@ -495,7 +498,7 @@ impl Review {
         || layer
           .motion
           .as_ref()
-          .and_then(|motion| m.project.animation(motion).ok())
+          .and_then(|motion| project.animation(motion).ok())
           .is_some_and(|a| {
             a.channels
               .iter()
@@ -563,15 +566,16 @@ impl Review {
 
   pub(super) fn shot_details(&self, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
-    let Some(cut) = m.timeline_cut() else {
-      if let Some(Ok(p)) = m.position(true) {
+    let at = self.preview.monitor_slot(m);
+    let Some(cut) = self.preview.inspected_cut(m) else {
+      if let Some(Ok(p)) = m.position_at(true, self.preview.front_slot(m)) {
         return self.reference_shot(p.cut, p.local);
       }
       return section().child(detail("No shot at this time."));
     };
-    let local = m.at.sample_since(cut.span.start).unwrap_or_default();
+    let local = at.sample_since(cut.span.start).unwrap_or_default();
     let mut body = column().flex_none();
-    if let Some(pair) = m.timeline_overlap() {
+    if let Some(pair) = m.timeline_overlap_at(at) {
       let name = blend_name(pair.transition.blend);
       let mut info = section()
         .gap_1()
@@ -602,7 +606,7 @@ impl Review {
         let selected = side.placement == cut.placement;
         let placement = side.placement.clone();
         let title = m.timeline_label(&side.shot);
-        let time = m.at.sample_since(side.span.start).unwrap_or_default();
+        let time = at.sample_since(side.span.start).unwrap_or_default();
         let thumb = self.side_thumbnail(&side.shot, time, 48., 27., m.reference_only());
         info = info.child(
           clickable(
@@ -631,7 +635,7 @@ impl Review {
               ),
           )
           .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(
+            v.apply_displayed(
               Action::InspectTransition {
                 placement: placement.clone(),
               },
@@ -659,11 +663,12 @@ impl Review {
     cx: &mut Context<Self>,
   ) -> Div {
     let m = &self.model;
-    let Ok(shot) = m.project.shot(id) else {
+    let project = self.preview.shown_project(m);
+    let Ok(shot) = project.shot(id) else {
       return section();
     };
     let target = id.clone();
-    let label = m.label(id);
+    let label = crate::model::label_in(project, id);
     let open = clickable(
       "open-shot",
       format!("Inspect {label} in Shots at {}", elapsed(at)),
@@ -675,7 +680,7 @@ impl Review {
     .child(strong(label, TEXT, 17.).flex_1())
     .child(Icon::Arrow.draw(SOFT, 14.))
     .on_click(cx.listener(move |v, _, w, c| {
-      v.apply(
+      v.apply_displayed(
         Action::InspectInput {
           id: target.clone(),
           at,
@@ -814,10 +819,7 @@ impl Review {
       panel = panel.child(self.guide_controls(cx));
     }
     if active && let Some(shown) = self.preview.shown_cameras() {
-      let placement = m
-        .inspected_cut()
-        .filter(|_| m.source.is_none())
-        .map(|cut| &cut.placement);
+      let placement = self.preview.inspected_cut(m).map(|cut| &cut.placement);
       if let Some(sample) = shown
         .iter()
         .find(|s| &s.shot == id && s.placement.as_ref() == placement)
@@ -893,10 +895,11 @@ impl Review {
   ) -> Div {
     let m = &self.model;
     let mut body = column().flex_none();
-    let Ok(shot) = m.project.shot(id) else {
+    let project = self.preview.shown_project(m);
+    let Ok(shot) = project.shot(id) else {
       return body;
     };
-    let pic = match m.project.picture(id, local) {
+    let pic = match project.picture(id, local) {
       Ok(pic) => pic,
       Err(e) => return body.child(section().child(detail(e.to_string()))),
     };
@@ -919,7 +922,7 @@ impl Review {
       )
     });
     let sequence_post = m.sequence.as_ref().and_then(|seq| {
-      let s = m.project.sequence(seq).ok()?;
+      let s = project.sequence(seq).ok()?;
       (m.source.is_none() && !s.post.is_empty()).then_some((seq, &s.post))
     });
     let show_post = has_layers || sequence_post.is_some();
@@ -928,7 +931,8 @@ impl Review {
         panel = panel.child(self.post_details(id, &shot.post, local, false, cx));
       }
       if let Some((seq, effects)) = sequence_post {
-        panel = panel.child(self.post_details(seq, effects, m.at, true, cx));
+        panel =
+          panel.child(self.post_details(seq, effects, self.preview.monitor_slot(m), true, cx));
       }
       panel
     };

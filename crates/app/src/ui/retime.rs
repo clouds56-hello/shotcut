@@ -76,10 +76,10 @@ impl Review {
     timing: Timing,
     cx: &mut Context<Self>,
   ) -> Div {
-    let m = &self.model;
+    let clock = self.preview.picture_clock(&self.model);
     let (map, duration, start) = if let Some(layer) = layer {
       (&layer.time_map, layer.span.duration, layer.span.start)
-    } else if let Ok(shot) = m.project.shot(owner) {
+    } else if let Ok(shot) = clock.project.shot(owner) {
       (&shot.time_map, shot.duration, Time::ZERO)
     } else {
       return div();
@@ -95,7 +95,7 @@ impl Review {
     let suffix = layer.map_or("", |l| l.id.as_str());
     let section = section(owner, layer);
     let span = review_core::Span { start, duration };
-    let steps = m.key_steps(owner, span, local, keys, |key| key.at);
+    let steps = clock.key_steps(owner, span, local, keys, |key| key.at);
     let step = |next: bool, cx: &mut Context<Self>| {
       let (target, glyph, direction, tag) = if next {
         (steps.next.clone(), Icon::StepForward, "Next", "next-key")
@@ -114,7 +114,9 @@ impl Review {
         None => format!("{direction} speed key outside this view"),
       };
       let b = icon(id, glyph, text, false).size(px(21.));
-      let b = if let Some((at, placement)) = target {
+      let b = if let Some((at, placement)) = target
+        && self.preview.held_token().is_none()
+      {
         b.on_click(cx.listener(move |v, _, w, c| {
           v.seek_key(at, placement.clone(), section.clone(), w, c);
         }))
@@ -124,8 +126,9 @@ impl Review {
       let button = div().flex_none().child(b);
       if layer.is_none() {
         self.trace_control(tag, button)
-      } else if m
-        .selected_part()
+      } else if self
+        .preview
+        .inspected_part(&self.model)
         .is_some_and(|(o, l)| o == owner && l.as_str() == suffix)
       {
         self.trace_control(

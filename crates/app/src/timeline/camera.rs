@@ -198,14 +198,17 @@ impl CameraTrack {
       .map(|key| key.at)
       .collect()
   }
+}
 
-  pub fn keys(&self, project: &Project, id: &Id) -> Arc<[Time]> {
-    self
-      .zoom
-      .by_shot
-      .get(id)
-      .map(|curve| curve.keys.clone())
-      .unwrap_or_else(|| Self::times(project, id))
+impl crate::model::PictureClock<'_> {
+  pub(crate) fn camera_keys(&self, id: &Id) -> Arc<[Time]> {
+    // The timeline moves to the new graph before the monitor does.
+    if std::ptr::eq(self.project, self.model.project.as_ref())
+      && let Some(curve) = self.model.camera_track.zoom.by_shot.get(id)
+    {
+      return curve.keys.clone();
+    }
+    CameraTrack::times(self.project, id)
   }
 }
 

@@ -271,35 +271,17 @@ impl CameraSample {
   }
 }
 
-impl Displayed {
-  pub(super) fn select_camera(&mut self, m: &Model) {
-    self.guide_outgoing = m
-      .inspect_outgoing
-      .as_ref()
-      .is_some_and(|id| self.cameras.first().and_then(|s| s.placement.as_ref()) == Some(id));
-  }
-}
-
 impl Preview {
-  /// Changing the inspected side of a dissolve need not replace either
-  /// picture. A seek must leave the guide on the held side until the swap.
-  pub(crate) fn inspect_camera(&mut self, m: &Model) {
-    if let Some(frame) = &mut self.latest
-      && frame.at == m.current()
-    {
-      frame.select_camera(m);
-    }
-  }
   pub(crate) fn guide_sample(&self, m: &Model) -> Option<&CameraSample> {
     if !m.shot_camera_pair() || !m.visible_guides() {
       return None;
     }
     let shown = self.shown_cameras()?;
-    if self.latest.as_ref()?.guide_outgoing {
-      shown.first()
-    } else {
-      shown.last()
-    }
+    let placement = self.latest.as_ref()?.outgoing.as_ref();
+    shown
+      .iter()
+      .find(|s| s.placement.as_ref() == placement)
+      .or_else(|| shown.last())
   }
 
   pub(crate) fn guide_status(&self, m: &Model) -> Option<serde_json::Value> {

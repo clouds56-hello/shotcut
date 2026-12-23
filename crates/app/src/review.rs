@@ -47,6 +47,12 @@ pub enum Panel {
   Comments,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+  Requested,
+  Displayed,
+}
+
 pub struct Review {
   work: review_store::WorkingCopy,
   pub versions: crate::versions::Versions,
@@ -1090,7 +1096,7 @@ impl Review {
     let m = &self.model;
     m.source.as_ref()?;
     let shown = self.preview.shown_time(m, false)?;
-    match m.gap_at(true, shown)? {
+    match self.preview.shown_gap(m, true)? {
       crate::model::Gap::NoSource | crate::model::Gap::End => m.shared_input(shown),
       _ => None,
     }
@@ -1102,7 +1108,8 @@ impl Review {
     let m = &self.model;
     m.source.as_ref()?;
     let shown = self.preview.shown_time(m, false)?;
-    if m.gap_at(true, shown) != Some(crate::model::Gap::NoSource) || m.shared_input(shown).is_some()
+    if self.preview.shown_gap(m, true) != Some(crate::model::Gap::NoSource)
+      || m.shared_input(shown).is_some()
     {
       return None;
     }
@@ -1113,9 +1120,7 @@ impl Review {
   /// in B can suggest the wrong card after a replacement in the edit.
   pub(crate) fn missing_original(&self, reference: bool) -> Option<&review_media::MissingOriginal> {
     let m = &self.model;
-    if (reference && m.reference.is_none())
-      || m.gap_at(reference, self.preview.monitor_slot(m)).is_some()
-    {
+    if (reference && m.reference.is_none()) || self.preview.shown_gap(m, reference).is_some() {
       return None;
     }
     if m.plot_source().is_some() {
@@ -1228,7 +1233,10 @@ impl Review {
     let m = &self.model;
     let rows = p.frame_inputs(m);
     let at = p.monitor_slot(m);
-    let outline = self.library.frame_tree.outline(m, at, &rows);
+    let outline = self
+      .library
+      .frame_tree
+      .outline(m, p.inspected_cut(m), &rows);
     let layers = (0..rows.len())
       .filter_map(|index| self.frame_layer(&rows, index))
       .collect::<Vec<_>>();
@@ -1314,6 +1322,7 @@ impl Review {
       "offscreen":self.offscreen,"active":window.is_window_active(),"visible":window.is_visible(),
       "width":f32::from(window.viewport_size().width),"height":f32::from(window.viewport_size().height),
       "input_timing":m.inspected_timing(),"speed_rows":m.speed_track.rows.len(),
+      "inspected_picture":p.inspection_status(m),
       "transition":transition,"sequence":m.sequence,"placement":cut.map(|c|&c.placement),"shot":cut.map(|c|&c.shot),
       "scene_lanes":m.scene_lanes.as_ref().map(|lanes|json!({
         "scene":lanes.tracks.scene,"branch":lanes.tracks.branch,"selection_outside":lanes.selection_outside(m),"routes":lanes.tracks.routes.len(),
@@ -1476,7 +1485,7 @@ impl Review {
   fn reveal_layer_inspector(&mut self) {
     self.panel = Panel::Picture;
     self.show_inspector = true;
-    self.detail_scroll().reveal();
+    self.requested_detail_scroll().reveal();
     self.reveal_selected_lane();
   }
 
@@ -1489,15 +1498,76 @@ impl Review {
   }
 
   pub fn apply(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-    if let Err(e) = self.handle(action, window, cx) {
+    self.apply_from(Origin::Requested, action, window, cx)
+  }
+
+  pub(crate) fn apply_displayed(
+    &mut self,
+    action: Action,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if self.preview.held_token().is_none() {
+      self.apply_from(Origin::Displayed, action, window, cx)
+    }
+  }
+
+  fn apply_from(
+    &mut self,
+    origin: Origin,
+    action: Action,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    if let Err(e) = self.dispatch(origin, action, window, cx) {
       self.error = Some(format!("{e:#}"));
       cx.notify();
     }
   }
-  /// Ordinary navigation returns no payload. Only a socket caller needs
-  /// the full current status, which can include a large inspector tree.
+
+  /// Follow a visible sample and preserve its side of a dissolve for Back.
+  fn park_picture(&mut self) -> Result<bool> {
+    let at = self.preview.monitor_slot(&self.model);
+    let placement = self
+      .preview
+      .inspected_cut(&self.model)
+      .map(|c| c.placement.clone());
+    let reposition = self.transport.playing()
+      || at != self.model.current()
+      || matches!(self.drag, Some(crate::ui::Drag::Scrub { .. }));
+    self.transport.stop();
+    self.cancel_scrub();
+    self.pending_steps = 0;
+    if reposition {
+      self.model.seek(at);
+    }
+    if let Some(placement) = placement
+      && self.model.timeline_overlap().is_some()
+      && self
+        .model
+        .timeline_cut()
+        .is_none_or(|cut| cut.placement != placement)
+    {
+      self.model.inspect_side(placement)?;
+      return Ok(true);
+    }
+    Ok(reposition)
+  }
+
   fn handle(
     &mut self,
+    action: Action,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Result<Option<control::Reply>> {
+    self.dispatch(Origin::Requested, action, window, cx)
+  }
+
+  /// Ordinary navigation returns no payload. Only a socket caller needs
+  /// the full current status, which can include a large inspector tree.
+  fn dispatch(
+    &mut self,
+    origin: Origin,
     action: Action,
     window: &mut Window,
     cx: &mut Context<Self>,
@@ -1557,23 +1627,36 @@ impl Review {
     let returning = self.model.source.is_some()
       && (matches!(action, SourceBack {} | SelectSource { id: None, .. })
         || matches!(&action,SelectSequence{id} if self.model.sequence.as_ref()==Some(id)));
-    let time_only = matches!(
-      action,
-      Seek {
-        scrubbing: false,
-        ..
-      } | Step { .. }
-        | InspectFrameLayer { .. }
-        | StepFocus { .. }
-        | VisitFocus { .. }
-        | SelectShot { .. }
-        | StepFramingRange { .. }
-        | VisitFramingPeak { .. }
-    );
+    let time_only = origin == Origin::Displayed
+      || matches!(
+        action,
+        Seek {
+          scrubbing: false,
+          ..
+        } | Step { .. }
+          | InspectFrameLayer { .. }
+          | StepFocus { .. }
+          | VisitFocus { .. }
+          | SelectShot { .. }
+          | StepFramingRange { .. }
+          | VisitFramingPeak { .. }
+      );
     let prior_overlap = self.model.inspect_outgoing.clone();
     let prior_mode = self.model.view_mode();
     let prior_subject = self.model.subject();
     let prior_pair = self.model.audio_pair();
+    if origin == Origin::Displayed {
+      let m = &self.model;
+      // A source opens paused at its own input clock. Changing selection
+      // within the same playing shot can leave transport running.
+      let crossed = m.source.is_none() && self.preview.inspected_cut(m) != m.timeline_cut();
+      if matches!(action, InspectInput { .. })
+        || crossed
+        || !self.transport.playing() && self.preview.monitor_slot(m) != m.current()
+      {
+        reposition = self.park_picture()?;
+      }
+    }
     let mut visiting_a = false;
     let needs_panel = matches!(
       action,
@@ -1816,7 +1899,7 @@ impl Review {
         }
         if let Some(selection) = selection {
           self.model.select_part(selection);
-          self.detail_scroll().reveal();
+          self.requested_detail_scroll().reveal();
           self.reveal_selected_lane();
         }
         sources = true;
@@ -1854,14 +1937,7 @@ impl Review {
         // Resolve everything before interrupting playback. The presented
         // slot may belong to an earlier cut than the requested clock.
         self.pending_layer_pick = None;
-        reposition = self.transport.playing()
-          || at != self.model.current()
-          || matches!(self.drag, Some(crate::ui::Drag::Scrub { .. }));
-        self.transport.stop();
-        self.cancel_scrub();
-        if reposition {
-          self.model.seek(at);
-        }
+        reposition = self.park_picture()?;
         if let Some(container) = target.open {
           self
             .library
@@ -1904,11 +1980,7 @@ impl Review {
           self.model.source.as_ref() != Some(&id),
           "this input is already open"
         );
-        self.transport.stop();
-        self.cancel_scrub();
-        // Follow what was actually visible, even if a later seek or the
-        // audio clock has moved the requested position to another shot.
-        self.model.seek(slot);
+        self.park_picture()?;
         self
           .library
           .follow(&mut self.model, id, local.unwrap_or_default())?;
@@ -1923,7 +1995,7 @@ impl Review {
       SourceBack {} => {
         self.model.back()?;
         if self.model.selected_part().is_some() {
-          self.detail_scroll().reveal();
+          self.requested_detail_scroll().reveal();
         }
         sources = true;
         reposition = true;
@@ -1956,7 +2028,7 @@ impl Review {
         }
         if let Some(selection) = selection {
           self.model.select_part(selection);
-          self.detail_scroll().reveal();
+          self.requested_detail_scroll().reveal();
           self.show_inspector = true;
           self.panel = Panel::Picture;
         }
@@ -2300,7 +2372,7 @@ impl Review {
       LayerTree { scene, enabled } => {
         self.model.layer_tree(scene, enabled)?;
         if self.model.selected_part().is_some() {
-          self.detail_scroll().reveal();
+          self.requested_detail_scroll().reveal();
         }
       }
       LayerBranch { scene, layer, open } => {
@@ -2314,7 +2386,7 @@ impl Review {
         self.model.binding_details(scene, binding.clone(), open)?;
         if open {
           self
-            .detail_scroll()
+            .requested_detail_scroll()
             .reveal_section(format!("binding-{binding}").into());
         }
       }
@@ -2954,19 +3026,19 @@ impl Review {
     }
     reframe |= self.sync_scopes();
     let side_changed = prior_overlap != self.model.inspect_outgoing;
-    if side_changed && self.model.shot_camera_pair() {
-      self.preview.inspect_camera(&self.model);
+    if side_changed {
+      self.preview.inspect_placement(&self.model);
     }
     if reposition || reframe {
       self.pending_steps = 0;
       if scrubbing {
         self.preview.scrub(&self.model);
       } else {
-        // A recording pair retains its own source time, placement and
-        // gate. Keep it together when switching sides or leaving a join.
+        // The front pair owns its time and the inspected side. A seek
+        // leaving a join clears the requested side, not the visible pair.
+        // Original recordings also retain their gate on a side switch.
         let keep_pair = self.model.shot_original_pair() && (time_only || inspecting_side);
-        let seek =
-          time_only && !reframe && (!side_changed || !self.model.inspection_changes_picture());
+        let seek = time_only && !reframe;
         let change = if !new_view && (keep_pair || seek) {
           FrameChange::Seek
         } else {

@@ -321,3 +321,16 @@ pub(super) fn button(
   icon(id, image, label, active)
     .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)))
 }
+
+/// A button tied to the picture acts on the sample it describes.
+pub(super) fn picture_button(
+  cx: &mut Context<Review>,
+  id: impl Into<ElementId>,
+  image: Icon,
+  label: impl Into<SharedString>,
+  active: bool,
+  action: Action,
+) -> Stateful<Div> {
+  icon(id, image, label, active)
+    .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)))
+}

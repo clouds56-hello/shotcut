@@ -151,7 +151,15 @@ impl Model {
   }
 
   pub fn part_list<'a>(&'a self, scene: &'a Id) -> Option<PartList<'a>> {
-    let parts = self.project.scene_parts(scene).ok()?;
+    self.part_list_in(&self.project, scene)
+  }
+
+  pub(crate) fn part_list_in<'a>(
+    &'a self,
+    project: &'a Project,
+    scene: &'a Id,
+  ) -> Option<PartList<'a>> {
+    let parts = project.scene_parts(scene).ok()?;
     let state = self.navigation.parts.0.get(scene);
     let grouped = parts.grouped();
     let tree = grouped && !state.is_some_and(|s| s.stack);

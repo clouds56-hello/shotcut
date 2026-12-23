@@ -4,7 +4,9 @@ pub(super) const COMPARISON: &str = "camera-comparison";
 impl Review {
   pub(crate) fn reveal_camera_comparison(&self) {
     if self.show_inspector && self.panel == crate::review::Panel::Picture {
-      self.detail_scroll().reveal_section(COMPARISON.into());
+      self
+        .requested_detail_scroll()
+        .reveal_section(COMPARISON.into());
     }
   }
 

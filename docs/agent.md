@@ -43,6 +43,10 @@ A native `view` can report the new working `token` before the next picture arriv
 
 While a compatible live edit renders, `held_token` is the older working token for the visible picture. It stays the same through successive edits until the new pair arrives. `shown_optics`, `shown_motion_point`, `point_follow` and `point_sampling` describe the displayed image. Use the current working token for writes. A null `held_token` alone does not indicate readiness. Ordinary seeks, resolution changes and switches to unrelated inputs can also be pending.
 
+During a seek, `at` and `placement` describe the requested position. Read `inspected_picture` for the shot resolved by the inspector. Its `at` is the monitor clock, `local` is the shot time including any clip trim, and `placement` identifies the selected use in a sequence. It includes `shot`, a `reference` flag for a reference-only sequence and a `held` flag for a clock that differs from the requested time. A filmed source has a null placement. An input without a shot has a null `inspected_picture`. During the initial load the inspector can use the requested sample. Check `shown_at` and `ready` to confirm presentation.
+
+With placement alignment, `shown_a_at` and `shown_b_at` can differ. The visible pair retains its own selection across a delayed seek out of a transition. For an input from that frame, use the guarded frame operations with the sampled path and time. The general `inspect_input` command still accepts an explicit input and time and parks the requested position for Back.
+
 A camera edit in another placement of the same sequence can retire old preloaded frames without requesting the visible picture. In this case the active shot remains ready and `presented` need not increase. Do not wait for a frame counter change to confirm such an edit.
 
 ## Commands

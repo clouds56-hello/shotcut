@@ -32,7 +32,7 @@ use gpui::{
   Bounds, Context, Div, ElementId, FontWeight, MouseButton, PathBuilder, Pixels, SharedString,
   Stateful, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
-use icons::{Icon, button, clickable, icon};
+use icons::{Icon, button, clickable, icon, picture_button};
 use review_core::{Id, MediaKind, Object, Time};
 
 const BG: u32 = 0x101114;
@@ -508,7 +508,9 @@ impl Review {
           scale: None,
         }
       }
-      (false, "f") if self.model.observing() && self.model.selected_part().is_some() => {
+      (false, "f")
+        if self.model.observing() && self.preview.inspected_part(&self.model).is_some() =>
+      {
         Action::FrameLayer {
           enabled: !self.model.frame_layer,
         }
@@ -594,7 +596,11 @@ impl Review {
       },
       _ => return,
     };
-    self.apply(action, window, cx)
+    if matches!(action, Action::FrameLayer { .. }) {
+      self.apply_displayed(action, window, cx)
+    } else {
+      self.apply(action, window, cx)
+    }
   }
 }
 

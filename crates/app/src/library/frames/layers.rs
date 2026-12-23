@@ -97,13 +97,14 @@ impl FrameLayer {
   }
 }
 
-pub(super) fn selected_layer(m: &Model, at: Time, rows: &[FrameInput]) -> Option<usize> {
-  let (scene, layer) = m.selected_part()?;
-  let placement = if m.source.is_none() {
-    Some(&m.path_position(false, at)?.cut.placement)
-  } else {
-    None
-  };
+pub(super) fn selected_layer(
+  m: &Model,
+  placement: Option<&Id>,
+  rows: &[FrameInput],
+) -> Option<usize> {
+  // The requested cut may have advanced. Prove ownership on the
+  // displayed rows before highlighting the retained selection.
+  let (scene, layer) = m.expanded_layer.as_ref()?;
   rows.iter().position(|row| {
     let InputRole::Layer { layer: slot, .. } = &row.role else {
       return false;

@@ -142,7 +142,7 @@ impl Review {
     if self.model.reference_only() {
       return;
     }
-    let inspector = self.detail_scroll();
+    let inspector = self.requested_detail_scroll();
     if section.as_ref() == KEYS {
       inspector.camera_details.set(Some(true));
     }
@@ -195,11 +195,11 @@ impl Review {
   }
 
   pub(super) fn camera_buttons(&self, owner: &Id, local: Time, cx: &mut Context<Self>) -> Div {
-    let m = &self.model;
-    let Ok(shot) = m.project.shot(owner) else {
+    let clock = self.preview.picture_clock(&self.model);
+    let Ok(shot) = clock.project.shot(owner) else {
       return div();
     };
-    let keys = m.camera_track.keys(&m.project, owner);
+    let keys = clock.camera_keys(owner);
     let mut buttons = row().flex_none().gap(px(1.));
     if keys.is_empty() {
       return buttons;
@@ -208,7 +208,7 @@ impl Review {
       start: Time::ZERO,
       duration: shot.duration,
     };
-    let steps = m.key_steps(owner, span, local, &keys, |t| *t);
+    let steps = clock.key_steps(owner, span, local, &keys, |t| *t);
     buttons =
       buttons.child(mono(format!("{}/{}", steps.reached, keys.len()), MINT, 10.5).ml(px(5.)));
     for (target, step, direction, tag) in [
@@ -225,7 +225,9 @@ impl Review {
         None => format!("{direction} camera key outside this view"),
       };
       let button = icon(tag, step, title, false).size(px(21.));
-      let button = if let Some((at, placement)) = target {
+      let button = if let Some((at, placement)) = target
+        && self.preview.held_token().is_none()
+      {
         button.on_click(cx.listener(move |v, _, w, c| {
           v.seek_key(at, placement.clone(), KEYS.into(), w, c);
         }))

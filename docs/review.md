@@ -396,6 +396,8 @@ For a timed source, display elapsed time in milliseconds. Left and right should 
 
 Choose the frame icon in **Library** to see **This frame**. Read down from the shot, through its clip or scene, to the original. During a dissolve each shot keeps its own set of inputs. In a comparison this list follows the working picture on B. In Canvas and Scene it follows the inspected shot. An amber clock means a later request is still waiting for the picture.
 
+When you jump to another shot, the playhead moves first. The layer values in **Inspector**, the crosshair and the path stay with the picture you can see. If you were inspecting the outgoing side of a dissolve, that choice stays with the picture too. Click the selected layer's input to pause at the visible sample and open its source. Back takes you to that side of the dissolve. When another editor changes the shot, wait for the new picture before following a link.
+
 A chevron beside a layer or overlay opens its nested inputs. The number below each chevron counts the rows inside. Use the double chevron above the list to expand or collapse them together. The selected layer appears in mint. The target button brings it back into view after you scroll. You can browse other rows while the picture advances. If a layer above your place disappears while you inspect another input, Back keeps the same row in view when it still contributes.
 
 Click the layers icon beside a name to pause and reveal that layer in **Inspector**. The main composition stays in view for a direct layer. A deeper layer opens its own shot or scene at the sampled time. Use the back arrow to recover your outer selection, motion point and scroll position. If a shot appears twice in a dissolve, each icon follows its own use.

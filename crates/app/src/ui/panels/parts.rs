@@ -14,7 +14,7 @@ impl Review {
       return div();
     }
     let tree = list.tree;
-    let toggle = button(
+    let toggle = picture_button(
       cx,
       "layer-tree",
       Icon::Hierarchy,
@@ -51,7 +51,7 @@ impl Review {
         if open { "Fold" } else { "Show" },
         count_label(part.descendants, "part")
       );
-      let toggle = button(
+      let toggle = picture_button(
         cx,
         id,
         if open { Icon::Down } else { Icon::Arrow },
@@ -98,7 +98,7 @@ impl Review {
         .child(Icon::Hierarchy.draw(MINT, 13.))
         .child(txt("Selected", SOFT, 10.))
         .child(txt(name, MINT, 11.))
-        .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+        .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)));
       block =
         block.child(self.trace_control("folded-selection", div().w_full().flex_none().child(link)));
     }
@@ -158,7 +158,7 @@ impl Review {
     .child(Icon::Hierarchy.draw(BLUE, 12.))
     .child(txt(name, BLUE, 11.))
     .child(Icon::Arrow.draw(BLUE, 11.))
-    .on_click(cx.listener(move |v, _, w, c| v.apply(jump.clone(), w, c)));
+    .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(jump.clone(), w, c)));
     let affiliation = row()
       .w_full()
       .flex_none()

@@ -27,6 +27,7 @@ pub use budget::Quality;
 use budget::Screen;
 mod files;
 mod incoming;
+mod inspection;
 mod live;
 mod measurement;
 mod trace;
@@ -725,7 +726,7 @@ struct Displayed {
   reference: Option<MonitorImage>,
   cameras: Box<[cameras::CameraSample]>,
   original: Option<Box<cameras::OriginalSample>>,
-  guide_outgoing: bool,
+  outgoing: Option<Id>,
 }
 
 enum Ready {
@@ -919,7 +920,7 @@ fn run(
       Ready::Frame(Displayed {
         cameras,
         original,
-        guide_outgoing: false,
+        outgoing: job.inspect_outgoing.clone(),
         observer: (job.mode == Mode::Scene).then(|| job.pose.into()),
         cost,
         prefetched: false,
@@ -1312,7 +1313,7 @@ impl Preview {
   /// Swap both panes and their overlays in one operation. The front
   /// surfaces stay immutable for as long as GPUI retains them.
   fn present(&mut self, mut frame: Displayed, m: &Model) {
-    frame.select_camera(m);
+    frame.select_placement(m);
     self.presented += 1;
     self.held = None;
     self.latest = Some(frame);
@@ -1594,7 +1595,7 @@ impl Preview {
     let (epoch, at) = self.screen_time.get()?;
     (epoch == self.epoch && self.error.is_none()).then_some(())?;
     self.image(false)?.as_ref().ok()?;
-    m.pane_at(false, at)
+    m.pane_at(false, m.frame_slot(at))
   }
 
   /// A retained front picture belongs to an older clock after a jump.
@@ -1635,7 +1636,7 @@ impl Preview {
     if reference && m.shot_original_pair() {
       return self.at();
     }
-    m.pane_at(reference, self.at()?)
+    m.pane_at(reference, self.latest.as_ref()?.slot())
   }
 
   /// A held recording must not turn into a gap when the requested
@@ -1644,7 +1645,7 @@ impl Preview {
     if reference && m.shot_original_pair() && self.image(false).is_some() {
       return self.image(true).is_none().then_some(model::Gap::NoOriginal);
     }
-    m.gap_at(reference, self.monitor_slot(m))
+    m.gap_at(reference, self.front_slot(m))
   }
 
   /// Use the visible slot for labels and links next to the picture.

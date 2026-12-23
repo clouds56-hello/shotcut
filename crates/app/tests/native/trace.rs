@@ -2,6 +2,8 @@
 //! functional check. Leave performance thresholds to an optimized build.
 use super::*;
 
+#[path = "trace/inspector.rs"]
+mod inspector;
 #[path = "trace/position.rs"]
 mod position;
 

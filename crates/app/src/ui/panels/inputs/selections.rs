@@ -127,7 +127,7 @@ impl Review {
       if timed {
         let arrow = super::icon(("recording-clip", index), Icon::Arrow, open, false)
           .size(px(24.))
-          .on_click(cx.listener(move |v, _, w, c| v.apply(inspect.clone(), w, c)));
+          .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(inspect.clone(), w, c)));
         line = line
           .child(self.trace_control(format!("seek-source-clip-{row_number}"), body))
           .child(self.trace_control(target, div().flex_none().child(arrow)));

@@ -136,14 +136,16 @@ impl Choice<'_> {
 /// In the outer shot a filmed insert is a single flat image.
 fn selection<'a>(m: &'a Model, p: &'a Preview, reference: bool) -> Option<Selection<'a>> {
   let still = p.latest.as_ref()?;
-  if (still.epoch != p.epoch && p.held.is_none()) || !m.observing() {
+  // The queue epoch can advance before the front picture does. Bind the
+  // path to the slot, graph and point held with the displayed surfaces.
+  if !m.observing() {
     return None;
   }
   let Overlay::Scene(_, reading) = &p.image(reference)?.as_ref().ok()?.overlay else {
     return None;
   };
-  let graph = p.held.as_ref().map_or(&m.project, |old| &old.project);
-  let mut selection = with_project(m, reference, still.at, graph)?;
+  let graph = p.shown_project(m);
+  let mut selection = with_project(m, reference, still.slot(), graph)?;
   if let Selection::Path(want) = &mut selection {
     want.reading = reading
       .as_ref()
@@ -158,13 +160,13 @@ fn choice<'a>(m: &'a Model, p: &'a Preview, reference: bool) -> Option<Choice<'a
 }
 
 fn at_time(m: &Model, reference: bool, time: Time) -> Option<Selection<'_>> {
-  with_project(m, reference, time, &m.project)
+  with_project(m, reference, m.frame_slot(time), &m.project)
 }
 
 fn with_project<'a>(
   m: &'a Model,
   reference: bool,
-  time: Time,
+  slot: crate::model::FrameSlot<'_>,
   live: &'a Arc<Project>,
 ) -> Option<Selection<'a>> {
   let graph = if reference {
@@ -177,12 +179,12 @@ fn with_project<'a>(
     let owner = film.map_or(id, |film| &film.shot.source);
     (
       PathScope::Source { id: id.clone() },
-      time,
+      slot.at,
       owner,
       film.map(|film| (film.id, film.shot)),
     )
   } else {
-    let pos = m.path_position(reference, time)?;
+    let pos = m.path_position(reference, slot)?;
     let shot = graph.shot(&pos.cut.shot).ok()?;
     (
       PathScope::Placement {

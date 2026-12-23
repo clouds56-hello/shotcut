@@ -207,11 +207,12 @@ impl Review {
     let m = &self.model;
     m.observing()
       && if m.source.is_some() {
-        m.viewpoints() == crate::model::Viewpoints::Film || m.selected_part().is_some()
+        m.viewpoints() == crate::model::Viewpoints::Film || self.preview.inspected_part(m).is_some()
       } else {
-        [false, true]
-          .into_iter()
-          .any(|reference| m.position(reference).is_some_and(|p| p.is_ok()))
+        [false, true].into_iter().any(|reference| {
+          m.position_at(reference, self.preview.front_slot(m))
+            .is_some_and(|p| p.is_ok())
+        })
       }
   }
 }
@@ -253,7 +254,7 @@ impl Review {
       .reference
       .as_ref()
       .filter(|_| reference)
-      .map_or(&m.project, |a| &a.project);
+      .map_or_else(|| self.preview.shown_project(m), |a| &a.project);
     let label = t
       .data
       .target
@@ -319,7 +320,7 @@ impl Review {
     let mark = m
       .motion_point
       .as_ref()
-      .filter(|_| m.selected_part().is_some());
+      .filter(|_| self.preview.inspected_part(m).is_some());
     let delta = self.trails.point_offset(m, &self.preview);
     // Reserve this space through an inactive interval so the other
     // controls stay still at the first and last frame of a layer.

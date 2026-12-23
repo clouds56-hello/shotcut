@@ -71,7 +71,7 @@ impl Review {
         }
         if following && !effect.affected.is_empty() && self.model.selected_part().is_some() {
           self.model.reveal_part();
-          self.detail_scroll().reveal();
+          self.requested_detail_scroll().reveal();
         }
         if following_lane && !effect.affected.is_empty() {
           self.reveal_selected_lane();

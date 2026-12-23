@@ -20,6 +20,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 #[derive(Default, Clone)]
 pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
+  defer_reveal: bool,
   selected_in_view: Rc<std::cell::Cell<bool>>,
   requested: Rc<RefCell<Option<SharedString>>>,
   pub(super) camera_details: Rc<std::cell::Cell<Option<bool>>>,
@@ -46,6 +47,7 @@ impl InspectorScroll {
   }
 
   pub(super) fn section(&self, name: SharedString, content: Div) -> Div {
+    let defer_reveal = self.defer_reveal;
     let handle = self.handle.clone();
     let requested = self.requested.clone();
     let selected_in_view = self.selected_in_view.clone();
@@ -57,7 +59,7 @@ impl InspectorScroll {
             .is_some_and(|r| window.content_mask().bounds.contains(&r.center())),
         );
       }
-      if requested.borrow().as_ref() != Some(&name) {
+      if defer_reveal || requested.borrow().as_ref() != Some(&name) {
         return;
       }
       requested.take();
@@ -100,6 +102,10 @@ impl Review {
   }
 
   fn detail_key(&self) -> SharedString {
+    self.inspector_key(self.preview.inspected_cut(&self.model))
+  }
+
+  fn inspector_key(&self, cut: Option<&review_core::Cut>) -> SharedString {
     let m = &self.model;
     if self.coloring()
       && let Some(id) = &m.sequence
@@ -107,7 +113,7 @@ impl Review {
       format!("grades/{id}").into()
     } else if let Some(source) = &m.source {
       format!("input/{source}").into()
-    } else if let (Some(sequence), Some(cut)) = (&m.sequence, m.timeline_cut()) {
+    } else if let (Some(sequence), Some(cut)) = (&m.sequence, cut) {
       let side = if m.reference_only() {
         "reference"
       } else {
@@ -120,7 +126,23 @@ impl Review {
   }
 
   pub fn detail_scroll(&self) -> InspectorScroll {
-    let id = self.detail_key();
+    let mut scroll = self.scroll_for(self.detail_key());
+    // A new key in the same placement can add a transition above the
+    // target. A new parent can move the entire row. Only consume the
+    // request after laying out its picture, even when the ID is unchanged.
+    scroll.defer_reveal = self.active_panel() == crate::review::Panel::Picture
+      && (self.preview.held_token().is_some()
+        || !self.transport.playing() && !self.preview.time_ready(&self.model));
+    scroll
+  }
+
+  /// An explicit reveal can target the next placement before its first
+  /// picture arrives. Do not consume it in the previous inspector.
+  pub(crate) fn requested_detail_scroll(&self) -> InspectorScroll {
+    self.scroll_for(self.inspector_key(self.model.timeline_cut()))
+  }
+
+  fn scroll_for(&self, id: SharedString) -> InspectorScroll {
     let mut items = self.inspector_scrolls.0.borrow_mut();
     let scroll = if let Some(i) = items.iter().position(|(key, _)| key == &id) {
       items.remove(i).unwrap().1
@@ -430,16 +452,15 @@ impl Review {
   }
 
   fn link(&self, id: &Id, at: Time, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-    let mut name = self.model.label(id);
-    if self.model.project.frame_sequence(id).is_some()
-      && let Ok(member) = self.model.project.render_member(id, at)
+    let project = self.preview.shown_project(&self.model);
+    let mut name = crate::model::label_in(project, id);
+    if project.frame_sequence(id).is_some()
+      && let Ok(member) = project.render_member(id, at)
     {
       name = format!("#{} · {name}", member.number);
     }
     let target = id.clone();
-    let image = self
-      .model
-      .project
+    let image = project
       .get(id)
       .map(|e| kind(&e.object).0)
       .unwrap_or(Icon::Image);
@@ -459,7 +480,7 @@ impl Review {
       .child(space())
       .child(Icon::Arrow.draw(DIM, 13.))
       .on_click(cx.listener(move |v, _, w, c| {
-        v.apply(
+        v.apply_displayed(
           Action::InspectInput {
             id: target.clone(),
             at,

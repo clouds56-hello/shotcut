@@ -19,7 +19,10 @@ impl Review {
     let held = at != m.current();
     let pair = m.reference.is_some();
     let inputs = self.preview.frame_inputs(m);
-    let outline = self.library.frame_tree.outline(m, at, &inputs);
+    let outline = self
+      .library
+      .frame_tree
+      .outline(m, self.preview.inspected_cut(m), &inputs);
     let rows = outline.items.len();
     let branches = outline.items.iter().any(|i| i.nested > 0);
     let selected = outline.selected.and_then(|i| outline.line(i));

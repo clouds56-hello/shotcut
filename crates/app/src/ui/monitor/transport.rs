@@ -226,7 +226,7 @@ impl Review {
           })
           .when(width >= 518., |s| s.child(mono(time, BLUE, 11.)))
           .on_click(cx.listener(move |v, _, w, c| {
-            v.apply(
+            v.apply_displayed(
               Action::InspectInput {
                 id: id.clone(),
                 at: local,

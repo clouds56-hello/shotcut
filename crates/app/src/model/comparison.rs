@@ -440,22 +440,26 @@ impl Model {
     }
   }
   pub fn position(&self, reference: bool) -> Option<Result<Position<'_>, Gap>> {
-    self.position_at(reference, self.at)
+    self.position_at(reference, self.frame_slot(self.at))
   }
-  pub(crate) fn position_at(&self, reference: bool, at: Time) -> Option<Result<Position<'_>, Gap>> {
-    self.resolve_position(reference, at, false)
+  pub(crate) fn position_at(
+    &self,
+    reference: bool,
+    slot: FrameSlot<'_>,
+  ) -> Option<Result<Position<'_>, Gap>> {
+    self.resolve_position(reference, slot, false)
   }
 
   /// Resolve the chosen shot even if Camera combines both sides of
   /// a join. Its placement clock can differ from the incoming one.
-  pub(crate) fn path_position(&self, reference: bool, at: Time) -> Option<Position<'_>> {
-    self.resolve_position(reference, at, true)?.ok()
+  pub(crate) fn path_position(&self, reference: bool, slot: FrameSlot<'_>) -> Option<Position<'_>> {
+    self.resolve_position(reference, slot, true)?.ok()
   }
 
   fn resolve_position(
     &self,
     reference: bool,
-    at: Time,
+    FrameSlot { at, outgoing }: FrameSlot<'_>,
     inspect: bool,
   ) -> Option<Result<Position<'_>, Gap>> {
     if self.source.is_some() {
@@ -467,8 +471,7 @@ impl Model {
     } else {
       (&self.project, Alignment::Timeline)
     };
-    let outgoing = self
-      .outgoing_choice()
+    let outgoing = outgoing
       .filter(|_| inspect || self.mode != Mode::Camera || alignment == Alignment::Placement);
     let original = reference && self.shot_original_pair();
     let outgoing = if original {
@@ -498,9 +501,10 @@ impl Model {
   /// Source inspections have their own clock. The sequence stays parked
   /// behind the source and cannot supply the monitor time or duration.
   pub fn monitor_time(&self, reference: bool) -> Option<Time> {
-    self.pane_at(reference, self.current())
+    self.pane_at(reference, self.frame_slot(self.current()))
   }
-  pub fn pane_at(&self, reference: bool, at: Time) -> Option<Time> {
+  pub(crate) fn pane_at(&self, reference: bool, slot: FrameSlot<'_>) -> Option<Time> {
+    let at = slot.at;
     if let Some(id) = &self.source {
       let project = if reference {
         &self.reference.as_ref()?.project
@@ -510,7 +514,7 @@ impl Model {
       let end = project.duration(id).ok()?;
       return end.is_none_or(|d| at < d).then_some(at);
     }
-    self.position_at(reference, at)?.ok().map(|p| p.at)
+    self.position_at(reference, slot)?.ok().map(|p| p.at)
   }
   pub fn monitor_duration(&self, reference: bool) -> Option<Time> {
     if let Some(id) = &self.source {
@@ -619,9 +623,9 @@ impl Model {
   }
 
   pub fn gap(&self, reference: bool) -> Option<Gap> {
-    self.gap_at(reference, self.current())
+    self.gap_at(reference, self.frame_slot(self.current()))
   }
-  pub fn gap_at(&self, reference: bool, at: Time) -> Option<Gap> {
+  pub(crate) fn gap_at(&self, reference: bool, slot: FrameSlot<'_>) -> Option<Gap> {
     let pair = self.reference.as_ref()?;
     if let Some(id) = &self.source {
       let project = if reference {
@@ -629,9 +633,9 @@ impl Model {
       } else {
         &self.project
       };
-      return Gap::source(project, id, at);
+      return Gap::source(project, id, slot.at);
     }
-    self.position_at(reference, at)?.err()
+    self.position_at(reference, slot)?.err()
   }
   pub fn constrain_comparison(&mut self) -> Result<bool> {
     let mut restored = false;

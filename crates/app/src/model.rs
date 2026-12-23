@@ -11,6 +11,7 @@ use crate::transport::Subject;
 use anyhow::{Context, Result, bail, ensure};
 pub use comparison::{Alignment, Gap};
 pub(crate) use comparison::{CameraPair, CameraReturn, ShotReturn};
+pub(crate) use navigation::PictureClock;
 pub use navigation::{Navigation, Viewpoints};
 pub use parts::{MotionPoint, PartList, PartRow, part_label, part_name};
 pub use ranges::{Occurrences, UseTarget, UseTime};
@@ -139,6 +140,14 @@ impl Reference {
       _ => None,
     }
   }
+}
+
+/// A sequence instant and the optional outgoing side cannot be
+/// separated when a later request has crossed into another shot.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameSlot<'a> {
+  pub at: Time,
+  pub outgoing: Option<&'a Id>,
 }
 
 pub struct Overlap<'a> {
@@ -414,21 +423,25 @@ impl Model {
     self.project.cut_at(self.sequence.as_ref()?, self.at).ok()
   }
   pub fn overlap(&self) -> Option<Overlap<'_>> {
-    self.overlap_in(&self.cuts)
+    Self::overlap_in(&self.cuts, self.at)
   }
 
   /// An archived film has its own placements. Keep reference selection
   /// separate from live-only operations such as editing a layer.
   pub fn timeline_overlap(&self) -> Option<Overlap<'_>> {
-    self.overlap_in(self.picture_cuts())
+    self.timeline_overlap_at(self.at)
   }
 
-  fn overlap_in<'a>(&self, cuts: &'a [Cut]) -> Option<Overlap<'a>> {
+  pub(crate) fn timeline_overlap_at(&self, at: Time) -> Option<Overlap<'_>> {
+    Self::overlap_in(self.picture_cuts(), at)
+  }
+
+  fn overlap_in(cuts: &[Cut], at: Time) -> Option<Overlap<'_>> {
     let current = cuts
-      .partition_point(|c| c.span.start <= self.at)
+      .partition_point(|c| c.span.start <= at)
       .checked_sub(1)?;
     let incoming = cuts.get(current)?;
-    let (transition, progress) = incoming.transition_at(self.at)?;
+    let (transition, progress) = incoming.transition_at(at)?;
     let outgoing = cuts.get(current.checked_sub(1)?)?;
     Some(Overlap {
       outgoing,
@@ -450,14 +463,28 @@ impl Model {
   /// The picture lanes stay on the sequence while a source is open.
   /// A removed sequence being reviewed uses the reference's own cuts.
   pub fn timeline_cut(&self) -> Option<&Cut> {
-    if let Some(pair) = self.timeline_overlap()
-      && self.inspect_outgoing.as_ref() == Some(&pair.outgoing.placement)
+    self.timeline_cut_at(FrameSlot {
+      at: self.at,
+      outgoing: self.inspect_outgoing.as_ref(),
+    })
+  }
+
+  pub(crate) fn frame_slot(&self, at: Time) -> FrameSlot<'_> {
+    FrameSlot {
+      at,
+      outgoing: self.outgoing_choice(),
+    }
+  }
+
+  pub(crate) fn timeline_cut_at(&self, FrameSlot { at, outgoing }: FrameSlot<'_>) -> Option<&Cut> {
+    if let Some(pair) = self.timeline_overlap_at(at)
+      && outgoing == Some(&pair.outgoing.placement)
     {
       return Some(pair.outgoing);
     }
     self
       .sequence_project()
-      .cut_at(self.sequence.as_ref()?, self.at)
+      .cut_at(self.sequence.as_ref()?, at)
       .ok()
   }
 
@@ -525,10 +552,7 @@ impl Model {
     };
   }
   pub fn label(&self, id: &Id) -> String {
-    self
-      .project
-      .get(id)
-      .map_or_else(|_| id.to_string(), |e| e.name.clone())
+    label_in(&self.project, id)
   }
 
   pub fn refresh(&mut self, state: Snapshot) -> Result<Refresh> {
@@ -920,6 +944,12 @@ pub enum LayerMode {
   Shown,
   Solo,
   ClearSolo,
+}
+
+pub(crate) fn label_in(project: &Project, id: &Id) -> String {
+  project
+    .get(id)
+    .map_or_else(|_| id.to_string(), |e| e.name.clone())
 }
 
 fn first_sequence(p: &Project) -> Option<Id> {

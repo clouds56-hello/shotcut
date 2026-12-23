@@ -1,7 +1,7 @@
 //! Inspect the retained frame while the new clock is deliberately blocked.
 use super::*;
 
-fn hold(app: &Hidden, blocked: bool) -> Result<()> {
+pub(super) fn hold(app: &Hidden, blocked: bool) -> Result<()> {
   app.send(json!({"op":"delay_video_test","blocked":blocked,"paused":true}))?;
   Ok(())
 }

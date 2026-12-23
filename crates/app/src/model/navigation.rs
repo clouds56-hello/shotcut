@@ -23,7 +23,17 @@ impl Model {
       at
     }
   }
+}
+/// The shot being inspected can lag the requested position or originate
+/// from an earlier working snapshot. Resolve its keys in that same cut.
+pub(crate) struct PictureClock<'a> {
+  pub model: &'a Model,
+  pub project: &'a Project,
+  pub at: Time,
+  pub cut: Option<&'a Cut>,
+}
 
+impl PictureClock<'_> {
   /// The terminal key can land earlier than a subframe key. Search
   /// the ordered prefix and merge the terminal visit on the view clock.
   /// This also keeps an endpoint outside a filmed trim out of the count.
@@ -39,7 +49,7 @@ impl Model {
     let ordered = &keys[..keys.len() - usize::from(terminal.is_some())];
     let left = ordered.partition_point(|key| at(key) < local);
     let mut reached = ordered.partition_point(|key| at(key) <= local);
-    let current = self.current();
+    let current = self.at;
     let resolve = |key: &K, exclusive| {
       self.key_position(owner, span.start.boundary_plus(at(key)).ok()?, exclusive)
     };
@@ -71,15 +81,16 @@ impl Model {
   /// Stop at the last playable sample when the final key is exclusive.
   fn key_position(&self, owner: &Id, at: Time, exclusive: bool) -> Option<(Time, Option<Id>)> {
     let film = self
+      .model
       .source
       .as_ref()
       .and_then(|id| self.project.filmed_input(id));
-    let (root, origin, placement) = if let Some(id) = &self.source {
+    let (root, origin, placement) = if let Some(id) = &self.model.source {
       (film.map_or(id, |f| f.id), Time::ZERO, None)
-    } else if self.sequence.as_ref() == Some(owner) {
+    } else if self.model.sequence.as_ref() == Some(owner) {
       (owner, Time::ZERO, None)
     } else {
-      let cut = self.inspected_cut()?;
+      let cut = self.cut?;
       (&cut.shot, cut.span.start, Some(cut.placement.clone()))
     };
     let local = if root == owner {
@@ -104,7 +115,7 @@ impl Model {
     }
     let target = origin.boundary_plus(local).ok()?;
     let time = if exclusive {
-      last_frame_before(target, self.step()).max(origin)
+      last_frame_before(target, self.model.step()).max(origin)
     } else {
       target
     };
