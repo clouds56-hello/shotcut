@@ -154,7 +154,7 @@ impl Graph {
       surfaces: vec![],
       extent: 1.,
     };
-    visit.room(&p.content, Matrix::identity(), 1., None)?;
+    visit.room(&p.content, Matrix::identity(), 1., None, None)?;
     let Visit {
       view,
       mut surfaces,
@@ -173,7 +173,13 @@ impl Graph {
         surface.clip[3][2] += 0.5;
       }
     }
-    surfaces.sort_by(|a, b| a.axial.total_cmp(&b.axial));
+    // The depth buffer resolves actual intersections. For a tie,
+    // including signed zero, keep declaration order.
+    surfaces.sort_by(|a, b| {
+      a.axial
+        .partial_cmp(&b.axial)
+        .unwrap_or(std::cmp::Ordering::Equal)
+    });
     Ok(self.add(Pass::Spatial(Box::new(StagePass {
       size,
       surfaces,
@@ -189,6 +195,7 @@ impl Visit<'_> {
     world: Matrix,
     opacity: f64,
     parent: Option<&Arc<Lighting>>,
+    sheet: Option<(&Matrix, f64)>,
   ) -> Result<()> {
     let Content::Scene {
       scene,
@@ -241,6 +248,11 @@ impl Visit<'_> {
         to: orbit.point(point(&world, link.to)),
       }));
     }
+    // Anchor the paint order to the first 2D parent. Nesting a flat
+    // group only changes its local Z offset, never the normal. Artwork
+    // at the same depth stays together even if the group's center is
+    // closer to the eye than the drawing it overlaps.
+    let sheet = environment.is_none().then(|| sheet.unwrap_or((&world, 0.)));
     for layer in layers {
       let nested = matches!(layer.content, Content::Scene { .. });
       let t = layer.transform;
@@ -287,10 +299,14 @@ impl Visit<'_> {
           back: (volume.depth > 1e-8).then(|| face(0.)),
         });
       }
+      let plane = sheet.map(|(root, z)| (root, z + t.z));
       if nested {
-        self.room(&layer.content, model, alpha, Some(&lighting))?;
+        self.room(&layer.content, model, alpha, Some(&lighting), plane)?;
       } else {
-        self.surface(layer, model, alpha, lighting.clone())?;
+        // Only the ordering key changes. Occlusion keeps the full
+        // projected vertices and per-pixel depth.
+        let depth = plane.map(|(root, z)| self.view.project(point(root, [0., 0., z])).1);
+        self.surface(layer, model, alpha, lighting.clone(), depth)?;
       }
     }
     Ok(())
@@ -302,6 +318,7 @@ impl Visit<'_> {
     model: Matrix,
     opacity: f64,
     lighting: Arc<Lighting>,
+    plane_depth: Option<f64>,
   ) -> Result<()> {
     let content = &layer.content;
     let grid = layer.mesh.as_ref();
@@ -401,7 +418,7 @@ impl Visit<'_> {
       world,
       normal,
       clip,
-      axial,
+      axial: plane_depth.unwrap_or(axial),
       depth_range,
     });
     Ok(())

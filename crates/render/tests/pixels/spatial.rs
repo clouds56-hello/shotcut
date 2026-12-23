@@ -61,6 +61,118 @@ fn show(r: &mut Renderer, p: &Picture) -> Result<Pixels> {
   r.capture(&output)
 }
 
+// Two drawings on the same local plane can have different centers.
+// Mirroring their parent must not move the eye behind the face.
+fn turned_panel(yaw: f64, pitch: f64, x: f64, z: f64, color: &str) -> Picture {
+  let mut p = studio();
+  let mut under = plane("red", 0., 0., 220.);
+  under.transform.height = 120.;
+  let mut over = plane(color, x, z, 92.);
+  over.transform.height = 64.;
+  let mut group = plane("person", 0., 0., 320.);
+  group.transform.height = 180.;
+  group.transform.yaw = yaw;
+  group.transform.pitch = pitch;
+  group.transform.rotation = 4.;
+  group.content = Content::Scene {
+    scene: id("actor"),
+    lighting: None,
+    size: p.size,
+    at: Time::ZERO,
+    links: vec![],
+    layers: vec![under, over],
+  };
+  layers(&mut p).push(group);
+  p
+}
+
+#[test]
+fn preserve_paint_order_on_a_turned_nested_drawing() -> Result<()> {
+  let mut r = Renderer::new()?;
+  for (color, expected) in [("eye", [80, 160, 240, 255]), ("blue", [187, 0, 188, 255])] {
+    for (yaw, pitch) in [(180., 0.), (-180., 0.), (0., 180.), (540., 0.), (0., 0.)] {
+      for dx in [-15., 15.] {
+        let mut p = turned_panel(yaw, pitch, dx, 0., color);
+        for projection in [
+          Projection::Perspective { distance: 400. },
+          Projection::Orthographic,
+        ] {
+          p.camera.projection = projection;
+          let im = show(&mut r, &p)?;
+          near(im.pixel(160, 90), expected);
+          near(im.pixel(163, 84), expected);
+        }
+      }
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn orbit_a_coplanar_cutout_without_changing_its_paint_order() -> Result<()> {
+  let mut r = Renderer::new()?;
+  for (yaw, pitch) in [(38., 0.), (-19., 7.), (-154., 9.)] {
+    for x in [15., -15.] {
+      let p = turned_panel(yaw, pitch, x, 0., "eye");
+      let image = show(&mut r, &p)?;
+      for y in 85..96 {
+        for x in 154..167 {
+          near(image.pixel(x, y), [80, 160, 240, 255]);
+        }
+      }
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn a_face_and_an_eye_inside_an_offset_group_share_one_paint_plane() -> Result<()> {
+  let mut r = Renderer::new()?;
+  for angle in [-180., 180., 38., -38.] {
+    for offset in [-14., 14.] {
+      let mut shot = turned_panel(angle, 0., offset, 0., "eye");
+      let size = shot.size;
+      let Content::Scene { layers, .. } = &mut layers(&mut shot)[0].content else {
+        unreachable!()
+      };
+      let mut eye = layers.pop().unwrap();
+      let mut group = plane("features", offset, 0., 320.);
+      group.transform.height = 180.;
+      eye.transform.x = 0.;
+      group.content = Content::Scene {
+        scene: id("features"),
+        size,
+        at: Time::ZERO,
+        lighting: None,
+        links: Vec::new(),
+        layers: vec![eye],
+      };
+      layers.push(group);
+      let image = show(&mut r, &shot)?;
+      near(image.pixel(160, 90), [80, 160, 240, 255]);
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn an_actual_separation_survives_a_full_turn_of_the_parent() -> Result<()> {
+  let mut r = Renderer::new()?;
+  for (angle, z, show_eye) in [(0., 1., true), (180., 1., false), (180., -1., true)] {
+    let p = turned_panel(angle, 0., 15., z, "eye");
+    let im = show(&mut r, &p)?;
+    near(
+      im.pixel(160, 90),
+      if show_eye {
+        [80, 160, 240, 255]
+      } else {
+        [255, 0, 0, 255]
+      },
+    );
+  }
+  Ok(())
+}
+
 #[test]
 fn opaque_intersections_depend_on_depth_and_survive_an_orbit() -> Result<()> {
   let mut r = Renderer::new()?;
