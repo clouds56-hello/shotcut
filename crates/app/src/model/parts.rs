@@ -23,7 +23,7 @@ pub struct PartList<'a> {
   state: Option<&'a Disclosure>,
   selected: Option<ScenePart<'a>>,
   pub grouped: bool,
-  pub nested: bool,
+  leading: Option<InputGroup>,
   pub tree: bool,
 }
 
@@ -36,21 +36,62 @@ pub struct PartRow<'a> {
   pub folded: Option<&'a Id>,
 }
 
-/// Group a reusable scene with its filmed uses, keeping ordinary
-/// footage, captions and other independent drawings in their own stack.
-fn mixed_stages(project: &Project, parts: SceneParts<'_>) -> bool {
-  if parts.grouped() {
-    return false;
+/// Keep the leading group fixed during playback. A photographed caption
+/// may itself be a scene. Public or placed controls distinguish reusable
+/// performances without relying on names, file types or the current time.
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+enum InputGroup {
+  Controlled,
+  Scene,
+  Other,
+}
+
+impl InputGroup {
+  fn of(project: &Project, source: &Id) -> Self {
+    let Some(s) = project
+      .input_scene(source)
+      .and_then(|id| project.get(id).ok())
+      .and_then(|e| e.object.stage())
+    else {
+      return Self::Other;
+    };
+    if s.rig.morphs.iter().any(|m| m.control.is_some())
+      || s.layers.iter().any(|l| l.controls.is_some())
+    {
+      Self::Controlled
+    } else {
+      Self::Scene
+    }
   }
-  let mut rows = parts
-    .rows()
-    .map(|row| PartList::stage_layers(project, row.source).is_some());
-  rows
-    .next()
-    .is_some_and(|first| rows.any(|nested| nested != first))
+
+  fn leading(project: &Project, parts: SceneParts<'_>) -> Option<Self> {
+    if parts.grouped() {
+      return None;
+    }
+    let mut inputs = parts.rows().map(|r| Self::of(project, r.source));
+    let first = inputs.next()?;
+    let mut best = first;
+    let mut mixed = false;
+    for input in inputs {
+      mixed |= input != first;
+      best = best.min(input);
+      if mixed && best == Self::Controlled {
+        break;
+      }
+    }
+    mixed.then_some(best)
+  }
 }
 
 impl<'a> PartList<'a> {
+  pub fn mixed(self) -> bool {
+    self.leading.is_some()
+  }
+
+  pub fn leading_input(self, project: &Project, source: &Id) -> bool {
+    self.leading == Some(InputGroup::of(project, source))
+  }
+
   pub fn stage_layers(project: &Project, source: &Id) -> Option<usize> {
     let id = project.input_scene(source)?;
     let stage = project.get(id).ok()?.object.stage()?;
@@ -98,7 +139,7 @@ impl PartNavigation {
       state
         .bindings
         .retain(|b| parts.bindings().iter().any(|item| item.id == *b));
-      if !parts.grouped() && !mixed_stages(p, parts) {
+      if !parts.grouped() && InputGroup::leading(p, parts).is_none() {
         state.stack = false;
       }
       state.stack || !state.open.is_empty() || !state.bindings.is_empty()
@@ -182,8 +223,8 @@ impl Model {
   ) -> Option<PartList<'a>> {
     let parts = project.scene_parts(scene).ok()?;
     let state = self.navigation.parts.0.get(scene);
-    let nested = mixed_stages(project, parts);
-    let grouped = parts.grouped() || nested;
+    let leading = InputGroup::leading(project, parts);
+    let grouped = parts.grouped() || leading.is_some();
     let tree = grouped && !state.is_some_and(|s| s.stack);
     let selected = self
       .expanded_layer
@@ -196,7 +237,7 @@ impl Model {
       state,
       selected,
       grouped,
-      nested,
+      leading,
       tree,
     })
   }
@@ -216,7 +257,8 @@ impl Model {
     let state = list.state.unwrap_or(&empty);
     Some(serde_json::json!({
       "scene":list.scene,"tree":list.tree,"total":total,"shown":shown,
-      "scenes_first":list.nested && list.tree,
+      "scenes_first":list.mixed() && list.tree,
+      "controls_first":list.leading==Some(InputGroup::Controlled) && list.tree,
       "open":state.open,"bindings":state.bindings,
       "root":list.selected.map(|v|v.root)
     }))

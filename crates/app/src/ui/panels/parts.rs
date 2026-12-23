@@ -20,8 +20,8 @@ impl Review {
       Icon::Hierarchy,
       if tree {
         "Show layers in stack order"
-      } else if list.nested {
-        "Show nested scenes before other layers"
+      } else if list.mixed() {
+        "Show controlled scenes and groups first"
       } else {
         "Group parts by attachment"
       },

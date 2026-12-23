@@ -487,3 +487,68 @@ fn open_the_pose_on_the_selected_layer_and_switch_to_shared_motion() -> Result<(
   assert_eq!(picture("removed-override")?, defaults);
   app.quit()
 }
+
+#[test]
+fn keep_the_controlled_subject_above_filmed_captions_and_camera_values() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("controlled-layers", 860, 588)?;
+  let base = app.ready()?;
+  let size = json!({"width":1600,"height":900});
+  let duration = Time::millis(2500);
+  let span = json!({"start":Time::ZERO,"duration":duration});
+  let layer =
+    |id: &str, source: &str| json!({"id":id,"source":source,"span":span,"transform":size});
+  let mut actor = layer("child", "crossing");
+  actor["controls"] = json!({"scene":"crossing","values":{"hide":0.5}});
+  let changed=app.send(json!({"op":"apply","token":base["token"],"edits":[
+    {"op":"set_rig","id":"crossing","rig":{"morphs":[
+      {"id":"hide","keys":[{"at":Time::ZERO,"value":0}],"control":{"min":0,"max":1},"opacity_targets":{"cabin":-1}}
+    ]}},
+    {"op":"create","id":"actor","name":"Actor","object":{"kind":"scene_2d","size":size,"duration":duration,"layers":[actor]}},
+    {"op":"create","id":"ink","name":"Drawing","object":{"kind":"scene_2d","size":size,"duration":duration,"layers":[layer("line","forest")]}},
+    {"op":"create","id":"caption","name":"Caption","object":{"kind":"shot","size":size,"duration":duration,"source":"ink"}},
+    {"op":"create","id":"card","name":"Card","object":{"kind":"clip","source":"caption","span":span}},
+    {"op":"create","id":"page","name":"First light","object":{"kind":"scene_2d","size":size,"duration":duration,"layers":[
+       layer("left","crossing"),layer("right","actor"),layer("a","card"),layer("b","card"),layer("c","card"),layer("d","card")
+    ]}},
+    {"op":"replace","id":"opening","object":{"kind":"shot","size":size,"source":"page","duration":duration,
+      "motion":{"kind":"inline","animation":{"duration":duration,"channels":[{"property":"zoom","keys":[{"at":Time::ZERO,"value":1},{"at":Time::millis(1500),"value":1.4}]}]}},
+      "post":[{"kind":"overlay","layer":layer("finish","forest")}]}}
+  ]}))?;
+  let v =
+    app.wait(|v| v["ready"] == true && v["token"] == changed["token"] && v["pending"] == 0)?;
+  let raw = documents(&project)?;
+  let status = &v["layer_browser"];
+  assert_eq!(status["controls_first"], true);
+  let shown = |v: &Value, id: &str| v["inspector_rows"]["links"][id].is_array();
+  assert!(shown(&v, "camera-details"));
+  assert!(shown(&v, "portrait-right"));
+  assert!(shown(&v, "portrait-left"));
+  app.capture("layer-priority")?;
+  // The shot and scene share a title. Each still has a separate target.
+  for (control, source) in [("input", "page"), ("open-shot", "opening")] {
+    let inspected = app.click_control(control)?;
+    assert_eq!(inspected["source"], source);
+    assert_eq!(inspected["at"], v["at"]);
+    app.send(json!({"op":"source_back"}))?;
+    let restored = app.ready()?;
+    assert_eq!(restored["at"], v["at"]);
+    assert_eq!(restored["layer_browser"], *status);
+  }
+  let flat = app.click_control("layer-tree")?;
+  assert_eq!(flat["layer_browser"]["controls_first"], false);
+  assert!(shown(&flat, "portrait-d"));
+  app.click_control("layer-tree")?;
+  app.click_control("camera-details")?;
+  app.reveal_inspector("camera-details")?;
+  app.click_control("camera-details")?;
+  app.reveal_inspector("portrait-right")?;
+  let actor = app.click_control("portrait-right")?;
+  assert_eq!(actor["source"], "actor");
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["at"], v["at"]);
+  assert_eq!(back["layer_browser"], *status);
+  assert_eq!(raw, documents(&project)?);
+  app.quit()
+}

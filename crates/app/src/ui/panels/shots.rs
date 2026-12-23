@@ -199,10 +199,10 @@ impl Review {
         line
       }
     };
-    body = if list.tree && list.nested {
+    body = if list.tree && list.mixed() {
       let (nested, remaining): (Vec<_>, Vec<_>) = (0..s.layers.len())
         .rev()
-        .partition(|&i| PartList::stage_layers(project, &s.layers[i].source).is_some());
+        .partition(|&i| list.leading_input(project, &s.layers[i].source));
       body
         .children(nested.into_iter().map(|i| draw(i, None, cx)))
         .child(
@@ -558,7 +558,7 @@ impl Review {
       format!("pose-{owner}-{}", layer.id),
       div().min_w_0().flex_1().h_full().child(toggle),
     ));
-    if let Some(scene) = photographed {
+    if photographed.is_some() {
       let camera = picture_button(
         cx,
         element("film"),
@@ -771,6 +771,19 @@ impl Review {
     body.child(self.take_details(&cut.shot, local, title, cx))
   }
 
+  // Only the sequence inspector puts the shot name directly above its input.
+  fn scene_shortcut(&self, id: &Id) -> Option<Icon> {
+    let m = &self.model;
+    if m.source.is_some() {
+      return None;
+    }
+    let project = self.preview.shown_project(m);
+    let shot = project.shot(id).ok()?;
+    let input = project.get(&shot.source).ok()?;
+    input.object.stage()?;
+    (project.get(id).ok()?.name == input.name).then(|| kind(&input.object).0)
+  }
+
   pub(super) fn take_title(
     &self,
     id: &Id,
@@ -785,6 +798,21 @@ impl Review {
     };
     let target = id.clone();
     let label = crate::model::label_in(project, id);
+    let shortcut = self.scene_shortcut(id).map(|icon| {
+      let button = picture_button(
+        cx,
+        "input",
+        icon,
+        format!("Inspect scene {label}"),
+        false,
+        Action::InspectInput {
+          id: shot.source.clone(),
+          at: shot.timing(at).map(|t| t.input).unwrap_or(shot.offset),
+        },
+      )
+      .size(px(23.));
+      self.trace_control("input", div().flex_none().child(button))
+    });
     let open = clickable(
       "open-shot",
       format!("Inspect {label} in Shots at {}", elapsed(at)),
@@ -806,14 +834,21 @@ impl Review {
       );
     }));
     section()
-      .gap(px(7.))
+      .when(shortcut.is_some(), |s| s.py(px(5.)))
+      .gap(px(if shortcut.is_some() { 3. } else { 7. }))
       .child(
         row()
           .child(strong(context, MINT, 11.))
           .child(space())
           .child(mono(format!("{} total", seconds(shot.duration)), SOFT, 11.)),
       )
-      .child(self.trace_control("open-shot", div().w_full().flex_none().child(open)))
+      .child(
+        row()
+          .w_full()
+          .gap_1()
+          .child(self.trace_control("open-shot", div().flex_1().min_w_0().child(open)))
+          .children(shortcut),
+      )
   }
 
   pub(super) fn original_button(&self, compact: bool, cx: &mut Context<Self>) -> Option<Div> {
@@ -1019,13 +1054,14 @@ impl Review {
       Ok(pic) => pic,
       Err(e) => return body.child(section().child(detail(e.to_string()))),
     };
-    let title = title.child(self.link(
-      &shot.source,
-      shot.timing(local).map(|t| t.input).unwrap_or(shot.offset),
-      "input",
-      cx,
-    ));
-    body = body.child(title);
+    body = body.child(title.when(self.scene_shortcut(id).is_none(), |header| {
+      header.child(self.link(
+        &shot.source,
+        shot.timing(local).map(|t| t.input).unwrap_or(shot.offset),
+        "input",
+        cx,
+      ))
+    }));
     if !shot.time_map.is_empty()
       && let Ok(timing) = shot.timing(local)
     {
@@ -1052,11 +1088,11 @@ impl Review {
       }
       panel
     };
-    // Keep the set and performers reachable from a static shot without
-    // scrolling past camera values and finishing overlays.
-    let layers_first = shot.motion.is_none()
-      && m.view_mode() == Mode::Camera
-      && matches!(&pic.content, Content::Scene { scene, .. } if m.part_list_in(project, scene).is_some_and(|list| list.nested));
+    // In the camera view, keep composed subjects above finishing
+    // overlays. An animated camera retains its key navigation strip.
+    let subjects = m.view_mode() == Mode::Camera
+      && matches!(&pic.content, Content::Scene { scene, .. } if m.part_list_in(project, scene).is_some_and(|list| list.mixed()));
+    let layers_first = subjects && shot.motion.is_none();
     if layers_first && let Content::Scene { scene, at, .. } = &pic.content {
       body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
     }
@@ -1070,11 +1106,9 @@ impl Review {
     };
     // Speed and output controls compete for space in the final view.
     // Always show the camera keys. Spatial views start with the full pose.
-    let expanded = self
-      .detail_scroll()
-      .camera_details
-      .get()
-      .unwrap_or(!show_post || shot.time_map.is_empty() || m.view_mode() != Mode::Camera);
+    let expanded = self.detail_scroll().camera_details.get().unwrap_or(
+      !subjects && (!show_post || shot.time_map.is_empty() || m.view_mode() != Mode::Camera),
+    );
     let header = row()
       .child(self.camera_disclosure(expanded, cam.zoom, shot.motion.is_some(), cx))
       .child(space())
@@ -1185,7 +1219,7 @@ impl Review {
       .when_some(self.shot_camera_control(id, cx), |el, c| el.child(c))
       .when(expanded, |el| el.child(camera));
     body = body.child(self.camera_panel(camera));
-    if shot.motion.is_some() {
+    if !subjects && shot.motion.is_some() {
       body = post(body, cx);
     }
     if !layers_first && let Content::Scene { scene, at, .. } = &pic.content {
@@ -1199,6 +1233,9 @@ impl Review {
           .child(self.link(&input.media, input.at, "original", cx))
           .child(field("Source time", seconds(input.at))),
       );
+    }
+    if subjects && shot.motion.is_some() {
+      body = post(body, cx);
     }
     if !show_post && !shot.post.is_empty() {
       body = body.child(self.post_details(id, &shot.post, local, false, cx));

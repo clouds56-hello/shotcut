@@ -299,8 +299,14 @@ fn open_the_uncropped_pose_or_its_framed_clip_and_follow_the_same_use_into_the_c
   app.send(json!({"op":"inspect_frame_input","id":"crossing","row":component,"at":panels["frame_inputs"]["at"]}))?;
   assert_eq!(app.ready()?["performance"], stage["performance"]);
   app.send(json!({"op":"source_back"}))?;
-  let cabin = find(&panels, "cabin", Some("panes"));
-  app.send(command(&panels, cabin))?;
+  // Back restores navigation before the movie frame necessarily arrives.
+  let restored = app.ready()?;
+  assert_eq!(
+    restored["frame_inputs"]["layers"],
+    panels["frame_inputs"]["layers"]
+  );
+  let cabin = find(&restored, "cabin", Some("panes"));
+  app.send(command(&restored, cabin))?;
   let camera = app.ready()?;
   assert_eq!(camera["source"], "detail");
   assert_eq!(camera["at"], cabin["open"]["at"]);
