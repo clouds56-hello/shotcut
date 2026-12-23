@@ -1281,3 +1281,7 @@ V1 indexed the current pair once for History and respected clip out-points for s
 Follow a nested picture into the current sequence at two window widths. Preserve the two versions, parked observer, angle, point and side of an overlap. Check the exact trim end, a freeze, a still, a retimed input, an authored hidden layer and repeated instances across sequences. A single active use links to its own time. Multiple matches reveal the inspector and leave both clocks alone. Opening a field in History keeps the source in the monitor. Verify documents after navigation.
 
 Open a filmed shot between regular path samples and mark a detail before the picture refreshes. Follow its stage and return. The overview, sample count and exact reading must agree on each visit. Use the displayed frame for the exact value. An explicit headless path request retains its own optional inspection time.
+
+### Keep the pair legible beside a source clock
+
+Keep V1's explicit comparison roles. On narrow monitors shorten published names to the revision number and include the real length of the filmed shot clock when reserving space for zoom. Keep the full identity in hover text. Retain both audio controls and the time on each side. On a full monitor restore the complete role and name. Verify a source in a revised shot with both panels, a long sequence name, two different film times, optional zoom, a proxy and a clip comparison. A pair of indistinguishable clipped titles fails even when both name hints are correct.

@@ -11,6 +11,30 @@ pub(super) fn badge(source: &ReferenceSource, reference: bool, compact: bool) ->
   }
 }
 
+/// A filmed clip has both its own time and a shot time. Shorten the
+/// published name before the extra clock can hide the revision number.
+/// Keep named comparisons, updates and working files in their own roles.
+pub(super) fn revision_tag(
+  m: &crate::model::Model,
+  source: &ReferenceSource,
+  reference: bool,
+) -> Option<String> {
+  let (id, base) = match (source, reference) {
+    (ReferenceSource::Revision { revision }, true) => (*revision, false),
+    (ReferenceSource::Base { revision }, true) => (*revision, true),
+    (ReferenceSource::Revision { .. } | ReferenceSource::Base { .. }, false) if !m.status.dirty => {
+      (m.status.base, false)
+    }
+    _ => return None,
+  };
+  let number = m.revision_number(id)?;
+  Some(if base {
+    format!("Base v{number}")
+  } else {
+    format!("v{number}")
+  })
+}
+
 /// The timeline follows the request. A/B labels belong to the two
 /// complete pictures that are on screen, including a held pair.
 pub(super) struct LensLabel {
@@ -39,20 +63,29 @@ impl LensLabel {
     proxy: bool,
     compact: bool,
     badge: &str,
+    caption: (&str, Option<&str>),
   ) -> bool {
     // Reserve room for the side badge, the name and the clock. Never
     // take away an audio control to fit a second magnification.
-    // Narrow comparisons and camera previews use a single letter.
-    // Keep the extra space for the revision, clock and lens values.
+    let (title, clock) = caption;
+    let clock_width = clock.map_or(0., |s| s.len() as f32 * 6.5);
+    let name_width = (title
+      .chars()
+      .take(12)
+      .map(|c| if c.is_ascii() { 7. } else { 12. })
+      .sum::<f32>()
+      + 3.)
+      .min(83.);
     let fixed = if compact {
-      148.
+      34.
     } else if badge.len() == 1 {
-      184.
+      52.
     } else {
-      237.
+      112.
     };
     let controls = if audio { 34. } else { 0. } + if proxy { 42. } else { 0. };
-    width >= fixed + controls + 24. + self.value.chars().count() as f32 * 6.5
+    width
+      >= fixed + clock_width + name_width + controls + 20. + self.value.chars().count() as f32 * 6.5
   }
 
   pub(super) fn width(&self, compact: bool) -> f32 {
@@ -289,5 +322,39 @@ impl Review {
             .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c))),
         )
       })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_film_clock_and_published_number_fit_before_optional_zoom() {
+    let lens = LensLabel {
+      value: "1.00×".to_owned(),
+      help: String::new(),
+    };
+    let clock = Some("Shot 00:01.635");
+    assert!(lens.fits(200., false, false, true, "B", ("v8", clock)));
+    assert!(!lens.fits(200., false, false, true, "A", ("Revision 123", clock)));
+    assert!(!lens.fits(200., true, false, true, "A", ("v7", clock)));
+    assert!(!lens.fits(200., false, true, true, "A", ("v7", clock)));
+    assert!(lens.fits(
+      410.,
+      true,
+      false,
+      false,
+      "A · Reference",
+      ("Revision 123", clock)
+    ));
+    assert!(!lens.fits(
+      200.,
+      false,
+      false,
+      true,
+      "B",
+      ("v8", Some("Shot 1:00:00.000"))
+    ));
   }
 }

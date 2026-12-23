@@ -835,16 +835,28 @@ impl Model {
       project: Arc::new(project),
     })
   }
+  pub fn revision_number(&self, at: Uuid) -> Option<usize> {
+    Some(
+      self
+        .info
+        .as_ref()?
+        .revisions
+        .iter()
+        .position(|r| r.id == at)?
+        + 1,
+    )
+  }
+
   pub fn revision_name(&self, at: Uuid) -> String {
-    if let Some(h) = &self.info {
-      if let Some((name, _)) = h.checkpoints.iter().find(|(_, id)| **id == at) {
-        return name.to_string();
-      }
-      if let Some(idx) = h.revisions.iter().position(|r| r.id == at) {
-        return format!("Revision {}", idx + 1);
-      }
+    if let Some(h) = &self.info
+      && let Some((name, _)) = h.checkpoints.iter().find(|(_, id)| **id == at)
+    {
+      return name.to_string();
     }
-    at.to_string()[..8].to_owned()
+    self.revision_number(at).map_or_else(
+      || at.to_string()[..8].to_owned(),
+      |n| format!("Revision {n}"),
+    )
   }
   pub fn selected_part(&self) -> Option<&(Id, Id)> {
     self

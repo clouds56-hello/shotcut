@@ -559,13 +559,21 @@ impl Review {
       .flex_none()
       .gap_2()
       .child(Icon::Video.draw(MINT, 16.))
-      .child(strong("Sequence", TEXT, 12.));
+      .when(!source || width >= 900. || m.sequence.is_none(), |bar| {
+        bar.child(strong("Sequence", TEXT, 12.).flex_none())
+      });
     if let Some(id) = &m.sequence {
       let name = m
         .sequence_project()
         .get(id)
         .map_or_else(|_| id.to_string(), |e| e.name.clone());
-      header = header.child(txt(name, SOFT, 12.)).child(rule());
+      header = header
+        .child(icons::hinted(
+          txt(name.clone(), SOFT, 12.),
+          "timeline-name",
+          format!("Sequence · {name}"),
+        ))
+        .child(rule());
       if let Some(cuts) = m.reference_cuts().filter(|_| !source && !m.preview_pair()) {
         header = header.child(txt(
           format!("A · {}", count_label(cuts.len(), "shot")),
@@ -580,7 +588,8 @@ impl Review {
           ));
         }
       } else {
-        header = header.child(txt(count_label(m.picture_cuts().len(), "shot"), SOFT, 11.));
+        header =
+          header.child(txt(count_label(m.picture_cuts().len(), "shot"), SOFT, 11.).flex_none());
       }
     }
     if !source && !self.mixing() && !m.reference_only() {

@@ -932,19 +932,22 @@ impl Review {
         (_, false) if m.status.dirty => self.alternatives.active_name(),
         (_, false) => m.revision_name(m.status.base),
       };
-      let choice = if reference
+      let compact = width < 650.;
+      let tag = (compact && !updating)
+        .then(|| comparison::revision_tag(m, &other.source, reference))
+        .flatten();
+      let fallback = if reference
         && let Some(id) = &m.source
         && m.plot_source().is_none()
         && m.gap_at(true, self.preview.monitor_slot(m)).is_none()
         && let Some(actual) =
           crate::model::Viewpoints::of(&other.project, id).fallback(m.view_mode())
       {
-        let fallback = match actual {
+        Some(match actual {
           Mode::Camera => "Full frame",
           Mode::Canvas => "Canvas",
           Mode::Scene => "Scene",
-        };
-        format!("{choice} · {fallback}")
+        })
       } else if reference
         && m.view_mode() == Mode::Camera
         && !m.framing_pair()
@@ -955,19 +958,25 @@ impl Review {
           .clip(id)
           .is_ok_and(|c| c.suggested_camera.is_none())
       {
-        format!("{choice} · Full frame")
+        Some("Full frame")
       } else {
-        choice
+        None
       };
+      let label = |name: &str| match fallback {
+        Some(view) => format!("{name} · {view}"),
+        None => name.to_owned(),
+      };
+      let choice = label(&choice);
+      let title = tag.as_deref().map(label).unwrap_or_else(|| choice.clone());
       let notice = self.solo_notice(reference).filter(|_| !updating);
       let title = if let Some(reason) = notice {
         if width < 585. {
           reason.to_owned()
         } else {
-          format!("{reason} · {choice}")
+          format!("{reason} · {title}")
         }
       } else {
-        choice.clone()
+        title
       };
       let title_id = if reference {
         "pane-title-a"
@@ -982,7 +991,13 @@ impl Review {
       } else {
         self.preview.shown_time(m, reference)
       };
-      let compact = width < 650.;
+      let clock = time.map(|at| {
+        if let Some((_, local)) = self.preview.shown_filming(m, reference) {
+          format!("Shot {}", elapsed(local))
+        } else {
+          elapsed(at)
+        }
+      });
       let role = comparison::badge(&other.source, reference, false);
       let listen = format!("Listen to {role} · {choice}");
       let identity = format!("{role} · {choice}");
@@ -1004,6 +1019,7 @@ impl Review {
             proxy.is_some(),
             compact,
             badge,
+            (&title, clock.as_deref()),
           )
       });
       pane = pane.child(
@@ -1044,12 +1060,7 @@ impl Review {
           ))
           .when_some(proxy, |row, label| row.child(label))
           .when_some(visible, |row, value| row.child(reading(value)))
-          .when_some(time, |row, at| {
-            let label = if let Some((_, local)) = self.preview.shown_filming(m, reference) {
-              format!("Shot {}", elapsed(local))
-            } else {
-              elapsed(at)
-            };
+          .when_some(clock, |row, label| {
             let time = mono(label, SOFT, 10.5).flex_none();
             if let Some(reading) = lens
               .as_ref()

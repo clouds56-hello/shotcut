@@ -124,6 +124,8 @@ While you inspect a source, look above the Shots track. The back arrow returns t
 
 A source can appear twice, even as two layers in one shot. Click the match count to open **Used in project** at the first match. Look for the shot numbers in mint. Other sequences, disabled layers and time ranges outside the selected frame remain available in the inspector. Only matching uses in the current sequence get a shortcut.
 
+In a narrow A/B view, **v7** means revision 7. Hover the letter or the name for the full identity. A filmed selection shows the shot time above the image. Its own clock stays below. When space is tight, hover the time to check camera zoom.
+
 In A/B, **Source · Frame size** means the open item has a different canvas. **Input · Frame size** means an input to it has a different canvas. Click the history icon beside the field to see the two settings without moving either clock. A number after the field counts other differences on that object. **Source unchanged** covers the item and its saved inputs. The camera above it can still move or refocus. **Shot changed** covers picture changes anywhere in that placement. The two indicators describe saved settings. Preview switches, occlusion and the pixels at one instant can tell a different story.
 
 ### Return from a rebuilt scene
