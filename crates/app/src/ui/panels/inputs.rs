@@ -13,15 +13,15 @@ pub(super) fn water_fields(panel: Div, fit: Option<review_core::WaterCalibration
       },
     ))
     .child(field(
-      "Half-angle F / R",
+      "Max angle F / R",
       format!(
         "{:.1}° / {:.1}°",
-        model.front.edge_degrees - model.margin_degrees,
-        model.rear.edge_degrees - model.margin_degrees
+        model.front.limit().water_degrees - model.margin_degrees,
+        model.rear.limit().water_degrees - model.margin_degrees
       ),
     ))
     .child(field(
-      "Gap per side",
+      "Min. gap per side",
       format!("≈ {:.1}°", model.gap_degrees()),
     ))
 }

@@ -4,7 +4,8 @@
 use super::{Content, Id, Picture};
 use review_core::Camera;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Look {
   pub placement: Option<Id>,
   pub shot: Id,

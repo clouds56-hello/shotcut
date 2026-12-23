@@ -23,10 +23,17 @@ pub enum Stitch {
   Water,
 }
 
-/// A symmetric fit about one optical axis. If t is the off-axis angle
-/// measured with the dry lens in quarter turns, the ray in water is
-/// t * (center_scale + (edge_degrees / 90 - center_scale) * t²).
-/// Keep this separate from the factory intrinsics and the framing camera.
+/// A second angular observation beyond the 90 degree dry calibration.
+/// A square sensor can still cut off part of this ring along its sides.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaterRim {
+  pub sensor_degrees: f64,
+  pub water_degrees: f64,
+}
+
+/// A rotationally symmetric map from a factory ray to its direction in
+/// water. The optical axis and the taking camera are independent.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaterLens {
@@ -34,17 +41,57 @@ pub struct WaterLens {
   pub center_scale: f64,
   /// Angle in water at the 90 degree dry-lens radius.
   pub edge_degrees: f64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub rim: Option<WaterRim>,
 }
 
 impl WaterLens {
-  fn valid(self) -> bool {
+  pub fn limit(self) -> WaterRim {
+    self.rim.unwrap_or(WaterRim {
+      sensor_degrees: 90.,
+      water_degrees: self.edge_degrees,
+    })
+  }
+
+  /// Odd polynomial in quarter turns. The cubic interpolates the center
+  /// slope and the 90 degree measurement. A fifth-order term through a
+  /// measured outer ray lets a lens use real pixels outside this circle.
+  pub fn coefficients(self) -> [f64; 3] {
     let a = self.center_scale;
-    let edge = self.edge_degrees / 90.;
-    // The derivative is linear in t². Checking both endpoints
-    // guarantees one inverse throughout the trusted portion.
-    (0.4..=1.1).contains(&a)
-      && (35.0..=90.).contains(&self.edge_degrees)
-      && (0.2..=1.6).contains(&(3. * edge - 2. * a))
+    let first = self.edge_degrees / 90. - a;
+    let c = self.rim.map_or(0., |rim| {
+      let x = (rim.sensor_degrees / 90.).powi(2);
+      (rim.water_degrees / rim.sensor_degrees - a - x * first) / (x * (x - 1.))
+    });
+    [a, first - c, c]
+  }
+
+  fn valid(self) -> bool {
+    let limit = self.limit();
+    if !(0.4..=1.1).contains(&self.center_scale)
+      || !(35.0..=90.).contains(&self.edge_degrees)
+      || self.rim.is_some_and(|r| {
+        !(91.0..=125.).contains(&r.sensor_degrees)
+          || !(self.edge_degrees..=90.).contains(&r.water_degrees)
+      })
+    {
+      return false;
+    }
+    let [a, b, c] = self.coefficients();
+    // The derivative is a quadratic in the squared angle. Check its
+    // interior extremum too, so every accepted ray has one inverse.
+    let xmax = (limit.sensor_degrees / 90.).powi(2);
+    let slope_ok = |x: f64| (0.2..=1.6).contains(&(a + x * (3. * b + 5. * c * x)));
+    if !slope_ok(0.) || !slope_ok(xmax) {
+      return false;
+    }
+    if c != 0. {
+      let vertex = -3. * b / (10. * c);
+      if (0.0..xmax).contains(&vertex) && !slope_ok(vertex) {
+        return false;
+      }
+    }
+    true
   }
 }
 
@@ -64,6 +111,7 @@ impl Default for WaterCalibration {
     let lens = WaterLens {
       center_scale: 0.8,
       edge_degrees: 72.,
+      rim: None,
     };
     Self {
       rear: lens,
@@ -76,12 +124,19 @@ impl WaterCalibration {
   pub fn valid(self) -> bool {
     self.rear.valid()
       && self.front.valid()
-      && (0.0..self.front.edge_degrees.min(self.rear.edge_degrees)).contains(&self.margin_degrees)
+      && (0.0
+        ..self
+          .front
+          .limit()
+          .water_degrees
+          .min(self.rear.limit().water_degrees))
+        .contains(&self.margin_degrees)
   }
-  /// Nominal gap at each junction of two opposite optical axes.
-  /// The shader uses each measured axis independently.
+  /// Minimum gap assuming opposed axes. The pixel shader also checks
+  /// the rectangular bounds of each sensor, so this can vary by bearing.
   pub fn gap_degrees(self) -> f64 {
-    180. - self.front.edge_degrees - self.rear.edge_degrees + 2. * self.margin_degrees
+    180. - self.front.limit().water_degrees - self.rear.limit().water_degrees
+      + 2. * self.margin_degrees
   }
 }
 

@@ -180,7 +180,7 @@ impl Projector {
     );
     let capture = eyes.capture;
     let rays = capture.rays(camera, view.horizon, w, tangent)?;
-    let mut params = [[0_f32; 4]; 15];
+    let mut params = [[0_f32; 4]; 16];
     params[0] = [
       w as f32 * 0.5,
       h as f32 * 0.5,
@@ -193,18 +193,26 @@ impl Projector {
       let fit = water.unwrap_or_default();
       ensure!(fit.valid(), "invalid underwater lens fit");
       let wet = |model: WaterLens| {
-        let limit = (model.edge_degrees - fit.margin_degrees).to_radians();
-        let cubic =
-          (model.edge_degrees / 90. - model.center_scale) / std::f64::consts::FRAC_PI_2.powi(2);
+        let limit = (model.limit().water_degrees - fit.margin_degrees).to_radians();
+        let [a, b, c] = model.coefficients();
+        let quarter = std::f64::consts::FRAC_PI_2;
         [
-          model.center_scale as f32,
-          cubic as f32,
+          a as f32,
+          (b / quarter.powi(2)) as f32,
+          (c / quarter.powi(4)) as f32,
           limit.cos() as f32,
-          0.,
         ]
       };
       params[13] = wet(fit.rear);
       params[14] = wet(fit.front);
+      // A circular cap can extend outside a square sensor. Keep the
+      // complete bilinear footprint on both original textures.
+      params[15] = [
+        fit.rear.limit().sensor_degrees.to_radians() as f32,
+        fit.front.limit().sensor_degrees.to_radians() as f32,
+        0.5 / input.texture.width() as f32,
+        0.,
+      ];
     }
     let buffer = gpu
       .device

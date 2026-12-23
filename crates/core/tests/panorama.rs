@@ -124,3 +124,42 @@ fn a_recording_fit_follows_trims_and_can_be_inspected_in_air() -> Result<(), Err
   }
   Ok(())
 }
+
+#[test]
+fn extended_lenses_interpolate_both_measured_angles_without_folding() {
+  let mut fit = WaterCalibration::default();
+  fit.front.rim = Some(WaterRim {
+    sensor_degrees: 110.,
+    water_degrees: 83.,
+  });
+  assert!(fit.valid());
+  let [a, b, c] = fit.front.coefficients();
+  let curve = |dry: f64| {
+    let x = (dry / 90.).powi(2);
+    dry * (a + x * (b + c * x))
+  };
+  assert!((curve(90.) - 72.).abs() < 1e-10);
+  assert!((curve(110.) - 83.).abs() < 1e-10);
+  assert_eq!(fit.gap_degrees(), 25.);
+  for (dry, water) in [
+    (90., 80.),
+    (91., 86.),
+    (109., 71.),
+    (115., 73.),
+    (180., 85.),
+  ] {
+    fit.front.rim = Some(WaterRim {
+      sensor_degrees: dry,
+      water_degrees: water,
+    });
+    assert!(!fit.valid(), "invalid outer ray {dry} to {water}");
+  }
+  fit.front.rim = None;
+  assert_eq!(fit, WaterCalibration::default());
+  assert!(
+    serde_json::to_value(fit.front)
+      .unwrap()
+      .get("rim")
+      .is_none()
+  );
+}

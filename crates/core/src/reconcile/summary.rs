@@ -152,14 +152,24 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
         if has_audio { "Audio" } else { "Silent" },
         water.map_or_else(
           || "Air".to_owned(),
-          |fit| format!(
-            "Water · front {} / {}° · rear {} / {}° · margin {}°",
-            fit.front.center_scale,
-            fit.front.edge_degrees,
-            fit.rear.center_scale,
-            fit.rear.edge_degrees,
-            fit.margin_degrees
-          )
+          |fit| {
+            let describe = |lens: crate::WaterLens| {
+              let mut text = format!("{} / {}°", lens.center_scale, lens.edge_degrees);
+              if let Some(rim) = lens.rim {
+                text.push_str(&format!(
+                  " · {}° → {}°",
+                  rim.sensor_degrees, rim.water_degrees
+                ));
+              }
+              text
+            };
+            format!(
+              "Water · front {} · rear {} · margin {}°",
+              describe(fit.front),
+              describe(fit.rear),
+              fit.margin_degrees
+            )
+          }
         )
       ),
       MediaKind::Video {

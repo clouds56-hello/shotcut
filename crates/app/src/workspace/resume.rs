@@ -65,6 +65,8 @@ pub(super) struct Resume {
   reference_outgoing: Option<Id>,
   #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
   shot_loops: std::collections::BTreeMap<Id, Id>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  look: Option<crate::model::Look>,
   visibility: Visibility,
   clip_view: ClipView,
   table_space: TableSpace,
@@ -110,6 +112,7 @@ impl Resume {
         None
       },
       shot_loops: m.navigation.shot_loops.clone(),
+      look: m.look.clone(),
       visibility: m.visibility.clone(),
       clip_view: m.clip_view,
       table_space: m.table_space,
@@ -222,6 +225,15 @@ impl Resume {
     }
     m.navigation.shot_loops = self.shot_loops;
     m.reconcile_shot_loop();
+    // This inspection belongs only to the checked handoff. A normal
+    // workspace open or a new working token uses the saved taking lens.
+    m.look = self.look.filter(|look| {
+      look.camera.panorama().is_some()
+        && look
+          .camera
+          .checked_panorama(&look.shot, look.camera.projection)
+          .is_ok()
+    });
     m.visibility = self.visibility;
     m.visibility.reconcile(&m.project);
     m.clip_view = self.clip_view;
@@ -259,6 +271,7 @@ impl Resume {
       && r.alignment_pinned == m.alignment_pinned
       && r.reference.as_ref().map(|a| &a.source) == self.reference.as_ref()
       && r.clip_view == self.clip_view
+      && r.look == m.look
       && r.visibility == self.visibility
       && r
         .scene_lanes

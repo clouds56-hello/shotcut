@@ -182,3 +182,51 @@ fn uncovered_directions_follow_each_optical_axis_and_never_crossfade() -> Result
   assert_eq!(air.rgba, show(90., Stitch::Air, None)?.rgba);
   Ok(())
 }
+
+#[test]
+fn the_corner_of_a_sensor_only_recovers_real_pixels() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let eye = renderer.gpu().upload(
+    Size {
+      width: 64,
+      height: 64,
+    },
+    &[255; 64 * 64 * 4],
+  )?;
+  let mut rig = capture();
+  rig.front.focal = [0.3; 2];
+  let source = Input::dual_fisheye(eye.clone(), eye, rig)?;
+  let mut fit = WaterCalibration::default();
+  let mut p = shot();
+  let mut center = |yaw, pitch, fit| {
+    let Content::Panorama { water, .. } = &mut p.content else {
+      unreachable!()
+    };
+    *water = Some(fit);
+    p.camera.yaw = yaw;
+    p.camera.pitch = pitch;
+    p.camera.projection = Projection::Panorama(Panorama {
+      stitch: Stitch::Water,
+      ..Default::default()
+    });
+    let image = renderer.render(&p, p.size, &mut |_, _| Ok(source.clone()))?;
+    Ok::<_, anyhow::Error>(renderer.capture(&image)?.pixel(80, 45).to_vec())
+  };
+  // Equal off-axis angles hit different parts of the square image.
+  // The diagonal ray below fits where its horizontal counterpart clips.
+  let t = 80_f64.to_radians();
+  let yaw = (t.sin() / 2_f64.sqrt()).atan2(t.cos()).to_degrees();
+  let pitch = (t.sin() / 2_f64.sqrt()).asin().to_degrees();
+  let gap = [0, 0, 0, 255];
+  assert_eq!(center(yaw, pitch, fit)?, gap);
+  fit.front.rim = Some(WaterRim {
+    sensor_degrees: 105.,
+    water_degrees: 84.,
+  });
+  assert_eq!(center(yaw, pitch, fit)?, [255; 4]);
+  assert_eq!(center(80., 0., fit)?, gap);
+  assert_eq!(center(74., 0., fit)?, [255; 4]);
+  fit.margin_degrees = 5.;
+  assert_eq!(center(yaw, pitch, fit)?, gap);
+  Ok(())
+}
