@@ -1,6 +1,8 @@
 use super::*;
 use review_core::Time;
 
+#[path = "frame_inputs/artwork.rs"]
+mod artwork;
 #[path = "frame_inputs/changes.rs"]
 mod changes;
 #[path = "frame_inputs/outline.rs"]

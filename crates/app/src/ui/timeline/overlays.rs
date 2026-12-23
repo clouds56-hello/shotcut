@@ -350,7 +350,7 @@ impl Review {
       .overflow_hidden()
       .when(!visible, |row| row.opacity(0.45));
     let picture = match self.preview.tile(&tile) {
-      Some(Ok(sample)) => picture.child(monitor::still(sample.clone())),
+      Some(Ok(sample)) => picture.child(monitor::still(sample.image.clone())),
       Some(Err(_)) => picture.child(Icon::Hidden.draw(AMBER, 14.)),
       None => picture.child(div().size_full()),
     };

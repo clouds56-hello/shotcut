@@ -111,7 +111,7 @@ impl Review {
           .bg(rgb(if wide { 0x191d23 } else { DARK }))
           .justify_center();
         let image = match self.preview.tile(key) {
-          Some(Ok(sample)) => sample,
+          Some(Ok(sample)) => &sample.image,
           Some(Err(_)) => return frame.child(Icon::Hidden.draw(AMBER, 14.)),
           None => return frame,
         };

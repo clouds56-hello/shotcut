@@ -618,7 +618,13 @@ impl Review {
     if let Some(id) = &self.model.source {
       ids.push(id.clone());
     }
-    self.preview.thumbnails(&self.model, ids, samples, invalid);
+    self.preview.thumbnails(
+      &self.model,
+      ids,
+      samples,
+      |tile| self.inspector_thumbnails.needs_artwork(tile),
+      invalid,
+    );
   }
   fn update_live_waveforms(&mut self, sequence: bool, source: bool) {
     let m = &self.model;

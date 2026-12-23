@@ -1,5 +1,6 @@
 //! A temporary view over one displayed sample. Keep browsing independent
 //! of how many times each recording occurs in the picture.
+mod artwork;
 use super::*;
 use crate::library::frames::{Item, Outline, occurrence, row_height};
 use crate::preview::{FrameInput, InputRole};
@@ -336,11 +337,7 @@ impl Review {
       0.
     };
     let thumb = if pictorial {
-      if let Some(at) = row_data.at {
-        self.sample_thumbnail(id, at, tw, tw * 0.6)
-      } else {
-        self.inspector_thumbnail(id, tw, tw * 0.6)
-      }
+      self.frame_artwork(row_data, &path, &entry.name, tw)
     } else {
       self.thumbnail(id, tw, tw * 0.6)
     };

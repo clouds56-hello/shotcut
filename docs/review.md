@@ -404,7 +404,9 @@ Click a name or thumbnail to pause and inspect that input at its own time. Use t
 
 If you leave **Original**, **Suggestion** or a clip framing comparison to inspect an input, the input may only have one view. Go back to recover the pair at the previous time. Each step remembers its own comparison. A lens change made while you were away appears when you return. If a linked shot keeps both panes open and you close them with **B**, they stay closed on return.
 
-Moving thumbnails can reuse nearby pictures. Pause to request the exact sample. The list follows enabled inputs, including animated controllers and active sound placements. It does not measure pixel coverage or audibility.
+A magnifier marks a small drawing enlarged in the list. Pause and hover over its thumbnail to see the whole input. The mint box shows which part of its canvas is in the thumbnail. The main picture and timeline keep the original framing.
+
+Moving thumbnails can reuse nearby pictures. Pause to request the exact sample. The list follows enabled inputs, including animated controllers and active sound placements. A thumbnail describes its own input before other layers cover it. An active sound can be silent.
 
 ## Distinguish the input from its placements
 

@@ -10,7 +10,7 @@ use review_media::{
   Engine, FrameTimes, MediaRoot, MonitorStyle, MonitorTarget, PreviewInputs, PreviewSurface,
   ProxyFiles,
 };
-use review_render::{Guides, Observer};
+use review_render::{AlphaBounds, Guides, Observer};
 use std::{
   borrow::Cow,
   collections::{BTreeMap, VecDeque},
@@ -40,7 +40,14 @@ use files::FileTiles;
 pub use waveform::{TrackWave, Waveform};
 
 pub type ColorReading = std::result::Result<Arc<review_render::ColorReport>, String>;
-pub type Image = std::result::Result<Still, String>;
+pub type Image = std::result::Result<Thumbnail, String>;
+
+/// Coverage belongs to this cached sample and expires with it.
+/// Full monitor pictures carry no thumbnail metadata.
+pub struct Thumbnail {
+  pub image: Still,
+  pub artwork: Option<AlphaBounds>,
+}
 
 pub struct MonitorError {
   pub message: String,
@@ -614,11 +621,19 @@ impl<'a> ModelTile<'a> {
   }
 }
 
+/// The same tile can be visible on the timeline and in the input list.
+/// Keep one cached surface. A paused list may request its alpha bounds.
+#[derive(Clone, Eq, PartialEq)]
+struct ThumbnailRequest {
+  tile: Tile,
+  artwork: bool,
+}
+
 struct Thumbs {
   project: Arc<Project>,
   reference: Option<Arc<Project>>,
   epoch: u64,
-  todo: VecDeque<Tile>,
+  todo: VecDeque<ThumbnailRequest>,
 }
 
 fn thumbnail(
@@ -627,21 +642,25 @@ fn thumbnail(
   Tile {
     id, layer, time, ..
   }: &Tile,
-) -> Result<Still> {
+  artwork: bool,
+) -> Result<Thumbnail> {
   let t = p.duration(id)?.unwrap_or_default();
   let at = time.unwrap_or_else(|| t.portion(1, 2).unwrap_or_default());
   if let Ok(seq) = p.sequence(id) {
     let size = fit(seq.size, 224);
     let rendered = engine.render(p, &p.frame(id, at)?, size)?;
-    return Ok(Still {
-      solo: None,
-      details: None,
-      inputs: engine.preview_inputs(),
-      color: None,
-      timing: None,
-      surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
-      size,
-      overlay: Overlay::None,
+    return Ok(Thumbnail {
+      artwork: None,
+      image: Still {
+        solo: None,
+        details: None,
+        inputs: engine.preview_inputs(),
+        color: None,
+        timing: None,
+        surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+        size,
+        overlay: Overlay::None,
+      },
     });
   }
   let picture = match layer {
@@ -651,19 +670,31 @@ fn thumbnail(
   };
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
-  Ok(Still {
-    solo: None,
-    details: None,
-    inputs: engine.preview_inputs(),
-    color: None,
-    timing: None,
-    surface: if p.shot(id).is_ok() {
-      engine.display.preview(engine.renderer.gpu(), &rendered)?
+  let display = |gpu: &review_render::Gpu| {
+    if p.shot(id).is_ok() {
+      engine.display.preview(gpu, &rendered)
     } else {
-      engine.display.inspect(engine.renderer.gpu(), &rendered)?
+      engine.display.inspect(gpu, &rendered)
+    }
+  };
+  let (surface, artwork) = if artwork {
+    let (image, bounds) = engine.renderer.alpha_bounds_during(&rendered, display);
+    (image?, bounds.ok())
+  } else {
+    (display(engine.renderer.gpu())?, None)
+  };
+  Ok(Thumbnail {
+    artwork,
+    image: Still {
+      solo: None,
+      details: None,
+      inputs: engine.preview_inputs(),
+      color: None,
+      timing: None,
+      surface,
+      size,
+      overlay: Overlay::None,
     },
-    size,
-    overlay: Overlay::None,
   })
 }
 
@@ -900,7 +931,7 @@ fn run(
         reference,
       })
     } else if let Some(queue) = &mut thumbs
-      && let Some(id) = queue.todo.pop_front()
+      && let Some(ThumbnailRequest { tile: id, artwork }) = queue.todo.pop_front()
     {
       task = if id.time.is_some() {
         trace::Task::Strip
@@ -918,9 +949,9 @@ fn run(
       let image = project
         .and_then(|p| {
           if id.time.is_none() && p.clip(&id.id).is_err() && p.shot(&id.id).is_err() {
-            engine.with_originals(|engine| thumbnail(engine, p, &id))
+            engine.with_originals(|engine| thumbnail(engine, p, &id, artwork))
           } else {
-            thumbnail(&mut engine, p, &id)
+            thumbnail(&mut engine, p, &id, artwork)
           }
         })
         .map_err(format_error);
@@ -976,7 +1007,7 @@ pub struct Preview {
   pub thumbs: BTreeMap<Id, Image>,
   pub strip: BTreeMap<Tile, Image>,
   pub files: FileTiles,
-  pub wants: Vec<Tile>,
+  wants: Vec<ThumbnailRequest>,
   strip_reference: std::sync::Weak<Project>,
   pub pending: usize,
   pub error: Option<String>,
@@ -1334,6 +1365,7 @@ impl Preview {
     m: &Model,
     ids: Vec<Id>,
     samples: Vec<Tile>,
+    artwork: impl Fn(&Tile) -> bool,
     invalid: Option<&std::collections::BTreeSet<Id>>,
   ) {
     let reference = m
@@ -1350,6 +1382,10 @@ impl Preview {
       .map(|id| Tile::live(id, None))
       .chain(samples)
       .filter(|tile| seen.insert(tile.clone()))
+      .map(|tile| ThumbnailRequest {
+        artwork: artwork(&tile),
+        tile,
+      })
       .collect();
     if !changed
       && invalid.is_none_or(|ids| !seen.iter().any(|tile| ids.contains(&tile.id)))
@@ -1374,13 +1410,20 @@ impl Preview {
     let todo: VecDeque<_> = self
       .wants
       .iter()
-      .filter(|tile| {
+      .filter(|request| {
+        let tile = &request.tile;
         let project = if tile.reference {
           reference.as_deref()
         } else {
           Some(m.project.as_ref())
         };
-        self.tile(tile).is_none()
+        // Retain the displayed sample while upgrading its metadata.
+        let needed = match self.tile(tile) {
+          None => true,
+          Some(Ok(still)) => request.artwork && still.artwork.is_none(),
+          Some(Err(_)) => false,
+        };
+        needed
           && project.is_some_and(|p| {
             model::is_picture(p, &tile.id) || (tile.time.is_some() && p.sequence(&tile.id).is_ok())
           })
@@ -1399,7 +1442,12 @@ impl Preview {
   /// Reuse the first queued sample during playback even if decoding has
   /// not finished. A changing requested instant would cancel every batch.
   pub fn queued_sample(&self, key: &Tile) -> Option<Time> {
-    self.wants.iter().find(|t| t.same_subject(key))?.time
+    self
+      .wants
+      .iter()
+      .map(|r| &r.tile)
+      .find(|t| t.same_subject(key))?
+      .time
   }
 
   pub fn nearest(&self, key: &Tile) -> Option<(&Tile, &Image)> {

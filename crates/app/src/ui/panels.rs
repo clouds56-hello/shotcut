@@ -13,7 +13,7 @@ mod usage;
 
 use super::*;
 use crate::preview::{ModelTile, Tile, TileLayer};
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 /// Show the selected layer in long inspectors once, then leave scrolling
 /// under the reviewer's control as time or an agent edit changes the pose.
@@ -137,10 +137,10 @@ impl Review {
 /// independent scroll ranges, clipping masks and sets of requested frames.
 #[derive(Default)]
 pub struct VisibleThumbnails {
-  visible: Rc<RefCell<BTreeSet<Tile>>>,
-  scheduled: BTreeSet<Tile>,
+  visible: Rc<RefCell<BTreeMap<Tile, bool>>>,
+  scheduled: BTreeMap<Tile, bool>,
   #[cfg(feature = "visual-tests")]
-  links: Rc<RefCell<std::collections::BTreeMap<String, [f32; 2]>>>,
+  links: Rc<RefCell<BTreeMap<String, [f32; 2]>>>,
 }
 
 impl VisibleThumbnails {
@@ -151,11 +151,19 @@ impl VisibleThumbnails {
   }
 
   pub(super) fn observe(&self, tile: Tile, thumbnail: Div) -> Div {
+    self.observe_sample(tile, thumbnail, false)
+  }
+
+  fn observe_sample(&self, tile: Tile, thumbnail: Div, artwork: bool) -> Div {
     let visible = self.visible.clone();
     thumbnail.on_children_prepainted(move |children, window, _| {
       let clip = window.content_mask().bounds;
       if children.iter().any(|bounds| clip.intersects(bounds)) {
-        visible.borrow_mut().insert(tile.clone());
+        visible
+          .borrow_mut()
+          .entry(tile.clone())
+          .and_modify(|inspect| *inspect |= artwork)
+          .or_insert(artwork);
       }
     })
   }
@@ -164,14 +172,31 @@ impl VisibleThumbnails {
   pub fn status(&self, preview: &crate::preview::Preview) -> serde_json::Value {
     let visible = self.visible.borrow();
     let ready = visible
-      .iter()
+      .keys()
       .filter(|tile| matches!(preview.tile(tile), Some(Ok(_))))
       .count();
     let samples = visible
-      .iter()
+      .keys()
       .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer.as_ref().map(TileLayer::id), "branch":matches!(tile.layer,Some(TileLayer::Branch(_))), "time":tile.time, "reference":tile.reference}))
       .collect::<Vec<_>>();
-    serde_json::json!({"visible":visible.len(),"ready":ready,"links":*self.links.borrow(),"samples":samples})
+    let artwork = visible
+      .iter()
+      .filter(|(_, want)| **want)
+      .map(|(tile, _)| {
+        let bounds = preview.tile(tile).and_then(|p| p.as_ref().ok())?.artwork?;
+        let rect = match bounds {
+          review_render::AlphaBounds::Empty => serde_json::json!([]),
+          review_render::AlphaBounds::Rect {
+            left,
+            top,
+            right,
+            bottom,
+          } => serde_json::json!([left, top, right, bottom]),
+        };
+        Some(serde_json::json!({"id":tile.id,"at":tile.time,"rect":rect}))
+      })
+      .collect::<Vec<_>>();
+    serde_json::json!({"artwork":artwork,"visible":visible.len(),"ready":ready,"links":*self.links.borrow(),"samples":samples})
   }
 
   #[cfg(feature = "visual-tests")]
@@ -195,7 +220,11 @@ impl VisibleThumbnails {
 
   pub fn schedule(&mut self, samples: &mut Vec<Tile>) {
     self.scheduled.clone_from(&self.visible.borrow());
-    samples.extend(self.scheduled.iter().cloned());
+    samples.extend(self.scheduled.keys().cloned());
+  }
+
+  pub fn needs_artwork(&self, tile: &Tile) -> bool {
+    self.scheduled.get(tile) == Some(&true)
   }
 }
 
@@ -281,10 +310,14 @@ impl Review {
     self.detail_tile(tile, width, height)
   }
 
+  fn moving_thumbnails(&self) -> bool {
+    self.transport.playing() || matches!(self.drag, Some(Drag::Scrub { .. }))
+  }
+
   fn detail_tile(&self, mut tile: Tile, width: f32, height: f32) -> Div {
     // History links to a fixed sequence instant need their exact sample
     // even while the playhead moves. A transition follows it on either side.
-    let moving = (self.transport.playing() || matches!(self.drag, Some(Drag::Scrub { .. })))
+    let moving = self.moving_thumbnails()
       && if tile.reference {
         self
           .model
@@ -330,7 +363,7 @@ impl Review {
       .rounded(px(3.))
       .overflow_hidden();
     let content = match still {
-      Some(Ok(still)) => base.child(monitor::still(still.clone())),
+      Some(Ok(sample)) => base.child(monitor::still(sample.image.clone())),
       Some(Err(_)) => base.child(Icon::Hidden.draw(AMBER, 13.)),
       None if moving && !tile.reference && tile.layer.is_none() => {
         self.thumbnail(&tile.id, width, height)
@@ -359,7 +392,7 @@ impl Review {
       .overflow_hidden();
     if let Some(frame) = self.preview.tile(tile) {
       return match frame {
-        Ok(still) => base.child(monitor::still(still.clone())),
+        Ok(sample) => base.child(monitor::still(sample.image.clone())),
         Err(_) => base.child(Icon::Hidden.draw(AMBER, 16.)),
       };
     }
