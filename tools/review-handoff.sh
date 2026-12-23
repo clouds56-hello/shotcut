@@ -14,6 +14,46 @@ review_target_ready() {
   [ -z "$prior" ] || clean_review_checkout
 }
 
+# Compare the full reference inside jq. A filename or a private annotation
+# must never reach an argument list or the launcher output. The saved
+# selection can differ from the poll taken before requesting the handoff.
+review_view_status() {
+  local receipt=$1 workspace=$2
+  local -a saved=(--argjson saved '[]')
+  if [ -n "$receipt" ]; then
+    [ -f "$workspace" ] && [ ! -L "$workspace" ] || return 1
+    saved=(--slurpfile saved "$workspace")
+  fi
+  jq -ce "${saved[@]}" --argjson receipt "${receipt:-null}" '
+    select(.ok == true) | .data | $saved[0].resume as $resume |
+    {build,process_id,update_supported,update_instance,offscreen,ready,visible,
+      width,height,working_id,project_id,token,at,sequence,source,mode,zoom,timeline_start,
+      revision_numbers,dirty,
+      plot:(has("mode") and .mode == null and .source != null and .view_modes == []),
+      comparison_restored:($receipt != null and ($saved | length) == 1 and
+        $resume.handoff == $receipt and $resume.token == .token and
+        $resume.sequence_at == .sequence_at and
+        ($resume | has("reference")) and has("reference") and
+        $resume.reference == .reference and
+        (.source != null or .reference == null or $resume.alignment == .alignment))}'
+}
+
+verify_review_resume() {
+  jq -e --argjson old "$1" '.comparison_restored == true and
+    .process_id != $old.process_id and .working_id == $old.working_id and
+    .project_id == $old.project_id and .token == $old.token and
+    .sequence == $old.sequence and .at == $old.at and .source == $old.source and
+    (.mode == $old.mode or (.plot and $old.mode == "camera")) and
+    .zoom == $old.zoom and .timeline_start == $old.timeline_start' >/dev/null
+}
+
+review_version_summary() {
+  jq -r 'select((.revision_numbers.reference | type) == "number" and
+    (.revision_numbers.working_base | type) == "number") |
+    "Reference revision \(.revision_numbers.reference). Working base \(.revision_numbers.working_base)" +
+    (if .dirty then " with edits." else "." end)'
+}
+
 # A busy window can miss a read while the private directory remains
 # leased. Only repeat a status read. Handoffs have their own receipt.
 read_review_view() {

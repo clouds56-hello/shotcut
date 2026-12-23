@@ -19,20 +19,25 @@ pub(super) fn revision_tag(
   source: &ReferenceSource,
   reference: bool,
 ) -> Option<String> {
-  let (id, base) = match (source, reference) {
-    (ReferenceSource::Revision { revision }, true) => (*revision, false),
-    (ReferenceSource::Base { revision }, true) => (*revision, true),
-    (ReferenceSource::Revision { .. } | ReferenceSource::Base { .. }, false) if !m.status.dirty => {
-      (m.status.base, false)
-    }
-    _ => return None,
-  };
-  let number = m.revision_number(id)?;
-  Some(if base {
-    format!("Base v{number}")
+  let number = if reference {
+    source.revision_number(m)?
+  } else if !m.status.dirty
+    && matches!(
+      source,
+      ReferenceSource::Revision { .. } | ReferenceSource::Base { .. }
+    )
+  {
+    m.revision_number(m.status.base)?
   } else {
-    format!("v{number}")
-  })
+    return None;
+  };
+  Some(
+    if reference && matches!(source, ReferenceSource::Base { .. }) {
+      format!("Base v{number}")
+    } else {
+      format!("v{number}")
+    },
+  )
 }
 
 /// The timeline follows the request. A/B labels belong to the two

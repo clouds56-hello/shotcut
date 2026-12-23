@@ -104,6 +104,15 @@ pub enum ReferenceSource {
 }
 
 impl ReferenceSource {
+  /// Only a snapshot or the recorded working base represents a particular
+  /// revision. A delivery, note or other working file has its own identity.
+  pub fn revision_number(&self, model: &Model) -> Option<usize> {
+    match self {
+      Self::Revision { revision } | Self::Base { revision } => model.revision_number(*revision),
+      _ => None,
+    }
+  }
+
   /// A monitor variant derived from the working edit has no history
   /// of its own and cannot supply a separate sequence or folder list.
   pub fn is_preview(&self) -> bool {

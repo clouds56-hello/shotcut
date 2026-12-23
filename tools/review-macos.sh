@@ -52,8 +52,7 @@ current_bundle || fail_review "The installed app is not the selected build."
 
 read_viewer() {
   "$bin/review-agent" --socket "$socket" '{"op":"view"}' |
-    jq -ce 'select(.ok) | .data | {build,process_id,update_supported,update_instance,offscreen,ready,visible,
-      width,height,working_id,project_id,token,at,sequence,source,mode,zoom,timeline_start}'
+    review_view_status "${handoff:-}" local/v2/current.workspace
 }
 
 # A stale socket is reclaimed only by the installed endpoint's owner.
@@ -67,6 +66,7 @@ prior=$(read_review_owner) ||
   fail_review "Cannot confirm the installed viewer's state. Left the current window alone."
 if [ -n "$prior" ]; then
   if jq -e --arg build "$revision" '.build == $build' <<<"$prior" >/dev/null; then
+    review_version_summary <<<"$prior"
     printf 'Already running Clip Review V2 (%s). Kept the same process.\n' "$revision"
     exit 0
   fi
@@ -140,11 +140,7 @@ for ((attempt=0; attempt<300; attempt++)); do
     jq -e --arg build "$revision" --argjson pid "$launched" '.build == $build and .process_id == $pid and .offscreen == false and .ready == true' \
       <<<"$view" >/dev/null; then
     if [ -n "$handoff" ]; then
-      jq -e --argjson old "$handoff" '.process_id != $old.process_id and
-        .working_id == $old.working_id and .project_id == $old.project_id and
-        .token == $old.token and .sequence == $old.sequence and .at == $old.at and
-        .source == $old.source and .mode == $old.mode and .zoom == $old.zoom and
-        .timeline_start == $old.timeline_start' <<<"$view" >/dev/null ||
+      verify_review_resume "$handoff" <<<"$view" ||
         fail_review "The new build is running but the session changed. Inspect the viewer."
     fi
     unlink "$log"
@@ -152,6 +148,7 @@ for ((attempt=0; attempt<300; attempt++)); do
     # exits. Drop the installation lock before keeping the session open.
     trap - EXIT
     rmdir "$control/updating"
+    review_version_summary <<<"$view"
     printf 'Running Clip Review V2 (%s). Verified the private connection.\n' "$revision"
     if "$wait_for_viewer"; then
       wait "$launched"

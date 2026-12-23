@@ -182,3 +182,48 @@ END
     "#,
   );
 }
+
+#[test]
+fn the_same_clock_and_pane_count_can_hide_a_different_comparison() {
+  run(
+    r#"
+    receipt='{"process_id":22,"working_id":"work","project_id":"fixture","token":"current","at":{"ticks":4,"scale":1},"sequence":"cut","source":null,"mode":"camera","zoom":1,"timeline_start":0}'
+    view=$(jq -c '{ok:true,data:(.+{process_id:23,sequence_at:.at,sides:2,reference:{kind:"revision",revision:"earlier"},alignment:"shot",revision_numbers:{reference:2,working_base:8},dirty:true})}' <<<"$receipt")
+    save() {
+      jq --argjson receipt "$receipt" '.data|{resume:{handoff:$receipt,token,sequence_at,reference,alignment}}' >check.workspace
+    }
+    restored() {
+      review_view_status "$receipt" check.workspace | verify_review_resume "$receipt"
+    }
+    save <<<"$view"
+    restored <<<"$view"
+    summary=$(review_view_status "$receipt" check.workspace <<<"$view" | review_version_summary)
+    [ "$summary" = "Reference revision 2. Working base 8 with edits." ]
+    for change in '.reference.revision="latest"' '.reference=null' 'del(.reference)' \
+      '.token="changed"' '.alignment="timeline"' '.sequence_at.ticks=9' '.mode=null' '.at.ticks=7'; do
+      if jq -c ".data |= ($change)" <<<"$view" | restored; then exit 1; fi
+    done
+    for change in '.handoff.process_id=99' 'del(.reference)' '.token="other"'; do
+      save <<<"$view"
+      jq ".resume |= ($change)" check.workspace >next.workspace
+      mv next.workspace check.workspace
+      if restored <<<"$view"; then exit 1; fi
+    done
+    # The session alone owns file locations. Only identity checks and
+    # revision numbers leave the filter.
+    file=$(jq -c '.data.reference={kind:"candidate",path:"private-name"} | .data.revision_numbers.reference=null' <<<"$view")
+    save <<<"$file"
+    status=$(review_view_status "$receipt" check.workspace <<<"$file")
+    verify_review_resume "$receipt" <<<"$status"
+    [[ "$status" != *private-name* ]]
+    [ -z "$(review_version_summary <<<"$status")" ]
+    if jq '.data.reference.path="another"' <<<"$file" | restored; then exit 1; fi
+    receipt=$(jq -c '.source="music"' <<<"$receipt")
+    audio=$(jq -c '.data|=(.source="music"|.mode=null|.reference=null|.view_modes=[])' <<<"$view")
+    save <<<"$audio"
+    restored <<<"$audio"
+    if jq '.data.view_modes=["camera"]' <<<"$audio" | restored; then exit 1; fi
+    review_view_status "" absent.workspace <<<"$view" | jq -e '.comparison_restored == false'
+  "#,
+  );
+}

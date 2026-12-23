@@ -35,6 +35,11 @@ fn compare_an_unchanged_input_in_the_changed_shot_that_uses_it() -> Result<()> {
       && v["source_context"]["target"]["changes"].is_number()
   })?;
   assert_eq!(pair["history_panel"], false);
+  assert!(pair["revision_numbers"]["reference"].is_number());
+  assert_eq!(
+    pair["revision_numbers"]["reference"],
+    pair["revision_numbers"]["working_base"]
+  );
   assert_eq!(pair["sequence_at"], before["at"]);
   let context = &pair["source_context"];
   assert_eq!(context["change"], "unchanged");

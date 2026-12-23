@@ -1291,6 +1291,10 @@ impl Review {
       "source_shots":m.source_shots,
       "base_label":m.revision_name(m.status.base), "history_connected":m.info.is_some(),
       "revision_count":m.info.as_ref().map(|i|i.revisions.len()),
+      "revision_numbers":{
+        "reference":m.reference.as_ref().and_then(|r|r.source.revision_number(m)),
+        "working_base":m.revision_number(m.status.base),
+      },
       "delivery_count":m.info.as_ref().map(|i|i.deliveries.len()),
       "discussion": self.comments.status(m,self.reading_comments()),
       "movie_match":self.versions.movie.status(),

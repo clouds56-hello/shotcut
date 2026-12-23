@@ -165,6 +165,7 @@ fn retain_both_local_times_of_one_recording_during_a_dissolve() -> Result<()> {
   app.send(seek(11, 10))?;
   let overlap = app.ready()?;
   assert!(overlap["frame_inputs"]["changes"].is_null());
+  assert!(overlap["revision_numbers"]["reference"].is_null());
   assert_eq!(rows(&overlap).len(), 6);
   for (i, p, clip, recording) in [(0, "left", 800, 1050), (3, "right", 300, 550)] {
     let r = rows(&overlap);

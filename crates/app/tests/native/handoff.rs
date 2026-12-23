@@ -66,6 +66,13 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
   assert_eq!(v["scope"], "clips");
   assert_eq!(v["sides"], 2);
   assert_eq!(v["compare"], json!(revision));
+  let revisions = history.info()?.revisions;
+  let number = |id| revisions.iter().position(|r| r.id == id).unwrap() + 1;
+  assert_ne!(original.base, revision);
+  assert_eq!(
+    v["revision_numbers"],
+    json!({"reference":number(revision),"working_base":number(original.base)})
+  );
   assert_eq!(v["history_panel"], true);
   assert_eq!(v["audition"], "a");
   assert_eq!(v["guides"], false);
@@ -96,6 +103,11 @@ fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
   app.send(json!({"op":"compare","revision":null}))?;
   let single = app.ready()?;
   assert_eq!(single["sides"], 1);
+  assert!(single["revision_numbers"]["reference"].is_null());
+  assert_eq!(
+    single["revision_numbers"]["working_base"],
+    number(original.base)
+  );
   assert_eq!(single["token"], json!(token));
   app.capture("returned")?;
   app.quit()?;
