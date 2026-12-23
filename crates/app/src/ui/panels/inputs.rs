@@ -542,14 +542,17 @@ impl Review {
       let usage = &item.route;
       let sequence = usage.sequence.clone();
       let destination = m.label(&sequence);
-      let target = m.use_target(usage, sample);
+      let target = m.use_target(item, sample);
       let at = target.at;
-      let time = match target.timing {
-        UseTime::Here => "Here",
-        UseTime::Match => "Match",
-        UseTime::Middle => "Middle",
-        UseTime::Start => "Start",
-        UseTime::Disabled => "Disabled",
+      let (time, detail) = match target.timing {
+        UseTime::Here => ("Here", "Parked time"),
+        UseTime::Match => ("Match", "Matching source frame"),
+        UseTime::Middle => ("Middle", "Middle of this still"),
+        UseTime::Active => ("α>0", "Positive layer opacity at this frame"),
+        UseTime::Zero => ("α=0", "Zero layer opacity throughout this placement"),
+        UseTime::Unresolved => ("α?", "Incomplete opacity search"),
+        UseTime::Start => ("Start", "Start of this use"),
+        UseTime::Disabled => ("Off", "Disabled in the edit"),
       };
       let parts = PartPath::new(&m.project, &usage.layer_owners, &usage.layers);
       let route = parts.full();
@@ -598,46 +601,50 @@ impl Review {
       let title = number
         .as_ref()
         .map_or_else(|| name.clone(), |n| format!("{n} · {name}"));
-      let link = clickable(
-        ("use", i),
-        if route.is_empty() {
-          format!("Go to {destination} · {title} at {}", seconds(at))
-        } else {
-          format!("Go to {destination} · {title} · {route} at {}", seconds(at))
-        },
-      )
-      .min_w_0()
-      .flex_1()
-      .py(px(5.))
-      .gap_2()
-      .hover(|s| s.bg(rgb(HOVER)))
-      .child(thumb)
-      .child(
-        column()
-          .flex_1()
-          .child(
-            row()
-              .gap_1()
-              .when_some(number, |r, label| {
-                r.child(strong(label, if matched { MINT } else { SOFT }, 11.).flex_none())
-              })
-              .child(Icon::Video.draw(DIM, 11.))
-              .child(txt(destination.clone(), SOFT, 11.)),
-          )
-          .child(strong(name, TEXT, 12.))
-          .when(!route.is_empty(), |c| c.child(parts.line(SOFT, 10.5)))
-          .child(mono(
-            format!("{time}  {}", seconds(at)),
-            if matched || matches!(target.timing, UseTime::Here | UseTime::Match) {
-              MINT
-            } else {
-              SOFT
-            },
-            10.5,
-          )),
-      )
-      .child(Icon::Arrow.draw(SOFT, 14.))
-      .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
+      let clock = seconds(at);
+      let mut tip = format!("Go to {destination} · {title} at {clock} · {detail}");
+      if !route.is_empty() {
+        tip.push_str(&format!(" · {route}"));
+      }
+      let tint = if matched
+        || matches!(
+          target.timing,
+          UseTime::Here | UseTime::Match | UseTime::Active
+        ) {
+        MINT
+      } else {
+        SOFT
+      };
+      let link = clickable(("use", i), tip)
+        .min_w_0()
+        .flex_1()
+        .py(px(5.))
+        .gap_2()
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(thumb)
+        .child(
+          column()
+            .flex_1()
+            .child(
+              row()
+                .gap_1()
+                .when_some(number, |r, label| {
+                  r.child(strong(label, if matched { MINT } else { SOFT }, 11.).flex_none())
+                })
+                .child(Icon::Video.draw(DIM, 11.))
+                .child(txt(destination.clone(), SOFT, 11.)),
+            )
+            .child(strong(name, TEXT, 12.))
+            .when(!route.is_empty(), |c| c.child(parts.line(SOFT, 10.5)))
+            .child(
+              row()
+                .gap_1()
+                .child(mono(clock, tint, 10.5).flex_none())
+                .child(txt(time, tint, 10.5)),
+            ),
+        )
+        .child(Icon::Arrow.draw(SOFT, 14.))
+        .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
       let link = self.trace_control(format!("occurrence-{i}"), row().flex_1().child(link));
       let mut line = row().w_full().child(link);
       if entry.object.stage().is_some_and(|s| !s.layers.is_empty()) {

@@ -1349,3 +1349,7 @@ Place the same scene directly and through two clips at one scene time. Give one 
 ### Keep a shared performance inside the painted boundary
 
 Use one expression curve to exchange drawings while the character moves. Verify a control on a filmed placement, multiple weighted opacity targets on one layer, a mixed grid and opacity target, invalid layers, local time, and history. Cut a character to a moving border inside its own film. Compare a colored mask, fractional coverage, overlapping masks, focused and defocused edges, and a shot overlay. Inspect the original timing in the native viewer with other placements of that character still visible in Uses.
+
+### Locate a drawing in a shared performance
+
+Place a closed-eye drawing in several shots. Keep all references in the inspector. Identify the take that never closes its eyes and jump to the blink in the others. Check that a parked frame with nonzero opacity stays parked, including an overlapping shot, while an open eye leads to a useful frame of the closed drawing. Verify one-frame poses, layer and role keys, held pictures, shot and sequence overlays with identical local IDs and a search that cannot examine every frame. Changes to private visibility must leave these results unchanged.

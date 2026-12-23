@@ -4,6 +4,8 @@
 mod compile;
 mod controls;
 mod morph;
+mod opacity;
+pub(crate) use opacity::OpacityTrack;
 mod parts;
 mod solve;
 mod surface;
@@ -54,6 +56,14 @@ pub enum BindingMode {
   #[default]
   Relative,
   Absolute,
+}
+impl BindingMode {
+  fn factor(self, base: f64, value: f64) -> f64 {
+    match self {
+      Self::Relative => base * value,
+      Self::Absolute => value,
+    }
+  }
 }
 
 fn middle() -> f64 {

@@ -321,3 +321,141 @@ fn opacity_deltas_add_before_clamping_and_count_a_shared_target_once() -> Result
   }
   Ok(())
 }
+
+#[test]
+fn find_one_frame_inside_a_held_picture_and_two_overlay_clocks() -> Result<(), Error> {
+  let p = wall()?;
+  let mut rig = serde_json::to_value(&p.get(&id("stage"))?.object.stage().unwrap().rig).unwrap();
+  rig["morphs"].as_array_mut().unwrap().push(json!({
+    "id":"blink","control":{"min":0,"max":1},
+    "keys":[{"at":Time::ZERO,"value":0}],
+    "opacity_targets":{"pin":1}
+  }));
+  let blink = |owner: &str, layer: &str, peak: u64| {
+    let mut e = set(
+      layer,
+      json!({"keys":[
+        {"at":Time::millis(peak-31),"value":0},
+        {"at":Time::millis(peak),"value":1},
+        {"at":Time::millis(peak+31),"value":0}
+      ]}),
+    );
+    e["control"] = json!("blink");
+    e["id"] = json!(owner);
+    e
+  };
+  let q = p.edit(&batch(json!([
+    {"op":"set_rig","id":"stage","rig":rig},
+    {"op":"set_opacity","id":"stage","layer":"pin","opacity":0},
+    blink("wall","second",100),blink("wall","last",300),
+    blink("group","copy",700),blink("cut","copy",1100)
+  ])))?;
+  let mut count = 0;
+  for item in q.input_occurrences(&id("art"))? {
+    let route = &item.route;
+    if route.sequence != id("cut") || route.layers.last() != Some(&id("pin")) {
+      continue;
+    }
+    count += 1;
+    let owner = route.layer_owners[0].to_string();
+    let layer = route.layers[0].to_string();
+    let peak = match (owner.as_str(), layer.as_str()) {
+      ("wall", "first" | "third") => {
+        assert_eq!(item.opacity, Some(UseOpacity::Zero));
+        continue;
+      }
+      ("wall", "second") => 600,
+      ("wall", "last") => 800,
+      ("group", "copy") => 1200,
+      ("cut", "copy") => 1600,
+      _ => panic!("unexpected path"),
+    };
+    let at = Time::millis(peak);
+    assert_eq!(item.opacity, Some(UseOpacity::Sample { at }));
+    assert_eq!(q.route_opacity(route, at)?, Some(1.));
+    assert_eq!(q.route_opacity(route, Time::millis(peak + 40))?, Some(0.));
+    assert_eq!(q.route_opacity(route, Time::millis(2000))?, None);
+    assert_eq!(route.input_time(at)?, Some(Time::millis(1500)));
+    assert_eq!(
+      serde_json::to_value(item).unwrap()["opacity"],
+      json!({"kind":"sample","at":at})
+    );
+  }
+  assert_eq!(count, 6);
+  Ok(())
+}
+
+#[test]
+fn check_role_changes_against_resolved_picture_coverage() -> Result<(), Error> {
+  let ms = Time::millis;
+  let mut page = layer("page", 0., 0., 48.);
+  page["opacity"] = json!(0.46);
+  let mut drawing = layer("cover", 0., 0., 48.);
+  drawing["motion"] = json!({"kind":"inline","animation":{"duration":ms(6000),"channels":[
+    {"property":"opacity","keys":[{"at":ms(0),"value":0.2},{"at":ms(5000),"value":0.8}]}
+  ]}});
+  let cue = |name: &str, start, mode: &str, value: f64| {
+    json!({
+      "id":name,"span":span(start,1100),"mode":mode,"targets":{"mark":"page"},
+      "motion":{"kind":"inline","animation":{"duration":ms(1100),"channels":[
+          {"property":"opacity","target":"mark","keys":[{"at":ms(0),"value":value}]}
+      ]}}
+    })
+  };
+  let p = stage(
+    vec![page, drawing],
+    json!({"bindings":[cue("light",600,"absolute",0.7),cue("fade",2100,"relative",0.6)]}),
+  )?;
+  let items = p.input_occurrences(&id("art"))?;
+  assert_eq!(items.len(), 6);
+  for item in items {
+    let r = &item.route;
+    assert!(matches!(item.opacity, Some(UseOpacity::Sample { .. })));
+    for i in 0..10 {
+      let at = r.span.start.plus(r.span.duration.portion(i, 10)?)?;
+      let origin = r.input_time(at)?.unwrap();
+      let full = p.scene_pose(&id("stage"), origin)?;
+      near(
+        p.route_opacity(r, at)?.unwrap(),
+        full.get(&r.layers[0]).unwrap().opacity,
+      );
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn disabled_constant_and_unexamined_stills_have_different_states() -> Result<(), Error> {
+  let mut pulse = layer("pulse", 0., 0., 16.);
+  pulse["span"] = span(0, 120000);
+  pulse["motion"] = json!({"kind":"inline","animation":{"duration":Time::seconds(120),"channels":[
+    {"property":"opacity","keys":[{"at":Time::ZERO,"value":0},{"at":Time::millis(33),"value":1},{"at":Time::millis(34),"value":0}]}
+  ]}});
+  let mut zero = pulse.clone();
+  zero["id"] = json!("zero");
+  zero["motion"] = Value::Null;
+  zero["opacity"] = json!(0);
+  let mut off = zero.clone();
+  off["id"] = json!("off");
+  off["visible"] = json!(false);
+  let size = json!({"width":640,"height":360});
+  let s = Time::seconds(120);
+  let p=Project::default().edit(&batch(json!([
+   {"op":"create","id":"art","name":"Ink","object":{"kind":"media","path":"ink.png","media":{"kind":"image","size":size}}},
+   {"op":"create","id":"mark","name":"Mark","object":{"kind":"scene_2d","duration":s,"size":size,"layers":[pulse,off,zero]}},
+   {"op":"create","id":"long","name":"Long","object":{"kind":"shot","size":size,"source":"mark","duration":s}},
+   {"op":"create","id":"song","name":"Song","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":30},"shots":[{"id":"hold","shot":"long"}]}}
+  ])))?;
+  let input = p.input_occurrences(&id("art"))?;
+  assert_eq!(input.len(), 3);
+  assert_eq!(input[0].opacity, Some(UseOpacity::Unresolved));
+  assert!(
+    p.route_opacity(&input[0].route, Time::new(1, 30)?)?
+      .unwrap()
+      > 0.
+  );
+  assert_eq!(input[1].opacity, None);
+  assert!(!input[1].route.enabled);
+  assert_eq!(input[2].opacity, Some(UseOpacity::Zero));
+  Ok(())
+}

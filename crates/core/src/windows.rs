@@ -82,6 +82,9 @@ pub struct InputOccurrence {
   #[serde(flatten)]
   pub route: crate::Occurrence,
   pub input_window: Option<SampleWindow>,
+  /// For still drawings with opacity animation or a permanently transparent ancestor.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub opacity: Option<crate::UseOpacity>,
 }
 
 impl crate::Occurrence {
@@ -115,6 +118,7 @@ impl Project {
       start: Time::ZERO,
       duration,
     });
+    let mut budget = 262_144;
     self
       .occurrences(id)?
       .into_iter()
@@ -125,9 +129,15 @@ impl Project {
           Some(span) => route.input_window()?.local(span)?,
           None => None,
         };
+        let opacity = if extent.is_none() {
+          self.still_opacity(&route, &mut budget)?
+        } else {
+          None
+        };
         Ok(InputOccurrence {
           route,
           input_window,
+          opacity,
         })
       })
       .collect()

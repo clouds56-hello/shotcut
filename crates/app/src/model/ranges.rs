@@ -2,7 +2,7 @@
 //! merged coverage for drawing while keeping every authored use and
 //! distinct start for inspection and navigation.
 use super::Model;
-use review_core::{GradeTarget, Id, InputOccurrence, Occurrence, SampleWindow, Time};
+use review_core::{GradeTarget, Id, InputOccurrence, Occurrence, SampleWindow, Time, UseOpacity};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -72,6 +72,9 @@ pub enum UseTime {
   Here,
   Match,
   Middle,
+  Active,
+  Zero,
+  Unresolved,
   Start,
   Disabled,
 }
@@ -95,6 +98,7 @@ pub struct SourceSample {
 impl SourceSample {
   pub fn matches_shot(self, item: &InputOccurrence, sequence: Option<&Id>) -> bool {
     item.route.enabled
+      && !matches!(item.opacity, Some(UseOpacity::Zero))
       && item.route.shot.is_some()
       && Some(&item.route.sequence) == sequence
       && (self.still
@@ -137,9 +141,21 @@ impl Model {
     }
   }
 
-  pub fn use_target(&self, usage: &Occurrence, sample: SourceSample) -> UseTarget {
+  pub fn use_target(&self, item: &InputOccurrence, sample: SourceSample) -> UseTarget {
+    let usage = &item.route;
     let parked = (self.sequence.as_ref() == Some(&usage.sequence)).then_some(self.at);
     let (at, timing) = sample.destination(usage, parked);
+    let (at, timing) = match item.opacity {
+      Some(UseOpacity::Zero) => (at, UseTime::Zero),
+      Some(UseOpacity::Unresolved) => (at, UseTime::Unresolved),
+      Some(UseOpacity::Sample { at: active })
+        if timing != UseTime::Here
+          || !matches!(self.project.route_opacity(usage,at),Ok(Some(opacity)) if opacity>0.) =>
+      {
+        (active, UseTime::Active)
+      }
+      _ => (at, timing),
+    };
     let layer = usage
       .shot
       .as_ref()
@@ -182,6 +198,7 @@ mod tests {
   fn separate_source_starts_survive_overlapping_and_disabled_uses() {
     let t = Time::seconds;
     let route = |sequence: &str, start, end, enabled| InputOccurrence {
+      opacity: None,
       route: Occurrence {
         sequence: sequence.parse().unwrap(),
         placement: "take".parse().unwrap(),

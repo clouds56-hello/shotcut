@@ -5,6 +5,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 mod changes;
 pub use changes::*;
+mod opacity;
+pub use opacity::UseOpacity;
 mod point;
 pub use point::*;
 mod tracks;

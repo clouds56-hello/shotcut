@@ -86,8 +86,11 @@ impl Review {
     let matches = usize::from(first.is_some()) + routes.count();
     let target = first.filter(|_| matches == 1).and_then(|(_, item)| {
       let route = &item.route;
-      let destination = m.use_target(route, sample);
-      if matches!(destination.timing, UseTime::Start | UseTime::Disabled) {
+      let destination = m.use_target(item, sample);
+      if matches!(
+        destination.timing,
+        UseTime::Start | UseTime::Disabled | UseTime::Zero | UseTime::Unresolved
+      ) {
         return None;
       }
       Some(ShotUse {

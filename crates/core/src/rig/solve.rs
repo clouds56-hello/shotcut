@@ -264,7 +264,7 @@ impl LayerPose {
   fn set(&mut self, property: Property, value: f64, mode: BindingMode) {
     let relative = mode == BindingMode::Relative;
     let shift = |base| if relative { base + value } else { value };
-    let factor = |base| if relative { base * value } else { value };
+    let factor = |base| mode.factor(base, value);
     match property {
       Property::X => self.animated.x = shift(self.authored.x),
       Property::Y => self.animated.y = shift(self.authored.y),

@@ -298,3 +298,59 @@ fn inspect_shared_motion_and_return_to_only_the_adjusted_pane() -> Result<()> {
   assert_eq!(get("sw")?, other);
   Ok(())
 }
+
+#[test]
+fn jump_to_the_active_drawing_and_keep_zero_opacity_placements_in_uses() -> Result<()> {
+  let (_tmp, project, app) = outline::setup("drawing-uses", 1170, 754)?;
+  app.send(seek(3, 1))?;
+  let before = app.ready()?;
+  let t = Time::millis;
+  let change = app.send(json!({"op":"apply","token":before["token"],"edits":[
+   {"op":"set_opacity","id":"crossing","layer":"cabin","opacity":0},
+   {"op":"set_rig","id":"crossing","rig":{"morphs":[
+     {"id":"flash","name":"Light","keys":[{"at":Time::ZERO,"value":0}],
+      "control":{"min":0,"max":1},"opacity_targets":{"cabin":1}}
+   ]}},
+   {"op":"set_layer_control","id":"windows","layer":"ne","scene":"crossing","control":"flash",
+     "value":{"keys":[{"at":t(1650),"value":0},{"at":t(1750),"value":1},{"at":t(1850),"value":0}]}}
+  ]}))?;
+  app.wait(|v| v["token"] == change["token"] && v["ready"] == true)?;
+  let saved = documents(&project)?;
+  let uses = app.send(json!({"op":"occurrences","id":"cabin"}))?;
+  let routes = uses.as_array().unwrap();
+  let active = routes
+    .iter()
+    .position(|r| r["placement"] == "panes" && r["layers"][0] == "ne")
+    .unwrap();
+  assert!(routes.iter().any(|r| r["placement"] == "panes"
+    && r["layers"][0] == "sw"
+    && r["opacity"]["kind"] == "zero"));
+  let frame = &routes[active]["opacity"]["at"];
+  assert!(!frame.is_null() && frame != &before["at"]);
+  app.send(json!({"op":"select_source","id":"cabin","at":Time::ZERO}))?;
+  let selected = app.ready()?;
+  assert_eq!(selected["source_context"]["matches"], 1);
+  let link = &selected["source_context"]["target"];
+  assert_eq!(link["timing"], "active");
+  assert_eq!(&link["at"], frame);
+  app.click_control("jump-uses")?;
+  app.capture("drawing-uses")?;
+  let row = format!("occurrence-{active}");
+  app.reveal_inspector(&row)?;
+  let landed = app.click_control(&row)?;
+  assert_eq!(&landed["at"], frame);
+  // The wipe has begun. The incoming placement owns the playhead,
+  // while the inspected drawing belongs to the outgoing pane.
+  assert_eq!(landed["placement"], "valley");
+  assert_eq!(landed["inspected_picture"]["placement"], "panes");
+  assert_eq!(landed["expanded_layer"], json!(["windows", "ne"]));
+  app.send(json!({"op":"select_source","id":"cabin","at":Time::ZERO}))?;
+  let second = app.ready()?;
+  assert_eq!(second["source_context"]["target"]["timing"], "here");
+  let shortcut = app.click_control("matching-shot")?;
+  assert_eq!(&shortcut["at"], frame);
+  assert_eq!(shortcut["inspected_picture"]["placement"], "panes");
+  assert_eq!(shortcut["expanded_layer"], json!(["windows", "ne"]));
+  assert_eq!(saved, documents(&project)?);
+  Ok(())
+}

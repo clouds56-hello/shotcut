@@ -93,6 +93,12 @@ impl Morph {
     Key::sample(&self.keys, at).expect("validated morph keys")
   }
 
+  pub(super) fn value(&self, at: Time, instance: Option<(&SceneOverrides, Time)>) -> f64 {
+    instance
+      .and_then(|(values, local)| values.sample(&self.id, local))
+      .unwrap_or_else(|| self.authored(at))
+  }
+
   pub fn drives(&self, id: &Id) -> bool {
     self.targets.contains_key(id) || self.opacity_targets.contains_key(id)
   }
@@ -182,9 +188,7 @@ impl Plan {
     instance: Option<(&SceneOverrides, Time)>,
   ) {
     for m in &rig.morphs {
-      let value = instance
-        .and_then(|(values, local)| values.sample(&m.id, local))
-        .unwrap_or_else(|| m.authored(pose.at));
+      let value = m.value(pose.at, instance);
       pose.morphs.push(MorphSample {
         id: m.id.clone(),
         value,

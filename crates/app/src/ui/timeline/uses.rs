@@ -121,6 +121,7 @@ impl Review {
     let location = match dest.timing {
       UseTime::Here => "parked time",
       UseTime::Middle => "middle of the still",
+      UseTime::Active => "frame with nonzero layer opacity",
       _ => "matching frame",
     };
     let mut help = format!(
