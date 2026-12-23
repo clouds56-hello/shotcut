@@ -403,7 +403,7 @@ impl Trace<'_> {
       Geometry {
         texture: Some(art), ..
       } => self.content(art),
-      Geometry { texture: None, .. } | Chart { .. } | Media { .. } => {}
+      Geometry { texture: None, .. } | Chart { .. } | Media { .. } | Transparent { .. } => {}
     }
   }
 }

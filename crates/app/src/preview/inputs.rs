@@ -317,6 +317,7 @@ impl<'a> Walk<'a> {
 
   fn content(&mut self, content: &Content, parent: Option<usize>, role: InputRole) {
     match content {
+      Content::Transparent { .. } => {}
       Content::Media { input, .. } | Content::Chart { input, .. } => {
         self.sample(input, parent, role)
       }

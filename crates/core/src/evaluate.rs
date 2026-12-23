@@ -53,6 +53,11 @@ pub struct Picture {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Content {
+  /// An empty input with no media dependencies. A monitor can isolate
+  /// one contribution without changing the geometry or timing of a cut.
+  Transparent {
+    size: Size,
+  },
   /// A library-only reference chart generated and graded in the same transfer space.
   Chart {
     input: Sample,
@@ -137,7 +142,7 @@ impl Content {
         width: 960,
         height: 540,
       },
-      Self::Media { size, .. } | Self::Scene { size, .. } => *size,
+      Self::Transparent { size } | Self::Media { size, .. } | Self::Scene { size, .. } => *size,
       Self::Geometry { .. } => Size {
         width: 1,
         height: 1,
@@ -148,6 +153,7 @@ impl Content {
 
   fn collect<'a>(&'a self, inputs: &mut Vec<&'a Sample>) {
     match self {
+      Self::Transparent { .. } => {}
       Self::Media { input, .. } | Self::Chart { input, .. } => inputs.push(input),
       Self::Geometry { texture, .. } => {
         if let Some(t) = texture {

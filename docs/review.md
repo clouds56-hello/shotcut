@@ -450,6 +450,8 @@ A white outline marks the selected part in Scene. Green segments indicate bones.
 
 The eye and **S** on a group affect all the attached artwork. **This layer only** has separate switches for the drawing at its root. In stack order each row controls one layer. Hiding a controller leaves the animation it drives intact. Solo temporarily lifts hidden groups around the target. Eyes inside it keep their settings. Use the **×** beside **S** above the picture to end just that solo, even with the inspector closed.
 
+Solo a layer or group in a scene to see it through the shot camera. Titles, unrelated scenery and other pictures in a transition disappear. The subject keeps its own effects, the camera processing and its share of the transition. A repeated subject stays visible in every active placement. Solo on an output overlay still shows the picture underneath it.
+
 The checkerboard makes transparent areas clear. On a comparison, **Group absent** means the other version has no matching group. You still see the other version in context. **No active parts** means the group is present with no active drawing. A different shot or source can play while the solo waits for its next appearance. Monitor controls and [timeline filters](#follow-a-scene-across-several-shots) work independently.
 
 Use the diamond beside a motion cue to open its curves at the binding's local time. Compare the two checkpoints. Named channels align by role and property on both sides even after reordering. Choose a use of the animation to go to its corresponding moment in that shot. Return with Escape to leave the sequence playhead parked. The rig continues to solve with every controller while you inspect a single part.

@@ -583,6 +583,7 @@ impl Graph {
 
   fn flat_input(&mut self, content: &Content) -> Result<usize> {
     Ok(match content {
+      Content::Transparent { size } => self.composite(*size, Vec::new()),
       Content::Media { input, .. } => self.source(input, false),
       Content::Chart { input, space } => {
         let table = self.source(input, true);
@@ -678,6 +679,9 @@ impl Graph {
         }
         self.walk(&layer.content, layer.mesh.as_ref(), child, view, draws)?;
       }
+      return Ok(());
+    }
+    if matches!(content, Content::Transparent { .. }) {
       return Ok(());
     }
     ensure!(mesh.is_none_or(Mesh::valid), "invalid mesh dimensions");

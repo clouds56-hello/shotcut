@@ -700,6 +700,8 @@ Read `view.scene_lanes.branch` for the current filter. `selection_outside` indic
 
 For `preview_layer`, `scope` defaults to `layer`. Only a scene can have `scope:"branch"`. Use `hidden` or `shown` to change a group eye. `view.hidden` and `view.hidden_branches` preserve the separate switches. `view.solo` is the owner and layer pair, with its scope in `view.solo_scope`. To end the solo without changing the eyes, send `clear_solo` with the same owner, layer and scope.
 
+A scene solo follows each visible occurrence through filmed inputs, shot overlays and sequence overlays. It suppresses unrelated pictures while preserving the contribution of the selected subject during transitions. Soloing an output overlay filters only the overlays of its owner. Exports and the evaluated `frame` response stay unchanged.
+
 Read `view.solo_frame.a` and `.b` for the submitted pictures. Each side evaluates its own hierarchy after solving the rig.
 
 | Value | Meaning |

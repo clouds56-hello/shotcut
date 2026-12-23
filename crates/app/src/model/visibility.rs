@@ -2,6 +2,10 @@
 //! stable IDs. Derive its display interval from each side of the comparison
 //! separately so a changed constraint also changes the affected artwork.
 use super::*;
+
+mod subject;
+#[cfg(test)]
+mod tests;
 use review_core::SceneParts;
 use std::ops::Range;
 
@@ -314,6 +318,9 @@ impl Visibility {
       picture.post.clear();
       filter.apply(&mut picture.content);
     }
+    if let Some(subject) = filter.subject() {
+      subject.picture(picture);
+    }
     filter.result()
   }
 
@@ -323,6 +330,9 @@ impl Visibility {
       filter.picture(picture);
     }
     filter.post(&frame.sequence, &mut frame.post);
+    if let Some(subject) = filter.subject() {
+      subject.frame(frame);
+    }
     filter.result()
   }
 }
@@ -453,7 +463,7 @@ impl<'a> Filter<'a> {
         }
       }
       Content::Filmed { picture, .. } => self.picture(picture),
-      Content::Media { .. } | Content::Chart { .. } => {}
+      Content::Transparent { .. } | Content::Media { .. } | Content::Chart { .. } => {}
     }
   }
 }

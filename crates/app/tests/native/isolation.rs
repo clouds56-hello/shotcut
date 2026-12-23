@@ -279,3 +279,50 @@ fn keep_an_unmatched_subject_readable_and_drop_a_disappearing_filter() -> Result
   app.click_control("scene-unpin")?;
   app.quit()
 }
+
+#[test]
+fn keep_outer_titles_and_the_other_camera_out_of_a_subject_solo() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_composition(&project)?;
+  let out = capture_directory("subject")?;
+  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let preview = |owner: &str, layer: &str, mode: &str| {
+    app.send(json!({"op":"preview_layer","owner":owner,"layer":layer,"mode":mode}))
+  };
+  let original = app.ready()?;
+  for (ticks, owner, labels) in [
+    (2250, "opening", ["letters", "location"]),
+    (3990, "film", ["plate", "stamp"]),
+  ] {
+    app.send(seek(ticks, 1000))?;
+    let both = app.capture(&format!("full-{owner}"))?;
+    preview("windows", "nw", "solo")?;
+    let state = app.ready()?;
+    assert_eq!(state["solo_frame"]["b"], "applied");
+    let selected = app.capture(&format!("pane-{owner}"))?;
+    ensure!(monitor_distance(&both, &selected) > 2.);
+    for layer in labels {
+      preview(owner, layer, "hidden")?;
+    }
+    let clean = app.capture(&format!("clean-{owner}"))?;
+    ensure!(
+      monitor_distance(&selected, &clean) < 0.05,
+      "outer lettering leaked through {owner}"
+    );
+    app.click_control("end-layer-solo")?;
+    let without = app.capture(&format!("hidden-{owner}"))?;
+    ensure!(monitor_distance(&both, &without) > 0.1);
+    for layer in labels {
+      preview(owner, layer, "shown")?;
+    }
+    ensure!(monitor_distance(&both, &app.capture(&format!("restored-{owner}"))?) < 0.05);
+  }
+  let restored = app.ready()?;
+  assert_eq!(restored["token"], original["token"]);
+  assert!(restored["solo"].is_null());
+  assert_eq!(restored["hidden"], json!([]));
+  app.quit()
+}
