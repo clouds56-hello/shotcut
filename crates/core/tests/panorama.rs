@@ -168,6 +168,7 @@ fn tracking() -> PanoramaTracking {
   let frame = |t, yaw: f64| FollowFrame {
     at: Time::seconds(t),
     heading: 170.,
+    travel_yaw: None,
     yaw,
     pitch: -12.,
     leader: Some(3),
@@ -230,7 +231,7 @@ fn a_selected_subject_stays_on_recording_time_across_a_retimed_trim_and_seeks() 
     }
     .checked_panorama(&pic.shot, pic.camera.projection)?;
     assert_eq!(manual.panorama().unwrap().follow, None);
-    assert_eq!(manual.resolve_follow(pic.content.panorama_frame()).yaw, 23.);
+    assert_eq!(p.panorama_view(manual, &pic.content)?.yaw, 23.);
   }
   // An authored turn does not acquire a subject when its source is analyzed.
   let cut = id("edit");
@@ -271,7 +272,7 @@ fn a_selected_subject_stays_on_recording_time_across_a_retimed_trim_and_seeks() 
 #[test]
 fn tracking_validation_rejects_ambiguous_or_out_of_range_data() {
   let p = setup();
-  for k in 0..7 {
+  for k in 0..8 {
     let mut t = tracking();
     let frames = std::sync::Arc::make_mut(&mut t.frames);
     match k {
@@ -281,6 +282,7 @@ fn tracking_validation_rejects_ambiguous_or_out_of_range_data() {
       3 => frames[1].people[0].visible = false,
       4 => frames[2].people[0].width = 0.,
       5 => frames[0].yaw = f64::NAN,
+      6 => frames[0].travel_yaw = Some(f64::NAN),
       _ => t.span.duration = Time::seconds(10),
     }
     assert!(p.edit(&[set_tracking(Some(t))]).is_err(), "{k}");
@@ -394,4 +396,57 @@ fn a_monotone_follow_keeps_speed_across_detections_but_leaves_picking_linear() {
   let last = sample(5999);
   assert!((last.yaw - 182.).abs() < 1e-4);
   assert_eq!(sample(6000).yaw, -178.);
+}
+
+#[test]
+fn a_person_lock_holds_through_a_loss_even_when_someone_else_leads() -> Result<(), Error> {
+  let mut pass = tracking();
+  let mut frames = pass.frames.to_vec();
+  let mut only = frames[0].clone();
+  only.at = Time::seconds(2);
+  only.people.retain(|p| p.id == 3);
+  frames.insert(1, only);
+  let mut gap = frames[2].clone();
+  gap.people[1].visible = false;
+  gap.people[1].aim_yaw = 87.;
+  // A stored release must not send a new lock to the automatic camera.
+  gap.at = Time::seconds(5);
+  frames.insert(3, gap);
+  pass.frames = frames.into();
+  let subject = Camera {
+    zoom: 1.4,
+    ..Default::default()
+  }
+  .for_panorama(false)
+  .with_follow(Some(PanoramaFollow::Person(7)));
+  let unknown = subject.with_follow(Some(PanoramaFollow::Person(90)));
+  assert!(pass.camera_at(unknown, Time::seconds(2)).is_none());
+  let p = setup().edit(&[
+    set_tracking(Some(pass)),
+    Edit::SetMotion {
+      id: id("look"),
+      layer: None,
+      motion: None,
+    },
+    Edit::SetCamera {
+      id: id("look"),
+      camera: subject,
+    },
+  ])?;
+  for (ms, yaw) in [
+    (1000, 202.),
+    (1500, 206.),
+    (500, 202.),
+    (1100, 202.),
+    (1000, 202.),
+  ] {
+    let pic = p.frame(&id("edit"), Time::millis(ms))?.picture;
+    let lock = p.panorama_view(subject, &pic.content)?;
+    assert_eq!(lock, pic.camera);
+    assert_eq!(lock.yaw, yaw);
+    assert_eq!(lock.zoom, 1.4);
+    assert_ne!(Some(7), pic.content.panorama_frame().unwrap().leader);
+    assert!(p.panorama_view(unknown, &pic.content).is_err());
+  }
+  Ok(())
 }

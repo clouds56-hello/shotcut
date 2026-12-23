@@ -153,3 +153,23 @@ fn time_errors_describe_the_wire_value() {
   let message = rejection(br#"{"op":"frame","sequence":"sequence","at":{"ticks":1,"scale":0}}"#);
   assert!(message.contains("scale must be positive"));
 }
+
+#[test]
+fn repeat_direction_analysis_without_changing_local_person_numbers() {
+  for reuse in [None, Some(false), Some(true)] {
+    let mut r = json!({"op":"analyze_panorama","id":"sphere"});
+    if let Some(v) = reuse {
+      r["reuse_people"] = v.into();
+    }
+    let Request::AnalyzePanorama { reuse_people, .. } = serde_json::from_value(r).unwrap() else {
+      panic!()
+    };
+    assert_eq!(reuse_people, reuse.unwrap_or(false));
+  }
+  assert!(
+    serde_json::from_value::<Request>(
+      json!({"op":"analyze_panorama","id":"sphere","reuse_people":"yes"})
+    )
+    .is_err()
+  );
+}

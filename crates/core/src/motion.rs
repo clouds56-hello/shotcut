@@ -413,11 +413,11 @@ impl Project {
     }
     if camera.panorama().is_some_and(|p| p.follow.is_some()) {
       let input = self.sample(&shot.source, shot.timing(at)?.input)?;
-      let frame = self
+      camera = self
         .panorama_media(&input.media)
         .and_then(|m| m.panorama_tracking())
-        .and_then(|track| track.sample(input.at));
-      camera = camera.resolve_follow(frame.as_ref());
+        .and_then(|pass| pass.camera_at(camera, input.at))
+        .ok_or_else(|| invalid(&input.media, "no matching panorama track"))?;
     }
     Ok(camera)
   }

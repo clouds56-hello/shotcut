@@ -78,10 +78,11 @@ A tracking pass is optional and belongs to one original. Analyze the untrimmed s
 
 The response's `data` is one `set_panorama_tracking` edit. Put that object in `apply.edits` with the working token from before analysis. Pass large requests on standard input. Review the source before adding a shot. Reanalysis replaces the pass, including its range and local person numbers. Check any explicit person choices before applying a replacement. Use `tracking: null` to remove a pass after releasing dependent shots.
 
-- Within the analyzed range a recording or trim follows the subject ahead by default. Existing shots keep their authored framing. A saved shot must opt into follow.
+- Within an analyzed range the original and its trims use automatic framing. **Auto · Travel** follows a person ahead along the measured direction of travel. **Travel** looks down the run when there is no credible subject ahead. With insufficient motion the camera uses its smoothed mount heading. Existing shots keep their authored framing. A saved shot must opt into follow.
 - In Camera view, pause and move the pointer over the fitted picture. Brackets indicate selectable people. The active one is green. Click another person to switch while paused or playing. Scroll to zoom while following. Drag to take over manually.
-- The person button returns from a chosen person or free look to automatic framing. Press it again to hold the current angle. Double-click to restore the saved camera and zoom. The inspection changes only B and never writes an edit.
-- `view.panorama_targets` describes the displayed image, with original time, leader, selected number and visible hit regions. `center` and `half_size` are fractions of the complete surface, measured from the upper left. `shown_panorama` carries the resolved yaw, pitch and lens.
+- A click locks that person even when they move behind the mount. During a long loss, **Lost · Hold** keeps the last observed bearing. Move back to the tracked interval to reacquire them. Before their first observation the camera uses that first bearing. A different person with a new number requires a new pick.
+- The person button returns from a lock or a free look to automatic framing. Press it again to hold the current angle. Double-click to restore the saved camera and zoom. The inspection changes only B and never writes an edit.
+- `view.panorama_targets` describes the displayed image, with original time, leader, selected number and visible hit regions. `holding` identifies a lock without an observation. `travel_yaw` is the estimated travel direction in locked degrees, or null when unavailable. `center` and `half_size` are fractions of the complete surface, measured from the upper left. `shown_panorama` carries the resolved yaw, pitch and lens.
 
 For live inspection send a `look_around` camera with a panorama projection and locked horizon. Use `"follow":"ahead"` for automatic selection or `"follow":{"person":3}` for a number from the current tracking pass. A manual yaw and pitch without follow take over the view.
 
@@ -94,7 +95,15 @@ To keep the move in a shot and its exports, use the same projection with `set_ca
 ]}
 ```
 
-The analyzer projects overlapping perspective views, detects full bodies with Vision, and links them using direction, velocity, scale and short-lived garment color. It estimates the subject ahead from position, size and persistence. Once the camera has picked a person in front, it remembers their last forward bearing in the locked view. A pole turning back on itself can leave that skier in full view. Someone passing behind the camera can still leave the tracked area. It cannot reliably distinguish a stationary person from someone moving at the same speed as the camera. Distant or obscured people may have no selectable region. Short interruptions are interpolated. After a longer loss the camera eases back to the automatic path. Outside the pass the source returns to a level view.
+The analyzer projects overlapping perspective views, detects full bodies with Vision, and links them using direction, velocity, scale and short-lived garment color. Distant or obscured people may have no selectable region. Short interruptions within one track are interpolated. Long interruptions never transfer a personal lock to a different number. Outside the pass automatic framing returns to a level view.
+
+For an air recording, the analyzer compares pairs of downward views in a fixed world orientation. It looks for agreement between patches across the ground and filters the resulting bearings across time. The automatic camera prefers sustained subjects close to that bearing. A ski pole can rotate independently of the run. A stationary camera, blank snow, independently moving surfaces or unreliable texture can make direction ambiguous. Underwater calibration disables ground measurements. When the heading comes from the mount, the last reliable sighting of the skier ahead also helps retain the subject through a pole turn.
+
+To update only automatic framing using an existing analysis, keep the original interval and grid. This preserves person numbers, observations and individual lock directions. The returned edit still requires a transaction.
+
+```json
+{"op":"analyze_panorama","id":"sphere","reuse_people":true}
+```
 
 Saved samples contain source times, local numbers, angular bounds and damped camera directions. Colors and source pixels stay out of the pass. Seeking, trimming, retiming and export sample those directions on the same recording clock. They do not run the detector again.
 

@@ -43,6 +43,10 @@ pub struct FollowFrame {
   pub at: Time,
   /// Level camera bearing relative to the start of the recording.
   pub heading: f64,
+  /// Estimated travel bearing in the same locked coordinates, when
+  /// supported by the downward optical flow.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub travel_yaw: Option<f64>,
   /// Framing when following the run, even between subjects.
   pub yaw: f64,
   pub pitch: f64,
@@ -62,7 +66,7 @@ pub struct TrackedPerson {
   pub height: f64,
   pub aim_yaw: f64,
   pub aim_pitch: f64,
-  /// The approach and release of a camera move are not pickable.
+  /// Only observations are eligible for a personal lock or picking.
   pub visible: bool,
 }
 
@@ -91,6 +95,7 @@ impl PanoramaTracking {
       if f.at >= end
         || last.is_some_and(|at| at >= f.at)
         || !yaw(f.heading)
+        || f.travel_yaw.is_some_and(|angle| !yaw(angle))
         || !yaw(f.yaw)
         || !pitch(f.pitch)
         || f
@@ -167,7 +172,11 @@ impl FollowFrame {
     let turn = |a: f64, b: f64| a + w * ((b - a + 180.).rem_euclid(360.) - 180.);
     let mut people = near.people.clone();
     for a in &mut people {
-      if let Some(b) = far.people.iter().find(|p| p.id == a.id) {
+      if let Some(b) = far
+        .people
+        .iter()
+        .find(|p| p.id == a.id && p.visible == a.visible)
+      {
         a.yaw = turn(a.yaw, b.yaw);
         a.pitch = lerp(a.pitch, b.pitch);
         a.width = lerp(a.width, b.width);
@@ -181,6 +190,10 @@ impl FollowFrame {
       people,
       leader: near.leader,
       heading: turn(near.heading, far.heading),
+      travel_yaw: match (near.travel_yaw, far.travel_yaw) {
+        (Some(a), Some(b)) => Some(turn(a, b)),
+        (a, _) => a,
+      },
       yaw: turn(near.yaw, far.yaw),
       pitch: lerp(near.pitch, far.pitch),
     }
@@ -206,24 +219,69 @@ impl Camera {
     }
     self
   }
+}
 
-  /// Free inspection and authored turns stay manual. A chosen subject
-  /// releases to the forward path when its own track has ended.
-  pub fn resolve_follow(mut self, frame: Option<&FollowFrame>) -> Self {
-    if let Some(follow) = self.panorama().and_then(|v| v.follow) {
-      if let Some(f) = frame {
-        let person = match follow {
-          PanoramaFollow::Ahead => None,
-          PanoramaFollow::Person(id) => f.people.iter().find(|p| p.id == id),
+impl PanoramaTracking {
+  /// Evaluate a saved or temporary lock on the original recording clock.
+  /// A seek must find the same bearing as continuous playback.
+  pub fn camera_at(&self, camera: Camera, at: Time) -> Option<Camera> {
+    self.resolve(camera, at, self.sample(at).as_ref())
+  }
+
+  fn resolve(&self, mut camera: Camera, at: Time, frame: Option<&FollowFrame>) -> Option<Camera> {
+    match camera.panorama().and_then(|v| v.follow) {
+      None => (),
+      Some(PanoramaFollow::Ahead) => {
+        if let Some(f) = frame {
+          (camera.yaw, camera.pitch) = (f.yaw, f.pitch);
+        } else if let Projection::Panorama(ref mut lens) = camera.projection {
+          lens.horizon = Horizon::Level;
+          lens.follow = None;
+          camera.yaw = 0.;
+          camera.pitch = 0.;
+        }
+      }
+      Some(PanoramaFollow::Person(id)) => {
+        let observed = |f: &FollowFrame| {
+          f.people
+            .iter()
+            .find(|p| p.id == id && p.visible)
+            .map(|p| (p.aim_yaw, p.aim_pitch))
         };
-        (self.yaw, self.pitch) = person.map_or((f.yaw, f.pitch), |p| (p.aim_yaw, p.aim_pitch));
-      } else if let Projection::Panorama(ref mut lens) = self.projection {
-        lens.horizon = Horizon::Level;
-        lens.follow = None;
-        self.yaw = 0.;
-        self.pitch = 0.;
+        (camera.yaw, camera.pitch) = frame.and_then(observed).or_else(|| {
+          // During a loss hold the last observed aim, even when the
+          // automatic director has acquired another skier. Before the
+          // first observation use that first bearing, never a new ID.
+          let next = self.frames.partition_point(|f| f.at <= at);
+          self.frames[..next]
+            .iter()
+            .rev()
+            .find_map(observed)
+            .or_else(|| self.frames[next..].iter().find_map(observed))
+        })?;
       }
     }
+    Some(camera)
+  }
+}
+
+impl crate::Project {
+  /// A monitor override and a one-off render resolve against the exact
+  /// sampled picture, including its clip offset and any shot retiming.
+  pub fn panorama_view(&self, camera: Camera, content: &Content) -> Result<Camera, Error> {
+    if camera.panorama().and_then(|v| v.follow).is_none() {
+      return Ok(camera);
+    }
+    let Content::Panorama {
+      input, tracking, ..
+    } = content
+    else {
+      return Ok(camera);
+    };
     self
+      .panorama_media(&input.media)
+      .and_then(MediaKind::panorama_tracking)
+      .and_then(|pass| pass.resolve(camera, input.at, tracking.as_deref()))
+      .ok_or_else(|| invalid(&input.media, "no matching panorama track"))
   }
 }

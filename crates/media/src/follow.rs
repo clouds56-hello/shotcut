@@ -1,16 +1,17 @@
-//! On-demand person observations on the source clock. The analysis camera
-//! looks down the run, independently of any previous tracking or shot edit.
-use crate::{MediaRoot, Video, native::failure};
+//! On-demand observations on the source clock. Track people independently
+//! of the mount and distinguish a skier's path from the camera's motion.
+use crate::native::failure;
 use anyhow::{Result, ensure};
-use review_core::{
-  Camera, Horizon, Id, MediaKind, Object, Panorama, PanoramaTracking, Project, Projection, Size,
-  Span, Stitch, Time,
-};
-use review_render::{Pixels, Renderer};
+use review_core::{Size, Time};
+use review_render::Pixels;
+mod analysis;
+pub use analysis::analyze_panorama;
 mod associate;
+mod director;
 mod framing;
 #[cfg(test)]
 mod tests;
+mod travel;
 
 fn delta(from: f64, to: f64) -> f64 {
   (to - from + 180.).rem_euclid(360.) - 180.
@@ -144,105 +145,4 @@ fn detect(pixels: &Pixels, heading: f64, forward: bool) -> Result<Vec<Detection>
     });
   }
   Ok(out)
-}
-
-/// Analyze without changing the project. Only angles, local subject numbers
-/// and framing are saved. Detection pixels and color samples stay ephemeral.
-pub fn analyze_panorama(
-  root: &MediaRoot,
-  project: &Project,
-  id: &Id,
-  span: Option<Span>,
-) -> Result<PanoramaTracking> {
-  let Object::Media(input) = &project.get(id)?.object else {
-    anyhow::bail!("choose a panorama recording")
-  };
-  let MediaKind::Panorama {
-    duration,
-    frame_duration,
-    water,
-    ..
-  } = input.media
-  else {
-    anyhow::bail!("choose a panorama recording")
-  };
-  let bounds = span.unwrap_or(Span {
-    start: Time::ZERO,
-    duration,
-  });
-  let end = bounds.end()?;
-  ensure!(
-    bounds.duration > Time::ZERO && end <= duration,
-    "tracking interval outside recording"
-  );
-  let root = root.select(input.folder.as_ref());
-  root.verify(input, &input.path, false)?;
-  let mut video = Video::open(&root.resolve(&input.path)?)?;
-  ensure!(
-    video.kind()?.same_panorama_format(&input.media),
-    "panorama description changed, inspect the source again"
-  );
-  let mut renderer = Renderer::new()?;
-  let mut picture = project.source_picture(id, bounds.start)?;
-  picture.size = SIZE;
-  picture.camera = Camera {
-    projection: Projection::Panorama(Panorama {
-      horizontal_fov: FOV,
-      horizon: Horizon::Level,
-      stitch: if water.is_some() {
-        Stitch::Water
-      } else {
-        Stitch::Air
-      },
-      ..Default::default()
-    }),
-    pitch: PITCH,
-    ..Default::default()
-  };
-  let mut samples = vec![];
-  let mut previous = None;
-  let step =
-    frame_duration.times((1. / (5. * frame_duration.as_seconds())).round().max(1.) as u64)?;
-  let mut t = bounds.start;
-  while t < end {
-    let input =
-      video.frame_with_readout(renderer.gpu(), t, input.media.panorama_readout(), &mut None)?;
-    let raw = input.level_bearing()?.to_degrees();
-    let reference = previous.unwrap_or(0.);
-    let heading = reference + delta(reference, raw);
-    previous = Some(heading);
-    // Reuse the two decoded fisheyes. Slight overlaps avoid cutting a
-    // person in half as the pole turns through the edge of a view.
-    let mut candidates = vec![];
-    for yaw in [0., 90., -90., 180.] {
-      picture.camera.yaw = yaw;
-      let rendered = renderer.render(&picture, SIZE, &mut |_, _| Ok(input.clone()))?;
-      candidates.extend(detect(
-        &renderer.capture(&rendered)?,
-        heading + yaw,
-        yaw == 0.,
-      )?);
-    }
-    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
-    let mut people = Vec::<Detection>::new();
-    for d in candidates {
-      if people.iter().any(|p| {
-        delta(d.yaw, p.yaw).abs() < (p.width + d.width) * 0.35
-          && (p.pitch - d.pitch).abs() < (p.height + d.height) * 0.3
-      }) {
-        continue;
-      }
-      people.push(d);
-      if people.len() == 24 {
-        break;
-      }
-    }
-    samples.push(Observation {
-      at: t,
-      heading,
-      people,
-    });
-    t = t.plus(step)?;
-  }
-  Ok(framing::solve(bounds, &samples, step.as_seconds()))
 }

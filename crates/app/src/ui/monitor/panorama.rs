@@ -86,24 +86,30 @@ impl Review {
     };
     let state = match following {
       Some(PanoramaFollow::Ahead) => {
-        if targets.is_some_and(|t| t.leader.is_some()) {
+        if targets.is_some_and(|t| t.travel_yaw.is_some()) {
+          if targets.is_some_and(|t| t.leader.is_some()) {
+            "Auto · Travel"
+          } else {
+            "Travel"
+          }
+        } else if targets.is_some_and(|t| t.leader.is_some()) {
           "Auto"
         } else {
           "Ahead"
         }
       }
-      Some(PanoramaFollow::Person(id)) => {
-        if targets.is_some_and(|t| t.people.iter().any(|p| p.id == id)) {
-          "Following"
+      Some(PanoramaFollow::Person(_)) => {
+        if targets.is_some_and(|t| t.holding) {
+          "Lost · Hold"
         } else {
-          "Lost · Auto"
+          "Following"
         }
       }
       None if manual => "Free look",
       None => "360°",
     };
     if width > 478. || (following.is_some() && width > 320.) {
-      let tint = if manual && following.is_none() || state == "Lost · Auto" {
+      let tint = if manual && following.is_none() || targets.is_some_and(|t| t.holding) {
         AMBER
       } else {
         MINT
@@ -128,7 +134,7 @@ impl Review {
       let label = if auto {
         "Stop auto follow    Click a person to follow them. Drag to look around."
       } else {
-        "Follow the skier ahead    Click another person in the picture to switch"
+        "Resume auto follow    Click a person to lock on. A lost lock holds its last angle."
       };
       let next = action(cam.with_follow((!auto).then_some(PanoramaFollow::Ahead)));
       let id = "view-follow";

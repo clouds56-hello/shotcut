@@ -52,11 +52,17 @@ impl Look {
     }
   }
 
-  pub fn apply(&self, placement: Option<&Id>, picture: &mut Picture) {
+  pub fn apply(
+    &self,
+    project: &Project,
+    placement: Option<&Id>,
+    picture: &mut Picture,
+  ) -> anyhow::Result<()> {
     if self.matches(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
     {
-      picture.camera = self.camera.resolve_follow(picture.content.panorama_frame());
+      picture.camera = project.panorama_view(self.camera, &picture.content)?;
     }
+    Ok(())
   }
 }
 

@@ -361,13 +361,13 @@ impl Request {
     {
       match &mut sample {
         ViewSample::Sequence(frame, _) => {
-          look.apply(Some(&frame.placement), &mut frame.picture);
+          look.apply(project, Some(&frame.placement), &mut frame.picture)?;
           if let Some(t) = &mut frame.transition {
-            look.apply(Some(&t.placement), &mut t.picture);
+            look.apply(project, Some(&t.placement), &mut t.picture)?;
           }
         }
         ViewSample::Picture(picture, placement) => {
-          look.apply(placement.as_ref().map(|p| &p.id), picture)
+          look.apply(project, placement.as_ref().map(|p| &p.id), picture)?
         }
       }
     }

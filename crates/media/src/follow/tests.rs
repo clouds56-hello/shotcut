@@ -1,5 +1,5 @@
 use super::*;
-use review_core::{PanoramaFollow, PanoramaTracking};
+use review_core::{Camera, PanoramaFollow, PanoramaTracking, Span};
 
 fn skier(yaw: f64, color: [u8; 3]) -> Detection {
   Detection {
@@ -27,7 +27,12 @@ fn take(n: usize, mut f: impl FnMut(usize) -> (f64, Vec<Detection>)) -> Panorama
     start: Time::ZERO,
     duration: Time::millis(n as u64 * 200),
   };
-  framing::solve(span, &samples, 0.2)
+  framing::direct(
+    span,
+    framing::people(&samples, 0.2),
+    0.2,
+    &vec![None; samples.len()],
+  )
 }
 
 #[test]
@@ -75,7 +80,7 @@ fn a_turn_near_the_rear_seam_ignores_the_mount_and_an_isolated_outlier() {
 }
 
 #[test]
-fn an_absent_skier_releases_gradually_and_can_no_longer_be_picked() {
+fn a_missing_selection_holds_while_auto_can_follow_someone_else() {
   let pass = take(45, |i| {
     let people = if i < 10 {
       vec![skier(39., [140; 3])]
@@ -88,20 +93,16 @@ fn an_absent_skier_releases_gradually_and_can_no_longer_be_picked() {
   let cam = Camera::default()
     .for_panorama(false)
     .with_follow(Some(PanoramaFollow::Person(id)));
-  let yaws = pass
-    .frames
-    .iter()
-    .map(|f| cam.resolve_follow(Some(f)).yaw)
-    .collect::<Vec<_>>();
-  assert_eq!(yaws[5], 39.);
-  assert_eq!(yaws[44], 0.);
-  assert!(yaws.windows(2).all(|p| (p[0] - p[1]).abs() < 15.));
-  assert!(
-    pass.frames[10..]
-      .iter()
-      .all(|f| f.people.iter().all(|p| !p.visible))
-  );
-  assert!(pass.frames[44].people.is_empty());
+  for i in [5, 44, 10, 7, 23] {
+    let aim = pass.camera_at(cam, pass.frames[i].at).unwrap();
+    assert!((aim.yaw - 39.).abs() < 1e-6);
+    assert_eq!(
+      aim.panorama().unwrap().follow,
+      Some(PanoramaFollow::Person(id))
+    );
+  }
+  assert!(pass.frames[10..].iter().all(|f| f.people.is_empty()));
+  assert!(pass.frames[44].yaw.abs() < 1e-6);
 }
 
 #[test]
@@ -139,4 +140,81 @@ fn a_skier_passing_behind_the_mount_does_not_lock_the_automatic_camera() {
   assert!(pass.frames[0].leader.is_some());
   assert!(pass.frames[42..].iter().all(|f| f.leader.is_none()));
   assert!(pass.frames[62].yaw.abs() < 1.);
+}
+
+#[test]
+fn travel_beats_a_backwards_mount_but_never_overrides_an_explicit_pick() {
+  let n = 64;
+  let old = take(n, |i| {
+    let progress = i as f64 * 0.25;
+    (
+      progress,
+      vec![
+        skier(progress, [180; 3]),
+        skier(178. + progress, [10, 90, 160]),
+      ],
+    )
+  });
+  let back = old.frames[0].leader.unwrap();
+  let front = old.frames[0]
+    .people
+    .iter()
+    .find(|p| p.id != back)
+    .unwrap()
+    .id;
+  let mut frames = old.frames.to_vec();
+  // A prior pass can have nonconsecutive IDs or a stored release.
+  for frame in &mut frames {
+    for p in &mut frame.people {
+      p.id += 70;
+    }
+    frame.leader = None;
+  }
+  let movement: Vec<_> = (0..n)
+    .map(|i| {
+      Some(travel::Motion {
+        heading: delta(0., 178. + i as f64 * 0.25),
+        strength: 0.8,
+      })
+    })
+    .collect();
+  let new = framing::direct(old.span, frames, 0.2, &movement);
+  let camera = Camera::default().for_panorama(false);
+  for i in [0, 2, 22, 28, 45, 63, 1] {
+    let f = &new.frames[i];
+    assert_eq!(f.leader, Some(front + 70));
+    assert!(delta(f.travel_yaw.unwrap(), f.yaw).abs() < 2.);
+    assert!(delta(f.heading, f.yaw).abs() > 170.);
+    let picked = new
+      .camera_at(
+        camera.with_follow(Some(PanoramaFollow::Person(back + 70))),
+        f.at,
+      )
+      .unwrap();
+    assert!(delta(f.heading, picked.yaw).abs() < 1.);
+    assert_eq!(
+      picked.panorama().unwrap().follow,
+      Some(PanoramaFollow::Person(back + 70))
+    );
+  }
+}
+
+#[test]
+fn an_empty_run_stays_downhill_when_the_only_person_is_behind() {
+  let old = take(35, |i| (170. + i as f64 * 0.3, vec![skier(179., [60; 3])]));
+  let travel = vec![
+    Some(travel::Motion {
+      heading: 7.,
+      strength: 0.7
+    });
+    old.frames.len()
+  ];
+  let new = framing::direct(old.span, old.frames.to_vec(), 0.2, &travel);
+  assert!(
+    new
+      .frames
+      .iter()
+      .all(|f| f.leader.is_none() && (f.yaw - 7.).abs() < 1e-6)
+  );
+  assert_eq!(new.frames[5].people, old.frames[5].people);
 }

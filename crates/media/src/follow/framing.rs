@@ -7,12 +7,7 @@ use super::{
 };
 use review_core::{FollowFrame, PanoramaTracking, Span, TrackedPerson};
 
-fn ease(t: f64) -> f64 {
-  let x = t.clamp(0., 1.);
-  x * x * (3. - 2. * x)
-}
-
-fn smooth(values: &[f64], step: f64, seconds: f64) -> Vec<f64> {
+pub(super) fn smooth(values: &[f64], step: f64, seconds: f64) -> Vec<f64> {
   let range = ((3. * seconds / step).ceil() as usize).min(values.len());
   let weights: Vec<_> = (0..=range)
     .map(|i| (-0.5 * (i as f64 * step / seconds).powi(2)).exp())
@@ -89,96 +84,6 @@ fn bounds(track: &Track, id: u32, step: f64, frames: &mut [FollowFrame]) {
   }
 }
 
-/// Prefer a sustained subject down the run. A close rider beside the
-/// mount and brief passers-by should not win merely by filling the frame.
-fn select(frames: &mut [FollowFrame], tracks: &[Track], step: f64) {
-  // Reject alternating pole shake before estimating the run. Reflect a
-  // neighbor at either end so a first or last swing has no extra weight.
-  let bearings: Vec<_> = frames
-    .iter()
-    .enumerate()
-    .map(|(i, f)| {
-      let before = i.checked_sub(1).and_then(|j| frames.get(j));
-      let after = frames.get(i + 1);
-      let a = before.or(after).unwrap_or(f).heading;
-      let b = after.or(before).unwrap_or(f).heading;
-      (a + 2. * f.heading + b) * 0.25
-    })
-    .collect();
-  let heading = smooth(&bearings, step, 0.82);
-  let mut leader = None;
-  let mut challenger = None;
-  let mut pending = 0.;
-  let mut previous_yaw = None;
-  // Only a subject first acquired down the run gets this protection.
-  // The last such bearing is fixed in world space while the mount turns.
-  let mut last_forward = None;
-  const ACQUIRE: f64 = 58.;
-  const RETAIN: f64 = 79.;
-  for (i, f) in frames.iter_mut().enumerate() {
-    let score = |p: &TrackedPerson| {
-      let t = &tracks[p.id as usize - 1];
-      let keep = Some(p.id) == leader;
-      let mount = delta(heading[i], p.aim_yaw).abs();
-      let offset = if keep && let Some(forward) = last_forward {
-        // A pole can point all the way back without the skier moving.
-        // A skier passing behind us still leaves the retention cone.
-        mount.min(ACQUIRE + delta(forward, p.aim_yaw).abs())
-      } else {
-        mount
-      };
-      if offset > if keep { RETAIN } else { ACQUIRE }
-        || p.height > if keep { 48. } else { 37. }
-        || p.height < 2.5
-        || p.pitch.abs() > 36.
-        || (t.hits.len() < 4 && tracks.len() > 1)
-      {
-        return f64::NEG_INFINITY;
-      }
-      let time = t.hits.len() as f64 * step;
-      let remaining = (t.hits[t.hits.len() - 1].index - i) as f64 * step;
-      let change = previous_yaw.map_or(0., |yaw| (delta(yaw, p.aim_yaw).abs() / 42.).min(1.));
-      1. - offset / 57. - (p.height / 12.).ln().abs() * 0.37 - (p.pitch + 9.).abs() * 0.011
-        + time.min(4.) * 0.14
-        + remaining.min(2.) * 0.1
-        + if keep { 0.64 } else { -change }
-    };
-    let best = f
-      .people
-      .iter()
-      .map(|p| (p.id, score(p)))
-      .filter(|(_, s)| *s > 0.)
-      .max_by(|a, b| a.1.total_cmp(&b.1))
-      .map(|(id, _)| id);
-    let held = f
-      .people
-      .iter()
-      .any(|p| Some(p.id) == leader && score(p).is_finite());
-    if best != challenger {
-      challenger = best;
-      pending = 0.;
-    }
-    pending += step;
-    if !held || pending >= 0.85 {
-      leader = best;
-    }
-    f.leader = leader;
-    if let Some(person) = f.people.iter().find(|p| Some(p.id) == leader) {
-      f.yaw = person.yaw;
-      previous_yaw = Some(person.aim_yaw);
-      if delta(heading[i], person.aim_yaw).abs() <= ACQUIRE {
-        last_forward = previous_yaw;
-      }
-      f.pitch = 0.88 * person.pitch - 1.5;
-    } else {
-      f.yaw = heading[i];
-      previous_yaw = None;
-      last_forward = None;
-      f.pitch = -10.;
-    }
-  }
-}
-
 fn frame_run(frames: &mut [FollowFrame], step: f64) {
   let mut last = None;
   for i in 0..frames.len() {
@@ -213,39 +118,14 @@ fn frame_run(frames: &mut [FollowFrame], step: f64) {
   }
 }
 
-/// Release to the automatic move without exposing a stale pick target
-/// or jumping directly to a different person on the first missing sample.
-fn release(frames: &mut [FollowFrame], index: usize, id: u32, direction: isize, step: f64) {
-  let start = &frames[index];
-  let mut p = *start
-    .people
-    .iter()
-    .find(|p| p.id == id)
-    .expect("track endpoint");
-  let (yaw, pitch) = (p.aim_yaw, p.aim_pitch);
-  let duration = (delta(start.yaw, yaw).abs() / 64.).clamp(0.85, 2.7);
-  p.visible = false;
-  let mut prev = yaw;
-  for n in 1..=(duration / step).ceil() as usize {
-    let Some(i) = index.checked_add_signed(direction * n as isize) else {
-      break;
-    };
-    let Some(f) = frames.get_mut(i) else { break };
-    let weight = ease(n as f64 * step / duration);
-    prev += delta(prev, f.yaw);
-    p.aim_yaw = yaw + (prev - yaw) * weight;
-    p.aim_pitch = pitch + (f.pitch - pitch) * weight;
-    f.people.push(p);
-  }
-}
-
-pub(super) fn solve(span: Span, samples: &[Observation], step: f64) -> PanoramaTracking {
+pub(super) fn people(samples: &[Observation], step: f64) -> Vec<FollowFrame> {
   let tracks = link(samples);
   let mut frames: Vec<_> = samples
     .iter()
     .map(|s| FollowFrame {
       at: s.at,
       heading: s.heading,
+      travel_yaw: None,
       yaw: s.heading,
       pitch: -10.,
       leader: None,
@@ -255,19 +135,29 @@ pub(super) fn solve(span: Span, samples: &[Observation], step: f64) -> PanoramaT
   for (i, t) in tracks.iter().enumerate() {
     bounds(t, (i + 1) as u32, step, &mut frames);
   }
-  select(&mut frames, &tracks, step);
-  frame_run(&mut frames, step);
-  for (i, t) in tracks.iter().enumerate() {
-    let id = (i + 1) as u32;
-    release(&mut frames, t.hits[0].index, id, -1, step);
-    release(&mut frames, t.hits[t.hits.len() - 1].index, id, 1, step);
+  frames
+}
+
+pub(super) fn direct(
+  span: Span,
+  mut frames: Vec<FollowFrame>,
+  step: f64,
+  measurements: &[Option<super::travel::Motion>],
+) -> PanoramaTracking {
+  let bearings = super::travel::bearings(measurements, step);
+  for (frame, bearing) in frames.iter_mut().zip(bearings) {
+    frame.travel_yaw = bearing;
   }
+  super::director::select(&mut frames, step);
+  frame_run(&mut frames, step);
+
   // A millidegree is well below a source pixel. Keep the saved pass compact.
   let round = |x: f64| (x * 1000.).round() / 1000.;
   for f in &mut frames {
     f.yaw = round(f.yaw);
     f.pitch = round(f.pitch);
     f.heading = round(f.heading);
+    f.travel_yaw = f.travel_yaw.map(round);
     for p in &mut f.people {
       p.yaw = round(p.yaw);
       p.pitch = round(p.pitch);

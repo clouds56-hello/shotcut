@@ -446,9 +446,8 @@ impl Project {
     if let Content::Panorama { water, .. } = &content {
       camera = camera.for_panorama(water.is_some());
       if let Some(frame) = content.panorama_frame() {
-        camera = camera
-          .with_follow(Some(PanoramaFollow::Ahead))
-          .resolve_follow(Some(frame));
+        camera = camera.with_follow(Some(PanoramaFollow::Ahead));
+        (camera.yaw, camera.pitch) = (frame.yaw, frame.pitch);
       }
     }
     if matches!(entry.object, Object::Geometry(_)) {

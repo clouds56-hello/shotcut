@@ -124,6 +124,8 @@ pub enum Request {
     id: Id,
     revision: Option<Uuid>,
     span: Option<review_core::Span>,
+    #[serde(default)]
+    reuse_people: bool,
   },
   ScanMedia {
     folder: Option<Id>,
@@ -609,10 +611,15 @@ impl Session {
         let local = self.disconnect_folder(token, &folder, generation)?;
         Ok(json!({"folder":folder,"generation":local.generation}))
       }
-      AnalyzePanorama { id, revision, span } => {
+      AnalyzePanorama {
+        id,
+        revision,
+        span,
+        reuse_people,
+      } => {
         let project = self.snapshot(revision)?;
         let root = self.root_for(revision.is_some())?;
-        let tracking = review_media::analyze_panorama(&root, &project, &id, span)?;
+        let tracking = review_media::analyze_panorama(&root, &project, &id, span, reuse_people)?;
         value(Edit::SetPanoramaTracking {
           id,
           tracking: Some(tracking),

@@ -200,9 +200,10 @@ impl Session {
           "choose a panorama recording, trim or shooting camera",
         ));
       }
-      picture.camera = camera
-        .checked_panorama(id, picture.camera.projection)?
-        .resolve_follow(picture.content.panorama_frame());
+      picture.camera = project.panorama_view(
+        camera.checked_panorama(id, picture.camera.projection)?,
+        &picture.content,
+      )?;
       if let Some(size) = gate {
         if !(1..=16384).contains(&size.width) || !(1..=16384).contains(&size.height) {
           return Err(Error::Invalid(

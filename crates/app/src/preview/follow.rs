@@ -6,8 +6,11 @@ use review_render::{Point, Rendered};
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct PanoramaTargets {
   pub source_at: Time,
+  pub travel_yaw: Option<f64>,
   pub leader: Option<u32>,
   pub selected: Option<u32>,
+  /// Selected person has no current observation. The camera holds its bearing.
+  pub holding: bool,
   pub people: Vec<BodyRegion>,
 }
 
@@ -20,7 +23,22 @@ pub(crate) struct BodyRegion {
 
 impl PanoramaTargets {
   pub fn capture(picture: &Picture, surface: &Rendered) -> Option<Self> {
-    let sample = picture.content.panorama_frame()?;
+    let follow = picture.camera.panorama()?.follow;
+    let Some(sample) = picture.content.panorama_frame() else {
+      let (Some(PanoramaFollow::Person(id)), review_core::Content::Panorama { input, .. }) =
+        (follow, &picture.content)
+      else {
+        return None;
+      };
+      return Some(Self {
+        source_at: input.at,
+        travel_yaw: None,
+        leader: None,
+        selected: Some(id),
+        holding: true,
+        people: vec![],
+      });
+    };
     let gate = surface.panorama_gate(picture)?;
     let mut people = vec![];
     for p in sample.people.iter().filter(|p| p.visible) {
@@ -59,15 +77,17 @@ impl PanoramaTargets {
         half_size: std::array::from_fn(|i| (right[i] - left[i]) * 0.5),
       });
     }
-    let selected = match picture.camera.panorama()?.follow {
+    let selected = match follow {
       Some(PanoramaFollow::Person(id)) => Some(id),
       Some(PanoramaFollow::Ahead) => sample.leader,
       None => None,
     };
     Some(Self {
       source_at: sample.at,
+      travel_yaw: sample.travel_yaw,
       leader: sample.leader,
       selected,
+      holding: matches!(follow,Some(PanoramaFollow::Person(id)) if !sample.people.iter().any(|p|p.id==id && p.visible)),
       people,
     })
   }
@@ -106,8 +126,10 @@ mod tests {
     };
     let targets = PanoramaTargets {
       source_at: Time::ZERO,
+      travel_yaw: None,
       leader: Some(1),
       selected: Some(1),
+      holding: false,
       people: vec![p(1, 0.50), p(2, 0.52)],
     };
     let gate = [500., 250.];
