@@ -178,6 +178,10 @@ pub fn analyze_panorama(
   let root = root.select(input.folder.as_ref());
   root.verify(input, &input.path, false)?;
   let mut video = Video::open(&root.resolve(&input.path)?)?;
+  ensure!(
+    video.kind()?.same_panorama_format(&input.media),
+    "panorama description changed, inspect the source again"
+  );
   let mut renderer = Renderer::new()?;
   let mut picture = project.source_picture(id, bounds.start)?;
   picture.size = SIZE;

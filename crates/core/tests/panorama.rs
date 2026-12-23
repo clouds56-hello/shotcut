@@ -197,6 +197,7 @@ fn tracking() -> PanoramaTracking {
   let mut end = frame(6, 182.);
   end.people.reverse();
   PanoramaTracking {
+    easing: Easing::Linear,
     span: Span {
       start: Time::ZERO,
       duration: Time::seconds(8),
@@ -353,4 +354,44 @@ fn readout_is_explicit_per_recording_and_preserves_the_camera_and_tracking() -> 
     assert!(project.edit(&[edit("pair", Some(invalid))]).is_err());
   }
   Ok(())
+}
+
+#[test]
+fn a_monotone_follow_keeps_speed_across_detections_but_leaves_picking_linear() {
+  let mut linear = tracking();
+  let frames = std::sync::Arc::make_mut(&mut linear.frames);
+  frames[2].yaw = -178.;
+  frames[2]
+    .people
+    .iter_mut()
+    .find(|p| p.id == 3)
+    .unwrap()
+    .aim_yaw = -178.;
+  let saved = serde_json::to_value(&linear).unwrap();
+  assert!(saved.get("easing").is_none());
+  assert_eq!(
+    serde_json::from_value::<PanoramaTracking>(saved).unwrap(),
+    linear
+  );
+  let mut pass = linear.clone();
+  pass.easing = Easing::Monotone;
+  assert_ne!(linear, pass);
+  let sample = |ms| pass.sample(Time::millis(ms)).unwrap();
+  let a = sample(3999);
+  let b = sample(4000);
+  let c = sample(4001);
+  let velocity = |f: &FollowFrame| (f.yaw - b.yaw + 180.).rem_euclid(360.) - 180.;
+  assert!(velocity(&c) > 0. && (velocity(&a) + velocity(&c)).abs() < 1e-5);
+  for ms in (0..6000).step_by(13) {
+    let f = sample(ms);
+    let g = linear.sample(f.at).unwrap();
+    let person = f.people.iter().find(|p| p.id == 3).unwrap();
+    assert_eq!(person.yaw, g.people.iter().find(|p| p.id == 3).unwrap().yaw);
+    assert!((person.aim_yaw - f.yaw).abs() < 1e-8);
+    assert!((145.0..=182.).contains(&f.yaw));
+    assert_eq!(f.leader, g.leader);
+  }
+  let last = sample(5999);
+  assert!((last.yaw - 182.).abs() < 1e-4);
+  assert_eq!(sample(6000).yaw, -178.);
 }

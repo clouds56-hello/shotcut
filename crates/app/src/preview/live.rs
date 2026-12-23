@@ -73,6 +73,7 @@ fn same_inputs(a: &Object, b: &Object) -> bool {
         && x.post == y.post
     }
     (Object::Clip(x), Object::Clip(y)) => x.source == y.source && x.span == y.span,
+    (Object::Media(a), Object::Media(b)) => a == b || a.same_panorama_recording(b),
     (Object::Animation(_), Object::Animation(_)) => true,
     (Object::Scene2D(_), Object::Scene2D(_)) | (Object::Scene3D(_), Object::Scene3D(_)) => {
       let (Some(x), Some(y)) = (a.stage(), b.stage()) else {
@@ -117,7 +118,7 @@ impl BeforeEdit {
         if shown != active(next, id, at)?
           || model::screen_changed(a, b, changed)
           || a.audio != b.audio
-          || b.audio.iter().any(|s| changed.contains(&s.source))
+          || effect.waveform
         {
           return None;
         }

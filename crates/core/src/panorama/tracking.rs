@@ -1,7 +1,10 @@
 //! A tracking pass belongs to the original recording, in its locked frame
 //! of reference. Bounds are for picking. Aim includes camera damping and
 //! can differ from the center of the bounds, especially in a turn.
-use crate::{Camera, Content, Error, Horizon, Id, MediaKind, Projection, Span, Time, invalid};
+mod aim;
+use crate::{
+  Camera, Content, Easing, Error, Horizon, Id, MediaKind, Projection, Span, Time, invalid,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -16,11 +19,20 @@ pub enum PanoramaFollow {
 #[serde(deny_unknown_fields)]
 pub struct PanoramaTracking {
   pub span: Span,
+  /// Easing applies to the taking directions only. Bounds stay on the
+  /// observation clock for hit testing and never ease through a detection.
+  #[serde(default, skip_serializing_if = "linear")]
+  pub easing: Easing,
   pub frames: Arc<[FollowFrame]>,
 }
+fn linear(value: &Easing) -> bool {
+  *value == Easing::Linear
+}
+
 impl PartialEq for PanoramaTracking {
   fn eq(&self, other: &Self) -> bool {
     self.span == other.span
+      && self.easing == other.easing
       && (Arc::ptr_eq(&self.frames, &other.frames) || self.frames == other.frames)
   }
 }
@@ -134,7 +146,11 @@ impl PanoramaTracking {
       && a.at != at
     {
       let t = at.sample_since(a.at).ok()?.as_seconds() / b.at.sample_since(a.at).ok()?.as_seconds();
-      return Some(a.between(b, at, t));
+      let mut pose = a.between(b, at, t);
+      if !linear(&self.easing) {
+        aim::interpolate(self, next, &mut pose);
+      }
+      return Some(pose);
     }
     Some(FollowFrame { at, ..a.clone() })
   }

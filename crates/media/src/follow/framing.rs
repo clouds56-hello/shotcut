@@ -110,12 +110,24 @@ fn select(frames: &mut [FollowFrame], tracks: &[Track], step: f64) {
   let mut challenger = None;
   let mut pending = 0.;
   let mut previous_yaw = None;
+  // Only a subject first acquired down the run gets this protection.
+  // The last such bearing is fixed in world space while the mount turns.
+  let mut last_forward = None;
+  const ACQUIRE: f64 = 58.;
+  const RETAIN: f64 = 79.;
   for (i, f) in frames.iter_mut().enumerate() {
     let score = |p: &TrackedPerson| {
       let t = &tracks[p.id as usize - 1];
-      let offset = delta(heading[i], p.aim_yaw).abs();
       let keep = Some(p.id) == leader;
-      if offset > if keep { 79. } else { 58. }
+      let mount = delta(heading[i], p.aim_yaw).abs();
+      let offset = if keep && let Some(forward) = last_forward {
+        // A pole can point all the way back without the skier moving.
+        // A skier passing behind us still leaves the retention cone.
+        mount.min(ACQUIRE + delta(forward, p.aim_yaw).abs())
+      } else {
+        mount
+      };
+      if offset > if keep { RETAIN } else { ACQUIRE }
         || p.height > if keep { 48. } else { 37. }
         || p.height < 2.5
         || p.pitch.abs() > 36.
@@ -154,10 +166,14 @@ fn select(frames: &mut [FollowFrame], tracks: &[Track], step: f64) {
     if let Some(person) = f.people.iter().find(|p| Some(p.id) == leader) {
       f.yaw = person.yaw;
       previous_yaw = Some(person.aim_yaw);
+      if delta(heading[i], person.aim_yaw).abs() <= ACQUIRE {
+        last_forward = previous_yaw;
+      }
       f.pitch = 0.88 * person.pitch - 1.5;
     } else {
       f.yaw = heading[i];
       previous_yaw = None;
+      last_forward = None;
       f.pitch = -10.;
     }
   }
@@ -263,6 +279,7 @@ pub(super) fn solve(span: Span, samples: &[Observation], step: f64) -> PanoramaT
   }
   PanoramaTracking {
     span,
+    easing: review_core::Easing::Monotone,
     frames: frames.into(),
   }
 }

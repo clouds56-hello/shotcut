@@ -593,24 +593,12 @@ impl Sources {
             verify(path, stamp, media)?;
           }
           let video = Video::open(path)?;
-          let mut detected = video.kind()?;
-          // Optical fits, readout times and person paths are authored metadata.
-          if let MediaKind::Panorama {
-            water,
-            tracking,
-            readout,
-            ..
-          } = &mut detected
-          {
-            *tracking = media.media.panorama_tracking().cloned();
-            *readout = media.media.panorama_readout();
-            *water = media.media.water_calibration();
-          }
+          let detected = video.kind()?;
           if matches!(media.media, MediaKind::Panorama { .. })
             || matches!(detected, MediaKind::Panorama { .. })
           {
             ensure!(
-              detected == media.media,
+              detected.same_panorama_format(&media.media),
               "panorama description changed, inspect the source again"
             );
           }

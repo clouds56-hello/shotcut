@@ -114,3 +114,29 @@ fn a_blank_run_suppresses_pole_shake_without_inventing_a_subject() {
   let ray = ray(0.5, 0.5);
   assert!(ray[0].abs() < 1e-8 && (ray[1] - PITCH).abs() < 1e-8);
 }
+
+#[test]
+fn rotating_the_mount_cannot_discard_a_skier_still_travelling_downhill() {
+  let pass = take(95, |i| {
+    let turn = ((i as f64 - 16.) * 14.).clamp(0., 182.);
+    let yaw = 174. + i as f64 * 0.16;
+    (174. + turn, vec![skier(delta(0., yaw), [120; 3])])
+  });
+  let id = pass.frames[0].leader.unwrap();
+  assert_eq!(pass.easing, review_core::Easing::Monotone);
+  for (i, f) in pass.frames.iter().enumerate() {
+    assert_eq!(f.leader, Some(id));
+    assert!(delta(f.yaw, 174. + i as f64 * 0.16).abs() < 1.);
+  }
+}
+
+#[test]
+fn a_skier_passing_behind_the_mount_does_not_lock_the_automatic_camera() {
+  let pass = take(65, |i| {
+    let angle = ((i as f64 - 10.) * 4.).clamp(0., 150.);
+    (0., vec![skier(angle, [60; 3])])
+  });
+  assert!(pass.frames[0].leader.is_some());
+  assert!(pass.frames[42..].iter().all(|f| f.leader.is_none()));
+  assert!(pass.frames[62].yaw.abs() < 1.);
+}

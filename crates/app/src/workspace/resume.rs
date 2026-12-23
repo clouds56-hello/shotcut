@@ -226,7 +226,8 @@ impl Resume {
     m.navigation.shot_loops = self.shot_loops;
     m.reconcile_shot_loop();
     // This inspection belongs only to the checked handoff. A normal
-    // workspace open or a new working token uses the saved taking lens.
+    // workspace open uses the saved taking lens. Live changes have
+    // their own compatibility check in Model::refresh.
     m.look = self.look.filter(|look| {
       look.camera.panorama().is_some()
         && look

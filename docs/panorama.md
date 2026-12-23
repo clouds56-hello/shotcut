@@ -94,9 +94,13 @@ To keep the move in a shot and its exports, use the same projection with `set_ca
 ]}
 ```
 
-The analyzer projects overlapping perspective views, detects full bodies with Vision, and links them using direction, velocity, scale and short-lived garment color. It estimates the subject ahead from position, size and persistence. It cannot reliably distinguish a stationary person from someone moving at the same speed as the camera. Distant or obscured people may have no selectable region. Short interruptions are interpolated. After a longer loss the camera eases back to the automatic path. Outside the pass the source returns to a level view.
+The analyzer projects overlapping perspective views, detects full bodies with Vision, and links them using direction, velocity, scale and short-lived garment color. It estimates the subject ahead from position, size and persistence. Once the camera has picked a person in front, it remembers their last forward bearing in the locked view. A pole turning back on itself can leave that skier in full view. Someone passing behind the camera can still leave the tracked area. It cannot reliably distinguish a stationary person from someone moving at the same speed as the camera. Distant or obscured people may have no selectable region. Short interruptions are interpolated. After a longer loss the camera eases back to the automatic path. Outside the pass the source returns to a level view.
 
 Saved samples contain source times, local numbers, angular bounds and damped camera directions. Colors and source pixels stay out of the pass. Seeking, trimming, retiming and export sample those directions on the same recording clock. They do not run the detector again.
+
+New passes set `tracking.easing` to `monotone`. The virtual lens changes speed continuously between observations, including across the rear meridian. The pick regions still follow the observed bounds. The field uses the same outgoing curves as animation keys. A pass without the field keeps linear interpolation.
+
+Changing sensor timing or the camera path on the same recording updates the picture without restarting sound. A temporary selection survives when its number, source times and visible bounds still match. Editing the authored camera, removing the pass or assigning a different set of bounds to the selected number releases the corresponding override.
 
 ## Correct rolling shutter
 

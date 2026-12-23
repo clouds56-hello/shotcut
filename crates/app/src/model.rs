@@ -687,7 +687,10 @@ impl Model {
       self.source_at = self.last_frame();
     }
     self.visibility.reconcile(&self.project);
-    let affected = self
+    // A readout change invalidates the picture but has no bearing on
+    // sound, cadence or the user's choice of inspection camera.
+    let mut panorama_edits = Vec::new();
+    let mut affected = self
       .project
       .affected_by(old.diff(&self.project).into_iter().filter_map(|c| {
         let same = match (
@@ -697,6 +700,12 @@ impl Model {
           // Only clip identity and span contribute to the edit.
           (Some(Object::Clip(a)), Some(Object::Clip(b))) => {
             a.source == b.source && a.span == b.span
+          }
+          (Some(Object::Media(a)), Some(Object::Media(b))) if a.same_panorama_recording(b) => {
+            if a.media != b.media {
+              panorama_edits.push(c.id.clone());
+            }
+            true
           }
           (a, b) => a == b,
         };
@@ -712,6 +721,19 @@ impl Model {
       || total != self.live_total()
       || old_cut.map(|s| &s.audio) != new_cut.map(|s| &s.audio)
       || new_cut.is_some_and(|s| s.audio.iter().any(|track| affected.contains(&track.source)));
+    let source_input_changed = self.source.as_ref().is_some_and(|id| affected.contains(id));
+    let switched = subject != self.subject();
+    // Retain a manual view on the same recording, but release it when
+    // the author replaces the camera or the subject number is reused.
+    if switched
+      || self.look.as_ref().is_some_and(|look| {
+        affected.contains(&look.shot)
+          || (!panorama_edits.is_empty() && !look.compatible(&old, &self.project))
+      })
+    {
+      self.look = None;
+    }
+    affected.extend(self.project.affected_by(panorama_edits));
     let visuals_changed = moved
       || old_cut.is_some() != new_cut.is_some()
       || old_cut.zip(new_cut).is_some_and(|(a, b)| {
@@ -724,22 +746,12 @@ impl Model {
     // child alone. It has no effect on the source's sound or cadence.
     let performance_changed = driver.as_ref() != self.driving_layer()
       || driver.is_some_and(|link| affected.contains(&link.owner));
-    if source_changed {
+    if source_input_changed {
       self.cadence = None;
-    }
-    let switched = subject != self.subject();
-    // A new edit of this camera should immediately become visible.
-    if switched
-      || self
-        .look
-        .as_ref()
-        .is_some_and(|look| affected.contains(&look.shot))
-    {
-      self.look = None;
     }
     let remapped = switched || at != self.current() || duration != self.duration();
     let audio = if let Some(id) = &self.source {
-      source_changed
+      source_input_changed
         && (old.source_sound(id).ok().flatten().is_some()
           || self.project.source_sound(id).ok().flatten().is_some())
     } else {

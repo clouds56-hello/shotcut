@@ -160,6 +160,24 @@ impl PanoramaReadout {
 }
 
 impl MediaKind {
+  /// The two video streams and clock are physical. Water optics, row
+  /// timing and tracked directions are independent edits to that input.
+  pub fn same_panorama_format(&self, other: &Self) -> bool {
+    let format = |kind: &Self| match *kind {
+      Self::Panorama {
+        eye_size,
+        frame_duration,
+        duration,
+        has_audio,
+        water: _,
+        tracking: _,
+        readout: _,
+      } => Some((eye_size, frame_duration, duration, has_audio)),
+      _ => None,
+    };
+    format(self).is_some_and(|a| Some(a) == format(other))
+  }
+
   pub fn panorama_readout(&self) -> Option<PanoramaReadout> {
     match self {
       Self::Panorama { readout, .. } => *readout,
@@ -210,6 +228,15 @@ impl Panorama {
     2. * ((self.horizontal_fov.to_radians() * 0.5).tan() / zoom)
       .atan()
       .to_degrees()
+  }
+}
+
+impl crate::Media {
+  pub fn same_panorama_recording(&self, other: &Self) -> bool {
+    self.path == other.path
+      && self.folder == other.folder
+      && self.identity == other.identity
+      && self.media.same_panorama_format(&other.media)
   }
 }
 

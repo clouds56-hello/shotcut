@@ -174,8 +174,9 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
           }
         ),
         tracking.as_ref().map_or_else(String::new, |t| format!(
-          " · {} follow samples",
-          t.frames.len()
+          " · {} follow samples ({:?})",
+          t.frames.len(),
+          t.easing
         )),
         readout.map_or_else(String::new, |v| format!(
           " · Row times {} to {} ms",
