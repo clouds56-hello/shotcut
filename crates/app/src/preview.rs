@@ -138,6 +138,7 @@ struct Request {
   subject: Subject,
   at: Time,
   project: Arc<Project>,
+  performance: Option<review_core::PerformanceLink>,
   reference: Option<Arc<Project>>,
   mode: Mode,
   clip_view: model::ClipView,
@@ -213,7 +214,14 @@ impl Request {
         if reference && model::Gap::source(p, id, self.at).is_some() {
           return Ok(None);
         }
-        let mut picture = if self.viewpoints(p).effective(self.mode) != Mode::Camera {
+        let inspect = self.viewpoints(p).effective(self.mode) != Mode::Camera;
+        let mut picture = if let Some(sample) = self
+          .performance
+          .as_ref()
+          .and_then(|link| link.sample(p, self.at))
+        {
+          sample.picture(inspect)?
+        } else if inspect {
           p.inspection_picture(id, self.at)?
         } else if self.source_view(p, id, reference) == model::ClipView::Framed {
           p.suggested_picture(id, self.at, None)?
@@ -394,8 +402,12 @@ impl Request {
         .find(|l| l.layer == *selected)
         .map(Observer::artwork_bounds)
         .or_else(|| {
-          project
-            .scene_pose(scene, *at)
+          self
+            .performance
+            .as_ref()
+            .and_then(|link| link.sample(project, self.at))
+            .filter(|sample| sample.matches(scene, *at))
+            .map_or_else(|| project.scene_pose(scene, *at), |s| s.pose())
             .ok()?
             .get(selected)
             .map(|p| p.world)
@@ -525,16 +537,38 @@ use review_media::preview_size as fit;
 /// A single placed model and a picture of its complete branch can share
 /// the same scene, layer and time. Never substitute one for the other.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum TileLayer {
-  Instance(Id),
-  Branch(Id),
+pub struct TileLayer {
+  pub id: Id,
+  pub branch: bool,
+  // Requests for a posed part must not share a cache entry with the
+  // default pose, even when a hold keeps the input at the same instant.
+  driving: Option<Box<(review_core::PerformanceLink, Time)>>,
 }
 
 impl TileLayer {
-  #[cfg(feature = "visual-tests")]
-  pub fn id(&self) -> &Id {
-    match self {
-      Self::Instance(id) | Self::Branch(id) => id,
+  fn new(id: &Id, branch: bool) -> Self {
+    Self {
+      id: id.clone(),
+      branch,
+      driving: None,
+    }
+  }
+
+  pub fn tracks_pose(&self) -> bool {
+    self.branch || self.driving.is_some()
+  }
+
+  fn picture(&self, project: &Project, scene: &Id, at: Time) -> Result<Picture> {
+    let sample = self
+      .driving
+      .as_deref()
+      .and_then(|(link, input)| link.sample(project, *input))
+      .filter(|s| s.matches(scene, at));
+    match (self.branch, sample) {
+      (true, Some(s)) => Ok(s.branch_picture(&self.id)?),
+      (false, Some(s)) => Ok(s.instance_picture(&self.id)?),
+      (true, None) => Ok(project.branch_picture(scene, &self.id, at)?),
+      (false, None) => Ok(project.instance_picture(scene, &self.id, at)?),
     }
   }
 }
@@ -555,13 +589,46 @@ impl Tile {
     Self {
       reference: false,
       id: scene.clone(),
-      layer: Some(TileLayer::Branch(layer.clone())),
+      layer: Some(TileLayer::new(layer, true)),
       time: Some(at),
     }
   }
 
+  pub fn follow_pose(&mut self, m: &Model, p: &Project, input: Time) {
+    if let Some(layer) = &mut self.layer
+      && let Some(link) = m.driving_layer()
+      && let Some(at) = self.time
+      && !self.reference
+      && link
+        .sample(p, input)
+        .is_some_and(|s| s.matches(&self.id, at))
+    {
+      layer.driving = Some(Box::new((link.clone(), input)));
+    }
+  }
+
+  fn affected_by(&self, changed: &std::collections::BTreeSet<Id>) -> bool {
+    changed.contains(&self.id)
+      || self
+        .layer
+        .as_ref()
+        .and_then(|l| l.driving.as_deref())
+        .is_some_and(|(link, _)| changed.contains(&link.owner))
+  }
+
+  // The exact cache key includes both clocks. For a moving preview
+  // keep an earlier sample only if it came from this same placed pose.
+  fn subject(&self) -> Option<(&Id, bool, Option<&review_core::PerformanceLink>)> {
+    let layer = self.layer.as_ref()?;
+    Some((
+      &layer.id,
+      layer.branch,
+      layer.driving.as_deref().map(|(link, _)| link),
+    ))
+  }
+
   fn same_subject(&self, other: &Self) -> bool {
-    self.reference == other.reference && self.id == other.id && self.layer == other.layer
+    self.reference == other.reference && self.id == other.id && self.subject() == other.subject()
   }
 
   pub fn live(id: Id, time: Option<Time>) -> Self {
@@ -612,7 +679,7 @@ impl<'a> ModelTile<'a> {
     Tile {
       reference,
       id: self.scene.clone(),
-      layer: Some(TileLayer::Instance(self.layer.id.clone())),
+      layer: Some(TileLayer::new(&self.layer.id, false)),
       time: Some(if self.animated {
         scene_at
       } else {
@@ -665,8 +732,7 @@ fn thumbnail(
     });
   }
   let picture = match layer {
-    Some(TileLayer::Instance(layer)) => p.instance_picture(id, layer, at)?,
-    Some(TileLayer::Branch(layer)) => p.branch_picture(id, layer, at)?,
+    Some(layer) => layer.picture(p, id, at)?,
     None => p.source_picture(id, at)?,
   };
   let size = fit(picture.size, 224);
@@ -1265,6 +1331,7 @@ impl Preview {
           subject: subject.clone(),
           at,
           project: m.project.clone(),
+          performance: m.driving_layer().cloned(),
           reference: m.reference.as_ref().map(|r| r.project.clone()),
           alignment: m.alignment,
           clip_view: m.clip_view,
@@ -1346,7 +1413,7 @@ impl Preview {
       self.thumbs.retain(|id, _| !ids.contains(id));
       self
         .strip
-        .retain(|tile, _| tile.reference || !ids.contains(&tile.id));
+        .retain(|tile, _| tile.reference || !tile.affected_by(ids));
     }
     self.wants.clear();
     if self.pending > 0 {
@@ -1389,7 +1456,7 @@ impl Preview {
       })
       .collect();
     if !changed
-      && invalid.is_none_or(|ids| !seen.iter().any(|tile| ids.contains(&tile.id)))
+      && invalid.is_none_or(|ids| !seen.iter().any(|tile| tile.affected_by(ids)))
       && wanted == self.wants
     {
       return;
@@ -1405,7 +1472,7 @@ impl Preview {
         && if tile.reference {
           !changed
         } else {
-          valid(&tile.id)
+          invalid.is_none_or(|ids| !tile.affected_by(ids))
         }
     });
     let todo: VecDeque<_> = self
@@ -1442,13 +1509,12 @@ impl Preview {
 
   /// Reuse the first queued sample during playback even if decoding has
   /// not finished. A changing requested instant would cancel every batch.
-  pub fn queued_sample(&self, key: &Tile) -> Option<Time> {
+  pub fn queued_sample(&self, key: &Tile) -> Option<&Tile> {
     self
       .wants
       .iter()
       .map(|r| &r.tile)
-      .find(|t| t.same_subject(key))?
-      .time
+      .find(|t| t.same_subject(key))
   }
 
   pub fn nearest(&self, key: &Tile) -> Option<(&Tile, &Image)> {
@@ -1694,6 +1760,32 @@ impl Preview {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_moving_thumbnail_may_reuse_an_earlier_sample_from_only_the_same_performance() {
+    let stage: Id = "actor".parse().unwrap();
+    let part: Id = "hand".parse().unwrap();
+    let tile = |side: &str, opened: u64, input: u64| {
+      let t = Time::millis(input);
+      let mut tile = Tile::branch(&stage, &part, t);
+      let link = review_core::PerformanceLink {
+        owner: "split".parse().unwrap(),
+        layer: side.parse().unwrap(),
+        source: stage.clone(),
+        scene: stage.clone(),
+        local: Time::millis(opened),
+      };
+      tile.layer.as_mut().unwrap().driving = Some(Box::new((link, t)));
+      tile
+    };
+    let first = tile("left", 250, 500);
+    let later = tile("left", 250, 550);
+    assert_ne!(first, later);
+    assert!(first.same_subject(&later));
+    assert!(!first.same_subject(&tile("right", 250, 500)));
+    assert!(!first.same_subject(&tile("left", 350, 500)));
+    assert!(!first.same_subject(&Tile::branch(&stage, &part, Time::millis(500))));
+  }
 
   #[test]
   fn a_delayed_clock_uses_the_latest_completed_pair_without_showing_a_future_frame() {

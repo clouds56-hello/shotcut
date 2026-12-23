@@ -224,7 +224,7 @@ impl VisibleThumbnails {
       .count();
     let samples = visible
       .keys()
-      .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer.as_ref().map(TileLayer::id), "branch":matches!(tile.layer,Some(TileLayer::Branch(_))), "time":tile.time, "reference":tile.reference}))
+      .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer.as_ref().map(|layer|&layer.id), "branch":tile.layer.as_ref().is_some_and(|layer|layer.branch), "time":tile.time, "reference":tile.reference}))
       .collect::<Vec<_>>();
     let artwork = visible
       .iter()
@@ -362,6 +362,11 @@ impl Review {
   }
 
   fn detail_tile(&self, mut tile: Tile, width: f32, height: f32) -> Div {
+    tile.follow_pose(
+      &self.model,
+      self.preview.shown_project(&self.model),
+      self.preview.monitor_slot(&self.model),
+    );
     // History links to a fixed sequence instant need their exact sample
     // even while the playhead moves. A transition follows it on either side.
     let moving = self.moving_thumbnails()
@@ -382,8 +387,12 @@ impl Review {
         Some(image)
       } else {
         match &tile.layer {
-          Some(TileLayer::Branch(_)) => tile.time = self.preview.queued_sample(&tile).or(tile.time),
-          Some(TileLayer::Instance(id)) => {
+          Some(layer) if layer.tracks_pose() => {
+            if let Some(queued) = self.preview.queued_sample(&tile) {
+              tile = queued.clone();
+            }
+          }
+          Some(TileLayer { id, .. }) => {
             if let Some(item) = self
               .model
               .project

@@ -14,6 +14,8 @@ pub(crate) struct FrameLayer {
 
 #[derive(Serialize)]
 pub(crate) struct Container {
+  #[serde(skip)]
+  pub performance: Option<review_core::PerformanceLink>,
   pub id: Id,
   pub at: Time,
 }
@@ -82,6 +84,7 @@ impl FrameLayer {
         .filter(|r| m.project.shot(&r.id).is_ok_and(|s| s.source == scene.id))
         .unwrap_or(scene);
       Some(Container {
+        performance: container.performance(m, at, rows),
         id: container.id.clone(),
         at: container.at?,
       })

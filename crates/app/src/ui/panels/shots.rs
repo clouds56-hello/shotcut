@@ -65,7 +65,10 @@ impl Review {
     let Some(s) = entry.object.stage() else {
       return body;
     };
-    let pose = match project.scene_pose(scene, at) {
+    let sample = m
+      .sample_performance(project, self.preview.monitor_slot(m))
+      .filter(|x| x.matches(scene, at));
+    let pose = match sample.map_or_else(|| project.scene_pose(scene, at), |s| s.pose()) {
       Ok(pose) => pose,
       Err(e) => return body.child(detail(e.to_string())),
     };
@@ -405,9 +408,22 @@ impl Review {
       ),
       None => (Some(readout), None),
     };
-    let inspect = Action::InspectInput {
-      id: source,
-      at: source_time,
+    let driven = layer.controls.is_some() && active && !m.reference_only();
+    let inspect = if let Some(at) = local
+      .filter(|_| driven)
+      .and_then(|t| layer.span.start.sample_plus(t).ok())
+    {
+      Action::InspectPerformance {
+        owner: owner.clone(),
+        layer: layer.id.clone(),
+        source,
+        at,
+      }
+    } else {
+      Action::InspectInput {
+        id: source,
+        at: source_time,
+      }
     };
     let pose = Action::LayerDetails {
       placement: None,
@@ -467,7 +483,9 @@ impl Review {
     } else {
       tile
     };
-    let tip = if branch.is_some() {
+    let tip = if driven {
+      format!("Open {name} with this layer's motion")
+    } else if branch.is_some() {
       format!("Open root artwork · {name}")
     } else if let Some(count) = nested {
       format!("Open {name} · {}", count_label(count, "layer"))

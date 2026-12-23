@@ -144,6 +144,15 @@ pub enum Action {
     #[serde(default)]
     at: Option<Time>,
   },
+  InspectPerformance {
+    owner: Id,
+    layer: Id,
+    source: Id,
+    at: Time,
+  },
+  UsePerformance {
+    enabled: bool,
+  },
   InspectInput {
     id: Id,
     at: Time,

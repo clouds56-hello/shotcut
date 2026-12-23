@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[derive(PartialEq)]
 struct Route {
   subject: Subject,
+  driver: Option<review_core::PerformanceLink>,
   mode: Mode,
   reference: Option<model::ReferenceSource>,
   alignment: model::Alignment,
@@ -27,6 +28,7 @@ impl Route {
     }
     Some(Self {
       subject: m.subject()?,
+      driver: m.driving_layer().cloned(),
       mode: m.view_mode(),
       reference: m.reference.as_ref().map(|r| r.source.clone()),
       alignment: m.alignment,
@@ -121,7 +123,12 @@ impl BeforeEdit {
         }
         pending.extend(shown.iter().map(|cut| &cut.shot));
       }
-      Subject::Source(id) => pending.push(id),
+      Subject::Source(id) => {
+        pending.push(id);
+        if let Some(driver) = &self.route.driver {
+          pending.push(&driver.owner);
+        }
+      }
     }
 
     // The dependency index includes transitive users. Skip every

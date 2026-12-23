@@ -66,6 +66,32 @@ impl Still {
   }
 }
 
+impl FrameInput {
+  pub(crate) fn performance(
+    &self,
+    m: &Model,
+    at: Time,
+    rows: &[Self],
+  ) -> Option<review_core::PerformanceLink> {
+    if m.reference_only() {
+      return None;
+    }
+    let layer = match &self.role {
+      InputRole::Layer { layer, .. } | InputRole::Overlay { layer, .. } => layer,
+      _ => return None,
+    };
+    let (owner, owner_at) = match self.parent {
+      Some(i) => (&rows.get(i)?.id, rows[i].at?),
+      None if matches!(self.role, InputRole::Overlay { .. }) && m.source.is_none() => {
+        (m.sequence.as_ref()?, at)
+      }
+      _ => return None,
+    };
+    let link = review_core::PerformanceLink::new(&m.project, owner, layer, owner_at).ok()?;
+    (link.source == self.id && link.input_time(&m.project)? == self.at?).then_some(link)
+  }
+}
+
 impl Preview {
   pub(super) fn details(&self, reference: bool) -> Option<&FrameDetails> {
     self.image(reference)?.as_ref().ok()?.details.as_deref()

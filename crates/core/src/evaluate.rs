@@ -2,6 +2,9 @@ use crate::*;
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod performance;
+pub use performance::{PerformanceLink, PerformanceSample};
+
 /// A complete sample in sequence time. Renderers consume only resolved data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Frame {
@@ -324,6 +327,15 @@ impl Project {
   /// Inspect an individual asset or selection without adding a synthetic
   /// shot to the document. Source inspection has its own local clock.
   pub fn source_at(&self, id: &Id, at: Time) -> Result<Content, Error> {
+    self.input_content(id, at, None)
+  }
+
+  fn input_content(
+    &self,
+    id: &Id,
+    at: Time,
+    pose: Option<Arc<ScenePose>>,
+  ) -> Result<Content, Error> {
     if self.duration(id)?.is_some_and(|end| at >= end) {
       return Err(invalid(id, "outside source duration"));
     }
@@ -343,7 +355,7 @@ impl Project {
         "expected visual media, a title, geometry, a clip or a scene",
       ));
     }
-    Evaluator::new(self).content(id, at, None)
+    Evaluator::new(self).content(id, at, pose)
   }
 
   /// Only the outermost filming belongs to this input. Do not walk
@@ -380,11 +392,20 @@ impl Project {
   /// Inspect any visual source at its own local time. Both thumbnail and
   /// full-size renders use this view, independent of any containing shot.
   pub fn source_picture(&self, id: &Id, at: Time) -> Result<Picture, Error> {
+    self.input_picture(id, at, None)
+  }
+
+  fn input_picture(
+    &self,
+    id: &Id,
+    at: Time,
+    pose: Option<Arc<ScenePose>>,
+  ) -> Result<Picture, Error> {
     let entry = self.get(id)?;
     if matches!(entry.object, Object::Shot(_)) {
-      return self.picture(id, at);
+      return Evaluator::new(self).picture(id, at, pose);
     }
-    let content = self.source_at(id, at)?;
+    let content = self.input_content(id, at, pose)?;
     let mut camera = Camera::default();
     if matches!(entry.object, Object::Geometry(_)) {
       camera.pitch = 18.;
@@ -405,6 +426,16 @@ impl Project {
   /// Evaluate the whole rig, including goals outside the branch. Only
   /// the selected descendants contribute pictures and framing bounds.
   pub fn branch_picture(&self, scene: &Id, layer: &Id, at: Time) -> Result<Picture, Error> {
+    self.posed_branch(scene, layer, at, None)
+  }
+
+  fn posed_branch(
+    &self,
+    scene: &Id,
+    layer: &Id,
+    at: Time,
+    instance: Option<Arc<ScenePose>>,
+  ) -> Result<Picture, Error> {
     let stage = self
       .get(scene)?
       .object
@@ -418,7 +449,7 @@ impl Project {
       .stack(layer)
       .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?;
     let content =
-      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false, None)?;
+      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false, instance)?;
     let size = Size {
       width: 512,
       height: 512,
@@ -449,6 +480,16 @@ impl Project {
   /// rig, material, deformation and alpha still apply. Leave disabled
   /// instances inspectable without rendering their neighbours.
   pub fn instance_picture(&self, scene: &Id, layer: &Id, at: Time) -> Result<Picture, Error> {
+    self.posed_instance(scene, layer, at, None)
+  }
+
+  fn posed_instance(
+    &self,
+    scene: &Id,
+    layer: &Id,
+    at: Time,
+    instance: Option<Arc<ScenePose>>,
+  ) -> Result<Picture, Error> {
     let Object::Scene3D(set) = &self.get(scene)?.object else {
       return Err(invalid(scene, "expected a 3D scene"));
     };
@@ -460,10 +501,11 @@ impl Project {
       return Err(invalid(scene, "expected a geometry layer"));
     }
     let mut eval = Evaluator::new(self);
-    let pose = self
-      .rig_drives(scene, layer)
-      .then(|| eval.pose(scene, at))
-      .transpose()?;
+    let pose = match instance {
+      Some(pose) => Some(pose),
+      None if self.rig_drives(scene, layer) => Some(eval.pose(scene, at)?),
+      None => None,
+    };
     let sample = pose.as_deref().and_then(|p| p.get(layer));
     let plane = eval
       .plane(item, at, sample, PlaneMode::Isolated)?

@@ -126,6 +126,8 @@ impl PictureClock<'_> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Detail {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  performance: Option<PerformanceView>,
   layer: Option<(Id, Id)>,
   framed: bool,
   clip_view: ClipView,
@@ -147,6 +149,8 @@ struct Parent {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Navigation {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(super) performance: Option<PerformanceView>,
   pub(super) parts: super::parts::PartNavigation,
   pub lens_curves: bool,
   poses: BTreeMap<Id, [f64; 3]>,
@@ -175,7 +179,8 @@ struct TabPosition {
 
 impl Navigation {
   pub fn same_tabs(&self, other: &Self) -> bool {
-    self.tabs == other.tabs
+    self.performance == other.performance
+      && self.tabs == other.tabs
       && self.shot_loops == other.shot_loops
       && self.lens_curves == other.lens_curves
   }
@@ -534,6 +539,7 @@ impl Model {
 
   fn detail(&self) -> Detail {
     Detail {
+      performance: self.performance().cloned(),
       layer: self.expanded_layer.clone(),
       framed: self.frame_layer,
       clip_view: self.clip_view,
@@ -543,6 +549,9 @@ impl Model {
     }
   }
   fn restore_detail(&mut self, detail: Detail) {
+    self.navigation.performance = detail.performance.filter(|v| {
+      self.source.as_ref() == Some(&v.link.source) && v.link.input_time(&self.project).is_some()
+    });
     self.guides = detail.guides.unwrap_or(self.guides);
     self.motion_trails = detail.trails.unwrap_or(self.motion_trails);
     self.clip_view = if self.suggestion().is_some() {
@@ -596,6 +605,7 @@ impl Model {
       }
       self.restore_detail(Detail::default());
     }
+    self.navigation.performance = None;
     self.source = Some(id);
     self.table_space = Default::default();
     self.cadence = None;

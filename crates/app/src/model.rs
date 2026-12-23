@@ -3,6 +3,8 @@
 mod comparison;
 mod navigation;
 mod parts;
+mod performance;
+use performance::PerformanceView;
 mod ranges;
 mod repeat;
 mod visibility;
@@ -561,6 +563,7 @@ impl Model {
     let duration = self.duration();
     let total = self.live_total();
     let subject = self.subject();
+    let driver = self.driving_layer().cloned();
     let old_sequence = self.sequence.clone();
     ensure!(
       self.status.id == state.status.id && self.status.project == state.status.project,
@@ -713,6 +716,10 @@ impl Model {
           || b.shots.iter().any(|p| affected.contains(&p.shot))
       });
     let source_changed = self.source.as_ref().is_some_and(|id| affected.contains(id));
+    // A local control belongs to the parent even while we inspect the
+    // child alone. It has no effect on the source's sound or cadence.
+    let performance_changed = driver.as_ref() != self.driving_layer()
+      || driver.is_some_and(|link| affected.contains(&link.owner));
     if source_changed {
       self.cadence = None;
     }
@@ -726,7 +733,8 @@ impl Model {
       sound_changed
     };
     Ok(Refresh {
-      picture: candidate_closed
+      picture: performance_changed
+        || candidate_closed
         || cameras_changed
         || proposal_changed
         || remapped

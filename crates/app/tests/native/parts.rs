@@ -347,3 +347,143 @@ fn open_complete_nested_scenes_before_individual_overlays() -> Result<()> {
   assert_eq!(before, documents(&project)?);
   app.quit()
 }
+
+#[test]
+fn open_the_pose_on_the_selected_layer_and_switch_to_shared_motion() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("layer-performance", 860, 588)?;
+  let start = app.ready()?;
+  let ms = Time::millis;
+  let size = json!({"width":1600,"height":900});
+  let pane = |id: &str, x: i32, value: Value| {
+    json!({
+      "id":id,"source":"crossing","span":{"start":ms(0),"duration":ms(2500)},
+      "offset":ms(250),"controls":{"scene":"crossing","values":{"hide":value}},
+      "transform":{"x":x,"width":800,"height":450}
+    })
+  };
+  let keyed =
+    json!({"keys":[{"at":ms(0),"value":1},{"at":ms(500),"value":1},{"at":ms(1250),"value":0}]});
+  let changed = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"set_rig","id":"crossing","rig":{"morphs":[
+      {"id":"hide","keys":[{"at":ms(0),"value":0}],"control":{"min":0,"max":1},
+        "opacity_targets":{"cabin":-1}}
+    ]}},
+    {"op":"create","id":"wall","name":"Views","object":{
+      "kind":"scene_2d","size":size,"duration":ms(2500),"layers":[
+        pane("left",-400,keyed),pane("right",400,json!(0))
+      ]}},
+    {"op":"replace","id":"opening","object":{
+      "kind":"shot","size":size,"source":"wall","duration":ms(2500)}}
+  ]}))?;
+  app.wait(|v| v["token"] == changed["token"] && v["ready"] == true)?;
+  app.send(seek(1, 2))?;
+  let saved = documents(&project)?;
+  let cut = app.ready()?;
+  let picture = |name: &str| -> Result<image::RgbImage> {
+    Ok(image::imageops::crop_imm(&app.capture(name)?, 223, 125, 381, 170).to_image())
+  };
+  let placed = app.click_control("portrait-left")?;
+  assert_eq!(placed["source"], "crossing");
+  assert_eq!(placed["performance"]["link"]["layer"], "left");
+  assert_eq!(placed["at"], json!(ms(750)));
+  assert_eq!(placed["shown_performance_at"], json!(ms(500)));
+  let hidden = picture("hidden")?;
+  let shared = app.click_control("use-performance")?;
+  assert_eq!(shared["performance"]["enabled"], false);
+  assert!(shared["shown_performance_at"].is_null());
+  let defaults = picture("shared")?;
+  assert_ne!(hidden, defaults);
+  app.click_control("use-performance")?;
+  assert_eq!(picture("again")?, hidden);
+
+  app.send(json!({"op":"inspect_input","id":"cabin","at":ms(0)}))?;
+  assert!(app.ready()?["performance"].is_null());
+  app.send(json!({"op":"source_back"}))?;
+  assert_eq!(picture("returned")?, hidden);
+  app.send(seek(3, 2))?;
+  assert_eq!(app.ready()?["shown_performance_at"], json!(ms(1250)));
+  let later = picture("later")?;
+  app.send(json!({"op":"use_performance","enabled":false}))?;
+  assert_eq!(picture("later-shared")?, later);
+  app.send(json!({"op":"use_performance","enabled":true}))?;
+  app.send(seek(3, 1))?;
+  assert!(app.ready()?["shown_performance_at"].is_null());
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["at"], cut["at"]);
+  assert!(back["performance"].is_null());
+  let other = app.click_control("portrait-right")?;
+  assert_eq!(other["performance"]["link"]["layer"], "right");
+  assert_eq!(other["at"], placed["at"]);
+  assert_eq!(picture("other")?, defaults);
+  app.send(json!({"op":"select_source","id":"crossing","at":ms(750)}))?;
+  assert!(app.ready()?["performance"].is_null());
+  assert_eq!(picture("from-library")?, defaults);
+  assert_eq!(app.ready()?["token"], changed["token"]);
+  assert_eq!(documents(&project)?, saved);
+
+  // Follow the same occurrence from the frame outline. The source row
+  // opens the posed picture. A child drawing enters its posing scene.
+  app.send(json!({"op":"select_source","id":null}))?;
+  app.send(seek(1, 2))?;
+  app.send(json!({"op":"frame_inputs","open":true}))?;
+  let frame = app.wait(|v| v["ready"] == true && v["frame_inputs"]["layers"].is_array())?;
+  let inputs = frame["frame_inputs"]["rows"].as_array().unwrap();
+  let row = inputs
+    .iter()
+    .position(|r| r["layer"] == "left" && r["id"] == "crossing")
+    .unwrap();
+  app.send(
+    json!({"op":"inspect_frame_input","row":row,"id":"crossing","at":frame["frame_inputs"]["at"]}),
+  )?;
+  assert_eq!(app.ready()?["performance"], placed["performance"]);
+  assert_eq!(picture("frame-posed")?, hidden);
+  app.send(json!({"op":"source_back"}))?;
+  let frame = app.ready()?;
+  let right = inputs
+    .iter()
+    .position(|r| r["layer"] == "right" && r["id"] == "crossing")
+    .unwrap();
+  let inner = frame["frame_inputs"]["layers"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|l| {
+      l["layer"] == "cabin" && inputs[l["row"].as_u64().unwrap() as usize]["parent"] == right
+    })
+    .unwrap();
+  app.send(
+    json!({"op":"inspect_frame_layer","row":inner["row"],"path":inner["path"],
+    "token":frame["token"],"at":frame["frame_inputs"]["at"]}),
+  )?;
+  let focused = app.ready()?;
+  assert_eq!(focused["performance"], other["performance"]);
+  assert_eq!(focused["expanded_layer"], json!(["crossing", "cabin"]));
+  app.send(json!({"op":"source_back"}))?;
+  app.send(json!({"op":"frame_inputs","open":false}))?;
+  assert_eq!(app.ready()?["at"], cut["at"]);
+  assert_eq!(documents(&project)?, saved);
+
+  // The performance lives on the parent, outside the open source's
+  // dependency tree. A change to just this control must replace the frame.
+  let open = json!({"op":"inspect_performance","owner":"wall","layer":"right","source":"crossing","at":ms(500)});
+  let mut wrong = open.clone();
+  wrong["source"] = json!("cabin");
+  assert!(app.send(wrong).is_err());
+  app.send(open)?;
+  assert_eq!(picture("read-only-action")?, defaults);
+  let current = app.ready()?;
+  let update = |token: &Value, value: Value| -> Result<Value> {
+    let next=app.send(json!({"op":"apply","token":token,"edits":[
+      {"op":"set_layer_control","id":"wall","layer":"right","scene":"crossing","control":"hide","value":value}
+    ]}))?;
+    app.wait(|v| v["token"] == next["token"] && v["ready"] == true && v["held_token"].is_null())
+  };
+  let refreshed = update(&current["token"], json!(1))?;
+  assert_eq!(picture("live-override")?, hidden);
+  let cleared = update(&refreshed["token"], Value::Null)?;
+  assert!(cleared["performance"].is_null());
+  assert_eq!(picture("removed-override")?, defaults);
+  app.quit()
+}

@@ -459,3 +459,74 @@ fn disabled_constant_and_unexamined_stills_have_different_states() -> Result<(),
   assert_eq!(input[2].opacity, Some(UseOpacity::Zero));
   Ok(())
 }
+
+#[test]
+fn follow_a_controlled_input_without_borrowing_its_siblings_or_cached_pose() -> Result<(), Error> {
+  let ms = Time::millis;
+  let base = wall()?;
+  let p = base.edit(&batch(json!([
+    set("first", json!(-0.22)),
+    set(
+      "second",
+      json!({"keys":[{"at":ms(0),"value":-1},{"at":ms(1000),"value":1}]})
+    ),
+    set("third", json!(0.7))
+  ])))?;
+  let owner = id("wall");
+  for (key, opening, expected) in [
+    ("first", 750, -0.22),
+    ("second", 500, -1.),
+    ("third", 750, 0.7),
+    ("second", 1500, 1.),
+  ] {
+    let link = PerformanceLink::new(&p, &owner, &id(key), ms(opening))?;
+    let input = link.input_time(&p).unwrap();
+    let x = link.sample(&p, input).unwrap();
+    assert_eq!(x.local(), ms(opening - 500));
+    assert!(x.matches(&id("stage"), ms(1500)));
+    assert_eq!(x.pose()?.at, ms(1500));
+    check(&x.picture(false)?.content, expected);
+    let entered = x.picture(true)?;
+    check(&entered.content, expected);
+    if key != "first" {
+      near(entered.camera.x, entered.target.unwrap()[0]);
+    }
+    assert!(link.sample(&base, input).is_none());
+    assert!(link.sample(&p, input.plus(ms(1))?).is_none());
+    check(&p.source_picture(&link.source, input)?.content, 0.5);
+  }
+  assert!(PerformanceLink::new(&p, &owner, &id("second"), ms(2000)).is_err());
+  assert!(PerformanceLink::new(&p, &owner, &id("last"), ms(1500)).is_err());
+  Ok(())
+}
+
+#[test]
+fn source_scrubs_cross_trimmed_performance_keys_and_return_to_shared_motion() -> Result<(), Error> {
+  let ms = Time::millis;
+  let base = wall()?;
+  let mut object = serde_json::to_value(&base.get(&id("wall"))?.object).unwrap();
+  object["layers"][0]["offset"] = json!(ms(250));
+  object["layers"][0]["time_map"] =
+    json!([{"at":ms(0),"input":ms(0)},{"at":ms(1500),"input":ms(750)}]);
+  let p = base.edit(&batch(json!([
+    {"op":"replace","id":"wall","object":object},
+    set("first",json!({"keys":[{"at":ms(0),"value":-1},{"at":ms(1000),"value":1}]}))
+  ])))?;
+  let link = PerformanceLink::new(&p, &id("wall"), &id("first"), ms(1000))?;
+  assert_eq!(link.input_time(&p), Some(ms(500)));
+  for (input, local, value) in [(250, 0, -1.), (500, 500, 0.), (750, 1000, 1.)] {
+    let sample = link.sample(&p, ms(input)).unwrap();
+    assert_eq!(sample.local(), ms(local));
+    check(&sample.picture(false)?.content, value);
+    let branch = sample.branch_picture(&id("cloth"))?;
+    let cloth = &layers(&branch.content)[0];
+    near(
+      cloth.mesh.as_ref().unwrap().vertex(3).unwrap()[0],
+      1. + value * 0.25,
+    );
+  }
+  for input in [249, 1000, 1100] {
+    assert!(link.sample(&p, ms(input)).is_none());
+  }
+  Ok(())
+}

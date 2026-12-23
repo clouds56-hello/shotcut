@@ -495,7 +495,10 @@ impl Review {
       .border_b_1()
       .border_color(rgb(DARK));
     if let Some(id) = &m.source {
-      let parent = m.parent_id().map(|p| m.label(p));
+      let parent = m
+        .performance()
+        .map(|v| m.label(&v.link.owner))
+        .or_else(|| m.parent_id().map(|p| m.label(p)));
       let back = m
         .back_target()
         .map(|(target, time)| {
@@ -536,6 +539,32 @@ impl Review {
         .child(
           strong(m.label(id), TEXT, 13.).when(multiple, |s| s.max_w(px((width * 0.25).min(210.)))),
         );
+      if let Some(view) = m.performance() {
+        let active = m
+          .sample_performance(self.preview.shown_project(m), self.preview.monitor_slot(m))
+          .is_some();
+        let location = format!("{} / {}", m.label(&view.link.owner), view.link.layer);
+        let hint = if !view.enabled {
+          format!("Use motion from {location}")
+        } else if active {
+          format!("Following {location} · Show shared motion")
+        } else {
+          format!("Outside {location} · Keep shared motion")
+        };
+        bar = bar.child(self.trace_control(
+          "use-performance",
+          div().flex_none().child(button(
+            cx,
+            "use-performance",
+            Icon::Link,
+            hint,
+            active,
+            Action::UsePerformance {
+              enabled: !view.enabled,
+            },
+          )),
+        ));
+      }
       if m.suggestion().is_some() && !multiple {
         bar = bar.child(self.clip_tabs(width, cx));
       }

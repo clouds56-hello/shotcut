@@ -608,6 +608,19 @@ Read the layer at a time on its owner's clock. The owner may be a scene, a shot 
 
 The result includes `from` and `instance`. The latter contains `scene`, `scene_at`, `local` and an ordered `controls` list, or is null for a non-scene input. Each row gives the ID, name, range, default sample in `authored`, effective `value`, shared `strength` and final `weight`. Only a local override has `custom`. A request outside the active span of a placed scene fails. `pose` on the definition keeps the default motion. Read `picture` or `frame` for the full performance. `scene_tracks` reports override key times on the enclosing layer with source kind `control`.
 
+### Review one performance in the viewer
+
+Open the input using the owner's time, including the start of the layer. Supply the expected source so a retargeted layer cannot open another character by mistake.
+
+```json
+{"op":"inspect_performance","owner":"wall","layer":"left","source":"stage","at":{"ticks":1,"scale":2}}
+{"op":"use_performance","enabled":false}
+{"op":"use_performance","enabled":true}
+{"op":"source_back"}
+```
+
+These are viewer operations. The layer must have local controls and cover the requested instant. `view.performance` records the link and whether it is enabled. `shown_performance_at` is the displayed layer-local time or null when using shared motion. Source scrubbing honors the input trim and time map. At a held input the original layer instant wins over the first mapped instant. Outside the layer range the shared scene supplies the motion. Each comparison side reads its own curves. A different input or missing control set uses the shared source. Opening a library item directly starts a fresh inspection.
+
 ### Inspect the inputs of a filmed scene
 
 `scene_tracks` projects the scene into one named sequence. Pass `revision` to inspect an older cut. The result contains one `routes` entry for each appearance, including nested shots. Each scene layer keeps its source, authored visibility and an array of intervals. An empty array is a layer that the current trims do not reach. The zero-based `route` links a part to its placement, span and clock path. Use the interval's `enabled` flag for persistent visibility through that route.

@@ -1338,6 +1338,8 @@ impl Review {
         "visible":!self.mixing() && m.source.is_none()
       })),
       "at":m.current(),"sequence_at":m.at,"duration":m.duration(),"mode":(!plot).then(|| m.view_mode()),"view_modes":m.viewpoints().modes(),"sequence_mode":m.mode,"scope":m.scope,"source":m.source,"source_path":m.source_path(),
+      "performance":m.performance(),
+      "shown_performance_at":m.sample_performance(p.shown_project(m),p.monitor_slot(m)).map(|s|s.local()),
       "source_context":self.source_context(),
       "local":cut.and_then(|c|m.at.sample_since(c.span.start).ok()),"compare":m.reference.as_ref().and_then(|r|r.revision()),
       "reference":m.reference.as_ref().map(|r|&r.source),
@@ -1615,7 +1617,10 @@ impl Review {
     );
     let linked_input = matches!(
       action,
-      InspectFrameInput { .. } | InspectFrameLayer { .. } | InspectInput { .. }
+      InspectFrameInput { .. }
+        | InspectFrameLayer { .. }
+        | InspectInput { .. }
+        | InspectPerformance { .. }
     );
     let inspecting_side = matches!(action, InspectTransition { .. });
     // Only an explicit selection can ask to reveal a frame input.
@@ -1657,7 +1662,7 @@ impl Review {
       // A source opens paused at its own input clock. Changing selection
       // within the same playing shot can leave transport running.
       let crossed = m.source.is_none() && self.preview.inspected_cut(m) != m.timeline_cut();
-      if matches!(action, InspectInput { .. })
+      if matches!(action, InspectInput { .. } | InspectPerformance { .. })
         || crossed
         || !self.transport.playing() && self.preview.monitor_slot(m) != m.current()
       {
@@ -1949,6 +1954,9 @@ impl Review {
           self
             .library
             .follow(&mut self.model, container.id, container.at)?;
+          if let Some(link) = container.performance {
+            self.model.follow_performance(link);
+          }
           sources = true;
           reposition = true;
         } else {
@@ -1976,13 +1984,13 @@ impl Review {
         ensure!(self.showing_frame_inputs(), "open the frame inputs first");
         let slot = self.preview.monitor_slot(&self.model);
         ensure!(at.is_none_or(|t| t == slot), "the displayed time changed");
-        let local = self
-          .preview
-          .frame_inputs(&self.model)
+        let rows = self.preview.frame_inputs(&self.model);
+        let input = rows
           .get(row)
           .filter(|r| r.id == id)
-          .context("the displayed input changed")?
-          .at;
+          .context("the displayed input changed")?;
+        let local = input.at;
+        let performance = input.performance(&self.model, slot, &rows);
         ensure!(
           self.model.source.as_ref() != Some(&id),
           "this input is already open"
@@ -1991,8 +1999,32 @@ impl Review {
         self
           .library
           .follow(&mut self.model, id, local.unwrap_or_default())?;
+        if let Some(link) = performance {
+          self.model.follow_performance(link);
+        }
         sources = true;
         reposition = true;
+      }
+      InspectPerformance {
+        owner,
+        layer,
+        source,
+        at,
+      } => {
+        let link = review_core::PerformanceLink::new(&self.model.project, &owner, &layer, at)?;
+        ensure!(link.source == source, "the layer input changed");
+        let at = link
+          .input_time(&self.model.project)
+          .context("the placement changed")?;
+        self.library.follow(&mut self.model, source, at)?;
+        self.model.follow_performance(link);
+        sources = true;
+        reposition = true;
+      }
+      UsePerformance { enabled } => {
+        self.model.set_performance(enabled)?;
+        reframe = true;
+        thumbs = true;
       }
       InspectInput { id, at } => {
         self.library.follow(&mut self.model, id, at)?;
