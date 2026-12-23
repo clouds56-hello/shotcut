@@ -430,6 +430,27 @@ The example opens the recording under **Dawn over the ridge** at 0.75 seconds in
 
 The read-only `outline` describes the list after folding. Each element of `outline.items` has the original `row` index, a `nested` count of descendants for a foldable branch (zero on other rows) and a `folded` flag. It includes rows outside the current scroll area. `outline.selected` is the original row of the inspected layer when it contributes, otherwise null. Always index `rows` for `inspect_frame_input`. A folded branch keeps every input and its original index available to callers.
 
+To inspect the placement of a drawing, find it in `view.frame_inputs.layers`. The list includes folded rows. Each entry has a `row`, an opaque occurrence `path`, the owning `scene` and `layer`, and the enclosing shot `placement` when applicable. A null `open` keeps the current composition. An object with `id` and `at` opens the innermost containing shot or scene. In that case use `source_back` to return to the parked composition.
+
+```ts
+const view = await request({ op: "view" })
+const frame = view.frame_inputs
+const target = frame?.layers.find(item =>
+  item.placement === "panes" && item.scene === "windows" && item.layer === "ne"
+)
+if (target) {
+  await request({
+    op: "inspect_frame_layer",
+    row: target.row,
+    path: target.path,
+    at: frame.at,
+    token: view.token
+  })
+}
+```
+
+The request pauses at the displayed time of the whole frame. Copy the four arguments from one view. A stale row, path, displayed time or working token fails before navigation. The viewer offers no links to the previous document while its picture is still on screen. For a known layer in the current scene independent of the frame list, use `layer_details`.
+
 For a current working comparison, `view.frame_inputs.changes` lists one representative field per changed row in the outline, including rows outside the viewport. Each link has its original `row`, a `level`, the History address `at`, the field `label` and a `components` count. Pass `at` to `inspect_change` to inspect that field. Re-read after a new preview, a fold or a change to the pair. An empty list has no links. A null value means there is no matching comparison yet, as during a refresh or a monitor-only comparison.
 
 An edit to this use (`placement`, `sound`, `layer` or `grade`) takes priority and counts fields on that member. Otherwise `source` indicates a change to the object, `only_in_b` an object absent from A, and `input` a change in one of its dependencies. Those counts belong to the addressed object. These are project changes. A dependency might contribute at another time. A post stack can change as a whole without a separate field on a particular overlay.

@@ -398,6 +398,8 @@ Choose the frame icon in **Library** to see **This frame**. Read down from the s
 
 A chevron beside a layer or overlay opens its nested inputs. The number below each chevron counts the rows inside. Use the double chevron above the list to expand or collapse them together. The selected layer appears in mint. The target button brings it back into view after you scroll. You can browse other rows while the picture advances. If a layer above your place disappears while you inspect another input, Back keeps the same row in view when it still contributes.
 
+Click the layers icon beside a name to pause and reveal that layer in **Inspector**. The main composition stays in view for a direct layer. A deeper layer opens its own shot or scene at the sampled time. Use the back arrow to recover your outer selection, motion point and scroll position. If a shot appears twice in a dissolve, each icon follows its own use.
+
 When comparing revisions, look under each name for a change. **Layer** refers to this use of the input. **Source** refers to the object itself. A blue chain or **Input** link leads to a change deeper inside. **Only B** marks a new source. A wide list can show the actual field, such as **Frame size**. Hover to read the values, or click the change to open its field in **History**. The picture and the selected layer stay in place. To open the source instead, click its thumbnail or name.
 
 Click a name or thumbnail to pause and inspect that input at its own time. Use the back arrow to return to the picture you followed. For example, in the First Light sequence at 0.750 seconds the original opens at 1.000 seconds. Click the frame icon again to resume browsing. Existing filters and the search query stay in place in the full library.

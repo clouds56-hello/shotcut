@@ -104,9 +104,7 @@ fn inspect_a_nested_film_and_return_to_its_expanded_branch() -> Result<()> {
   app.quit()
 }
 
-#[test]
-fn separate_the_same_composition_on_both_sides_of_a_transition() -> Result<()> {
-  let (_tmp, project, app) = setup("frame-repeat", 860, 560)?;
+pub(super) fn repeat(app: &Hidden) -> Result<()> {
   let start = app.ready()?;
   let t = Time::millis;
   let edited=app.send(json!({"op":"apply","token":start["token"],"edits":[
@@ -116,9 +114,17 @@ fn separate_the_same_composition_on_both_sides_of_a_transition() -> Result<()> {
     {"op":"set_transition","id":"twice","placement":"right","transition":{"from":"left","duration":t(1000)}}
   ]}))?;
   app.wait(|v| v["token"] == edited["token"])?;
-  let docs = documents(&project)?;
   app.send(json!({"op":"select_sequence","id":"twice"}))?;
   app.send(seek(2, 1))?;
+  Ok(())
+}
+
+#[test]
+fn separate_the_same_composition_on_both_sides_of_a_transition() -> Result<()> {
+  let (_tmp, project, app) = setup("frame-repeat", 860, 560)?;
+  repeat(&app)?;
+  let t = Time::millis;
+  let docs = documents(&project)?;
   let choose = |placement: &str| {
     app.send(json!({"op":"layer_details","scene":"windows","layer":"ne","placement":placement}))
   };

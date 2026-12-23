@@ -366,19 +366,53 @@ impl Review {
     } else {
       &detail
     };
-    let title = row()
-      .w_full()
-      .gap(px(4.))
-      .child(glyph.draw(color, 12.).flex_none())
-      .child(strong(
-        heading.clone(),
-        if chosen || open && layout.selected.is_none() {
-          MINT
-        } else {
-          TEXT
-        },
-        if compact { 11.5 } else { 12. },
-      ));
+    let mark = if let Some(target) = self.frame_layer(rows, index) {
+      let help = if let Some(parent) = &target.open {
+        format!(
+          "Inspect {heading} in {} at {}",
+          m.label(&parent.id),
+          elapsed(parent.at)
+        )
+      } else {
+        format!("Show {heading} in the layer inspector")
+      };
+      let color = if chosen { MINT } else { SOFT };
+      let token = m.status.token;
+      let at = self.preview.monitor_slot(m);
+      let button = clickable(SharedString::from(format!("inspect{}", target.path)), help)
+        .w(px(19.))
+        .h(px(17.))
+        .justify_center()
+        .rounded(px(3.))
+        .bg(rgba(color << 8 | 0x18))
+        .hover(|s| s.bg(rgb(DARK)))
+        .child(Icon::Layers.draw(color, 14.))
+        .on_click(cx.listener(move |v, _, w, c| {
+          c.stop_propagation();
+          let action = Action::InspectFrameLayer {
+            token,
+            at,
+            row: index,
+            path: target.path.clone(),
+          };
+          v.apply(action, w, c);
+        }));
+      self.trace_control(
+        format!("frame-layer-{index}"),
+        div().flex_none().child(button),
+      )
+    } else {
+      div().flex_none().child(glyph.draw(color, 12.))
+    };
+    let title = row().w_full().gap(px(4.)).child(mark).child(strong(
+      heading.clone(),
+      if chosen || open && layout.selected.is_none() {
+        MINT
+      } else {
+        TEXT
+      },
+      if compact { 11.5 } else { 12. },
+    ));
     let size = if compact { 10. } else { 10.5 };
     let clock_width = time
       .as_ref()

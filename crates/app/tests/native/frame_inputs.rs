@@ -5,6 +5,8 @@ use review_core::Time;
 mod artwork;
 #[path = "frame_inputs/changes.rs"]
 mod changes;
+#[path = "frame_inputs/layers.rs"]
+mod layers;
 #[path = "frame_inputs/outline.rs"]
 mod outline;
 

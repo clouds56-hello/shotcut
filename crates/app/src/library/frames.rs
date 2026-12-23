@@ -11,7 +11,10 @@ use std::{
   fmt::Write,
 };
 
+mod layers;
 mod scroll;
+pub(crate) use layers::FrameLayer;
+use layers::selected_layer;
 pub(crate) use scroll::{Bookmark, FrameScroll, row_height};
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,39 +149,6 @@ impl Outline {
   pub fn line(&self, row: usize) -> Option<usize> {
     self.items.binary_search_by_key(&row, |item| item.row).ok()
   }
-}
-
-/// Only the directly inspected scene owns the inspector selection. Two
-/// placements in a dissolve can use the very same scene, layer and clip.
-fn selected_layer(m: &Model, at: Time, rows: &[FrameInput]) -> Option<usize> {
-  let (scene, layer) = m.selected_part()?;
-  let placement = if m.source.is_none() {
-    Some(&m.path_position(false, at)?.cut.placement)
-  } else {
-    None
-  };
-  rows.iter().position(|row| {
-    let InputRole::Layer { layer: slot, .. } = &row.role else {
-      return false;
-    };
-    let Some(mut index) = row.parent else {
-      return false;
-    };
-    if slot != layer || &rows[index].id != scene {
-      return false;
-    }
-    loop {
-      let parent = &rows[index];
-      match &parent.role {
-        InputRole::Source => match parent.parent {
-          Some(next) => index = next,
-          None => return m.source.as_ref() == Some(&parent.id),
-        },
-        InputRole::Shot { placement: id } => return Some(id) == placement,
-        _ => return false,
-      }
-    }
-  })
 }
 
 #[cfg(test)]

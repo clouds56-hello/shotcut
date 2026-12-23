@@ -365,6 +365,12 @@ pub enum Action {
   FrameInputs {
     open: bool,
   },
+  InspectFrameLayer {
+    token: Uuid,
+    at: Time,
+    row: usize,
+    path: String,
+  },
   InspectFrameInput {
     row: usize,
     id: Id,

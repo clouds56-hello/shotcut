@@ -1229,6 +1229,9 @@ impl Review {
     let rows = p.frame_inputs(m);
     let at = p.monitor_slot(m);
     let outline = self.library.frame_tree.outline(m, at, &rows);
+    let layers = (0..rows.len())
+      .filter_map(|index| self.frame_layer(&rows, index))
+      .collect::<Vec<_>>();
     let changes=self.frame_changes().map(|pair|{
       outline.items.iter().filter_map(|item|{
         let (level,field)=pair.link(&rows,item.row)?;
@@ -1241,7 +1244,7 @@ impl Review {
       "back":m.back_target().map(|(id,at)|json!({"id":id,"at":at})),
       "offset":self.library.frame_scroll.offset(),
       "rows":rows.as_ref(),
-      "outline":outline,"changes":changes,
+      "outline":outline,"changes":changes,"layers":layers,
     }))
   }
   pub fn status(&self, window: &Window) -> Value {
@@ -1469,6 +1472,14 @@ impl Review {
     y >= gpui::px(0.) && y < size.item.height
   }
 
+  /// Reveal both directions of a selection without changing the preview mask.
+  fn reveal_layer_inspector(&mut self) {
+    self.panel = Panel::Picture;
+    self.show_inspector = true;
+    self.detail_scroll().reveal();
+    self.reveal_selected_lane();
+  }
+
   fn reveal_selected_lane(&self) {
     if let Some(index) = self.selected_lane() {
       self
@@ -1525,13 +1536,17 @@ impl Review {
         ..
       }
     );
-    let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
+    let linked_input = matches!(
+      action,
+      InspectFrameInput { .. } | InspectFrameLayer { .. } | InspectInput { .. }
+    );
     let inspecting_side = matches!(action, InspectTransition { .. });
     // Only an explicit selection can ask to reveal a frame input.
     // Playback, a return link and a saved session keep the reader's place.
     let reveal_input = matches!(
       action,
       FrameInputs { open: true }
+        | InspectFrameLayer { .. }
         | LayerDetails { layer: Some(_), .. }
         | MotionPoint { .. }
         | SelectSource { layer: Some(_), .. }
@@ -1548,6 +1563,7 @@ impl Review {
         scrubbing: false,
         ..
       } | Step { .. }
+        | InspectFrameLayer { .. }
         | StepFocus { .. }
         | VisitFocus { .. }
         | SelectShot { .. }
@@ -1815,6 +1831,63 @@ impl Review {
         sequence = true;
         reposition = true;
         self.sequence_menu = false;
+      }
+      InspectFrameLayer {
+        row,
+        path,
+        at,
+        token,
+      } => {
+        ensure!(self.showing_frame_inputs(), "open the frame inputs first");
+        ensure!(
+          self.model.status.token == token,
+          "the working document changed"
+        );
+        ensure!(
+          self.preview.monitor_slot(&self.model) == at,
+          "the displayed time changed"
+        );
+        let target = self
+          .frame_layer(&self.preview.frame_inputs(&self.model), row)
+          .filter(|link| link.path == path)
+          .context("the displayed layer changed")?;
+        // Resolve everything before interrupting playback. The presented
+        // slot may belong to an earlier cut than the requested clock.
+        self.pending_layer_pick = None;
+        reposition = self.transport.playing()
+          || at != self.model.current()
+          || matches!(self.drag, Some(crate::ui::Drag::Scrub { .. }));
+        self.transport.stop();
+        self.cancel_scrub();
+        if reposition {
+          self.model.seek(at);
+        }
+        if let Some(container) = target.open {
+          self
+            .library
+            .follow(&mut self.model, container.id, container.at)?;
+          sources = true;
+          reposition = true;
+        } else {
+          if let Some(placement) = target.placement
+            && self.model.overlap().is_some()
+            && self
+              .model
+              .inspected_cut()
+              .is_none_or(|cut| cut.placement != placement)
+          {
+            self.model.inspect_side(placement)?;
+            reframe = self.model.inspection_changes_picture();
+          }
+          reframe |= self.model.frame_layer
+            && self.model.observing()
+            && self
+              .model
+              .selected_part()
+              .is_none_or(|(s, l)| s != &target.scene || l != &target.layer);
+        }
+        self.model.select_part((target.scene, target.layer));
+        self.reveal_layer_inspector();
       }
       InspectFrameInput { row, id, at } => {
         ensure!(self.showing_frame_inputs(), "open the frame inputs first");
@@ -2179,10 +2252,7 @@ impl Review {
       }
       MotionPoint { scene, layer, uv } => {
         self.model.inspect_point(scene, layer, uv)?;
-        self.reveal_selected_lane();
-        self.detail_scroll().reveal();
-        self.panel = Panel::Picture;
-        self.show_inspector = true;
+        self.reveal_layer_inspector();
         reframe = self.model.frame_layer;
       }
       ClearMotionPoint {} => {
@@ -2282,10 +2352,7 @@ impl Review {
             );
           }
           self.model.select_part((scene, layer));
-          self.reveal_selected_lane();
-          self.detail_scroll().reveal();
-          self.panel = Panel::Picture;
-          self.show_inspector = true;
+          self.reveal_layer_inspector();
         } else {
           ensure!(placement.is_none(), "a placement requires a layer");
           self.model.expanded_layer = None;

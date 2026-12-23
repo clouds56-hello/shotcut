@@ -42,6 +42,23 @@ impl UseTarget {
 }
 
 impl Review {
+  /// A retained picture from an older document has no live layer links.
+  pub(crate) fn frame_layer(
+    &self,
+    rows: &[crate::preview::FrameInput],
+    index: usize,
+  ) -> Option<crate::library::frames::FrameLayer> {
+    if self.preview.held_token().is_some() {
+      return None;
+    }
+    crate::library::frames::FrameLayer::resolve(
+      &self.model,
+      self.preview.monitor_slot(&self.model),
+      rows,
+      index,
+    )
+  }
+
   pub(crate) fn frame_changes(&self) -> Option<crate::versions::FrameChanges<'_>> {
     if self.preview.held_token().is_some() {
       return None;
