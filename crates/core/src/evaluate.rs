@@ -358,6 +358,24 @@ impl Project {
     Evaluator::new(self).content(id, at, pose)
   }
 
+  /// Resolve the exposed stage of an input, crossing at most one taking
+  /// camera and its optional trim. A filmed insert is a separate use.
+  pub fn input_scene<'a>(&'a self, source: &'a Id) -> Option<&'a Id> {
+    let id = self
+      .filmed_input(source)
+      .map_or(source, |film| &film.shot.source);
+    self.get(id).ok()?.object.stage().map(|_| id)
+  }
+
+  /// Map the input clock to the stage clock, including the clip trim
+  /// and the camera's time map. Use after resolving the input scene.
+  pub fn scene_time(&self, source: &Id, input: Time) -> Result<Time, Error> {
+    Ok(match self.filmed_input(source) {
+      Some(film) => film.shot.timing(film.shot_at(input)?)?.input,
+      None => input,
+    })
+  }
+
   /// Only the outermost filming belongs to this input. Do not walk
   /// through a second shot or through a filmed insert in a scene.
   pub fn filmed_input<'a>(&'a self, id: &'a Id) -> Option<FilmedInput<'a>> {
@@ -448,8 +466,26 @@ impl Project {
       .scene_parts(scene)?
       .stack(layer)
       .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?;
-    let content =
+    let single = indices.len() == 1;
+    let mut content =
       Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false, instance)?;
+    // For a single photographed scene show the drawing before the
+    // camera and finishing pass. Preserve a group's internal crops,
+    // including when only one member happens to be visible.
+    if single
+      && let Content::Scene { layers, .. } = &mut content
+      && let Some(mut plane) = layers.pop()
+    {
+      match plane.content {
+        Content::Filmed { picture, .. } if matches!(picture.content, Content::Scene { .. }) => {
+          content = picture.content;
+        }
+        other => {
+          plane.content = other;
+          layers.push(plane);
+        }
+      }
+    }
     let size = Size {
       width: 512,
       height: 512,
@@ -463,7 +499,7 @@ impl Project {
         std::array::from_fn(|i| 0.5 * (bounds.low[i] + bounds.high[i]));
       let length = (bounds.high[0] - bounds.low[0]).max(bounds.high[1] - bounds.low[1]);
       camera.zoom =
-        0.92 * f64::from(size.width) / (length.max(1e-10) * camera.fit(stage.size, size));
+        0.92 * f64::from(size.width) / (length.max(1e-10) * camera.fit(content.size(), size));
     }
     Ok(Picture {
       shot: scene.clone(),
@@ -752,7 +788,7 @@ impl<'a> Evaluator<'a> {
     // another performance. Solve once outside the default pose cache and
     // pass this solution to both the taking camera and the scene contents.
     let instance = if let Some(controls) = &layer.controls {
-      let scene_at = self.project.control_time(layer, time)?;
+      let scene_at = self.project.scene_time(&layer.source, time)?;
       Some(self.solve(&controls.scene, scene_at, Some((controls, local)))?)
     } else {
       None

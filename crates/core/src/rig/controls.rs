@@ -97,22 +97,13 @@ impl Layer {
 }
 
 impl Project {
-  /// Only a directly placed scene or the scene filmed by a placed clip
-  /// exposes controls. Never search descendants by a common morph ID.
-  fn control_scene<'a>(&'a self, layer: &'a Layer) -> Option<&'a Id> {
-    let id = self
-      .filmed_input(&layer.source)
-      .map_or(&layer.source, |film| &film.shot.source);
-    self.get(id).ok()?.object.stage().map(|_| id)
-  }
-
   pub(crate) fn validate_controls(
     &self,
     owner: &Id,
     layer: &Layer,
     controls: &SceneOverrides,
   ) -> Result<(), Error> {
-    if controls.values.is_empty() || self.control_scene(layer) != Some(&controls.scene) {
+    if controls.values.is_empty() || self.input_scene(&layer.source) != Some(&controls.scene) {
       return Err(invalid(
         owner,
         format!("invalid controls for layer '{}'", layer.id),
@@ -145,14 +136,6 @@ impl Project {
     }
     Ok(())
   }
-
-  pub(crate) fn control_time(&self, layer: &Layer, input: Time) -> Result<Time, Error> {
-    Ok(match self.filmed_input(&layer.source) {
-      Some(film) => film.shot.timing(film.shot_at(input)?)?.input,
-      None => input,
-    })
-  }
-
   /// Read only public controls at a time on the owning scene, shot or
   /// sequence. Curves on a layer keep running while its input is held.
   pub fn layer_controls(
@@ -166,14 +149,14 @@ impl Project {
       .object
       .layer(layer)
       .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
-    let Some(scene) = self.control_scene(layer) else {
+    let Some(scene) = self.input_scene(&layer.source) else {
       return Ok(None);
     };
     let local = layer
       .span
       .local(at)?
       .ok_or_else(|| invalid(id, "time outside the layer"))?;
-    let scene_at = self.control_time(layer, layer.timing(local)?.input)?;
+    let scene_at = self.scene_time(&layer.source, layer.timing(local)?.input)?;
     let rig = &self.get(scene)?.object.stage().expect("direct scene").rig;
     let controls = rig
       .morphs

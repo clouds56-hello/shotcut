@@ -222,13 +222,24 @@ impl Review {
     } else {
       body.children((0..s.layers.len()).rev().map(|i| draw(i, None, cx)))
     };
-    column()
+    let motion = column()
       .flex_none()
       .child(motion)
       .when_some(illumination, |c, lights| {
         c.child(self.lighting_details(scene, lights, cx))
-      })
-      .child(body)
+      });
+    // Show composed inputs before lengthy parameter lists. Rigs made
+    // entirely of drawings keep their motion readings at the top.
+    let composed = s
+      .layers
+      .iter()
+      .any(|layer| project.input_scene(&layer.source).is_some());
+    let (first, second) = if composed {
+      (body, motion)
+    } else {
+      (motion, body)
+    };
+    column().flex_none().child(first).child(second)
   }
 
   fn post_details(
@@ -409,22 +420,33 @@ impl Review {
       None => (Some(readout), None),
     };
     let driven = layer.controls.is_some() && active && !m.reference_only();
-    let inspect = if let Some(at) = local
+    let driver = local
       .filter(|_| driven)
-      .and_then(|t| layer.span.start.sample_plus(t).ok())
-    {
-      Action::InspectPerformance {
-        owner: owner.clone(),
-        layer: layer.id.clone(),
-        source,
-        at,
-      }
-    } else {
-      Action::InspectInput {
-        id: source,
-        at: source_time,
+      .and_then(|t| layer.span.start.sample_plus(t).ok());
+    let photographed = nested.and_then(|_| {
+      let scene = project.input_scene(&source)?;
+      (scene != &source).then_some(scene)
+    });
+    let open = |inside: Option<&Id>| {
+      if let Some(at) = driver {
+        Action::InspectPerformance {
+          owner: owner.clone(),
+          layer: layer.id.clone(),
+          source: source.clone(),
+          inside: inside.cloned(),
+          at,
+        }
+      } else {
+        let at = inside
+          .and_then(|_| project.scene_time(&source, source_time).ok())
+          .unwrap_or(source_time);
+        Action::InspectInput {
+          id: inside.unwrap_or(&source).clone(),
+          at,
+        }
       }
     };
+    let inspect = open(None);
     let pose = Action::LayerDetails {
       placement: None,
       scene: owner.clone(),
@@ -456,7 +478,7 @@ impl Review {
       if active && let Some(at) = local.and_then(|t| layer.span.start.sample_plus(t).ok()) {
         self.detail_tile(Tile::branch(owner, &layer.id, at), 48., 48.)
       } else {
-        self.inspector_thumbnail(&layer.source, 48., 48.)
+        self.inspector_thumbnail(photographed.unwrap_or(&layer.source), 48., 48.)
       }
     } else if let Some(model) = ModelTile::for_layer(project, owner, layer) {
       let at = layer
@@ -483,7 +505,10 @@ impl Review {
     } else {
       tile
     };
-    let tip = if driven {
+    let tip = if let Some(scene) = photographed {
+      let scene = crate::model::label_in(project, scene);
+      format!("Open {scene} before framing and effects")
+    } else if driven {
       format!("Open {name} with this layer's motion")
     } else if branch.is_some() {
       format!("Open root artwork · {name}")
@@ -492,7 +517,7 @@ impl Review {
     } else {
       format!("Open {name}")
     };
-    let input = inspect.clone();
+    let input = open(photographed);
     line = line.child(
       clickable(element("layer"), format!("{tip}    {owner} / {}", layer.id))
         .flex_none()
@@ -533,6 +558,21 @@ impl Review {
       format!("pose-{owner}-{}", layer.id),
       div().min_w_0().flex_1().h_full().child(toggle),
     ));
+    if let Some(scene) = photographed {
+      let camera = picture_button(
+        cx,
+        element("film"),
+        Icon::Camera,
+        format!("Open the framing and effects of {name}"),
+        false,
+        open(None),
+      )
+      .size(px(21.));
+      line = line.child(self.trace_control(
+        format!("film-{owner}-{}", layer.id),
+        div().flex_none().child(camera),
+      ));
+    }
     if let Some(Motion::Asset { id }) = &layer.motion {
       line = line.child(
         picture_button(

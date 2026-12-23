@@ -36,8 +36,8 @@ pub struct PartRow<'a> {
   pub folded: Option<&'a Id>,
 }
 
-/// A nested stage is already a complete composition. A clip of a
-/// filmed stage has its own framing, so it stays with the other inputs.
+/// Group a reusable scene with its filmed uses, keeping ordinary
+/// footage, captions and other independent drawings in their own stack.
 fn mixed_stages(project: &Project, parts: SceneParts<'_>) -> bool {
   if parts.grouped() {
     return false;
@@ -52,7 +52,8 @@ fn mixed_stages(project: &Project, parts: SceneParts<'_>) -> bool {
 
 impl<'a> PartList<'a> {
   pub fn stage_layers(project: &Project, source: &Id) -> Option<usize> {
-    let stage = project.get(source).ok()?.object.stage()?;
+    let id = project.input_scene(source)?;
+    let stage = project.get(id).ok()?.object.stage()?;
     Some(stage.layers.len())
   }
 

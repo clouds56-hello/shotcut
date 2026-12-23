@@ -148,6 +148,8 @@ pub enum Action {
     owner: Id,
     layer: Id,
     source: Id,
+    #[serde(default)]
+    inside: Option<Id>,
     at: Time,
   },
   UsePerformance {

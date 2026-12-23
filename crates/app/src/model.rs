@@ -934,14 +934,7 @@ impl Model {
   }
 
   pub fn input_scene<'a>(&'a self, id: &'a Id) -> Option<&'a Id> {
-    let subject = self.project.filmed_input(id).map_or(id, |film| film.id);
-    match &self.project.get(subject).ok()?.object {
-      Object::Scene2D(_) | Object::Scene3D(_) => Some(subject),
-      Object::Shot(s) if self.project.get(&s.source).ok()?.object.stage().is_some() => {
-        Some(&s.source)
-      }
-      _ => None,
-    }
+    self.project.input_scene(id)
   }
 }
 

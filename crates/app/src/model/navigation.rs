@@ -550,7 +550,7 @@ impl Model {
   }
   fn restore_detail(&mut self, detail: Detail) {
     self.navigation.performance = detail.performance.filter(|v| {
-      self.source.as_ref() == Some(&v.link.source) && v.link.input_time(&self.project).is_some()
+      self.source.as_ref() == Some(v.link.target()) && v.link.input_time(&self.project).is_some()
     });
     self.guides = detail.guides.unwrap_or(self.guides);
     self.motion_trails = detail.trails.unwrap_or(self.motion_trails);

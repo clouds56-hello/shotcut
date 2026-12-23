@@ -537,3 +537,6 @@ When both sources are audio, audition either side on its own at the working play
 Exercise a clock that jumps beyond the last prefetched frame. While waiting for a new picture, present the newest available pair at or before the clock. Never show a future frame, replace a newer one with an older result or accept a frame from a previous generation. An explicit seek, a step or a paused frame must still match exactly.
 
 Compare two trims of the same long recording several seconds apart while the library and filmstrip request samples. Repeated seeks between distant frames on every tick would defeat preloading. Keep decoder reuse bounded and measure both the timing and the actual images on each side. Report lag measurements separately from physical display drops.
+
+
+For a photographed scene, the thumbnail shows the stage before camera framing and effects. Click it to inspect that stage. The camera button on the same row opens the framed input at its clip time. Both follow this use of the scene, including local controls. Composed scenes show Layers first so a long list of morphs does not hide the other characters.

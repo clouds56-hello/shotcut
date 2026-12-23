@@ -16,7 +16,7 @@ impl Model {
       .navigation
       .performance
       .as_ref()
-      .filter(|v| self.source.as_ref() == Some(&v.link.source))
+      .filter(|v| self.source.as_ref() == Some(v.link.target()))
   }
 
   pub(crate) fn driving_layer(&self) -> Option<&PerformanceLink> {
@@ -45,7 +45,7 @@ impl Model {
       .as_mut()
       .context("open a controlled layer first")?;
     ensure!(
-      self.source.as_ref() == Some(&view.link.source),
+      self.source.as_ref() == Some(view.link.target()),
       "the selected input changed"
     );
     view.enabled = enabled;

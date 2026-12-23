@@ -76,19 +76,30 @@ impl FrameInput {
     if m.reference_only() {
       return None;
     }
-    let layer = match &self.role {
-      InputRole::Layer { layer, .. } | InputRole::Overlay { layer, .. } => layer,
-      _ => return None,
-    };
-    let (owner, owner_at) = match self.parent {
-      Some(i) => (&rows.get(i)?.id, rows[i].at?),
-      None if matches!(self.role, InputRole::Overlay { .. }) && m.source.is_none() => {
-        (m.sequence.as_ref()?, at)
+    let mut root = self;
+    while let (InputRole::Source, Some(i)) = (&root.role, root.parent) {
+      root = rows.get(i)?;
+    }
+    let link = match &root.role {
+      InputRole::Layer { layer, .. } | InputRole::Overlay { layer, .. } => {
+        let (owner, owner_at) = match root.parent {
+          Some(i) => (&rows.get(i)?.id, rows[i].at?),
+          None if matches!(root.role, InputRole::Overlay { .. }) && m.source.is_none() => {
+            (m.sequence.as_ref()?, at)
+          }
+          _ => return None,
+        };
+        let link = review_core::PerformanceLink::new(&m.project, owner, layer, owner_at).ok()?;
+        if link.source != root.id || link.input_time(&m.project)? != root.at? {
+          return None;
+        }
+        link
       }
+      InputRole::Source if m.source.as_ref() == Some(&root.id) => m.driving_layer()?.clone(),
       _ => return None,
     };
-    let link = review_core::PerformanceLink::new(&m.project, owner, layer, owner_at).ok()?;
-    (link.source == self.id && link.input_time(&m.project)? == self.at?).then_some(link)
+    let view = link.enter(&m.project, &self.id, root.at?)?;
+    (view.input_time(&m.project)? == self.at?).then_some(view)
   }
 }
 

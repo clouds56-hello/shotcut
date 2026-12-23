@@ -2009,6 +2009,7 @@ impl Review {
         owner,
         layer,
         source,
+        inside,
         at,
       } => {
         let link = review_core::PerformanceLink::new(&self.model.project, &owner, &layer, at)?;
@@ -2016,7 +2017,18 @@ impl Review {
         let at = link
           .input_time(&self.model.project)
           .context("the placement changed")?;
-        self.library.follow(&mut self.model, source, at)?;
+        let (target, at, link) = if let Some(id) = inside {
+          let nested = link
+            .enter(&self.model.project, &id, at)
+            .context("input does not belong to this camera")?;
+          let clock = nested
+            .input_time(&self.model.project)
+            .context("the camera changed")?;
+          (id, clock, nested)
+        } else {
+          (source, at, link)
+        };
+        self.library.follow(&mut self.model, target, at)?;
         self.model.follow_performance(link);
         sources = true;
         reposition = true;

@@ -1773,6 +1773,7 @@ mod tests {
         layer: side.parse().unwrap(),
         source: stage.clone(),
         scene: stage.clone(),
+        opened: None,
         local: Time::millis(opened),
       };
       tile.layer.as_mut().unwrap().driving = Some(Box::new((link, t)));

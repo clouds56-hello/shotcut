@@ -10,6 +10,8 @@ pub struct PerformanceLink {
   pub layer: Id,
   pub source: Id,
   pub scene: Id,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub opened: Option<Id>,
   pub local: Time,
 }
 
@@ -17,7 +19,7 @@ pub struct PerformanceLink {
 /// Keep the source canvas, without the parent's transform or framing.
 pub struct PerformanceSample<'a> {
   project: &'a Project,
-  layer: &'a Layer,
+  source: &'a Id,
   controls: &'a SceneOverrides,
   input: Time,
   local: Time,
@@ -44,6 +46,7 @@ impl PerformanceLink {
       layer: id.clone(),
       source: layer.source.clone(),
       scene: controls.scene.clone(),
+      opened: None,
       local,
     })
   }
@@ -54,39 +57,112 @@ impl PerformanceLink {
     (layer.source == self.source && controls.scene == self.scene).then_some((layer, controls))
   }
 
-  /// A hold has more than one possible layer time. Prefer the exact
-  /// instant that opened this source, even after seeking away and back.
-  pub fn input_time(&self, p: &Project) -> Option<Time> {
-    let (layer, _) = self.resolve(p)?;
-    if self.local >= layer.span.duration {
+  /// The source on the monitor. The placed source remains the identity
+  /// of the occurrence when looking inside a filmed clip.
+  pub fn target(&self) -> &Id {
+    self.opened.as_ref().unwrap_or(&self.source)
+  }
+
+  fn clock<'a>(&self, p: &'a Project, layer: &'a Layer) -> Option<ViewClock<'a>> {
+    let Some(opened) = &self.opened else {
+      return Some(ViewClock::Placed);
+    };
+    let film = p.filmed_input(&layer.source)?;
+    if film.shot.source != self.scene {
       return None;
     }
-    Some(layer.timing(self.local).ok()?.input)
+    if opened == film.id {
+      Some(ViewClock::Camera(film))
+    } else if opened == &self.scene {
+      Some(ViewClock::Stage(film))
+    } else {
+      None
+    }
+  }
+
+  /// Carry the exact selected local sample into the taking camera or
+  /// the scene on that camera. Never attach a pose to a sibling.
+  pub fn enter(&self, p: &Project, id: &Id, input: Time) -> Option<Self> {
+    let mut view = self.clone();
+    view.local = self.sample(p, input)?.local();
+    view.opened = (id != &self.source).then(|| id.clone());
+    view.input_time(p)?;
+    Some(view)
+  }
+
+  pub fn input_time(&self, p: &Project) -> Option<Time> {
+    let (layer, _) = self.resolve(p)?;
+    self.clock(p, layer)?.forward(layer, self.local)
   }
 
   /// Scrubbing stays on the input clock. The shared motion applies
   /// outside the used range, or if a revision has a different input.
   pub fn sample<'a>(&self, p: &'a Project, input: Time) -> Option<PerformanceSample<'a>> {
     let (layer, controls) = self.resolve(p)?;
-    let local = if self.local < layer.span.duration && layer.timing(self.local).ok()?.input == input
-    {
-      self.local
-    } else {
-      let relative = input.boundary_since(layer.offset).ok()?;
-      layer.time_map.first_at(relative).ok()??
+    let clock = self.clock(p, layer)?;
+    let local = clock.local_at(layer, self.local, input)?;
+    let (source, scene_at) = match clock {
+      ViewClock::Placed => (&layer.source, p.scene_time(&layer.source, input).ok()?),
+      ViewClock::Camera(film) => (film.id, film.shot.timing(input).ok()?.input),
+      ViewClock::Stage(_) => (&controls.scene, input),
     };
-    if local >= layer.span.duration {
-      return None;
-    }
-    let scene_at = p.control_time(layer, input).ok()?;
     Some(PerformanceSample {
       project: p,
-      layer,
+      source,
       controls,
       input,
       local,
       scene_at,
     })
+  }
+}
+
+/// Keep the clip trim and the camera's time map intact when looking
+/// through them. These clocks wind independently on a held frame.
+#[derive(Clone, Copy)]
+enum ViewClock<'a> {
+  Placed,
+  Camera(FilmedInput<'a>),
+  Stage(FilmedInput<'a>),
+}
+
+impl ViewClock<'_> {
+  fn forward(self, layer: &Layer, local: Time) -> Option<Time> {
+    if local >= layer.span.duration {
+      return None;
+    }
+    let input = layer.timing(local).ok()?.input;
+    match self {
+      Self::Placed => Some(input),
+      Self::Camera(film) => film.shot_at(input).ok(),
+      Self::Stage(film) => film
+        .shot
+        .timing(film.shot_at(input).ok()?)
+        .ok()
+        .map(|t| t.input),
+    }
+  }
+
+  fn local_at(self, layer: &Layer, opened: Time, input: Time) -> Option<Time> {
+    // Prefer the instant the user clicked, even inside a hold. If the
+    // trim begins mid-hold, the earliest usable instant is its start.
+    for local in [opened, Time::ZERO] {
+      if self.forward(layer, local) == Some(input) {
+        return Some(local);
+      }
+    }
+    let placed = match self {
+      Self::Placed => input,
+      Self::Camera(film) => film.span.local(input).ok()??,
+      Self::Stage(film) => {
+        let relative = input.boundary_since(film.shot.offset).ok()?;
+        let at = film.shot.time_map.first_at(relative).ok()??;
+        film.span.local(at).ok()??
+      }
+    };
+    let relative = placed.boundary_since(layer.offset).ok()?;
+    let local = layer.time_map.first_at(relative).ok()??;
+    (local < layer.span.duration).then_some(local)
   }
 }
 
@@ -110,7 +186,7 @@ impl PerformanceSample<'_> {
   /// Inspection enters a filmed clip's camera for the canvas and observer.
   pub fn picture(&self, inspect: bool) -> Result<Picture, Error> {
     let pose = Some(Arc::new(self.pose()?));
-    let source = &self.layer.source;
+    let source = self.source;
     if inspect && let Some(film) = self.project.filmed_input(source) {
       return Evaluator::new(self.project).picture(film.id, film.shot_at(self.input)?, pose);
     }

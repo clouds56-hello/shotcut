@@ -238,6 +238,87 @@ fn park_a_held_sample_but_refuse_a_picture_from_an_older_document() -> Result<()
   app.quit()
 }
 
+fn adjust_near_pane() -> Value {
+  json!([
+    {"op":"set_mesh","id":"crossing","layer":"cabin","mesh":{
+      "columns":2,"rows":2,"amount":1,"offsets":[[0,0],[0,0],[0,0],[0,0]]}},
+    {"op":"set_rig","id":"crossing","rig":{"morphs":[
+      {"id":"sway","name":"Swing","keys":[{"at":Time::ZERO,"value":0.25}],
+        "targets":{"cabin":{"columns":2,"rows":2,"offsets":[[0,0],[0,0],[0.2,0],[0.2,0]]}}}
+    ]}},
+    {"op":"set_morph_control","id":"crossing","morph":"sway","range":{"min":-1,"max":1}},
+    {"op":"set_layer_control","id":"windows","layer":"ne","scene":"crossing","control":"sway","value":-0.5}
+  ])
+}
+
+#[test]
+fn open_the_uncropped_pose_or_its_framed_clip_and_follow_the_same_use_into_the_camera() -> Result<()>
+{
+  let (_tmp, project, app) = outline::setup("filmed-pose", 1250, 780)?;
+  app.send(seek(3, 1))?;
+  let before = app.ready()?;
+  let next = app.send(json!({"op":"apply","token":before["token"],"edits":adjust_near_pane()}))?;
+  let current = app.wait(|v| v["token"] == next["token"] && v["ready"] == true)?;
+  let files = documents(&project)?;
+  let layer_time=app.send(json!({"op":"layer_controls","id":"windows","layer":"ne","at":current["local"]}))?["instance"].clone();
+  app.reveal_inspector("portrait-ne")?;
+  let stage = app.click_control("portrait-ne")?;
+  assert_eq!(stage["source"], "crossing");
+  assert_eq!(stage["at"], layer_time["scene_at"]);
+  assert_eq!(stage["performance"]["link"]["source"], "near-view");
+  assert_eq!(stage["performance"]["link"]["opened"], "crossing");
+  assert_eq!(stage["shown_performance_at"], layer_time["local"]);
+  app.send(json!({"op":"source_back"}))?;
+  app.reveal_inspector("film-windows-ne")?;
+  let film = app.click_control("film-windows-ne")?;
+  assert_eq!(film["source"], "near-view");
+  assert!(film["performance"]["link"]["opened"].is_null());
+  assert_eq!(film["shown_performance_at"], stage["shown_performance_at"]);
+  app.send(json!({"op":"frame_inputs","open":true}))?;
+  let frame = app.wait(|v| v["ready"] == true && v["frame_inputs"]["layers"].is_array())?;
+  let find_stage = |v: &Value| -> Result<()> {
+    let row = rows(v).iter().position(|r| r["id"] == "crossing").unwrap();
+    app.send(
+      json!({"op":"inspect_frame_input","id":"crossing","row":row,"at":v["frame_inputs"]["at"]}),
+    )?;
+    let inner = app.ready()?;
+    assert_eq!(inner["at"], stage["at"]);
+    assert_eq!(inner["performance"], stage["performance"]);
+    app.send(json!({"op":"source_back"}))?;
+    Ok(())
+  };
+  find_stage(&frame)?;
+  app.send(json!({"op":"source_back"}))?;
+  app.send(json!({"op":"frame_inputs","open":true}))?;
+  let panels = app.wait(|v| {
+    v["ready"] == true && v["source"].is_null() && v["frame_inputs"]["layers"].is_array()
+  })?;
+  let near = find(&panels, "ne", Some("panes"));
+  let component = near["row"].as_u64().unwrap() as usize + 2;
+  assert_eq!(rows(&panels)[component]["id"], "crossing");
+  app.send(json!({"op":"inspect_frame_input","id":"crossing","row":component,"at":panels["frame_inputs"]["at"]}))?;
+  assert_eq!(app.ready()?["performance"], stage["performance"]);
+  app.send(json!({"op":"source_back"}))?;
+  let cabin = find(&panels, "cabin", Some("panes"));
+  app.send(command(&panels, cabin))?;
+  let camera = app.ready()?;
+  assert_eq!(camera["source"], "detail");
+  assert_eq!(camera["at"], cabin["open"]["at"]);
+  assert_eq!(camera["performance"]["link"]["opened"], "detail");
+  assert_eq!(camera["performance"]["link"]["layer"], "ne");
+  assert_eq!(
+    camera["shown_performance_at"],
+    stage["shown_performance_at"]
+  );
+  assert_eq!(camera["expanded_layer"], json!(["crossing", "cabin"]));
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["at"], current["at"]);
+  assert_eq!(back["token"], current["token"]);
+  assert_eq!(files, documents(&project)?);
+  app.quit()
+}
+
 #[test]
 fn inspect_shared_motion_and_return_to_only_the_adjusted_pane() -> Result<()> {
   let (_tmp, project, app) = outline::setup("instance-controls", 1250, 780)?;
@@ -247,19 +328,7 @@ fn inspect_shared_motion_and_return_to_only_the_adjusted_pane() -> Result<()> {
     let next = app.send(json!({"op":"apply","token":token,"edits":edits}))?;
     app.wait(|v| v["ready"] == true && v["token"] == next["token"])
   };
-  let changed = edit(
-    &before["token"],
-    json!([
-      {"op":"set_mesh","id":"crossing","layer":"cabin","mesh":{
-        "columns":2,"rows":2,"amount":1,"offsets":[[0,0],[0,0],[0,0],[0,0]]}},
-      {"op":"set_rig","id":"crossing","rig":{"morphs":[
-        {"id":"sway","name":"Swing","keys":[{"at":Time::ZERO,"value":0.25}],
-          "targets":{"cabin":{"columns":2,"rows":2,"offsets":[[0,0],[0,0],[0.2,0],[0.2,0]]}}}
-      ]}},
-      {"op":"set_morph_control","id":"crossing","morph":"sway","range":{"min":-1,"max":1}},
-      {"op":"set_layer_control","id":"windows","layer":"ne","scene":"crossing","control":"sway","value":-0.5}
-    ]),
-  )?;
+  let changed = edit(&before["token"], adjust_near_pane())?;
   assert_eq!(changed["placement"], "panes");
   let files = documents(&project)?;
   let get = |layer: &str| -> Result<Value> {
@@ -280,6 +349,7 @@ fn inspect_shared_motion_and_return_to_only_the_adjusted_pane() -> Result<()> {
   let source = app.click_control("control-source-windows-ne")?;
   assert_eq!(source["source"], "crossing");
   assert_eq!(source["at"], sample["scene_at"]);
+  assert!(source["performance"].is_null());
   assert_eq!(source["sequence_at"], changed["at"]);
   app.send(json!({"op":"source_back"}))?;
   let back = app.ready()?;

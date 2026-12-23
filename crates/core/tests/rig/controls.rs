@@ -530,3 +530,77 @@ fn source_scrubs_cross_trimmed_performance_keys_and_return_to_shared_motion() ->
   }
   Ok(())
 }
+
+#[test]
+fn inspect_a_frozen_actor_on_the_clip_camera_and_stage_clocks() -> Result<(), Error> {
+  let ms = Time::millis;
+  let p = wall()?.edit(&batch(json!([
+    set(
+      "second",
+      json!({"keys":[{"at":ms(0),"value":-1},{"at":ms(1000),"value":1}]})
+    ),
+    set("third", json!(0.34))
+  ])))?;
+  let link = PerformanceLink::new(&p, &id("wall"), &id("second"), ms(1250))?;
+  let control = link.sample(&p, ms(0)).unwrap().pose()?;
+  assert!(link.enter(&p, &id("wide"), ms(0)).is_none());
+  assert!(link.enter(&p, &id("wall"), ms(0)).is_none());
+  for (target, time) in [("insert", 0), ("close", 500), ("stage", 1500)] {
+    let nested = link.enter(&p, &id(target), ms(0)).unwrap();
+    assert_eq!(nested.target(), &id(target));
+    assert_eq!(nested.source, id("insert"));
+    assert_eq!(nested.input_time(&p), Some(ms(time)));
+    assert!(nested.sample(&p, ms(time + 1)).is_none());
+    let sample = nested.sample(&p, ms(time)).unwrap();
+    assert_eq!(sample.local(), ms(750));
+    let v = sample.picture(false)?;
+    check(&v.content, 0.5);
+    assert_eq!(sample.pose()?.at, control.at);
+    assert_eq!(v.shot, id(target));
+    assert_eq!(v.at, ms(time));
+    let child = nested.enter(&p, &id("stage"), ms(time)).unwrap();
+    assert_eq!(child.input_time(&p), Some(ms(1500)));
+    assert_eq!(child.local, ms(750));
+  }
+  for (layer, expected) in [("second", -1.), ("third", 0.34)] {
+    let thumb = p.branch_picture(&id("wall"), &id(layer), ms(500))?;
+    assert!(
+      matches!(&thumb.content,Content::Scene{scene,at,..} if *scene==id("stage") && *at==ms(1500))
+    );
+    assert_eq!(thumb.size.width, thumb.size.height);
+    check(&thumb.content, expected);
+  }
+  Ok(())
+}
+
+#[test]
+fn entering_a_camera_after_scrubbing_a_retimed_clip_uses_the_new_local_time() -> Result<(), Error> {
+  let ms = Time::millis;
+  let base = wall()?;
+  let mut owner = serde_json::to_value(&base.get(&id("wall"))?.object).unwrap();
+  let mut camera = serde_json::to_value(&base.get(&id("close"))?.object).unwrap();
+  owner["layers"][1]["offset"] = json!(ms(250));
+  owner["layers"][1]["time_map"] =
+    json!([{"at":ms(0),"input":ms(0)},{"at":ms(1500),"input":ms(750)}]);
+  camera["time_map"] = json!([{"at":ms(0),"input":ms(0)},{"at":ms(4000),"input":ms(2000)}]);
+  let p = base.edit(&batch(json!([
+    {"op":"replace","id":"close","object":camera},
+    {"op":"replace","id":"wall","object":owner},
+    set("second",json!({"keys":[{"at":ms(0),"value":-1},{"at":ms(1000),"value":1}]}))
+  ])))?;
+  let link = PerformanceLink::new(&p, &id("wall"), &id("second"), ms(625))?;
+  let camera = link.enter(&p, &id("close"), ms(500)).unwrap();
+  let stage = camera.enter(&p, &id("stage"), ms(1250)).unwrap();
+  assert_eq!(camera.input_time(&p), Some(ms(1000)));
+  assert_eq!(stage.input_time(&p), Some(ms(1625)));
+  assert_eq!(stage.local, ms(1000));
+  for (input, local, value) in [(1375, 0, -1.), (1500, 500, 0.), (1625, 1000, 1.)] {
+    let sample = stage.sample(&p, ms(input)).unwrap();
+    assert_eq!(sample.local(), ms(local));
+    check(&sample.picture(false)?.content, value);
+  }
+  for n in [1374, 1750, 2000] {
+    assert!(stage.sample(&p, ms(n)).is_none())
+  }
+  Ok(())
+}
