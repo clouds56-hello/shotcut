@@ -127,6 +127,13 @@ pub enum Request {
     #[serde(default)]
     reuse_people: bool,
   },
+  ReconnectPanorama {
+    id: Id,
+    revision: Option<Uuid>,
+    people: Vec<u32>,
+    #[serde(default)]
+    recover: bool,
+  },
   ScanMedia {
     folder: Option<Id>,
   },
@@ -623,6 +630,22 @@ impl Session {
         value(Edit::SetPanoramaTracking {
           id,
           tracking: Some(tracking),
+        })
+      }
+      ReconnectPanorama {
+        id,
+        revision,
+        people,
+        recover,
+      } => {
+        let project = self.snapshot(revision)?;
+        let root = recover
+          .then(|| self.root_for(revision.is_some()))
+          .transpose()?;
+        let pass = review_media::reconnect_panorama(root.as_ref(), &project, &id, &people)?;
+        value(Edit::SetPanoramaTracking {
+          id,
+          tracking: Some(pass),
         })
       }
       ScanMedia { folder } => value(self.root()?.select(folder.as_ref()).scan()?),

@@ -46,7 +46,7 @@ static BOOL detect_crop(CGImageRef image, CGRect rect, RVBody *out,
   }
 }
 
-int rv_detect_people(const unsigned char *rgba, int width, int height, int forward,
+int rv_detect_people(const unsigned char *rgba, int width, int height, int detail,
                      RVBody *out, int capacity, char *message) {
   @autoreleasepool {
     if (@available(macOS 12.0, *)) {
@@ -64,12 +64,21 @@ int rv_detect_people(const unsigned char *rgba, int width, int height, int forwa
       int count = 0;
       @try {
         if (!detect_crop(image, CGRectMake(0,0,width,height), out,capacity,&count,message)) return -1;
+        // A leaning rider can be missed at one scale. Two overlapping
+        // crops keep the center visible without admitting clipped bodies.
+        if (detail < 0) {
+          for (int i = 1; i <= 2; ++i) {
+            CGRect rect = CGRectMake(i*width/6, height/5, width/2, height/2);
+            if (!detect_crop(image, rect, out,capacity,&count,message)) return -1;
+          }
+          return count;
+        }
         // Distant people can occupy only a few percent of the picture.
         for (int i = 0; i < 3; ++i) {
           CGRect rect = CGRectMake(i*width/4, height/6, width/2, height/2);
           if (!detect_crop(image, rect, out,capacity,&count,message)) return -1;
         }
-        if (forward) {
+        if (detail > 0) {
           // A skier farther down the slope may be only twenty pixels tall.
           for (int i = 0; i < 7; ++i) {
             CGRect rect = CGRectMake(i*width/8, height*5/16, width/4, height/4);

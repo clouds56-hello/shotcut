@@ -6,9 +6,12 @@ use review_core::{Size, Time};
 use review_render::Pixels;
 mod analysis;
 pub use analysis::analyze_panorama;
+mod reconnect;
+pub use reconnect::reconnect_panorama;
 mod associate;
 mod director;
 mod framing;
+mod recovery;
 #[cfg(test)]
 mod tests;
 mod travel;
@@ -31,7 +34,7 @@ unsafe extern "C" {
     bytes: *const u8,
     width: i32,
     height: i32,
-    forward: i32,
+    detail: i32,
     out: *mut Body,
     capacity: i32,
     error: *mut u8,
@@ -61,11 +64,17 @@ const SIZE: Size = Size {
 const PITCH: f64 = -13.;
 const FOV: f64 = 105.;
 
-fn ray(x: f64, y: f64) -> [f64; 2] {
-  let f = 2. * (FOV.to_radians() / 2.).tan();
+enum Scan {
+  Sector { detailed: bool },
+  Close { pitch: f64, fov: f64 },
+}
+
+fn ray(x: f64, y: f64, pitch: f64, fov: f64) -> [f64; 2] {
+  // Both detection gates have the same aspect ratio.
+  let f = 2. * (fov.to_radians() / 2.).tan();
   let right = (x - 0.5) * f;
   let down = (y - 0.5) * f * SIZE.height as f64 / SIZE.width as f64;
-  let (s, c) = PITCH.to_radians().sin_cos();
+  let (s, c) = pitch.to_radians().sin_cos();
   let forward = c + s * down;
   [
     right.atan2(forward).to_degrees(),
@@ -89,11 +98,16 @@ fn garment(pixels: &Pixels, b: Body) -> [u8; 3] {
   })
 }
 
-fn detect(pixels: &Pixels, heading: f64, forward: bool) -> Result<Vec<Detection>> {
+fn detect(pixels: &Pixels, heading: f64, scan: Scan) -> Result<Vec<Detection>> {
+  let (size, pitch, fov, detail) = match scan {
+    Scan::Sector { detailed } => (SIZE, PITCH, FOV, i32::from(detailed)),
+    Scan::Close { pitch, fov } => (recovery::SIZE, pitch, fov, -1),
+  };
+  let ray = |x, y| ray(x, y, pitch, fov);
   let mut bodies = [Body::default(); 64];
   let mut error = [0; 512];
   ensure!(
-    pixels.size == SIZE && pixels.rgba.len() == (SIZE.width * SIZE.height * 4) as usize,
+    pixels.size == size && pixels.rgba.len() == (size.width * size.height * 4) as usize,
     "invalid tracking image"
   );
   // SAFETY: The pixel buffer covers the specified gate. The output and
@@ -101,9 +115,9 @@ fn detect(pixels: &Pixels, heading: f64, forward: bool) -> Result<Vec<Detection>
   let n = unsafe {
     rv_detect_people(
       pixels.rgba.as_ptr(),
-      SIZE.width as i32,
-      SIZE.height as i32,
-      i32::from(forward),
+      size.width as i32,
+      size.height as i32,
+      detail,
       bodies.as_mut_ptr(),
       bodies.len() as i32,
       error.as_mut_ptr(),

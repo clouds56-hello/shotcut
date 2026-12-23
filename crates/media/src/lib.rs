@@ -13,7 +13,7 @@ mod reader;
 mod typography;
 pub use reader::{FrameTimes, ReaderCost, Video};
 mod follow;
-pub use follow::analyze_panorama;
+pub use follow::{analyze_panorama, reconnect_panorama};
 mod frames;
 pub use frames::{FrameCost, FrameFailure, FrameRange, FrameRun};
 mod pending;

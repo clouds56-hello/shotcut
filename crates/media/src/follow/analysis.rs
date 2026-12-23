@@ -24,7 +24,9 @@ fn detect_views(
     candidates.extend(detect(
       &renderer.capture(&rendered)?,
       heading + yaw,
-      delta(yaw, sector).abs() < 1.,
+      super::Scan::Sector {
+        detailed: delta(yaw, sector).abs() < 1.,
+      },
     )?);
   }
   candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -160,5 +162,9 @@ pub fn analyze_panorama(
     || framing::people(&samples, step.as_seconds()),
     |p| p.frames.to_vec(),
   );
-  Ok(framing::direct(bounds, frames, step.as_seconds(), &motion))
+  let mut result = framing::direct(bounds, frames, step.as_seconds(), &motion);
+  if let Some(previous) = previous_pass {
+    result.subjects.clone_from(&previous.subjects);
+  }
+  Ok(result)
 }

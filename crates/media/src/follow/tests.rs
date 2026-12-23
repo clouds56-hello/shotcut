@@ -112,7 +112,7 @@ fn a_blank_run_suppresses_pole_shake_without_inventing_a_subject() {
     assert!(f.leader.is_none() && f.people.is_empty());
     assert!(f.yaw.abs() < 0.1);
   }
-  let ray = ray(0.5, 0.5);
+  let ray = ray(0.5, 0.5, PITCH, FOV);
   assert!(ray[0].abs() < 1e-8 && (ray[1] - PITCH).abs() < 1e-8);
 }
 

@@ -19,7 +19,11 @@ pub(super) fn interpolate(track: &PanoramaTracking, next: usize, pose: &mut Foll
     for i in start..end {
       let f = &track.frames[i];
       let (angle, tilt) = if let Some(id) = id {
-        let Some(p) = f.people.iter().find(|p| p.id == id && p.visible) else {
+        let Some(p) = f
+          .people
+          .iter()
+          .find(|p| p.visible && track.subject(p.id) == id)
+        else {
           // A partial segment keeps the nearest visible aim.
           // A missing neighbour only flattens the tangent at this end.
           if i == next || i + 1 == next {

@@ -114,12 +114,16 @@ impl Review {
       } else {
         MINT
       };
-      bar = bar.child(strong(format!("{prefix}{state}"), tint, 11.));
+      let label = match following {
+        Some(PanoramaFollow::Person(id)) if width > 425. => format!("{prefix}{state} #{id}"),
+        _ => format!("{prefix}{state}"),
+      };
+      bar = bar.child(strong(label, tint, 11.));
     }
     let value = if width > 660. {
       format!(
         "{:+.0}°  {:+.0}°   {:.0}° FOV",
-        cam.yaw,
+        super::super::panorama_yaw(cam),
         cam.pitch,
         view.fov_at(cam.zoom)
       )

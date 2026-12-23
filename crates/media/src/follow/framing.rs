@@ -27,7 +27,7 @@ pub(super) fn smooth(values: &[f64], step: f64, seconds: f64) -> Vec<f64> {
 
 /// Limit rates from both directions before rounding the change of velocity.
 /// Yaw must already be continuous through the rear seam.
-fn path(mut raw: Vec<f64>, step: f64, rate: f64, seconds: f64) -> Vec<f64> {
+pub(super) fn path(mut raw: Vec<f64>, step: f64, rate: f64, seconds: f64) -> Vec<f64> {
   let max = rate * step;
   let mut back = raw.clone();
   for i in 1..raw.len() {
@@ -138,6 +138,10 @@ pub(super) fn people(samples: &[Observation], step: f64) -> Vec<FollowFrame> {
   frames
 }
 
+pub(super) fn rounded(x: f64) -> f64 {
+  (x * 1000.).round() / 1000.
+}
+
 pub(super) fn direct(
   span: Span,
   mut frames: Vec<FollowFrame>,
@@ -152,7 +156,7 @@ pub(super) fn direct(
   frame_run(&mut frames, step);
 
   // A millidegree is well below a source pixel. Keep the saved pass compact.
-  let round = |x: f64| (x * 1000.).round() / 1000.;
+  let round = rounded;
   for f in &mut frames {
     f.yaw = round(f.yaw);
     f.pitch = round(f.pitch);
@@ -170,6 +174,7 @@ pub(super) fn direct(
   PanoramaTracking {
     span,
     easing: review_core::Easing::Monotone,
+    subjects: vec![],
     frames: frames.into(),
   }
 }

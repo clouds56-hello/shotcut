@@ -697,8 +697,34 @@ impl Render for Review {
   }
 }
 
+// An unwrapped path crosses the rear seam without a jump. Show its compass
+// bearing on both readouts while leaving authored turn counts intact.
+fn panorama_yaw(camera: review_core::Camera) -> f64 {
+  if camera.panorama().is_some_and(|v| v.follow.is_some()) {
+    (camera.yaw + 180.).rem_euclid(360.) - 180.
+  } else {
+    camera.yaw
+  }
+}
+
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn only_automatic_and_person_readouts_wrap_the_azimuth() {
+    let camera = review_core::Camera {
+      yaw: 412.,
+      ..Default::default()
+    }
+    .for_panorama(false);
+    assert_eq!(super::panorama_yaw(camera), 412.);
+    for follow in [
+      review_core::PanoramaFollow::Ahead,
+      review_core::PanoramaFollow::Person(5),
+    ] {
+      assert_eq!(super::panorama_yaw(camera.with_follow(Some(follow))), 52.);
+    }
+  }
+
   use super::*;
   #[test]
   fn transition_endpoints_mean_only_one_shot_contributes() {

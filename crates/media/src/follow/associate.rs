@@ -17,7 +17,7 @@ pub(super) struct Track {
 
 const MAX_MISS: f64 = 2.1;
 
-fn difference(a: [f64; 3], b: [u8; 3]) -> f64 {
+pub(super) fn difference(a: [f64; 3], b: [u8; 3]) -> f64 {
   let d = std::array::from_fn::<_, 3, _>(|i| a[i] - f64::from(b[i]));
   let light = d.iter().sum::<f64>() / 3.;
   // Snow glare affects lightness much more than the color difference.

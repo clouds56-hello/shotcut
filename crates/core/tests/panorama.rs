@@ -203,7 +203,73 @@ fn tracking() -> PanoramaTracking {
       start: Time::ZERO,
       duration: Time::seconds(8),
     },
+    subjects: vec![],
     frames: [frame(0, 145.), frame(4, 178.), end].into(),
+  }
+}
+
+#[test]
+fn reviewed_numbers_share_one_seekable_subject_without_changing_raw_boxes() -> Result<(), Error> {
+  let mut pass = tracking();
+  pass.easing = Easing::Monotone;
+  let frames = std::sync::Arc::make_mut(&mut pass.frames);
+  let mut old = frames[0].people[1];
+  old.visible = false;
+  old.aim_yaw = -60.;
+  frames[1].people[1].id = 18;
+  frames[1].people.push(old);
+  frames[2].people[0].id = 23;
+  let original = pass.clone();
+  pass.subjects = vec![vec![7, 18, 23]];
+  let p = setup().edit(&[set_tracking(Some(pass.clone()))])?;
+  assert_ne!(original, pass);
+  assert_eq!(original.frames, pass.frames);
+  let pick = |number| {
+    Camera::default()
+      .for_panorama(false)
+      .with_follow(Some(PanoramaFollow::Person(number)))
+  };
+  for t in [6, 0, 3, 4, 5, 2, 6] {
+    let at = Time::seconds(t);
+    let sample = pass.sample(at).unwrap();
+    assert_eq!(sample.people.len(), 2);
+    let body = sample.people.iter().find(|p| p.id == 7).unwrap();
+    let expected = tracking().sample(at).unwrap();
+    let reference = expected.people.iter().find(|p| p.id == 7).unwrap();
+    assert_eq!(body.yaw, reference.yaw);
+    let a = pass.camera_at(pick(7), at).unwrap();
+    assert_eq!(a.yaw, body.aim_yaw);
+    for id in [18, 23] {
+      assert_eq!(Some(a), pass.camera_at(pick(id), at));
+    }
+  }
+  let pic = p.source_picture(&id("section"), Time::seconds(3))?;
+  let selected = p.panorama_view(pick(23), &pic.content)?;
+  assert_eq!(selected, pass.camera_at(pick(7), Time::seconds(5)).unwrap());
+  let saved = p.edit(&edits(json!([
+    {"op":"set_motion","id":"look","motion":null},
+    {"op":"set_camera","id":"look","camera":pick(18)}
+  ])))?;
+  let movie = saved.frame(&id("edit"), Time::seconds(1))?;
+  assert_eq!(movie.picture.camera, selected);
+  Ok(())
+}
+
+#[test]
+fn subjects_require_distinct_visible_runs_with_no_time_overlap() {
+  for bad in [
+    vec![vec![]],
+    vec![vec![7]],
+    vec![vec![7, 8]],
+    vec![vec![7, 7]],
+    vec![vec![3, 7]],
+    vec![vec![23, 7]],
+    vec![vec![7, 23], vec![7, 23]],
+  ] {
+    let mut t = tracking();
+    std::sync::Arc::make_mut(&mut t.frames)[2].people[0].id = 23;
+    t.subjects = bad;
+    assert!(setup().edit(&[set_tracking(Some(t))]).is_err());
   }
 }
 

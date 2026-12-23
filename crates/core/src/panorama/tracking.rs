@@ -6,7 +6,10 @@ use crate::{
   Camera, Content, Easing, Error, Horizon, Id, MediaKind, Projection, Span, Time, invalid,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{
+  collections::{BTreeMap, BTreeSet},
+  sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +26,11 @@ pub struct PanoramaTracking {
   /// observation clock for hit testing and never ease through a detection.
   #[serde(default, skip_serializing_if = "linear")]
   pub easing: Easing,
+  /// Each list holds chronological, disjoint runs of one reviewed subject.
+  /// The first number identifies the subject. Raw samples retain their
+  /// original numbers so existing shots and monitor picks keep working.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub subjects: Vec<Vec<u32>>,
   pub frames: Arc<[FollowFrame]>,
 }
 fn linear(value: &Easing) -> bool {
@@ -33,6 +41,7 @@ impl PartialEq for PanoramaTracking {
   fn eq(&self, other: &Self) -> bool {
     self.span == other.span
       && self.easing == other.easing
+      && self.subjects == other.subjects
       && (Arc::ptr_eq(&self.frames, &other.frames) || self.frames == other.frames)
   }
 }
@@ -88,6 +97,7 @@ impl PanoramaTracking {
         "panorama tracking needs samples beginning at the selected source range",
       ));
     }
+    let mut ranges = BTreeMap::new();
     let mut last = None;
     let yaw = |y: f64| y.abs() <= 1e7;
     let pitch = |p: f64| p.abs() <= 90.;
@@ -108,7 +118,7 @@ impl PanoramaTracking {
         ));
       }
       last = Some(f.at);
-      let mut seen = std::collections::BTreeSet::new();
+      let mut seen = BTreeSet::new();
       for p in &f.people {
         if p.id == 0
           || !seen.insert(p.id)
@@ -124,9 +134,41 @@ impl PanoramaTracking {
             "invalid or repeated person in panorama tracking",
           ));
         }
+        if p.visible && !self.subjects.is_empty() {
+          ranges.entry(p.id).or_insert((f.at, f.at)).1 = f.at;
+        }
+      }
+    }
+    let mut assigned = BTreeSet::new();
+    for group in &self.subjects {
+      if group.len() < 2 {
+        return Err(invalid(id, "a panorama subject needs at least two tracks"));
+      }
+      let mut previous = None;
+      for &number in group {
+        let Some(&(start, end)) = ranges.get(&number) else {
+          return Err(invalid(id, "a linked track has no visible observations"));
+        };
+        if !assigned.insert(number) || previous.is_some_and(|at| at >= start) {
+          return Err(invalid(
+            id,
+            "linked tracks must be distinct, chronological and nonoverlapping",
+          ));
+        }
+        previous = Some(end);
       }
     }
     Ok(())
+  }
+
+  /// A saved choice can refer to any member, including one made before
+  /// the reviewer connected the tracks.
+  pub fn subject(&self, number: u32) -> u32 {
+    self
+      .subjects
+      .iter()
+      .find(|g| g.contains(&number))
+      .map_or(number, |g| g[0])
   }
 
   pub fn supports(&self, follow: PanoramaFollow) -> bool {
@@ -147,22 +189,31 @@ impl PanoramaTracking {
     }
     let next = self.frames.partition_point(|f| f.at <= at);
     let a = self.frames.get(next.checked_sub(1)?)?;
-    if let Some(b) = self.frames.get(next)
-      && a.at != at
-    {
+    let between = self.frames.get(next).filter(|_| a.at != at);
+    let mut pose = if let Some(b) = between {
       let t = at.sample_since(a.at).ok()?.as_seconds() / b.at.sample_since(a.at).ok()?.as_seconds();
-      let mut pose = a.between(b, at, t);
-      if !linear(&self.easing) {
-        aim::interpolate(self, next, &mut pose);
+      a.between(b, at, t, self)
+    } else {
+      FollowFrame { at, ..a.clone() }
+    };
+    if !self.subjects.is_empty() {
+      // Superseded estimates outside a visible run can overlap a
+      // different fragment. They must never cover a real observation.
+      pose.people.retain(|p| p.visible);
+      for p in &mut pose.people {
+        p.id = self.subject(p.id);
       }
-      return Some(pose);
+      pose.leader = pose.leader.map(|id| self.subject(id));
     }
-    Some(FollowFrame { at, ..a.clone() })
+    if between.is_some() && !linear(&self.easing) {
+      aim::interpolate(self, next, &mut pose);
+    }
+    Some(pose)
   }
 }
 
 impl FollowFrame {
-  fn between(&self, other: &Self, at: Time, t: f64) -> Self {
+  fn between(&self, other: &Self, at: Time, t: f64, pass: &PanoramaTracking) -> Self {
     let (near, far, w) = if t < 0.5 {
       (self, other, t)
     } else {
@@ -172,10 +223,11 @@ impl FollowFrame {
     let turn = |a: f64, b: f64| a + w * ((b - a + 180.).rem_euclid(360.) - 180.);
     let mut people = near.people.clone();
     for a in &mut people {
+      let id = pass.subject(a.id);
       if let Some(b) = far
         .people
         .iter()
-        .find(|p| p.id == a.id && p.visible == a.visible)
+        .find(|p| p.visible == a.visible && pass.subject(p.id) == id)
       {
         a.yaw = turn(a.yaw, b.yaw);
         a.pitch = lerp(a.pitch, b.pitch);
@@ -242,10 +294,12 @@ impl PanoramaTracking {
         }
       }
       Some(PanoramaFollow::Person(id)) => {
+        let id = self.subject(id);
+        camera = camera.with_follow(Some(PanoramaFollow::Person(id)));
         let observed = |f: &FollowFrame| {
           f.people
             .iter()
-            .find(|p| p.id == id && p.visible)
+            .find(|p| p.visible && self.subject(p.id) == id)
             .map(|p| (p.aim_yaw, p.aim_pitch))
         };
         (camera.yaw, camera.pitch) = frame.and_then(observed).or_else(|| {

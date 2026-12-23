@@ -46,9 +46,11 @@ fn operation_names_match_the_strict_wire_types() {
       .contains(&json!("prepare_proxies"))
   );
   let live = review_agent::operations::list("", Some(&[]));
-  let analysis = json!("analyze_panorama");
-  assert!(names["agent"].as_array().unwrap().contains(&analysis));
-  assert!(!live["agent"].as_array().unwrap().contains(&analysis));
+  for name in ["analyze_panorama", "reconnect_panorama"] {
+    let analysis = json!(name);
+    assert!(names["agent"].as_array().unwrap().contains(&analysis));
+    assert!(!live["agent"].as_array().unwrap().contains(&analysis));
+  }
   assert!(
     live["edits"]
       .as_array()
@@ -172,4 +174,22 @@ fn repeat_direction_analysis_without_changing_local_person_numbers() {
     )
     .is_err()
   );
+}
+
+#[test]
+fn an_explicit_connection_defaults_to_no_pixel_recovery() {
+  let request = json!({"op":"reconnect_panorama","id":"sphere","people":[9,2,41]});
+  let Request::ReconnectPanorama {
+    people, recover, ..
+  } = serde_json::from_value(request.clone()).unwrap()
+  else {
+    panic!()
+  };
+  assert_eq!(people, [9, 2, 41]);
+  assert!(!recover);
+  for bad in [json!(123), json!("true"), json!({"at":1})] {
+    let mut probe = request.clone();
+    probe["recover"] = bad;
+    assert!(serde_json::from_value::<Request>(probe).is_err());
+  }
 }

@@ -1141,7 +1141,11 @@ impl Review {
           panel
             .child(field(
               "Yaw / Pitch",
-              format!("{:.1}°   {:.1}°", cam.yaw, cam.pitch),
+              format!(
+                "{:.1}°   {:.1}°",
+                super::super::panorama_yaw(cam),
+                cam.pitch
+              ),
             ))
             .child(field(
               "Horizontal FOV",
@@ -1149,7 +1153,7 @@ impl Review {
             ))
             .when_some(view.follow, |panel, follow| {
               panel.child(field(
-                "Follow",
+                "Shot follow",
                 match follow {
                   review_core::PanoramaFollow::Ahead => "Ahead".to_owned(),
                   review_core::PanoramaFollow::Person(id) => format!("Person {id}"),

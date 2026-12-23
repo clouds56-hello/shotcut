@@ -144,7 +144,7 @@ pub fn direct_only(name: &str) -> Option<&'static str> {
     "check_folder" | "connect_folder" => Some("Use a direct call with --source-folder"),
     "render_source" | "render_frame" | "export" => Some("Use a direct call with --output"),
     "match_movie" | "recover_movie" => Some("Use a direct call with --movie"),
-    "analyze_panorama" => Some("Use a direct call for panorama analysis"),
+    "analyze_panorama" | "reconnect_panorama" => Some("Use a direct call for panorama analysis"),
     "prepare_proxies" => {
       Some("Use start_proxies in the viewer or prepare_proxies in a direct call")
     }
