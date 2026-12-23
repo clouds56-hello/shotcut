@@ -230,11 +230,7 @@ impl Review {
       });
     // Show composed inputs before lengthy parameter lists. Rigs made
     // entirely of drawings keep their motion readings at the top.
-    let composed = s
-      .layers
-      .iter()
-      .any(|layer| project.input_scene(&layer.source).is_some());
-    let (first, second) = if composed {
+    let (first, second) = if list.composed(project) {
       (body, motion)
     } else {
       (motion, body)
@@ -796,7 +792,7 @@ impl Review {
     let Ok(shot) = project.shot(id) else {
       return section();
     };
-    let target = id.clone();
+    let action = self.inspector_input(id, at);
     let label = crate::model::label_in(project, id);
     let shortcut = self.scene_shortcut(id).map(|icon| {
       let button = picture_button(
@@ -823,16 +819,7 @@ impl Review {
     .hover(|s| s.bg(rgb(HOVER)))
     .child(strong(label, TEXT, 17.).flex_1())
     .child(Icon::Arrow.draw(SOFT, 14.))
-    .on_click(cx.listener(move |v, _, w, c| {
-      v.apply_displayed(
-        Action::InspectInput {
-          id: target.clone(),
-          at,
-        },
-        w,
-        c,
-      );
-    }));
+    .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)));
     section()
       .when(shortcut.is_some(), |s| s.py(px(5.)))
       .gap(px(if shortcut.is_some() { 3. } else { 7. }))
@@ -1050,7 +1037,16 @@ impl Review {
     let Ok(shot) = project.shot(id) else {
       return body;
     };
-    let pic = match project.picture(id, local) {
+    // A tracked camera depends on the posed target. Sample the same
+    // placement as the visible clip, including any held input frame.
+    let shown = self.preview.monitor_slot(m);
+    let placed = m
+      .source
+      .as_ref()
+      .and_then(|source| project.filmed_input(source))
+      .filter(|film| film.id == id && film.shot_at(shown).ok() == Some(local))
+      .and_then(|_| m.sample_performance(project, shown));
+    let pic = match placed.map_or_else(|| project.picture(id, local), |p| p.picture(true)) {
       Ok(pic) => pic,
       Err(e) => return body.child(section().child(detail(e.to_string()))),
     };
@@ -1091,7 +1087,7 @@ impl Review {
     // In the camera view, keep composed subjects above finishing
     // overlays. An animated camera retains its key navigation strip.
     let subjects = m.view_mode() == Mode::Camera
-      && matches!(&pic.content, Content::Scene { scene, .. } if m.part_list_in(project, scene).is_some_and(|list| list.mixed()));
+      && matches!(&pic.content, Content::Scene { scene, .. } if m.part_list_in(project, scene).is_some_and(|list| list.composed(project)));
     let layers_first = subjects && shot.motion.is_none();
     if layers_first && let Content::Scene { scene, at, .. } = &pic.content {
       body = body.child(self.scene_details(scene, *at, Some(&pic), cx));

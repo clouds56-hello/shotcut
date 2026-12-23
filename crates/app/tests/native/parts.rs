@@ -552,3 +552,34 @@ fn keep_the_controlled_subject_above_filmed_captions_and_camera_values() -> Resu
   assert_eq!(raw, documents(&project)?);
   app.quit()
 }
+
+#[test]
+fn show_an_only_scene_before_finishing_controls_without_a_stack_switch() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("only-scene", 860, 560)?;
+  let base = app.ready()?;
+  let size = json!({"width":1600,"height":900});
+  let duration = Time::millis(2500);
+  let span = json!({"start":Time::ZERO,"duration":duration});
+  let layer =
+    |id: &str, source: &str| json!({"id":id,"source":source,"span":span,"transform":size});
+  let next=app.send(json!({"op":"apply","token":base["token"],"edits":[
+    {"op":"create","id":"solo","name":"Only scene","object":{"kind":"scene_2d","size":size,
+     "duration":duration,"layers":[layer("subject","crossing")]}},
+    {"op":"replace","id":"opening","object":{"kind":"shot","size":size,"source":"solo","duration":duration,
+      "post":[{"kind":"blur","sigma":1},{"kind":"exposure","stops":0.2},
+              {"kind":"overlay","layer":layer("veil","forest")}]}}
+  ]}))?;
+  let shown =
+    app.wait(|v| v["token"] == next["token"] && v["ready"] == true && v["pending"] == 0)?;
+  let links = &shown["inspector_rows"]["links"];
+  assert!(links["portrait-subject"].is_array());
+  assert!(links["layer-tree"].is_null());
+  let files = documents(&project)?;
+  let subject = app.click_control("portrait-subject")?;
+  assert_eq!(subject["source"], "crossing");
+  app.send(json!({"op":"source_back"}))?;
+  assert_eq!(app.ready()?["at"], shown["at"]);
+  assert_eq!(files, documents(&project)?);
+  app.quit()
+}

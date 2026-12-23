@@ -32,7 +32,10 @@ fn follow_the_selected_input_at_its_visible_time_across_a_held_cut() -> Result<(
   app.send(json!({"op":"layer_details","scene":"windows","layer":"ne"}))?;
   app.send(json!({"op":"compare_base"}))?;
   app.send(json!({"op":"frame_inputs","open":true}))?;
-  let visible = |v: &Value| v["inspector_rows"]["links"]["selected-input"].is_array();
+  let visible = |v: &Value| {
+    let links = &v["inspector_rows"]["links"];
+    links["selected-input"].is_array() && links["film-windows-ne"].is_array()
+  };
   app.wait(visible)?;
   let crop = |image: &image::RgbImage| {
     image::imageops::crop_imm(image, image.width() - 262, 99, 250, 200).to_image()
@@ -62,7 +65,7 @@ fn follow_the_selected_input_at_its_visible_time_across_a_held_cut() -> Result<(
       "the inspector ran ahead of the picture at {at}"
     );
   }
-  app.press_control("selected-input")?;
+  app.press_control("film-windows-ne")?;
   hold(&app, false)?;
   let source = app.ready()?;
   assert_eq!(source["source"], "near-view");
@@ -75,6 +78,10 @@ fn follow_the_selected_input_at_its_visible_time_across_a_held_cut() -> Result<(
   assert_eq!(back["expanded_layer"], shown["expanded_layer"]);
   assert_eq!(back["at"], shown["at"]);
   assert_eq!(back["token"], shown["token"]);
+  let stage = app.click_control("selected-input")?;
+  assert_eq!(stage["source"], "crossing");
+  assert_eq!(stage["at"], json!(t(4750)));
+  assert_eq!(stage["sequence_at"], shown["at"]);
   assert_eq!(docs, documents(&project)?);
   app.quit()
 }
@@ -100,7 +107,7 @@ fn keep_the_inspected_side_until_the_dissolve_leaves_the_screen() -> Result<()> 
     pending["frame_inputs"]["outline"],
     first["frame_inputs"]["outline"]
   );
-  app.press_control("selected-input")?;
+  app.press_control("film-windows-ne")?;
   hold(&app, false)?;
   let source = app.ready()?;
   assert_eq!(source["source"], "near-view");

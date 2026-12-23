@@ -80,7 +80,14 @@ fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> 
   assert_eq!(scene["at"], json!(time(800)));
   app.send(json!({"op":"layer_details","scene":"windows","layer":"ne"}))?;
   app.capture("hold")?;
-  let clip = follow(&app, "selected-input")?;
+  // The portrait opens the whole scene. The camera opens the trimmed
+  // picture. Both must resolve the same held sample on their own clock.
+  let drawing = follow(&app, "selected-input")?;
+  assert_eq!(drawing["source"], "crossing");
+  assert_eq!(drawing["at"], json!(time(4250)));
+  app.send(json!({"op":"source_back"}))?;
+  assert_eq!(app.ready()?["at"], scene["at"]);
+  let clip = follow(&app, "film-windows-ne")?;
   assert_eq!(clip["source"], "near-view");
   assert_eq!(clip["at"], json!(time(500)));
   app.capture("held-use")?;

@@ -274,6 +274,33 @@ fn open_the_uncropped_pose_or_its_framed_clip_and_follow_the_same_use_into_the_c
   assert_eq!(film["source"], "near-view");
   assert!(film["performance"]["link"]["opened"].is_null());
   assert_eq!(film["shown_performance_at"], stage["shown_performance_at"]);
+  // The inspector and the frame trace must follow the same placement.
+  app.reveal_inspector("clip-original")?;
+  let camera = app.click_control("clip-original")?;
+  assert_eq!(camera["source"], "detail");
+  assert_eq!(camera["performance"]["link"]["opened"], "detail");
+  assert_eq!(
+    camera["shown_performance_at"],
+    stage["shown_performance_at"]
+  );
+  app.reveal_inspector("input")?;
+  let subject = app.click_control("input")?;
+  assert_eq!(subject["at"], stage["at"]);
+  assert_eq!(subject["performance"], stage["performance"]);
+  for expected in [&camera, &film] {
+    app.send(json!({"op":"source_back"}))?;
+    let back = app.ready()?;
+    assert_eq!(back["at"], expected["at"]);
+    assert_eq!(back["performance"], expected["performance"]);
+  }
+  app.send(json!({"op":"use_performance","enabled":false}))?;
+  app.ready()?;
+  app.reveal_inspector("clip-original")?;
+  assert!(app.click_control("clip-original")?["performance"].is_null());
+  app.send(json!({"op":"source_back"}))?;
+  assert_eq!(app.ready()?["performance"]["enabled"], false);
+  app.send(json!({"op":"use_performance","enabled":true}))?;
+  app.ready()?;
   app.send(json!({"op":"frame_inputs","open":true}))?;
   let frame = app.wait(|v| v["ready"] == true && v["frame_inputs"]["layers"].is_array())?;
   let find_stage = |v: &Value| -> Result<()> {

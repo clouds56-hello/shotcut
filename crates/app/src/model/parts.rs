@@ -84,6 +84,16 @@ impl InputGroup {
 }
 
 impl<'a> PartList<'a> {
+  /// A single nested scene still deserves space above finishing controls.
+  /// Only dissimilar inputs need a view order separate from the layer stack.
+  pub fn composed(self, project: &Project) -> bool {
+    self.mixed()
+      || self
+        .parts
+        .rows()
+        .any(|r| project.input_scene(r.source).is_some())
+  }
+
   pub fn mixed(self) -> bool {
     self.leading.is_some()
   }

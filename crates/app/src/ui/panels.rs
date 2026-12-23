@@ -485,6 +485,35 @@ impl Review {
     }
   }
 
+  /// Link a filmed clip to its shot or scene using the displayed pose.
+  /// Unrelated links and explicit shared motion keep the input clock.
+  fn inspector_input(&self, id: &Id, at: Time) -> Action {
+    let m = &self.model;
+    let p = &m.project;
+    let follow = || {
+      let displayed = self.preview.monitor_slot(m);
+      let nested = m.driving_layer()?.enter(p, id, displayed)?;
+      if nested.input_time(p)? != at {
+        return None;
+      }
+      let inside = nested.opened?;
+      let used = p.get(&nested.owner).ok()?.object.layer(&nested.layer)?;
+      Some(Action::InspectPerformance {
+        owner: nested.owner,
+        layer: nested.layer,
+        source: nested.source,
+        inside: Some(inside),
+        at: used.span.start.sample_plus(nested.local).ok()?,
+      })
+    };
+    if !m.reference_only()
+      && let Some(action) = follow()
+    {
+      return action;
+    }
+    Action::InspectInput { id: id.clone(), at }
+  }
+
   fn link(&self, id: &Id, at: Time, key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
     let project = self.preview.shown_project(&self.model);
     let mut name = crate::model::label_in(project, id);
@@ -493,7 +522,7 @@ impl Review {
     {
       name = format!("#{} · {name}", member.number);
     }
-    let target = id.clone();
+    let action = self.inspector_input(id, at);
     let image = project
       .get(id)
       .map(|e| kind(&e.object).0)
@@ -513,16 +542,7 @@ impl Review {
       .child(caption)
       .child(space())
       .child(Icon::Arrow.draw(DIM, 13.))
-      .on_click(cx.listener(move |v, _, w, c| {
-        v.apply_displayed(
-          Action::InspectInput {
-            id: target.clone(),
-            at,
-          },
-          w,
-          c,
-        )
-      }))
+      .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)))
   }
 
   pub(super) fn inspector(&self, width: f32, cx: &mut Context<Self>) -> Div {

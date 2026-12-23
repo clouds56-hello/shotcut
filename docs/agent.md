@@ -621,7 +621,7 @@ Open the input using the owner's time, including the start of the layer. Supply 
 
 These are viewer operations. The layer must have local controls and cover the requested instant. `view.performance` records the link and whether it is enabled. `shown_performance_at` is the displayed layer-local time or null when using shared motion. Source scrubbing honors the input trim and time map. At a held input the original layer instant wins over the first mapped instant. Outside the layer range the shared scene supplies the motion. Each comparison side reads its own curves. A different input or missing control set uses the shared source. Opening a library item directly starts a fresh inspection.
 
-To enter a filmed layer, keep `source` set to the placed clip. Set optional `inside` to its taking shot ID or the ID of the scene that shot films. The viewer converts the clicked time through the trim and the shot's time map. It rejects an unrelated ID. `view.performance.link.opened` gives the inner subject when present. Opening a component from the frame outline keeps the same occurrence. The explicit shared scene link still shows its own defaults.
+To enter a filmed layer, keep `source` set to the placed clip. Set optional `inside` to its taking shot ID or the ID of the scene that shot films. The viewer converts the clicked time through the trim and the shot's time map. It rejects an unrelated ID. `view.performance.link.opened` gives the inner subject when present. Opening a component from the frame outline or following the inspector link from clip to shot to scene keeps the same occurrence. The explicit shared scene link still shows its own defaults.
 
 ### Inspect the inputs of a filmed scene
 
