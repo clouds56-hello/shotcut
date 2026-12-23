@@ -1,6 +1,31 @@
 mod selections;
 use super::*;
 use review_core::Alignment;
+pub(super) fn water_fields(panel: Div, fit: Option<review_core::WaterCalibration>) -> Div {
+  let model = fit.unwrap_or_default();
+  panel
+    .child(field(
+      "Water fit",
+      if fit.is_some() {
+        "Recording"
+      } else {
+        "Estimate"
+      },
+    ))
+    .child(field(
+      "Half-angle F / R",
+      format!(
+        "{:.1}° / {:.1}°",
+        model.front.edge_degrees - model.margin_degrees,
+        model.rear.edge_degrees - model.margin_degrees
+      ),
+    ))
+    .child(field(
+      "Gap per side",
+      format!("≈ {:.1}°", model.gap_degrees()),
+    ))
+}
+
 pub(super) fn framing_margin(
   key: &'static str,
   label: &'static str,
@@ -398,6 +423,9 @@ impl Review {
               "Frame rate",
               format!("{:.3} fps", 1. / frame_duration.as_seconds()),
             ));
+          if let Some(fit) = media.media.water_calibration() {
+            info = water_fields(info, Some(fit));
+          }
         }
         let identity = match &media.identity {
           Some(stamp) if stamp.sha256.is_some() => "Sample + full",

@@ -182,6 +182,7 @@ impl Video {
     if let Some(pair) = &self.pair {
       return Ok(MediaKind::Panorama {
         eye_size: self.info.width,
+        water: None,
         frame_duration: pair.recording.frame_duration(),
         duration,
         has_audio: self.info.audio == 1,

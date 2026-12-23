@@ -5,7 +5,7 @@ use review_core::{Edit, Media, MediaKind, Object};
 use review_media::{SAMPLE_RATE, Video};
 
 pub enum FileSample {
-  Picture(Still, MediaKind),
+  Picture(Still, Box<MediaKind>),
   Audio(Vec<f32>, Time),
 }
 
@@ -50,7 +50,7 @@ impl FileSample {
       })),
     }])?;
     let frame = thumbnail(engine, &source, &Tile::live(id, None), false)?;
-    Ok(Self::Picture(frame.image, media))
+    Ok(Self::Picture(frame.image, Box::new(media)))
   }
 }
 

@@ -233,6 +233,7 @@ pub(crate) enum Pass {
     input: usize,
     size: Size,
     camera: Camera,
+    water: Option<review_core::WaterCalibration>,
   },
   Grade {
     size: Size,
@@ -427,8 +428,8 @@ impl Graph {
   }
 
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
-    if let Content::Panorama { input } = &picture.content {
-      let image = self.panorama(input, size, picture.camera);
+    if let Content::Panorama { input, water } = &picture.content {
+      let image = self.panorama(input, size, picture.camera, *water);
       return self.finish(image, picture.size, size, &picture.post);
     }
     if spatial::is_stage(picture) {
@@ -582,12 +583,19 @@ impl Graph {
     self.recording(input, table, false)
   }
 
-  fn panorama(&mut self, input: &Sample, size: Size, camera: Camera) -> usize {
+  fn panorama(
+    &mut self,
+    input: &Sample,
+    size: Size,
+    camera: Camera,
+    water: Option<review_core::WaterCalibration>,
+  ) -> usize {
     let input = self.recording(input, false, true);
     self.add(Pass::Panorama {
       input,
       size,
       camera,
+      water,
     })
   }
 
@@ -609,13 +617,11 @@ impl Graph {
     Ok(match content {
       Content::Transparent { size } => self.composite(*size, Vec::new()),
       Content::Media { input, .. } => self.source(input, false),
-      Content::Panorama { input } => self.panorama(
+      Content::Panorama { input, water } => self.panorama(
         input,
         content.size(),
-        Camera {
-          projection: review_core::Projection::Panorama(Default::default()),
-          ..Camera::default()
-        },
+        Camera::default().for_panorama(water.is_some()),
+        *water,
       ),
       Content::Chart { input, space } => {
         let table = self.source(input, true);

@@ -2261,7 +2261,7 @@ impl Review {
             .preview
             .shown_panorama(&self.model)
             .context("Open a panorama in Camera view")?;
-          shown.camera = camera.checked_panorama(&shown.shot)?;
+          shown.camera = camera.checked_panorama(&shown.shot, shown.camera.projection)?;
           Some(shown)
         } else {
           None

@@ -102,6 +102,11 @@ pub enum Edit {
     #[serde(default)]
     replace: bool,
   },
+  SetPanoramaCalibration {
+    id: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    water: Option<crate::WaterCalibration>,
+  },
   SetCamera {
     id: Id,
     camera: Camera,
@@ -472,6 +477,19 @@ impl Project {
           return Err(invalid(id, "expected a shot"));
         };
         shot.motion = Some(motion);
+      }
+      Edit::SetPanoramaCalibration { id, water } => {
+        let Object::Media(crate::Media {
+          media: crate::MediaKind::Panorama { water: current, .. },
+          ..
+        }) = &mut self.mutable(id)?.object
+        else {
+          return Err(invalid(
+            id,
+            "an underwater calibration belongs to a panorama recording",
+          ));
+        };
+        *current = *water;
       }
       Edit::SetCamera { id, camera } => {
         let Object::Shot(shot) = &mut self.mutable(id)?.object else {

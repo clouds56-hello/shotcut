@@ -11,6 +11,8 @@ struct View {
   gate:vec4<f32>,
   rear:Lens,
   front:Lens,
+  wet_rear:vec4<f32>,
+  wet_front:vec4<f32>,
 }
 @group(0) @binding(0) var rear:texture_2d<f32>;
 @group(0) @binding(1) var front:texture_2d<f32>;
@@ -26,10 +28,24 @@ fn direction(l:Lens,p:vec2<f32>)->vec3<f32>{
   return normalize(l.axis.xyz+p.x*l.right.xyz+p.y*l.down.xyz);
 }
 
-fn address(l:Lens,d:vec3<f32>)->vec2<f32>{
+// Invert the monotonic map from the factory lens angle to the
+// refracted ray. The caller only sends directions inside the fitted cap.
+fn sensor_angle(wet:vec4<f32>,d:vec3<f32>,r:f32)->f32{
+  let angle=atan2(r,d.z);
+  if wet.x==0. {
+    return angle-view.gate.w*r;
+  }
+  var t=clamp(angle/wet.x,0.,1.57079633);
+  for(var i=0;i<5;i++){
+    let k=wet.y*t*t;
+    t=clamp(t-(t*(wet.x+k)-angle)/(wet.x+3.*k),0.,1.57079633);
+  }
+  return t;
+}
+
+fn address(l:Lens,d:vec3<f32>,wet:vec4<f32>)->vec2<f32>{
   let r=length(d.xy);
-  // Bring the two optical centers slightly toward their shared subject.
-  let t=atan2(r,d.z)-view.gate.w*r;
+  let t=sensor_angle(wet,d,r);
   let s=t*t;
   let k=l.radial;
   let radius=t*(1.+s*(k.x+s*(k.y+s*(k.z+s*(k.w+s*l.extra.x)))));
@@ -43,14 +59,24 @@ fn address(l:Lens,d:vec3<f32>)->vec2<f32>{
   let p=point.xy-view.gate.xy;
   let a=direction(view.rear,p);
   let b=direction(view.front,p);
-  let feather=view.gate.z;
-  let w=smoothstep(-feather,feather,0.5*(b.z-a.z));
+  // A missing part of the sphere stays opaque black. Never sample,
+  // extrapolate or blend a sensor beyond its usable angular range.
+  var w=0.;
+  if view.wet_front.x>0. {
+    let rear_valid=a.z>=view.wet_rear.z;
+    let front_valid=b.z>=view.wet_front.z;
+    if !rear_valid && !front_valid {return vec4(0.,0.,0.,1.);}
+    w=select(0.,1.,front_valid && (!rear_valid || b.z>a.z));
+  } else {
+    let feather=view.gate.z;
+    w=smoothstep(-feather,feather,0.5*(b.z-a.z));
+  }
   var color=vec3(0.);
   if w<1. {
-    color=textureSampleLevel(rear,linear_filter,address(view.rear,a),0.).rgb;
+    color=textureSampleLevel(rear,linear_filter,address(view.rear,a,view.wet_rear),0.).rgb;
   }
   if w>0. {
-    color=mix(color,textureSampleLevel(front,linear_filter,address(view.front,b),0.).rgb,w);
+    color=mix(color,textureSampleLevel(front,linear_filter,address(view.front,b,view.wet_front),0.).rgb,w);
   }
   return vec4(color,1.);
 }

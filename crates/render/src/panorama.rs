@@ -6,7 +6,7 @@ use euclid::{
   Angle,
   default::{Rotation3D, Vector3D},
 };
-use review_core::{Camera, Horizon, Stitch};
+use review_core::{Camera, Horizon, Stitch, WaterCalibration, WaterLens};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -169,6 +169,7 @@ impl Projector {
     target: &wgpu::Texture,
     input: &Input,
     camera: Camera,
+    water: Option<WaterCalibration>,
   ) -> Result<()> {
     let eyes = input
       .eyes
@@ -184,21 +185,32 @@ impl Projector {
     );
     let capture = eyes.capture;
     let rays = capture.rays(camera, view.horizon, w, tangent)?;
-    // Narrow the crossfade in soft underwater footage. Keep both
-    // mappings fixed over time to avoid a seam that hunts during motion.
-    let (feather, convergence) = match view.stitch {
-      Stitch::Air => (2.5_f32, 0.4_f32),
-      Stitch::Water => (0.45, 0.4),
-    };
-    let mut params = [[0_f32; 4]; 13];
+    let mut params = [[0_f32; 4]; 15];
     params[0] = [
       w as f32 * 0.5,
       h as f32 * 0.5,
-      feather.to_radians().sin(),
-      convergence.to_radians(),
+      2.5_f32.to_radians().sin(),
+      0.4_f32.to_radians(),
     ];
     params[1..7].copy_from_slice(&lens(capture.rear, rays)?);
-    params[7..].copy_from_slice(&lens(capture.front, rays)?);
+    params[7..13].copy_from_slice(&lens(capture.front, rays)?);
+    if view.stitch == Stitch::Water {
+      let fit = water.unwrap_or_default();
+      ensure!(fit.valid(), "invalid underwater lens fit");
+      let wet = |model: WaterLens| {
+        let limit = (model.edge_degrees - fit.margin_degrees).to_radians();
+        let cubic =
+          (model.edge_degrees / 90. - model.center_scale) / std::f64::consts::FRAC_PI_2.powi(2);
+        [
+          model.center_scale as f32,
+          cubic as f32,
+          limit.cos() as f32,
+          0.,
+        ]
+      };
+      params[13] = wet(fit.rear);
+      params[14] = wet(fit.front);
+    }
     let buffer = gpu
       .device
       .create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -1149,6 +1149,12 @@ impl Review {
             ))
             .child(field("Horizon", format!("{:?}", view.horizon)))
             .child(field("Stitch", format!("{:?}", view.stitch)))
+            .map(|panel| match &pic.content {
+              Content::Panorama { water, .. } if view.stitch == review_core::Stitch::Water => {
+                super::inputs::water_fields(panel, *water)
+              }
+              _ => panel,
+            })
         } else if matches!(
           pic.content,
           Content::Scene {
@@ -1247,7 +1253,7 @@ impl Review {
     }
     if !layers_first && let Content::Scene { scene, at, .. } = &pic.content {
       body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
-    } else if let Content::Media { input, .. } | Content::Panorama { input } = &pic.content
+    } else if let Content::Media { input, .. } | Content::Panorama { input, .. } = &pic.content
       && input.media != shot.source
     {
       body = body.child(

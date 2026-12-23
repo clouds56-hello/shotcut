@@ -154,7 +154,7 @@ impl<'a> Pane<'a> {
   pub(super) fn original(&self, outgoing: Option<&Id>) -> Option<(Self, Box<OriginalSample>)> {
     let (placement, picture) = self.sample.as_ref().ok()?.selected_picture(outgoing)?;
     let size = picture.content.size();
-    let (review_core::Content::Media { input, .. } | review_core::Content::Panorama { input }) =
+    let (review_core::Content::Media { input, .. } | review_core::Content::Panorama { input, .. }) =
       &picture.content
     else {
       return None;

@@ -23,6 +23,77 @@ pub enum Stitch {
   Water,
 }
 
+/// A symmetric fit about one optical axis. If t is the off-axis angle
+/// measured with the dry lens in quarter turns, the ray in water is
+/// t * (center_scale + (edge_degrees / 90 - center_scale) * t²).
+/// Keep this separate from the factory intrinsics and the framing camera.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaterLens {
+  /// Slope of the angular map at the optical axis.
+  pub center_scale: f64,
+  /// Angle in water at the 90 degree dry-lens radius.
+  pub edge_degrees: f64,
+}
+
+impl WaterLens {
+  fn valid(self) -> bool {
+    let a = self.center_scale;
+    let edge = self.edge_degrees / 90.;
+    // The derivative is linear in t². Checking both endpoints
+    // guarantees one inverse throughout the trusted portion.
+    (0.4..=1.1).contains(&a)
+      && (35.0..=90.).contains(&self.edge_degrees)
+      && (0.2..=1.6).contains(&(3. * edge - 2. * a))
+  }
+}
+
+/// A fit belongs to the original recording. Every trim uses the same
+/// model. The margin can discard extra soft pixels without changing it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaterCalibration {
+  pub rear: WaterLens,
+  pub front: WaterLens,
+  #[serde(default)]
+  pub margin_degrees: f64,
+}
+impl Default for WaterCalibration {
+  fn default() -> Self {
+    // A conservative starting point for an unmeasured recording.
+    let lens = WaterLens {
+      center_scale: 0.8,
+      edge_degrees: 72.,
+    };
+    Self {
+      rear: lens,
+      front: lens,
+      margin_degrees: 0.,
+    }
+  }
+}
+impl WaterCalibration {
+  pub fn valid(self) -> bool {
+    self.rear.valid()
+      && self.front.valid()
+      && (0.0..self.front.edge_degrees.min(self.rear.edge_degrees)).contains(&self.margin_degrees)
+  }
+  /// Nominal gap at each junction of two opposite optical axes.
+  /// The shader uses each measured axis independently.
+  pub fn gap_degrees(self) -> f64 {
+    180. - self.front.edge_degrees - self.rear.edge_degrees + 2. * self.margin_degrees
+  }
+}
+
+impl MediaKind {
+  pub fn water_calibration(&self) -> Option<WaterCalibration> {
+    match self {
+      Self::Panorama { water, .. } => *water,
+      _ => None,
+    }
+  }
+}
+
 /// The virtual lens of a perspective view inside a spherical recording.
 /// Yaw turns right. Positive pitch looks up. All angles are in degrees.
 /// Zoom multiplies focal length. Continuous yaw values may cross 180.
@@ -62,8 +133,15 @@ impl Project {
   /// A trimmed panorama retains the sphere. A clip of an already filmed
   /// shot is flat, even when the taking shot used a panorama.
   pub fn is_panorama(&self, id: &Id) -> bool {
+    self.panorama_media(id).is_some()
+  }
+
+  pub fn panorama_media(&self, id: &Id) -> Option<&MediaKind> {
     let id = self.clip(id).map_or(id, |clip| &clip.source);
-    matches!(self.get(id).map(|e|&e.object),Ok(Object::Media(m)) if matches!(m.media,MediaKind::Panorama{..}))
+    let Object::Media(m) = &self.get(id).ok()?.object else {
+      return None;
+    };
+    matches!(m.media, MediaKind::Panorama { .. }).then_some(&m.media)
   }
 }
 
@@ -76,15 +154,21 @@ impl Camera {
   }
 
   /// Normalize and check a temporary view by the same rules as a shot.
-  pub fn checked_panorama(self, id: &Id) -> Result<Self, Error> {
+  pub fn checked_panorama(mut self, id: &Id, base: Projection) -> Result<Self, Error> {
+    if self.projection == Projection::Orthographic && matches!(base, Projection::Panorama(_)) {
+      self.projection = base;
+    }
     self.validate_position(id)?;
     self.validate_panorama(id, true)?;
-    Ok(self.for_panorama())
+    Ok(self.for_panorama(false))
   }
 
-  pub(crate) fn for_panorama(mut self) -> Self {
+  pub fn for_panorama(mut self, water: bool) -> Self {
     if self.projection == Projection::Orthographic {
-      self.projection = Projection::Panorama(Panorama::default());
+      self.projection = Projection::Panorama(Panorama {
+        stitch: if water { Stitch::Water } else { Stitch::Air },
+        ..Panorama::default()
+      });
     }
     self
   }
@@ -100,7 +184,7 @@ impl Camera {
         Ok(())
       };
     }
-    let Some(view) = self.for_panorama().panorama() else {
+    let Some(view) = self.for_panorama(false).panorama() else {
       return Err(invalid(
         id,
         "use a panorama camera for a spherical recording",

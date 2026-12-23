@@ -514,7 +514,7 @@ impl Request {
     let timing = match (&self.subject, &picture.content) {
       (
         Subject::Source(id),
-        review_core::Content::Media { input, .. } | review_core::Content::Panorama { input },
+        review_core::Content::Media { input, .. } | review_core::Content::Panorama { input, .. },
       ) if !reference && views == model::Viewpoints::Original => {
         let start = match &project.get(id)?.object {
           review_core::Object::Clip(clip) => clip.span.start,
@@ -816,7 +816,7 @@ struct Displayed {
 }
 
 enum Ready {
-  Frame(Displayed),
+  Frame(Box<Displayed>),
   Thumbnail(u64, Tile, Image),
   File(u64, String, Result<FileSample, String>),
   Failed(String),
@@ -1003,7 +1003,7 @@ fn run(
       } else {
         Instant::now() + SEEK_SETTLE
       };
-      Ready::Frame(Displayed {
+      Ready::Frame(Box::new(Displayed {
         cameras,
         original,
         outgoing: job.inspect_outgoing.clone(),
@@ -1017,7 +1017,7 @@ fn run(
         latency: job.start.elapsed(),
         image,
         reference,
-      })
+      }))
     } else if let Some(queue) = &mut thumbs
       && let Some(ThumbnailRequest { tile: id, artwork }) = queue.todo.pop_front()
     {
@@ -1586,6 +1586,7 @@ impl Preview {
     while let Ok(item) = self.rx.try_recv() {
       match item {
         Ready::Frame(frame) => {
+          let frame = *frame;
           let obsolete = frame.epoch != self.epoch
             || frame.observer != self.orbit.scheduled
             || frame.look != self.orbit.look;

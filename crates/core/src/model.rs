@@ -180,6 +180,8 @@ pub enum MediaKind {
   Panorama {
     eye_size: u32,
     frame_duration: Time,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    water: Option<crate::WaterCalibration>,
     duration: Time,
     #[serde(default)]
     has_audio: bool,

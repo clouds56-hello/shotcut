@@ -65,6 +65,8 @@ pub enum Content {
   },
   Panorama {
     input: Sample,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    water: Option<WaterCalibration>,
   },
   Media {
     input: Sample,
@@ -158,7 +160,7 @@ impl Content {
   fn collect<'a>(&'a self, inputs: &mut Vec<&'a Sample>) {
     match self {
       Self::Transparent { .. } => {}
-      Self::Panorama { input } | Self::Media { input, .. } | Self::Chart { input, .. } => {
+      Self::Panorama { input, .. } | Self::Media { input, .. } | Self::Chart { input, .. } => {
         inputs.push(input)
       }
       Self::Geometry { texture, .. } => {
@@ -437,8 +439,8 @@ impl Project {
     }
     let content = self.input_content(id, at, pose)?;
     let mut camera = Camera::default();
-    if matches!(content, Content::Panorama { .. }) {
-      camera = camera.for_panorama();
+    if let Content::Panorama { water, .. } = &content {
+      camera = camera.for_panorama(water.is_some());
     }
     if matches!(entry.object, Object::Geometry(_)) {
       camera.pitch = 18.;
@@ -922,7 +924,7 @@ impl<'a> Evaluator<'a> {
             });
           }
           MediaKind::Frames(ref frames) => frames.size,
-          MediaKind::Panorama { .. } => return Ok(Content::Panorama { input }),
+          MediaKind::Panorama { water, .. } => return Ok(Content::Panorama { input, water }),
           MediaKind::Video { size, .. } => size,
           MediaKind::Image { size } => size,
           MediaKind::Audio { .. } => return Err(invalid(id, "expected picture input")),

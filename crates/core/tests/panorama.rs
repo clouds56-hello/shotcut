@@ -74,3 +74,53 @@ fn spherical_cameras_validate_the_source_and_angular_motion() {
     assert!(err.contains("panorama"), "{err}");
   }
 }
+
+#[test]
+fn a_recording_fit_follows_trims_and_can_be_inspected_in_air() -> Result<(), Error> {
+  let project = setup();
+  let edit = |target, water: Option<WaterCalibration>| Edit::SetPanoramaCalibration {
+    id: id(target),
+    water,
+  };
+  let mut fit = WaterCalibration::default();
+  fit.front.edge_degrees = 69.;
+  fit.margin_degrees = 2.;
+  assert_eq!(fit.gap_degrees(), 43.);
+  let saved = project.edit(&[edit("pair", Some(fit))])?;
+  let saved: Project = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+  for target in ["section", "pair"] {
+    let pic = saved.source_picture(&id(target), Time::ZERO)?;
+    assert!(matches!(pic.content,Content::Panorama {water:Some(w),..} if w==fit));
+    assert_eq!(pic.camera.panorama().unwrap().stitch, Stitch::Water);
+    let look = Camera {
+      yaw: 90.,
+      ..Default::default()
+    }
+    .checked_panorama(&pic.shot, pic.camera.projection)?;
+    assert_eq!(look.panorama().unwrap().stitch, Stitch::Water);
+  }
+  let air = saved.edit(&[Edit::SetCamera {
+    id: id("look"),
+    camera: Camera {
+      projection: Projection::Panorama(Panorama::default()),
+      ..Default::default()
+    },
+  }])?;
+  let pic = air.frame(&id("edit"), Time::ZERO)?.picture;
+  assert!(matches!(pic.content,Content::Panorama {water:Some(w),..} if w==fit));
+  assert_eq!(pic.camera.panorama().unwrap().stitch, Stitch::Air);
+  assert_eq!(saved.edit(&[edit("pair", None)])?, project);
+  for target in ["section", "look", "insert"] {
+    assert!(saved.edit(&[edit(target, Some(fit))]).is_err());
+  }
+  {
+    let mut invalid = fit;
+    invalid.margin_degrees = fit.front.edge_degrees;
+    assert!(saved.edit(&[edit("pair", Some(invalid))]).is_err());
+    invalid = fit;
+    invalid.front.center_scale = 1.1;
+    invalid.front.edge_degrees = 45.;
+    assert!(saved.edit(&[edit("pair", Some(invalid))]).is_err());
+  }
+  Ok(())
+}

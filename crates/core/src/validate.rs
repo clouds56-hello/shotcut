@@ -291,6 +291,7 @@ impl Project {
         }
         if let MediaKind::Panorama {
           eye_size,
+          water,
           frame_duration,
           duration,
           ..
@@ -307,6 +308,11 @@ impl Project {
             id,
             frame_duration > Time::ZERO && frame_duration <= duration,
             "invalid panorama frame duration",
+          )?;
+          ensure(
+            id,
+            water.is_none_or(WaterCalibration::valid),
+            "invalid underwater lens fit or margin",
           )?;
         }
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = m.media {

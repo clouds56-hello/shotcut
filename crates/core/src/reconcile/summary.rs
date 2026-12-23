@@ -141,14 +141,26 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
       MediaKind::Audio { duration } => format!("Audio · {}", time(&duration)),
       MediaKind::Panorama {
         eye_size,
+        water,
         duration,
         frame_duration,
         has_audio,
       } => format!(
-        "Panorama · 2 × {eye_size}² · {} · {:.3} fps · {}",
+        "Panorama · 2 × {eye_size}² · {} · {:.3} fps · {} · {}",
         time(&duration),
         1. / frame_duration.as_seconds(),
-        if has_audio { "Audio" } else { "Silent" }
+        if has_audio { "Audio" } else { "Silent" },
+        water.map_or_else(
+          || "Air".to_owned(),
+          |fit| format!(
+            "Water · front {} / {}° · rear {} / {}° · margin {}°",
+            fit.front.center_scale,
+            fit.front.edge_degrees,
+            fit.rear.center_scale,
+            fit.rear.edge_degrees,
+            fit.margin_degrees
+          )
+        )
       ),
       MediaKind::Video {
         size: s,

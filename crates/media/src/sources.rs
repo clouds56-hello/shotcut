@@ -593,11 +593,16 @@ impl Sources {
             verify(path, stamp, media)?;
           }
           let video = Video::open(path)?;
+          let mut detected = video.kind()?;
+          // An authored underwater fit never changes the track identity.
+          if let MediaKind::Panorama { water, .. } = &mut detected {
+            *water = media.media.water_calibration();
+          }
           if matches!(media.media, MediaKind::Panorama { .. })
-            || matches!(video.kind()?, MediaKind::Panorama { .. })
+            || matches!(detected, MediaKind::Panorama { .. })
           {
             ensure!(
-              video.kind()? == media.media,
+              detected == media.media,
               "panorama description changed, inspect the source again"
             );
           }

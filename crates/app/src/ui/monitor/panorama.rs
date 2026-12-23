@@ -35,6 +35,9 @@ impl Review {
       Horizon::Body => ("Body", Horizon::Level),
     };
     let water = view.stitch == Stitch::Water;
+    let yaw = cam.yaw.rem_euclid(360.);
+    let centered = view.horizon == Horizon::Body && cam.pitch.abs() < 0.1;
+    let seam = centered && ((yaw % 180.) - 90.).abs() < 0.1;
     let toggle = |lens| {
       action(Camera {
         projection: Projection::Panorama(lens),
@@ -48,7 +51,7 @@ impl Review {
       .gap(px(if width > 560. { 7. } else { 3. }))
       .px(px(4.))
       .overflow_hidden();
-    let compact = width < 435.;
+    let compact = width < 482.;
     let indicator = if manual {
       if self.model.reference.is_some() {
         "B · Free look"
@@ -61,7 +64,7 @@ impl Review {
     if !compact {
       bar = bar.child(strong(indicator, if manual { AMBER } else { MINT }, 11.));
     }
-    let value = if width > 515. {
+    let value = if width > 580. {
       format!(
         "{:+.0}°  {:+.0}°   {:.0}° FOV",
         cam.yaw,
@@ -71,7 +74,7 @@ impl Review {
     } else {
       format!("{:.0}° FOV", view.fov_at(cam.zoom))
     };
-    if width > 326. {
+    if width > 355. {
       bar = bar.child(mono(value, TEXT, 11.)).child(rule());
     }
     for (id, glyph, label, text, active, op) in [
@@ -80,7 +83,7 @@ impl Review {
         Icon::LookFront,
         "Look through front lens    Center the picture with camera roll",
         "Front",
-        false,
+        centered && yaw.min(360. - yaw) < 0.1,
         center(0.),
       ),
       (
@@ -88,8 +91,16 @@ impl Review {
         Icon::LookRear,
         "Look through rear lens    Center the picture with camera roll",
         "Rear",
-        false,
+        centered && (yaw - 180.).abs() < 0.1,
         center(180.),
+      ),
+      (
+        "view-seam",
+        Icon::Seam,
+        "Inspect the lens boundary    Click again for the opposite side. Toggle Water to compare.",
+        "Seam",
+        seam,
+        center(if seam && yaw < 180. { -90. } else { 90. }),
       ),
       (
         "view-horizon",
@@ -105,7 +116,7 @@ impl Review {
       (
         "view-water",
         Icon::Water,
-        "Toggle underwater stitching    Near subjects can still split at the seam",
+        "Toggle underwater refraction    Uncovered angles stay black. Uses an estimate without a saved fit.",
         "Water",
         water,
         toggle(review_core::Panorama {
@@ -124,9 +135,10 @@ impl Review {
     ] {
       let color = if active { MINT } else { TEXT };
       let show = match id {
-        "view-horizon" => width > 250.,
-        "view-water" => width > 460.,
-        _ => width > 656. && !text.is_empty(),
+        "view-horizon" => width > 258.,
+        "view-water" => width > 495.,
+        "view-seam" => width > 605.,
+        _ => width > 710. && !text.is_empty(),
       };
       let content = row()
         .gap_1()
@@ -144,7 +156,7 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| v.apply(op.clone(), w, c))),
       );
     }
-    if width > 868. {
+    if width > 932. {
       let help = if self.image_zoom.scale != Scale::Fit {
         "Fit to turn · Z"
       } else {

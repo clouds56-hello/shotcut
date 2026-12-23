@@ -364,8 +364,10 @@ impl Project {
   }
 
   pub(crate) fn local_camera(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
-    let mut camera = if self.is_panorama(&shot.source) {
-      shot.camera.for_panorama()
+    let mut camera = if let Some(source) = self.panorama_media(&shot.source) {
+      shot
+        .camera
+        .for_panorama(source.water_calibration().is_some())
     } else {
       shot.camera
     };

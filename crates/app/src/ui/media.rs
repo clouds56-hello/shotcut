@@ -273,7 +273,7 @@ impl Review {
       let mut tooltip = format!("Select {}", file.path);
       thumbnail = Some(match self.preview.files.samples.get(&file.path) {
         Some(Ok(FileSample::Picture(frame, kind))) => {
-          let info = match kind {
+          let info = match kind.as_ref() {
             MediaKind::Frames(frames) => format!("{} PNG frames", frames.members.len()),
             MediaKind::Image { size } => format!("{} × {}", size.width, size.height),
             MediaKind::Video { duration, .. } => seconds(*duration),

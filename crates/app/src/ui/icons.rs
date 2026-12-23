@@ -29,6 +29,7 @@ pub(super) enum Icon {
   Camera,
   LookFront,
   LookRear,
+  Seam,
   Level,
   Water,
   Focus,
@@ -183,6 +184,7 @@ impl Icon {
       Self::Curves => glyph!("M2 3v14h16M4 13c6 0 4-9 12-9M7 9l2-2 2 2-2 2z"),
       Self::LookFront => glyph!("M4 17V3h12v14z M7 10l3-3 3 3 M10 7v7"),
       Self::LookRear => glyph!("M4 17V3h12v14z M7 10l3 3 3-3 M10 13V6"),
+      Self::Seam => glyph!("M7 3H2v14h5 M13 3h5v14h-5 M7 3q3 7 0 14 M13 3q-3 7 0 14"),
       Self::Level => glyph!("M1 10h18 M5 7a6 6 0 0 1 10 0 M5 13a6 6 0 0 0 10 0"),
       Self::Water => {
         glyph!("M2 6q2-2 4 0t4 0 4 0 4 0 M2 10q2-2 4 0t4 0 4 0 4 0 M2 14q2-2 4 0t4 0 4 0 4 0")

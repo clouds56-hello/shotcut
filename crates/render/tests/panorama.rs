@@ -41,6 +41,7 @@ fn shot() -> Picture {
       ..Default::default()
     },
     content: Content::Panorama {
+      water: None,
       input: Sample {
         media: "pair".parse().unwrap(),
         clip: None,
@@ -122,5 +123,57 @@ fn a_single_clock_drives_both_eyes_through_a_turn_and_a_roll() -> Result<()> {
     )
     .is_err()
   );
+  Ok(())
+}
+
+#[test]
+fn uncovered_directions_follow_each_optical_axis_and_never_crossfade() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let eye = |pixel: [u8; 4]| {
+    renderer.gpu().upload(
+      Size {
+        width: 16,
+        height: 16,
+      },
+      &pixel.repeat(256),
+    )
+  };
+  const FRONT: [u8; 4] = [255, 0, 0, 255];
+  const REAR: [u8; 4] = [0, 0, 255, 255];
+  const GAP: [u8; 4] = [0, 0, 0, 255];
+  let source = Input::dual_fisheye(eye(REAR)?, eye(FRONT)?, capture())?;
+  let mut show = |yaw, stitch, fit| {
+    let mut p = shot();
+    let Content::Panorama { water, .. } = &mut p.content else {
+      unreachable!()
+    };
+    *water = fit;
+    p.camera.yaw = yaw;
+    p.camera.projection = Projection::Panorama(Panorama {
+      horizontal_fov: 90.,
+      stitch,
+      ..Default::default()
+    });
+    let frame = renderer.render(&p, p.size, &mut |_, _| Ok(source.clone()))?;
+    renderer.capture(&frame)
+  };
+  let mut fit = WaterCalibration::default();
+  fit.front.edge_degrees = 60.;
+  fit.rear.edge_degrees = 75.;
+  let side = show(90., Stitch::Water, Some(fit))?;
+  assert_eq!(side.pixel(0, 45), FRONT);
+  assert_eq!(side.pixel(160, 45), REAR);
+  for x in [40, 80, 100] {
+    assert_eq!(side.pixel(x, 45), GAP);
+  }
+  assert_eq!(side.pixel(105, 45), REAR);
+  assert_eq!(show(-90., Stitch::Water, None)?.pixel(80, 45), GAP);
+  assert_eq!(show(59., Stitch::Water, Some(fit))?.pixel(80, 45), FRONT);
+  fit.margin_degrees = 2.;
+  assert_eq!(show(59., Stitch::Water, Some(fit))?.pixel(80, 45), GAP);
+  assert_eq!(show(180., Stitch::Water, Some(fit))?.pixel(80, 45), REAR);
+  let air = show(90., Stitch::Air, Some(fit))?;
+  assert_ne!(air.pixel(80, 45), GAP);
+  assert_eq!(air.rgba, show(90., Stitch::Air, None)?.rgba);
   Ok(())
 }

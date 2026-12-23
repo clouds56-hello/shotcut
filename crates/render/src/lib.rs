@@ -245,11 +245,19 @@ impl Renderer {
                 passes += 1;
               }
             }
-            Pass::Panorama { input, camera, .. } => {
-              self
-                .panorama
-                .draw(&self.gpu, &mut encoder, texture, get(*input), *camera)?
-            }
+            Pass::Panorama {
+              input,
+              camera,
+              water,
+              ..
+            } => self.panorama.draw(
+              &self.gpu,
+              &mut encoder,
+              texture,
+              get(*input),
+              *camera,
+              *water,
+            )?,
             Pass::Transition {
               inputs,
               blend,
