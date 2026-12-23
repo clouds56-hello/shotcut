@@ -1,5 +1,7 @@
 //! Each pane keeps one inspection for the picture it actually shows.
 //! Orbit, framing the selected part and zoom only reproject the result.
+mod focus;
+pub(crate) use focus::{Kind as FocusKind, MarkedFocus};
 mod offset;
 pub(super) mod overview;
 use super::{Model, Overlay, Preview};
@@ -7,7 +9,7 @@ use crate::job::Job;
 use review_core::{Anchor, AnchorSpace, MotionPath, PathRequest, PathScope, Project, Time};
 use serde_json::{Value, json};
 use std::sync::{
-  Arc, Weak,
+  Arc, OnceLock, Weak,
   atomic::{AtomicBool, Ordering},
 };
 
@@ -24,6 +26,7 @@ struct Pane {
   resolving: Option<Job<Option<MotionPath>>>,
   cancel: Arc<AtomicBool>,
   fixed: bool,
+  focus: OnceLock<Option<focus::Plot>>,
   data: Option<Result<Arc<MotionPath>, String>>,
 }
 
@@ -304,11 +307,18 @@ impl Pane {
     Some((key, projection.clone()))
   }
 
-  fn poll(&mut self, desired: Option<Choice<'_>>, playing: bool, retain: bool) -> bool {
+  fn poll(
+    &mut self,
+    desired: Option<Choice<'_>>,
+    playing: bool,
+    retain: bool,
+    scene: bool,
+  ) -> bool {
     let mut changed = false;
     if let Some(result) = Job::take(&mut self.resolving)
       && !self.cancel.load(Ordering::Acquire)
     {
+      self.focus.take();
       self.data = match result {
         Ok(Some(path)) => {
           self.fixed = stationary(&path);
@@ -330,13 +340,15 @@ impl Pane {
     if !matches && self.key.take().is_some() {
       self.cancel.store(true, Ordering::Release);
       self.data = None;
+      self.focus.take();
       changed = true;
     }
     let Some(want) = desired else { return changed };
     if self.resolving.is_some() {
       return changed;
     }
-    let needs_exact = want.reading.is_none()
+    let include_time = scene && want.reading.is_none();
+    let needs_exact = include_time
       && !playing
       && matches!(&self.data,Some(Ok(path)) if path.samples.binary_search_by_key(&want.at,|s|s.at).is_err());
     if matches && self.data.is_some() && !needs_exact {
@@ -344,7 +356,12 @@ impl Pane {
     }
     let graph = want.graph.clone();
     self.key = Some(want.key());
-    let query = want.request(Some(SAMPLES));
+    let mut query = want.request(Some(SAMPLES));
+    // Both a frame-owned reading and a projected Camera or Canvas mark
+    // supply their own exact time. Keep navigation on a stable grid.
+    if !include_time {
+      query.at = None;
+    }
     self.cancel = Arc::default();
     let cancel = self.cancel.clone();
     self.resolving = Some(Job::start(move || {
@@ -406,7 +423,7 @@ impl Trails {
   /// The entire active shot, including its motion, survived the edit.
   /// Transfer the numeric path and its projected bounds together.
   pub(super) fn reuse(&mut self, m: &Model, p: &mut Preview, old: &Arc<Project>) {
-    if !m.observing() || !m.motion_trails {
+    if !(m.observing() && m.motion_trails || focus::working(m, p).is_some()) {
       return;
     }
     let Some(want) = p.at().and_then(|at| at_time(m, false, at)?.path()) else {
@@ -435,7 +452,9 @@ impl Trails {
     let mut changed = false;
     for reference in [false, true] {
       let pane = &mut self.panes[usize::from(reference)];
-      let desired = if m.motion_trails && m.guides {
+      let desired = if !m.observing() && !reference {
+        focus::working(m, p)
+      } else if m.motion_trails && m.guides {
         choice(m, p, reference)
       } else {
         None
@@ -449,7 +468,20 @@ impl Trails {
         && m.observing()
         && (m.viewpoints() == crate::model::Viewpoints::Film || m.selected_part().is_some())
         && (!reference || m.reference.is_some());
-      changed |= pane.poll(desired, playing, retain);
+      changed |= pane.poll(desired, playing, retain, m.observing());
+    }
+    // Compute the numeric overlay once per path. It has no independent
+    // render job and never runs the pose solver during paint.
+    let pane = &self.panes[0];
+    if pane.focus.get().is_none()
+      && let Some(Ok(path)) = &pane.data
+      && let Some(want) = focus::working(m, p)
+      && pane.key.as_ref().is_some_and(|key| want.matches(key))
+    {
+      pane
+        .focus
+        .get_or_init(|| focus::Plot::build(want.graph, path));
+      changed = true;
     }
     if changed {
       p.framing.sync(&self.panes, m);

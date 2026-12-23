@@ -1325,6 +1325,7 @@ impl Review {
       "camera_zoom":m.camera_zoom(),
       "camera_zoom_range":m.camera_track.zoom.range,
       "lens_curves":m.lens_status(),
+      "marked_focus":self.trails.marked_focus(m,p),
       "suggested_shots":m.suggested_shots(),
       "shown_zoom":{"a":p.shown_zoom(true),"b":p.shown_zoom(false)},
       "shown_optics":{"a":p.shown_optics(true),"b":p.shown_optics(false)},
@@ -1481,6 +1482,8 @@ impl Review {
         | Orbit { .. }
         | SpreadLayers { .. }
         | Seek { .. }
+        | StepFocus { .. }
+        | VisitFocus { .. }
         | Mode { .. }
         | FrameLayer { .. }
     ) {
@@ -1510,6 +1513,8 @@ impl Review {
         scrubbing: false,
         ..
       } | Step { .. }
+        | StepFocus { .. }
+        | VisitFocus { .. }
         | SelectShot { .. }
         | StepFramingRange { .. }
         | VisitFramingPeak { .. }
@@ -1636,6 +1641,25 @@ impl Review {
       }
       Seek { at, .. } => {
         self.model.seek(at);
+        reposition = true;
+      }
+      StepFocus { .. } | VisitFocus { .. } => {
+        let guide = self
+          .trails
+          .marked_focus(&self.model, &self.preview)
+          .context("Open the lens curves and mark a visible point in the shot")?;
+        let cue = match action {
+          StepFocus { forward } => guide.cue(self.model.at, forward),
+          VisitFocus { at } => guide.cues.iter().find(|c| c.at == at).copied(),
+          _ => unreachable!(),
+        }
+        .context("Choose a visible focus sample with an open aperture")?;
+        let placement = guide.placement.clone();
+        self.transport.stop();
+        self.model.seek(cue.at);
+        if self.model.overlap().is_some() {
+          self.model.inspect_side(placement)?;
+        }
         reposition = true;
       }
       InspectTransition { placement } => {

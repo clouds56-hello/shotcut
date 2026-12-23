@@ -12,6 +12,8 @@ pub(super) struct Marker {
 
 pub(super) struct Labels<'a> {
   pub points: &'a [(f32, f32)],
+  pub subject: &'a [(f32, f32)],
+  pub cues: &'a [(f32, f32)],
   pub keys: &'a [Marker],
   pub visible: Range<f32>,
   pub height: f32,
@@ -72,15 +74,25 @@ impl Labels<'_> {
   }
 
   fn free_y(&self, span: Range<f32>, y: f32) -> Option<f32> {
-    let first = self
-      .points
-      .partition_point(|p| p.0 < span.start)
-      .saturating_sub(1);
-    let last = (self.points.partition_point(|p| p.0 <= span.end) + 1).min(self.points.len());
-    let line = &self.points[first..last];
-    let above = line.iter().all(|p| p.1 >= 15.).then_some(2.);
-    let below = line
+    fn nearby<'a>(points: &'a [(f32, f32)], span: &Range<f32>) -> &'a [(f32, f32)] {
+      let first = points
+        .partition_point(|p| p.0 < span.start)
+        .saturating_sub(1);
+      let last = (points.partition_point(|p| p.0 <= span.end) + 1).min(points.len());
+      &points[first..last]
+    }
+    if self
+      .cues
       .iter()
+      .any(|(x, _)| (span.start - 7. ..span.end + 7.).contains(x))
+    {
+      return None;
+    }
+    let mut line = nearby(self.points, &span)
+      .iter()
+      .chain(nearby(self.subject, &span));
+    let above = line.clone().all(|p| p.1 >= 15.).then_some(2.);
+    let below = line
       .all(|p| p.1 <= self.height - 16.)
       .then_some(self.height - 14.);
     if y > self.height * 0.5 {
@@ -108,6 +120,8 @@ mod tests {
       .collect::<Vec<_>>();
     let mut labels = Labels {
       points: &[(0., 18.), (500., 18.)],
+      subject: &[],
+      cues: &[],
       keys: &keys,
       visible: 0. ..500.,
       height: 38.,

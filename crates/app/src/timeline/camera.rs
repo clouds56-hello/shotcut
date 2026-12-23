@@ -160,8 +160,8 @@ impl CurveTrack {
   }
 
   /// Keep one scale for every shot, including both sides of a join.
-  pub fn y(&self, value: f64, height: f32) -> f32 {
-    let [lo, hi] = self.range.unwrap_or([value; 2]);
+  pub fn y(range: Option<[f64; 2]>, value: f64, height: f32) -> f32 {
+    let [lo, hi] = range.unwrap_or([value; 2]);
     let span = (hi - lo).max(0.10);
     let offset = (0.5 * (hi + lo) - value) / span;
     height * 0.5 + (height - 10.) * offset.clamp(-0.5, 0.5) as f32
@@ -271,9 +271,9 @@ mod tests {
     };
     assert!(track.has_zoom_range());
     for h in [28., 34.] {
-      assert_eq!(track.y(1.5, h), h * 0.5);
-      assert!(track.y(1., h) > track.y(1.25, h));
-      assert!(track.y(1.25, h) > track.y(2., h));
+      assert_eq!(CurveTrack::y(track.range, 1.5, h), h * 0.5);
+      assert!(CurveTrack::y(track.range, 1., h) > CurveTrack::y(track.range, 1.25, h));
+      assert!(CurveTrack::y(track.range, 1.25, h) > CurveTrack::y(track.range, 2., h));
     }
     assert!(!CameraTrack::default().visible());
   }

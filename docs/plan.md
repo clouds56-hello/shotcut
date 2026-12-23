@@ -1267,3 +1267,9 @@ Keep V1's separation between an installed application and temporary build produc
 ### Read a focus change independently of camera movement
 
 The working shot can have a moving camera, a focus target and a separately inspected part. V1 positioned camera keys on the timeline. V2 also resolves continuity on each channel's own clock. Preserve the camera and part trails through a focus step. Break only the distance plot when a focal controller jumps, including a hidden one driven by a parent. Verify sparse paths over a direct distance step, an aperture step, an independent bound target and a lens-free shot.
+
+### Review the focus pull on a chosen detail
+
+Reuse the placement clock and half-open extent from the V1 camera lane. In V2 the original key diamonds, their hit areas and the lens readout remain on one scale with a second line for the marked point. Keep both the lens and the plot limits available. Use the current working placement and the same bounded motion samples as Scene. Only exact displayed values may supply the playhead.
+
+Verify a continuous crossing, a gap, held focus steps, hidden art, closed apertures and a bound point. Navigate from the label and the track while a comparison and an overlap are active. Keep the selected side, layer and UV. Check Camera, Canvas and Scene on a wide and a narrow monitor. Closing the lens curves, changing the view and stepping to a sample must not change project or working bytes.

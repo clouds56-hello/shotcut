@@ -2,6 +2,7 @@
 //! The core resolves both to local cues. The inspector and sequence use
 //! the same times and choose the last playable sample for an end key.
 use super::*;
+mod focus;
 mod values;
 use values::{Labels, Marker};
 
@@ -323,6 +324,12 @@ impl Review {
         .px_2()
         .child(txt(label.to_owned(), color, 11.));
     };
+    let guide = (row.property == FOCUS.property)
+      .then(|| self.trails.marked_focus(m, &self.preview))
+      .flatten();
+    let range = guide.as_ref().map(|g| g.display_range).or(track.range);
+    let ordinate = |value| crate::timeline::CurveTrack::y(range, value, height);
+    let subject = focus::Overlay::project(guide.as_ref(), x, ordinate);
     let strips = &track.strips;
     let mut curves = Vec::new();
     let mut marks = Vec::new();
@@ -367,7 +374,7 @@ impl Review {
       let b = (samples.partition_point(|p| place(p.at) <= layout.width) + 1).min(samples.len());
       let points = samples[a..b]
         .iter()
-        .map(|p| (place(p.at), track.y(p.value, height)))
+        .map(|p| (place(p.at), ordinate(p.value)))
         .collect::<Vec<_>>();
       let keys = &strip.curve.keys;
       let mut this_marks = Vec::new();
@@ -379,7 +386,7 @@ impl Review {
           continue;
         };
         let anchor = strip.curve.key_value(keys[first]).unwrap_or(value);
-        let y = track.y(anchor, height);
+        let y = ordinate(anchor);
         let mut center = key.x;
         // Only move a colliding hit target horizontally. Both cameras
         // keep the same vertical scale through a dissolve.
@@ -457,6 +464,8 @@ impl Review {
           .map_or(right, |next| right.min(x(next.span.start)));
         labels = Labels {
           points: &points,
+          subject: &subject.points,
+          cues: &subject.stops,
           keys: &this_marks,
           visible: start..end,
           height,
@@ -472,7 +481,11 @@ impl Review {
     let normal = track
       .range
       .filter(|[lo, hi]| row.property.is_none() && *lo < 1. && *hi > 1.)
-      .map(|_| track.y(1., height));
+      .map(|_| ordinate(1.));
+    let stops = guide
+      .as_ref()
+      .map(|g| self.focus_stops(g, &subject, height, cx))
+      .unwrap_or_default();
     let lines = canvas(
       |_, _, _| (),
       move |bounds, _, window, _| {
@@ -499,18 +512,24 @@ impl Review {
             }
           }
         }
+        subject.paint(bounds, window);
       },
     )
     .absolute()
     .top_0()
     .left_0()
     .size_full();
-    let point =
-      current.and_then(|value| self.curve_point(track.y(value, height), row.tint, row.point));
+    let point = current.and_then(|value| self.curve_point(ordinate(value), row.tint, row.point));
+    let marked = guide
+      .as_ref()
+      .and_then(|g| g.current)
+      .and_then(|sample| self.marked_dot(ordinate(sample.eye_distance)));
     lane = lane
       .child(lines)
       .children(labels)
       .children(point)
+      .children(marked)
+      .children(stops)
       .children(marks);
     if row.property.is_none() && m.source.is_none() {
       lane = self.guide_marks(lane, x, layout.width, height - 2.);

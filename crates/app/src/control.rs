@@ -183,6 +183,12 @@ pub enum Action {
   LensCurves {
     open: bool,
   },
+  VisitFocus {
+    at: Time,
+  },
+  StepFocus {
+    forward: bool,
+  },
   FitShot {},
   Timeline {
     zoom: f32,

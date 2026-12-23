@@ -32,6 +32,7 @@ mod measurement;
 mod trace;
 mod trails;
 pub(crate) use trace::{Paint, Report};
+pub(crate) use trails::{FocusKind, MarkedFocus};
 pub use trails::{Trail, Trails};
 mod waveform;
 pub use files::FileSample;

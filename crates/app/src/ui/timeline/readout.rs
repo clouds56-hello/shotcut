@@ -121,7 +121,12 @@ impl Review {
       }))
   }
 
-  pub(super) fn over_key(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+  pub(in crate::ui) fn over_key(
+    &mut self,
+    e: &MouseMoveEvent,
+    _: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     if self.drag.is_none() && e.pressed_button.is_none() {
       self.clear_reading(cx);
       cx.stop_propagation();

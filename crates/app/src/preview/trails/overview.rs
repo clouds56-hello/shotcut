@@ -141,7 +141,9 @@ impl Inspection {
     current: &dyn Fn() -> bool,
   ) -> Option<Arc<Reading>> {
     let prepared = self.query.samples.and_then(|_| {
-      let path = project.motion_path_while(&self.query, current).ok()??;
+      let mut request = self.query.clone();
+      request.at = None;
+      let path = project.motion_path_while(&request, current).ok()??;
       Some(Projection::new(Arc::new(path), *pose))
     });
     if pose.focus.is_none()

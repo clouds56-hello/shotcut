@@ -785,23 +785,26 @@ impl Review {
         } else {
           "Focus distance from the camera in scene units"
         };
-        col
-          .child(icons::hinted(
-            value_track(Icon::Focus, "Focus", focus, camera_h, camera::FOCUS.tint),
-            "timeline-focus-title",
-            focus_title,
-          ))
-          .child(icons::hinted(
-            value_track(
-              Icon::Aperture,
-              "Aperture",
-              aperture,
-              camera_h,
-              camera::PUPIL.tint,
-            ),
-            "timeline-aperture-title",
-            "Pupil diameter in scene units · Zero disables defocus",
-          ))
+        let title = self
+          .marked_title(camera_h, focus.as_deref(), focus_title, cx)
+          .unwrap_or_else(|| {
+            div().flex_none().child(icons::hinted(
+              value_track(Icon::Focus, "Focus", focus, camera_h, camera::FOCUS.tint),
+              "timeline-focus-title",
+              focus_title,
+            ))
+          });
+        col.child(title).child(icons::hinted(
+          value_track(
+            Icon::Aperture,
+            "Aperture",
+            aperture,
+            camera_h,
+            camera::PUPIL.tint,
+          ),
+          "timeline-aperture-title",
+          "Pupil diameter in scene units · Zero disables defocus",
+        ))
       })
       .when(speed_total > 0., |col| {
         let label = if m.reference_only() {

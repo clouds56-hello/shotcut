@@ -162,6 +162,10 @@ All shots in a sequence share one scale. At a dissolve select **Outgoing** or **
 
 The **Camera** line can stay at 1.00× while the sharp plane travels between layers. If the sequence has a lens, click the chevron beside **Camera** to unfold **Focus** and **Aperture**. You can also use the curve button beside **Focus distance** in the inspector. Click again to fold both lines. Use **Shift-0** for more space on the ruler.
 
+To see when a detail comes into focus, **Option-click** it in Scene and open **Focus**. The violet line follows the camera's focus distance. The dashed cyan line follows the marked point's distance along the camera axis, in the same scene units. In a comparison the timeline reads the working shot (B). Hover the values for the offset and the blur radius at shot resolution.
+
+Click a cyan triangle to jump to a sampled frame. The arrows by the two distances cycle through the same choices, even when the flags are crowded. A narrow window shows the forward arrow, which wraps. A crossing between samples uses the nearer sample. When the point never reaches focus, the nearest sampled position is labeled separately. A closed aperture gives no blur and no jump target. Purple diamonds still go to the original camera keys. Use **G** to hide the guide. Camera has its own guide setting. All of this stays in the viewer.
+
 - The violet curve shows the distance along the camera axis to the plane in focus. Larger values place the plane farther from the eye.
 - The amber curve shows the pupil diameter in scene units. A larger opening softens objects away from the focus plane more strongly. Zero keeps the whole image sharp.
 
