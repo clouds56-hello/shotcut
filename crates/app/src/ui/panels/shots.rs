@@ -24,6 +24,17 @@ pub(super) fn opacity_field(authored: f64, now: f64) -> Div {
   field("Opacity", value)
 }
 
+fn placement_opacity(value: f64) -> String {
+  let n = value * 100.;
+  if n > 0. && n < 1. {
+    "Opacity <1%".into()
+  } else if n > 99. && n < 100. {
+    "Opacity >99%".into()
+  } else {
+    format!("Opacity {n:.0}%")
+  }
+}
+
 fn post_value(name: &'static str, v: &review_core::Scalar, value: String) -> Div {
   let count = v.keys().len();
   if count == 0 {
@@ -393,12 +404,20 @@ impl Review {
         line.child(txt(count_label(count + 1, "part"), BLUE, 10.5).flex_none())
       })
       .when_some(nested, |line, count| {
-        line.child(txt(count_label(count, "layer"), BLUE, 10.5).flex_none())
+        if active && opacity < 1. {
+          line.child(txt(placement_opacity(opacity), AMBER, 10.5).flex_none())
+        } else if active {
+          line.child(txt(count_label(count, "layer"), BLUE, 10.5).flex_none())
+        } else {
+          line
+        }
       })
       .when(!portrait || !active || focus.is_some(), |line| {
         line.child(mono(depth, DIM, 10.))
       })
-      .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.)))
+      .when(active && inline, |el| {
+        el.child(Icon::Animation.draw(MINT, 11.))
+      })
       .when_some(
         timing.filter(|_| mapped && !opened && z.is_some()),
         |el, t| el.child(mono(retime::label(t), AMBER, 10.)),
@@ -415,7 +434,7 @@ impl Review {
       ),
       None => (Some(readout), None),
     };
-    let driven = layer.controls.is_some() && active && !m.reference_only();
+    let driven = layer.controls.is_some() && local.is_some() && !m.reference_only();
     let driver = local
       .filter(|_| driven)
       .and_then(|t| layer.span.start.sample_plus(t).ok());
@@ -471,7 +490,7 @@ impl Review {
     } else if nested.is_some() {
       // Sample the entire placed scene, including its control overrides,
       // without cropping to the shot. Disabled inputs remain inspectable.
-      if active && let Some(at) = local.and_then(|t| layer.span.start.sample_plus(t).ok()) {
+      if let Some(at) = local.and_then(|t| layer.span.start.sample_plus(t).ok()) {
         self.detail_tile(Tile::branch(owner, &layer.id, at), 48., 48.)
       } else {
         self.inspector_thumbnail(photographed.unwrap_or(&layer.source), 48., 48.)
@@ -512,6 +531,10 @@ impl Review {
       format!("Open {name} · {}", count_label(count, "layer"))
     } else {
       format!("Open {name}")
+    };
+    let tip = match nested {
+      Some(_) if active && opacity < 1. => format!("{tip} · {}", placement_opacity(opacity)),
+      _ => tip,
     };
     let input = open(photographed);
     line = line.child(

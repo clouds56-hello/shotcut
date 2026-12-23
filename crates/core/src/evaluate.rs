@@ -443,6 +443,8 @@ impl Project {
   /// Fit the connected artwork into a square without the shot's crop.
   /// Evaluate the whole rig, including goals outside the branch. Only
   /// the selected descendants contribute pictures and framing bounds.
+  /// For a single scene placement, identify its artwork through a fade
+  /// without overriding any visibility inside the nested performance.
   pub fn branch_picture(&self, scene: &Id, layer: &Id, at: Time) -> Result<Picture, Error> {
     self.posed_branch(scene, layer, at, None)
   }
@@ -466,13 +468,16 @@ impl Project {
       .scene_parts(scene)?
       .stack(layer)
       .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?;
-    let single = indices.len() == 1;
+    let view = match indices.as_slice() {
+      [i] if self.input_scene(&stage.layers[*i].source).is_some() => StageView::Portrait,
+      _ => StageView::Branch,
+    };
     let mut content =
-      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false, instance)?;
+      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), view, instance)?;
     // For a single photographed scene show the drawing before the
     // camera and finishing pass. Preserve a group's internal crops,
     // including when only one member happens to be visible.
-    if single
+    if view == StageView::Portrait
       && let Content::Scene { layers, .. } = &mut content
       && let Some(mut plane) = layers.pop()
     {
@@ -481,7 +486,11 @@ impl Project {
           content = picture.content;
         }
         other => {
+          // Retain the placement's orientation and deformation. Its
+          // strength and interaction with neighbours belong to the shot.
           plane.content = other;
+          plane.opacity = 1.;
+          plane.blend = BlendMode::Normal;
           layers.push(plane);
         }
       }
@@ -656,6 +665,13 @@ enum PlaneMode {
   Isolated,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum StageView {
+  Full,
+  Branch,
+  Portrait,
+}
+
 struct Evaluator<'a> {
   project: &'a Project,
   remaining: usize,
@@ -821,7 +837,7 @@ impl<'a> Evaluator<'a> {
     s: &Stage,
     at: Time,
     indices: impl Iterator<Item = usize>,
-    include_links: bool,
+    view: StageView,
     instance: Option<Arc<ScenePose>>,
   ) -> Result<Content, Error> {
     let posed = match instance {
@@ -832,15 +848,14 @@ impl<'a> Evaluator<'a> {
       None if s.rig.is_empty() => self.poses.get(&(id.clone(), at)).cloned(),
       None => Some(self.pose(id, at)?),
     };
+    let mode = match view {
+      StageView::Portrait => PlaneMode::Isolated,
+      StageView::Full | StageView::Branch => PlaneMode::Composited,
+    };
     let mut layers = Vec::new();
     for i in indices {
       let layer = &s.layers[i];
-      if let Some(plane) = self.plane(
-        layer,
-        at,
-        posed.as_ref().map(|p| &p.layers[i]),
-        PlaneMode::Composited,
-      )? {
+      if let Some(plane) = self.plane(layer, at, posed.as_ref().map(|p| &p.layers[i]), mode)? {
         layers.push(plane);
       }
     }
@@ -857,7 +872,7 @@ impl<'a> Evaluator<'a> {
       at,
       size: s.size,
       links: posed
-        .filter(|_| include_links)
+        .filter(|_| view == StageView::Full)
         .map_or_else(Vec::new, |p| p.links.clone()),
       layers,
     })
@@ -902,7 +917,7 @@ impl<'a> Evaluator<'a> {
         texture: None,
       }),
       Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => {
-        self.stage_content(id, s, at, 0..s.layers.len(), true, instance)
+        self.stage_content(id, s, at, 0..s.layers.len(), StageView::Full, instance)
       }
       Object::Shot(_) => Ok(Content::Filmed {
         clip: id.clone(),

@@ -276,6 +276,84 @@ fn track_a_reparented_part_during_playback_without_taking_over_scroll() -> Resul
 }
 
 #[test]
+fn a_fade_does_not_erase_the_group_thumbnail_or_change_the_eye() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("fading-group", 860, 588)?;
+  let start = app.ready()?;
+  let duration = json!({"ticks":5,"scale":2});
+  let size = json!({"width":1600,"height":900});
+  let layer = |id: &str, x: i32| {
+    json!({
+      "id":id,"source":"crossing","span":{"start":Time::ZERO,"duration":duration},
+      "transform":{"x":x,"width":800,"height":450}
+    })
+  };
+  let mut fade = layer("faded", 400);
+  fade["motion"] = json!({"kind":"inline","animation":{"duration":duration,"channels":[
+    {"property":"opacity","keys":[{"at":Time::ZERO,"value":0},{"at":Time::seconds(1),"value":1}]}
+  ]}});
+  let edit = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"create","id":"pair","name":"Pair","object":{
+      "kind":"scene_2d","size":size,"duration":duration,"layers":[layer("normal",-400),fade]}},
+    {"op":"replace","id":"opening","object":{"kind":"shot","size":size,"source":"pair","duration":duration}}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"] && v["ready"] == true)?;
+  let before = documents(&project)?;
+  let sample = |name: &str, ms: u64| -> Result<image::RgbImage> {
+    let at = json!(Time::millis(ms));
+    let stable = app.wait(|v| {
+      let rows = &v["inspector_rows"];
+      v["at"] == at
+        && v["pending"] == 0
+        && v["ready"] == true
+        && rows["ready"] == rows["visible"]
+        && ["normal", "faded"]
+          .iter()
+          .all(|s| rows["links"][format!("portrait-{s}")].is_array())
+    })?;
+    assert_eq!(stable["token"], edit["token"]);
+    let frame = app.capture(name)?;
+    let cut = |id: &str| {
+      let center = &stable["inspector_rows"]["links"][format!("portrait-{id}")];
+      let [x, y] = [0, 1].map(|i| center[i].as_f64().unwrap().round() as u32);
+      image::imageops::crop_imm(&frame, x - 18, y - 18, 36, 36).to_image()
+    };
+    let full = cut("normal");
+    let faded = cut("faded");
+    let different = full
+      .pixels()
+      .zip(faded.pixels())
+      .filter(|(a, b)| a != b)
+      .count();
+    ensure!(
+      different < 12,
+      "{name}: {different} thumbnail pixels changed"
+    );
+    let color = full
+      .pixels()
+      .filter(|p| p.0.iter().max().unwrap() - p.0.iter().min().unwrap() > 30)
+      .count();
+    ensure!(color > 100, "no drawing");
+    Ok(image::imageops::crop_imm(&frame, 223, 125, 381, 170).to_image())
+  };
+  app.send(seek(0, 1))?;
+  sample("before-entrance", 0)?;
+  app.send(seek(1, 2))?;
+  let half = sample("halfway", 500)?;
+  app.click_control("eye-pair-faded")?;
+  assert_ne!(sample("muted", 500)?, half);
+  app.click_control("eye-pair-faded")?;
+  assert_eq!(sample("restored", 500)?, half);
+  let opened = app.click_control("portrait-faded")?;
+  assert_eq!(opened["source"], "crossing");
+  assert_eq!(opened["at"], json!(Time::millis(500)));
+  app.send(json!({"op":"source_back"}))?;
+  sample("back", 500)?;
+  assert_eq!(documents(&project)?, before);
+  app.quit()
+}
+
+#[test]
 fn open_complete_nested_scenes_before_individual_overlays() -> Result<()> {
   use review_core::Time;
   let (_tmp, project, app) = fixture("scene-portraits", 860, 588)?;

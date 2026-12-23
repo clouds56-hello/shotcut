@@ -532,6 +532,50 @@ fn source_scrubs_cross_trimmed_performance_keys_and_return_to_shared_motion() ->
 }
 
 #[test]
+fn identify_a_faded_placement_without_reviving_its_hidden_parts() -> Result<(), Error> {
+  let ms = Time::millis;
+  let p = wall()?.edit(&batch(json!([
+    set("first",json!(-1)), set("second",json!(0.5)),
+    {"op":"set_opacity","id":"wall","layer":"first","opacity":0},
+    {"op":"set_visibility","id":"wall","layer":"second","visible":false},
+    {"op":"set_opacity","id":"wall","layer":"last","opacity":0.2},
+    {"op":"set_opacity","id":"stage","layer":"pin","opacity":0},
+    {"op":"set_opacity","id":"stage","layer":"cloth","opacity":0.55}
+  ])))?;
+  let owner = id("wall");
+  let at = ms(750);
+  let film = p.source_picture(&owner, at)?;
+  let shown = layers(&film.content);
+  assert_eq!(shown.len(), 2);
+  assert_eq!(shown[1].layer, id("last"));
+  near(shown[1].opacity, 0.2);
+  for (slot, wind) in [("first", -1.), ("second", 0.5), ("last", 0.5)] {
+    let thumb = p.branch_picture(&owner, &id(slot), at)?;
+    let input = if slot == "second" {
+      &thumb.content
+    } else {
+      let planes = layers(&thumb.content);
+      assert_eq!(planes.len(), 1, "{slot}");
+      near(planes[0].opacity, 1.);
+      &planes[0].content
+    };
+    let drawn = layers(input);
+    assert_eq!(drawn.len(), 1);
+    let cloth = &drawn[0];
+    assert_eq!(cloth.layer, id("cloth"));
+    near(cloth.opacity, 0.55);
+    near(
+      cloth.mesh.as_ref().unwrap().vertex(3).unwrap()[0],
+      1. + wind * 0.25,
+    );
+  }
+  let outside = p.branch_picture(&owner, &id("first"), ms(250))?;
+  assert!(layers(&outside.content).is_empty());
+  assert_eq!(p.source_picture(&owner, at)?, film);
+  Ok(())
+}
+
+#[test]
 fn inspect_a_frozen_actor_on_the_clip_camera_and_stage_clocks() -> Result<(), Error> {
   let ms = Time::millis;
   let p = wall()?.edit(&batch(json!([
