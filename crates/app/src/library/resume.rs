@@ -12,6 +12,10 @@ pub struct Browsing {
   #[serde(skip_serializing_if = "Option::is_none")]
   order: Option<super::order::Reading>,
   frame_offset: f32,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  frame_bookmark: Option<super::frames::Bookmark>,
+  #[serde(skip_serializing_if = "super::frames::FrameTree::is_empty")]
+  frame_tree: super::frames::FrameTree,
   query: String,
   assets: Position,
   clips: Position,
@@ -75,7 +79,9 @@ impl Library {
     Browsing {
       frame_inputs: self.page.inputs(),
       order: self.page.order().map(|side| self.order.save(side)),
-      frame_offset: self.frame_offset(),
+      frame_offset: self.frame_scroll.offset(),
+      frame_bookmark: self.frame_scroll.save(),
+      frame_tree: self.frame_tree.clone(),
       query: self.query.clone(),
       assets: self.group(Scope::Assets).position(),
       clips: self.group(Scope::Clips).position(),
@@ -93,7 +99,10 @@ impl Library {
       self.order.resume(order);
     }
     self.page.set_inputs(state.frame_inputs);
-    self.restore_frame_offset(state.frame_offset);
+    self.frame_tree = state.frame_tree;
+    self
+      .frame_scroll
+      .restore(state.frame_offset, state.frame_bookmark);
     self.query = state.query;
     self.departures = state.departures;
     let searching = !self.query.is_empty();

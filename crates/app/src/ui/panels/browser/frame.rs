@@ -1,20 +1,52 @@
 //! A temporary view over one displayed sample. Keep browsing independent
 //! of how many times each recording occurs in the picture.
 use super::*;
+use crate::library::frames::{Item, Outline, occurrence, row_height};
 use crate::preview::{FrameInput, InputRole};
+use gpui::ScrollStrategy;
+
+struct RowLayout {
+  width: f32,
+  branches: bool,
+  selected: Option<usize>,
+}
 
 impl Review {
-  pub(super) fn frame_browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  pub(super) fn frame_browser(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let at = self.preview.monitor_slot(m);
     let held = at != m.current();
     let pair = m.reference.is_some();
-    let rows = self.preview.frame_inputs(m).len();
+    let inputs = self.preview.frame_inputs(m);
+    let outline = self.library.frame_tree.outline(m, at, &inputs);
+    let rows = outline.items.len();
+    let branches = outline.items.iter().any(|i| i.nested > 0);
+    let selected = outline.selected.and_then(|i| outline.line(i));
+    self
+      .library
+      .frame_scroll
+      .align(&inputs, &outline, at, branches);
+    if self.library.frame_scroll.reveal_layer && !held && self.preview.ready(m) {
+      if let Some(line) = selected {
+        self
+          .library
+          .frame_scroll
+          .handle
+          .scroll_to_item(line, ScrollStrategy::Nearest);
+      }
+      self.library.frame_scroll.reveal_layer = false;
+    }
+    let original = self.original_button(true, cx);
+    let buttons =
+      usize::from(branches) + usize::from(selected.is_some()) + usize::from(original.is_some());
+    let clock = elapsed(at);
+    let available = width - 27. * buttons as f32 - 18. - clock.len() as f32 * 6.7;
+    let narrow = available < 61.;
     let mut title = row()
       .flex_none()
       .h(px(40.))
-      .px(px(8.))
-      .gap(px(5.))
+      .px(px(6.))
+      .gap(px(3.))
       .border_b_1()
       .border_color(rgb(EDGE));
     if m.source.is_some() {
@@ -40,15 +72,43 @@ impl Review {
         .on_click(cx.listener(|v, _, window, c| v.apply(Action::SourceBack {}, window, c)));
       title = title.child(self.trace_control("frame-back", div().min_w_0().flex_1().child(back)));
     } else {
-      let label = if pair { "B · Inputs" } else { "This frame" };
+      let label = match (pair, narrow) {
+        (true, true) if available >= 49. => "B inputs",
+        (true, true) => "B",
+        (true, false) => "B · Inputs",
+        (false, true) => "Inputs",
+        (false, false) => "This frame",
+      };
       title = title
         .child(strong(label, MINT, 12.))
         .child(space())
         .when(m.duration() > Time::ZERO, |r| {
-          r.child(mono(elapsed(at), if held { AMBER } else { SOFT }, 11.).flex_none())
+          r.child(mono(clock, if held { AMBER } else { SOFT }, 11.).flex_none())
         });
     }
-    if let Some(original) = self.original_button(true, cx) {
+    if let Some(line) = selected {
+      let key = "frame-locate";
+      let locate = icon(
+        key,
+        Icon::Locate,
+        "Show the selected layer in this frame",
+        false,
+      )
+      .size(px(24.))
+      .on_click(cx.listener(move |view, _, _, cx| {
+        view
+          .library
+          .frame_scroll
+          .handle
+          .scroll_to_item_strict(line, ScrollStrategy::Center);
+        cx.notify();
+      }));
+      title = title.child(self.trace_control(key, div().flex_none().child(locate)));
+    }
+    if branches {
+      title = title.child(self.frame_disclosure(&outline, cx));
+    }
+    if let Some(original) = original {
       title = title.child(original);
     }
     let mut list = column().flex_1().overflow_hidden().p(px(6.));
@@ -64,6 +124,11 @@ impl Review {
       };
       list = list.child(div().p_2().child(detail(message)));
     } else {
+      let layout = RowLayout {
+        width,
+        branches,
+        selected: outline.selected,
+      };
       list = list.child(
         gpui::uniform_list(
           "frame-input-rows",
@@ -71,11 +136,14 @@ impl Review {
           cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
             let inputs = view.preview.frame_inputs(&view.model);
             range
-              .filter_map(|i| view.input_row(&inputs, i, width, cx))
+              .filter_map(|i| {
+                let item = outline.items.get(i)?;
+                view.input_row(&inputs, *item, i, &layout, cx)
+              })
               .collect::<Vec<_>>()
           }),
         )
-        .track_scroll(&self.library.frame_scroll)
+        .track_scroll(&self.library.frame_scroll.handle)
         .size_full(),
       );
     }
@@ -89,18 +157,91 @@ impl Review {
       .child(list)
   }
 
+  fn frame_disclosure(&self, outline: &Outline, cx: &mut Context<Self>) -> Div {
+    let expand = outline.items.iter().any(|i| i.folded);
+    let (glyph, help) = if expand {
+      (Icon::Expand, "Expand all nested inputs in this view")
+    } else {
+      (Icon::Collapse, "Collapse nested inputs in this view")
+    };
+    let key = "frame-fold-all";
+    let button = icon(key, glyph, help, false)
+      .size(px(24.))
+      .on_click(cx.listener(move |view, _, _, cx| {
+        let m = &view.model;
+        if let Some(subject) = m.source.as_ref().or(m.sequence.as_ref()) {
+          view.library.frame_scroll.clear_bookmark();
+          view.library.frame_tree.expand(subject, expand);
+          view.library.frame_scroll.reveal_layer = m.selected_part().is_some();
+          cx.notify();
+        }
+      }));
+    self.trace_control(key, div().flex_none().child(button))
+  }
+
+  fn frame_chevron(
+    &self,
+    item: Item,
+    line: usize,
+    path: String,
+    name: &str,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let label = if item.folded { "Expand" } else { "Collapse" };
+    let glyph = if item.folded { Icon::Arrow } else { Icon::Down };
+    let help = format!("{label} {} inputs under {name}", item.nested);
+    let key = format!("frame-fold-{}", item.row);
+    let count = Count::All(item.nested).label(20.);
+    let count_size = if count.len() > 3 { 8. } else { 9.5 };
+    let control = clickable(SharedString::from(format!("fold{path}")), help)
+      .w(px(20.))
+      .h(px(34.))
+      .flex_col()
+      .justify_center()
+      .gap(px(1.))
+      .rounded(px(4.))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .child(
+        glyph
+          .draw(if item.folded { TEXT } else { MINT }, 14.)
+          .flex_none(),
+      )
+      .child(mono(count, if item.folded { SOFT } else { MINT }, count_size).flex_none())
+      .on_click(cx.listener(move |view, _, _, cx| {
+        let m = &view.model;
+        if let Some(subject) = m.source.as_ref().or(m.sequence.as_ref()) {
+          view.library.frame_scroll.clear_bookmark();
+          view.library.frame_tree.toggle(subject, &path);
+          if item.folded {
+            // Reveal the first child without losing the row just opened.
+            view
+              .library
+              .frame_scroll
+              .handle
+              .scroll_to_item(line + 1, ScrollStrategy::Nearest);
+          }
+          cx.notify();
+        }
+      }));
+    self.trace_control(key, div().flex_none().child(control))
+  }
+
   fn input_row(
     &self,
     rows: &[FrameInput],
-    index: usize,
-    width: f32,
+    item: Item,
+    line: usize,
+    layout: &RowLayout,
     cx: &mut Context<Self>,
   ) -> Option<Div> {
+    let index = item.row;
     let row_data = rows.get(index)?;
+    let chosen = layout.selected == Some(index);
+    let path = occurrence(rows, index);
     let m = &self.model;
     let id = &row_data.id;
     let entry = m.project.get(id).ok()?;
-    let selected = m.source.as_ref() == Some(id);
+    let open = m.source.as_ref() == Some(id);
     let pictorial = crate::model::is_picture(&m.project, id);
     let (glyph, kind) = if crate::model::is_audio(&m.project, id) {
       (Icon::Music, "Audio")
@@ -142,7 +283,7 @@ impl Review {
       parent = source.parent;
     }
     route.reverse();
-    let indent = (route.len().saturating_sub(1)).min(3) as f32;
+    let indent = (route.len().saturating_sub(1)).min(5) as f32;
     let time = row_data.at.map(elapsed);
     let mut tip = format!("{} · {context}", route.join("  ›  "));
     if let Some(time) = &time {
@@ -156,8 +297,15 @@ impl Review {
     } else {
       SOFT
     };
-    let compact = width < 220.;
-    let tw = if compact { 42. } else { 58. };
+    let compact = layout.width < 220.;
+    let dense = layout.branches;
+    let tw = if compact {
+      40.
+    } else if dense {
+      50.
+    } else {
+      58.
+    };
     let thumb = if pictorial {
       if let Some(at) = row_data.at {
         self.sample_thumbnail(id, at, tw, tw * 0.6)
@@ -167,30 +315,68 @@ impl Review {
     } else {
       self.thumbnail(id, tw, tw * 0.6)
     };
+    let named = matches!(
+      &row_data.role,
+      InputRole::Layer { name: Some(_), .. } | InputRole::Overlay { name: Some(_), .. }
+    );
+    let (heading, detail) = if named {
+      tip.push_str(&format!(" · {name}"));
+      let role = if matches!(row_data.role, InputRole::Overlay { .. }) {
+        "Overlay"
+      } else {
+        kind
+      };
+      (name, role.to_owned())
+    } else {
+      (entry.name.clone(), name)
+    };
+    let detail = if compact && (named || matches!(row_data.role, InputRole::Source)) {
+      match detail.as_str() {
+        "Scene 3D" => "3D",
+        "Scene 2D" => "2D",
+        "Animation" => "Motion",
+        other => other,
+      }
+    } else {
+      &detail
+    };
     let title = row()
       .w_full()
       .gap(px(4.))
       .child(glyph.draw(color, 12.).flex_none())
       .child(strong(
-        entry.name.clone(),
-        if selected { MINT } else { TEXT },
+        heading.clone(),
+        if chosen || open && layout.selected.is_none() {
+          MINT
+        } else {
+          TEXT
+        },
         if compact { 11.5 } else { 12. },
       ));
     let detail = row()
       .w_full()
       .gap(px(3.))
-      .child(txt(name, color, 10.5))
+      .child(txt(detail.to_owned(), color, 10.5))
       .child(space())
       .when_some(time, |r, t| {
         r.child(mono(t, SOFT, if compact { 10. } else { 10.5 }).flex_none())
       });
-    let caption = column().flex_1().gap(px(3.)).child(title).child(detail);
+    let caption = column()
+      .flex_1()
+      .gap(px(if dense { 1. } else { 3. }))
+      .child(title)
+      .child(detail);
     let taking = matches!(row_data.role, InputRole::Shot { .. });
-    let row_id = SharedString::from(key.clone());
-    let content = if selected {
+    // Element identity follows the occurrence even if sibling rows move.
+    let row_id = SharedString::from(format!("open{path}"));
+    let content = if open {
       icons::hinted(row(), row_id, tip.clone())
         .aria_label(tip)
-        .bg(rgb(SELECTED))
+        .bg(rgb(if layout.selected.is_some() {
+          RAISED
+        } else {
+          SELECTED
+        }))
     } else {
       let action = Action::InspectFrameInput {
         row: index,
@@ -205,17 +391,31 @@ impl Review {
       .w_full()
       .h_full()
       .flex_none()
-      .px(px(5.))
-      .gap(px(7.))
+      .px(px(if dense { 3. } else { 5. }))
+      .gap(px(if dense { 5. } else { 7. }))
       .rounded(px(5.))
       .when(taking, |r| r.bg(rgb(RAISED)))
-      .child(
-        div()
-          .flex_none()
-          .ml(px(indent * if compact { 4. } else { 8. }))
-          .child(thumb),
-      )
+      .when(chosen, |r| r.bg(rgb(SELECTED)))
+      .child(div().flex_none().child(thumb))
       .child(caption);
-    Some(self.trace_control(key, div().w_full().h(px(52.)).pb(px(2.)).child(content)))
+    let pad = if compact { 3. } else { 6. };
+    let mut line_box = row()
+      .w_full()
+      .h(px(row_height(dense)))
+      .pb(px(2.))
+      .pl(px(indent * pad));
+    if item.nested > 0 {
+      line_box = line_box.child(self.frame_chevron(item, line, path.clone(), &heading, cx));
+    } else if dense && indent > 0. {
+      line_box = line_box.child(div().w(px(20.)).flex_none());
+    }
+    let line_box =
+      line_box.child(self.trace_control(key, div().min_w_0().flex_1().h_full().child(content)));
+    Some(
+      self
+        .library
+        .frame_scroll
+        .track(line_box, path, self.preview.monitor_slot(m), line, dense),
+    )
   }
 }

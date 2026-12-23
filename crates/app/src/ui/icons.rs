@@ -63,6 +63,8 @@ pub(super) enum Icon {
   Back,
   Arrow,
   Down,
+  Expand,
+  Collapse,
   Eye,
   Hidden,
   Solo,
@@ -193,6 +195,8 @@ impl Icon {
       }
       Self::Loop => glyph!("M2 9V8q0-3 3-3h12 M14 2l3 3-3 3 M18 11v1q0 3-3 3H3 M6 12l-3 3 3 3"),
       Self::Back => glyph!("M2 10h15 M8 4l-6 6 6 6"),
+      Self::Expand => glyph!("M4 8l6-5 6 5M4 12l6 5 6-5"),
+      Self::Collapse => glyph!("M4 3l6 5 6-5M4 17l6-5 6 5"),
       Self::Arrow => glyph!("M7 5l5 5-5 5"),
       Self::Down => glyph!("M5 8l5 5 5-5"),
       Self::Eye => glyph!("M2 10Q10 -2 18 10Q10 22 2 10z M13 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),

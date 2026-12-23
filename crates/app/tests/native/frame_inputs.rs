@@ -1,6 +1,9 @@
 use super::*;
 use review_core::Time;
 
+#[path = "frame_inputs/outline.rs"]
+mod outline;
+
 fn rows(v: &Value) -> &[Value] {
   v["frame_inputs"]["rows"]
     .as_array()

@@ -87,6 +87,8 @@ pub(super) struct Departure {
   #[serde(default)]
   frame_offset: f32,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  frame_bookmark: Option<super::frames::Bookmark>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   camera: Option<CameraReturn>,
   pub(super) rows: [Option<Anchor>; Scope::ALL.len()],
 }
@@ -106,28 +108,13 @@ impl Library {
     }
   }
 
-  pub fn frame_offset(&self) -> f32 {
-    f32::from(-self.frame_scroll.0.borrow().base_handle.offset().y).max(0.)
-  }
-
-  pub(super) fn restore_frame_offset(&mut self, offset: f32) {
-    self.frame_scroll = Default::default();
-    if offset.is_finite() && offset > 0. {
-      self
-        .frame_scroll
-        .0
-        .borrow()
-        .base_handle
-        .set_offset(point(px(0.), -px(offset)));
-    }
-  }
-
   pub fn follow(&mut self, model: &mut Model, id: Id, at: Time) -> anyhow::Result<()> {
     let mut before = Departure {
       owner: model.source.clone(),
       camera: CameraReturn::capture(model),
       scope: model.scope,
-      frame_offset: self.frame_offset(),
+      frame_offset: self.frame_scroll.offset(),
+      frame_bookmark: self.frame_scroll.save(),
       rows: Scope::ALL.map(|s| self.group(s).anchor()),
     };
     model.inspect_input(id, at)?;
@@ -171,7 +158,9 @@ impl Library {
     if let Some(i) = self.departures.iter().rposition(|s| s.owner == m.source) {
       let stop = self.departures.remove(i);
       m.scope = stop.scope;
-      self.restore_frame_offset(stop.frame_offset);
+      self
+        .frame_scroll
+        .restore(stop.frame_offset, stop.frame_bookmark);
       for (group, anchor) in self.groups.iter_mut().zip(stop.rows) {
         if let Some(row) = anchor {
           group.position_at(row);

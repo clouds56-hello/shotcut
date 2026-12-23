@@ -762,8 +762,10 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
   browser.order.manual = true;
   browser.order.prepare(&list);
   browser.page.set_inputs(true);
+  browser.frame_tree.expand(&id("film"), true);
   browser
     .frame_scroll
+    .handle
     .0
     .borrow()
     .base_handle
@@ -801,7 +803,7 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
     assert_eq!(m.source, source.map(id));
     assert_eq!(m.current(), Time::millis(ms));
     if ms == 500 {
-      assert_eq!(next.library.frame_offset(), 121.5)
+      assert_eq!(next.library.frame_scroll.offset(), 121.5)
     }
   }
   assert_eq!(next.library.group(Scope::Assets).scroll_top(), 231.5);

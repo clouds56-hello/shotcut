@@ -6,6 +6,7 @@ use review_core::{Id, Project, SearchTerms, SourceIndex, SourceMatch, Time};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 mod counts;
+pub mod frames;
 mod ranges;
 pub use ranges::ClipRanges;
 mod order;
@@ -103,7 +104,8 @@ pub struct Library {
   /// collections, change their filters or share their scroll handles.
   pub page: BrowserPage,
   pub order: order::OrderScroll,
-  pub frame_scroll: UniformListScrollHandle,
+  pub frame_scroll: frames::FrameScroll,
+  pub frame_tree: frames::FrameTree,
   groups: [Group; Scope::ALL.len()],
   departures: Vec<Departure>,
   index: SourceIndex,

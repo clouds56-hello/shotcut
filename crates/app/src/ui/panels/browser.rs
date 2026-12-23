@@ -217,7 +217,12 @@ impl Review {
     empty
   }
 
-  pub(in crate::ui) fn browser(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
+  pub(in crate::ui) fn browser(
+    &mut self,
+    width: f32,
+    compact: bool,
+    cx: &mut Context<Self>,
+  ) -> Div {
     if self.files.open {
       return self.media_browser(width, compact, cx);
     }

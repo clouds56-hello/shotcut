@@ -1223,8 +1223,9 @@ impl Review {
       "at":at,
       "held":at!=m.current(),
       "back":m.back_target().map(|(id,at)|json!({"id":id,"at":at})),
-      "offset":self.library.frame_offset(),
+      "offset":self.library.frame_scroll.offset(),
       "rows":rows.as_ref(),
+      "outline":self.library.frame_tree.outline(m,at,&rows),
     }))
   }
   pub fn status(&self, window: &Window) -> Value {
@@ -1506,6 +1507,18 @@ impl Review {
     );
     let linked_input = matches!(action, InspectFrameInput { .. } | InspectInput { .. });
     let inspecting_side = matches!(action, InspectTransition { .. });
+    // Only an explicit selection can ask to reveal a frame input.
+    // Playback, a return link and a saved session keep the reader's place.
+    let reveal_input = matches!(
+      action,
+      FrameInputs { open: true }
+        | LayerDetails { layer: Some(_), .. }
+        | MotionPoint { .. }
+        | SelectSource { layer: Some(_), .. }
+        | Visit { layer: Some(_), .. }
+        | VisitPoint { .. }
+        | InspectTransition { .. }
+    );
     let returning = self.model.source.is_some()
       && (matches!(action, SourceBack {} | SelectSource { id: None, .. })
         || matches!(&action,SelectSequence{id} if self.model.sequence.as_ref()==Some(id)));
@@ -2807,6 +2820,10 @@ impl Review {
     self.error = None;
     if sources {
       self.library.reconcile(&mut self.model);
+    }
+    if reveal_input || !self.library.page.inputs() {
+      self.library.frame_scroll.reveal_layer =
+        reveal_input && self.library.page.inputs() && self.model.selected_part().is_some();
     }
     thumbs |= self.library.poll(&self.model);
     if reposition && !scrubbing {

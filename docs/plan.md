@@ -1285,3 +1285,11 @@ Open a filmed shot between regular path samples and mark a detail before the pic
 ### Keep the pair legible beside a source clock
 
 Keep V1's explicit comparison roles. On narrow monitors shorten published names to the revision number and include the real length of the filmed shot clock when reserving space for zoom. Keep the full identity in hover text. Retain both audio controls and the time on each side. On a full monitor restore the complete role and name. Verify a source in a revised shot with both panels, a long sequence name, two different film times, optional zoom, a proxy and a clip comparison. A pair of indistinguishable clipped titles fails even when both name hints are correct.
+
+### Read the layers of a displayed frame
+
+Use the existing monitor walk on B to [group nested inputs](../crates/app/src/library/frames.rs) under their layer or overlay. V1 kept a separate identity for each use of a source in the program outline. Include its ancestors in V2 so the same nested shot can be open on one side of a join and closed on the other. Keep the complete list and its indices addressable. Disclosure belongs to local browsing state and has no effect on rendering or history.
+
+[Exercise the native list](../crates/app/tests/native/frame_inputs/outline.rs) on a four-way split and on a transition into the same shot at another local time. Reveal the selected layer, change branches, inspect a descendant, return to a scrolled list, hide a sibling and switch views. Verify both placements after playback and a live rename. Keep the list position and open branches through an application update. Compare a dense layered picture in narrow and wide windows. Check that only the exposed rows request thumbnails and that a collapsed child remains reachable by its input address.
+
+Use V1's placement identity and the local browser's row anchor to keep a parked list readable. Expand a long branch, center an input and open it. Hide an earlier subtree while away. Back should recover the visible occurrence at the previous height in the list. Returning the subtree should keep that occurrence in place. Manual scrolling and explicit layer reveals take priority. A later playback time has its own list.
