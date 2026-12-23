@@ -9,8 +9,14 @@ bin="$app/Contents/MacOS"
 codesign --verify --deep --strict "$app"
 revision=$(plutil -extract ClipReviewBuild raw -o - "$app/Contents/Info.plist")
 expected=$(git rev-parse --short=12 HEAD)
-if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
-  expected="$expected-dirty"
+if [ "$#" -eq 0 ]; then
+  changes=$(git status --porcelain --untracked-files=normal)
+  if [ -n "$changes" ]; then
+    expected="$expected-dirty"
+  fi
+elif [ "$#" -ne 1 ] || [ "$1" != --committed ]; then
+  printf '%s\n' 'Usage: bash tools/check-install.sh [--committed]' >&2
+  exit 1
 fi
 [ "$revision" = "$expected" ] || {
   printf 'Expected a build of the current checkout, found %s.\n' "$revision" >&2
@@ -27,7 +33,7 @@ cleanup_fixture() {
   rm -rf "$run"
 }
 trap cleanup_fixture EXIT
-target/release/review-demo "$run/first-light"
+cp -pR "$app/Contents/Resources/first-light" "$run/first-light"
 jq -n '{working:"first-light/take.changes", project:"first-light/first-light.review",
   media_root:"first-light", initial_at:{ticks:5,scale:1}}' > "$run/check.workspace"
 sample="$run/first-light/first-light.review"

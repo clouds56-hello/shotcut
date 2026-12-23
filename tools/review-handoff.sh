@@ -1,4 +1,19 @@
 #!/bin/bash
+# Only reopen a signed installation of the current commit with edits
+# in progress. A new build or a handoff still requires a clean checkout.
+clean_review_checkout() {
+  local edits
+  edits=$(git status --porcelain --untracked-files=normal) || return 1
+  [ -z "$edits" ]
+}
+
+review_target_ready() {
+  local selected=$1 prior=$2 head
+  head=$(git rev-parse --short=12 HEAD) || return 1
+  [ "$selected" = "$head" ] && current_bundle || return 1
+  [ -z "$prior" ] || clean_review_checkout
+}
+
 # A busy window can miss a read while the private directory remains
 # leased. Only repeat a status read. Handoffs have their own receipt.
 read_review_view() {

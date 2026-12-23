@@ -31,7 +31,8 @@ if [ -e "$app" ]; then
 fi
 
 revision=$(git rev-parse --short=12 HEAD)
-if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+changes=$(git status --porcelain --untracked-files=normal)
+if [ -n "$changes" ]; then
   revision="$revision-dirty"
 fi
 export CLIP_REVIEW_BUILD="$revision"
@@ -68,6 +69,10 @@ for tool in "$binary" review-agent; do
   install -m 755 "target/release/$tool" "$contents/MacOS/$tool"
   cmp "target/release/$tool" "$contents/MacOS/$tool"
 done
+# Seal a generated example with this build. A later launch must not
+# rely on checkout binaries or any user changes to the local example.
+example="$contents/Resources/first-light"
+target/release/review-demo "$example"
 plutil -lint "$plist"
 codesign --force --sign - --timestamp=none "$contents/MacOS/review-agent"
 codesign --force --sign - --timestamp=none "$candidate"
@@ -76,7 +81,7 @@ signed=$(shasum -a 256 "$contents/MacOS/$binary" | awk '{print $1}')
 
 # The example and local preferences are user files once created.
 if [ ! -e "$data/first-light" ]; then
-  target/release/review-demo "$stage/first-light"
+  cp -pR "$example" "$stage/first-light"
   mv -n "$stage/first-light" "$data/first-light"
 fi
 if [ ! -e "$data/example.workspace" ]; then
@@ -95,7 +100,7 @@ if [ ! -e "$data/current.workspace" ]; then
 fi
 
 # Reuse V1's atomic directory exchange. The candidate contains only the
-# binaries, icon and signature for this generation. No project is swapped.
+# binaries, resources and signature. No user project is swapped.
 publish_bundle() {
   xcrun swift -module-cache-path "$stage/modules" -e '
     import Darwin

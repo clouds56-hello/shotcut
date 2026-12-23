@@ -146,3 +146,39 @@ fn a_lost_response_requires_both_a_clean_exit_and_the_saved_session() {
   "#,
   );
 }
+
+#[test]
+fn reopening_a_verified_commit_leaves_edits_alone_and_never_transfers_an_unverified_build() {
+  run(
+    r#"
+    # The helper must not consult the developer checkout.
+    cat >git <<'END'
+#!/bin/bash
+case "$1" in
+  rev-parse) printf '%s\n' "$view_head" ;;
+  status) printf '%s' "$view_edits"; exit "$status_code" ;;
+  *) exit 1 ;;
+esac
+END
+    chmod 700 git
+    export PATH="$PWD:$PATH"
+    export view_head=one view_edits=' M pending.rs' status_code=0
+    current_bundle() { [ "$verified" = yes ]; }
+    verified=yes
+    owner='{"process_id":7}'
+    review_target_ready one ""
+    if clean_review_checkout; then exit 1; fi
+    if review_target_ready one "$owner"; then exit 1; fi
+    if review_target_ready two ""; then exit 1; fi
+    verified=no
+    if review_target_ready one ""; then exit 1; fi
+    view_edits=
+    if review_target_ready one "$owner"; then exit 1; fi
+    verified=yes
+    review_target_ready one "$owner"
+    status_code=1
+    if clean_review_checkout; then exit 1; fi
+    if review_target_ready one "$owner"; then exit 1; fi
+    "#,
+  );
+}

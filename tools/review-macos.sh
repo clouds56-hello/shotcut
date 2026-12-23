@@ -17,8 +17,6 @@ elif [ "$#" -ne 0 ]; then
   fail_review "Usage: bash tools/review-macos.sh [--wait]"
 fi
 [ "$(uname -s)" = Darwin ] || fail_review "The local reviewer requires macOS."
-[ -z "$(git status --porcelain --untracked-files=normal)" ] ||
-  fail_review "Commit and validate the current changes before updating the viewer."
 for tool in jq plutil codesign nohup; do
   command -v "$tool" >/dev/null || fail_review "Missing $tool."
 done
@@ -45,7 +43,10 @@ current_bundle() {
     [[ $("$bin/clip-review-v2" --version) == "clip-review-v2 "*" ($revision)" ]]
 }
 if ! current_bundle; then
+  clean_review_checkout ||
+    fail_review "Commit and validate the current changes before installing a new viewer."
   bash tools/install-macos.sh
+  clean_review_checkout || fail_review "The checkout changed during installation."
 fi
 current_bundle || fail_review "The installed app is not the selected build."
 
@@ -71,9 +72,12 @@ if [ -n "$prior" ]; then
   fi
 fi
 
-bash tools/check-install.sh
-[ "$(git rev-parse --short=12 HEAD)" = "$revision" ] &&
-  [ -z "$(git status --porcelain --untracked-files=normal)" ] && current_bundle ||
+# Resuming an installed build must not require changing files under review.
+# Updating a running process still requires a clean, verified checkout.
+review_target_ready "$revision" "$prior" ||
+  fail_review "Cannot replace the running viewer with unverified work."
+bash tools/check-install.sh --committed
+review_target_ready "$revision" "$prior" ||
   fail_review "The selected build changed during verification."
 
 handoff=
