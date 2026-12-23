@@ -4,8 +4,8 @@ use super::{Detection, Scan, delta, detect, framing::rounded, reconnect::Endpoin
 use crate::{MediaRoot, Video};
 use anyhow::{Result, ensure};
 use review_core::{
-  Camera, FollowFrame, Horizon, Id, MediaKind, Object, Panorama, PanoramaReadout, Picture, Project,
-  Projection, Size, Stitch, Time, TrackedPerson,
+  Camera, Easing, FollowFrame, Horizon, Id, Key, KeyCurve, MediaKind, Object, Panorama,
+  PanoramaReadout, Picture, Project, Projection, Size, Stitch, Time, TrackedPerson,
 };
 use review_render::Renderer;
 
@@ -149,6 +149,39 @@ impl Window {
   }
 }
 
+// The same angular interval can be traversed at very different speeds.
+// Only adjacent sightings from the corresponding end of the reviewed
+// track can influence the search. Never borrow a different rider's turn.
+fn turn_curve(frames: &[FollowFrame], a: Endpoint, b: Endpoint) -> Option<KeyCurve> {
+  let neighbor = |i: usize, end: Endpoint| {
+    let f = frames.get(i)?;
+    if (f.at.as_seconds() - frames[end.index].at.as_seconds()).abs() > 0.45 {
+      return None;
+    }
+    let p = f.people.iter().find(|p| p.visible && p.id == end.body.id)?;
+    Some((f.at, p.yaw))
+  };
+  let (start, before) = neighbor(a.index.checked_sub(1)?, a)?;
+  let (end, after) = neighbor(b.index + 1, b)?;
+  let turn = delta(a.body.yaw, b.body.yaw);
+  let key = |at, value| Key {
+    at,
+    value,
+    easing: Easing::Monotone,
+  };
+  // Unwrap each side independently so passing the rear seam cannot
+  // reverse an endpoint tangent. Only use this curve to aim the detector.
+  KeyCurve::at(
+    &[
+      key(start, delta(a.body.yaw, before)),
+      key(frames[a.index].at, 0.),
+      key(frames[b.index].at, turn),
+      key(end, turn + delta(b.body.yaw, after)),
+    ],
+    1,
+  )
+}
+
 pub(super) fn measure(
   frames: &[FollowFrame],
   a: Endpoint,
@@ -157,7 +190,7 @@ pub(super) fn measure(
 ) -> Result<Vec<(usize, TrackedPerson)>> {
   let start = frames[a.index].at.as_seconds();
   let seconds = frames[b.index].at.as_seconds() - start;
-  // Beyond a short gap the straight search corridor no longer gives
+  // Beyond a short gap the search corridor no longer gives
   // enough information to tell a crossing from a continuation.
   if seconds <= 0.
     || seconds > 6.
@@ -181,9 +214,17 @@ pub(super) fn measure(
     }
     colors.push(body.color);
   }
+  let turn = turn_curve(frames, a, b);
   let mut result = vec![];
   for (i, f) in frames.iter().enumerate().take(b.index).skip(a.index + 1) {
-    let target = Window::between(a.body, b.body, (f.at.as_seconds() - start) / seconds);
+    let t = (f.at.as_seconds() - start) / seconds;
+    let mut target = Window::between(a.body, b.body, t);
+    if let Some(curve) = turn {
+      // A noisy last box cannot redirect a search across the whole slope.
+      let limit = target.height * 1.5;
+      let offset = delta(a.body.yaw, b.body.yaw) * (curve.progress(t) - t);
+      target.yaw += offset.clamp(-limit, limit);
+    }
     let found = find(f.at, target)?;
     let Some(d) = target.choose(&found, &f.people, &colors) else {
       continue;
@@ -300,6 +341,62 @@ mod tests {
     })?;
     assert!(empty.is_empty());
     Ok(())
+  }
+
+  #[test]
+  fn a_skier_can_turn_across_the_seam_and_slow_down_during_a_reviewed_gap() -> Result<()> {
+    let mut frames: Vec<_> = (0..=12).map(frame).collect();
+    let a = Endpoint {
+      index: 1,
+      body: body(164., 1),
+    };
+    let b = Endpoint {
+      index: 11,
+      body: body(-154., 2),
+    };
+    frames[0].people.push(body(155.6, 1));
+    frames[12].people.push(body(-154., 2));
+    let search = |frames: &[FollowFrame]| {
+      measure(frames, a, b, |at, w| {
+        let t = (at.as_seconds() - 0.2) / 2.;
+        let yaw = 164. + 42. * t * (2. - t);
+        assert!((164. - 1e-8..=206. + 1e-8).contains(&(164. + delta(164., w.yaw))));
+        Ok(vec![detection(yaw)])
+      })
+    };
+    let hits = search(&frames)?;
+    assert_eq!(hits.len(), 9);
+    assert_eq!(hits[4].1.yaw, 195.5);
+    // The motion of an unrelated skier cannot change the search path.
+    frames[0].people[0].id = 3;
+    assert!(search(&frames)?.is_empty());
+    frames[0].people[0].id = 1;
+    frames[12].people[0].visible = false;
+    assert!(search(&frames)?.is_empty());
+    Ok(())
+  }
+
+  #[test]
+  fn a_steady_turn_respects_the_sample_times_and_ignores_stale_neighbors() {
+    let mut frames: Vec<_> = (0..=4).map(frame).collect();
+    let a = Endpoint {
+      index: 1,
+      body: body(-172., 1),
+    };
+    let b = Endpoint {
+      index: 3,
+      body: body(172., 2),
+    };
+    frames[0].at = Time::millis(100);
+    frames[0].people.push(body(-168., 1));
+    frames[4].at = Time::millis(900);
+    frames[4].people.push(body(160., 2));
+    let turn = turn_curve(&frames, a, b).unwrap();
+    for t in [0.1, 0.42, 0.87] {
+      assert!((turn.progress(t) - t).abs() < 1e-8);
+    }
+    frames[4].at = Time::seconds(2);
+    assert!(turn_curve(&frames, a, b).is_none());
   }
 
   #[test]
