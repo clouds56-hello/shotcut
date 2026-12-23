@@ -1,5 +1,6 @@
 use super::switches::LayerButtons;
 use super::*;
+use crate::model::PartList;
 use review_core::{Content, Effect, Layer, Motion, Picture, Projection};
 
 struct LayerRow<'a> {
@@ -195,7 +196,21 @@ impl Review {
         line
       }
     };
-    body = if list.tree {
+    body = if list.tree && list.nested {
+      let (nested, remaining): (Vec<_>, Vec<_>) = (0..s.layers.len())
+        .rev()
+        .partition(|&i| PartList::stage_layers(project, &s.layers[i].source).is_some());
+      body
+        .children(nested.into_iter().map(|i| draw(i, None, cx)))
+        .child(
+          row()
+            .h(px(23.))
+            .gap_1()
+            .child(txt("Other layers", SOFT, 11.))
+            .child(div().flex_1().h(px(1.)).bg(rgb(EDGE))),
+        )
+        .children(remaining.into_iter().map(|i| draw(i, None, cx)))
+    } else if list.tree {
       body.children(
         list
           .rows()
@@ -310,17 +325,23 @@ impl Review {
       buttons,
       tree,
     } = row_data;
+    let project = self.preview.shown_project(m);
     let branch = tree.filter(|(_, n)| *n > 0);
+    let nested = z
+      .and_then(|_| PartList::stage_layers(project, &layer.source))
+      .filter(|_| branch.is_none());
+    let portrait = nested.is_some() || branch.is_some();
     let key = (owner.clone(), layer.id.clone());
     let element = |role: &str| SharedString::from(format!("{role}-{owner}-{}", layer.id));
-    let mut line = row().flex_none().gap(px(3.)).h(px(if branch.is_some() {
+    let mut line = row().flex_none().gap(px(3.)).h(px(if nested.is_some() {
+      54.
+    } else if branch.is_some() {
       46.
     } else if focus.is_some() {
       28.
     } else {
       38.
     }));
-    let project = self.preview.shown_project(m);
     let name = crate::model::label_in(project, &layer.source);
     let label = if z.is_some() {
       crate::model::part_label(project, &layer.id, &layer.source, layer.name.as_deref())
@@ -361,7 +382,10 @@ impl Review {
       .when_some(branch, |line, (_, count)| {
         line.child(txt(count_label(count + 1, "part"), BLUE, 10.5).flex_none())
       })
-      .when(branch.is_none() || !active || focus.is_some(), |line| {
+      .when_some(nested, |line, count| {
+        line.child(txt(count_label(count, "layer"), BLUE, 10.5).flex_none())
+      })
+      .when(!portrait || !active || focus.is_some(), |line| {
         line.child(mono(depth, DIM, 10.))
       })
       .when(inline, |el| el.child(Icon::Animation.draw(MINT, 11.)))
@@ -410,6 +434,14 @@ impl Review {
     }
     let tile = if let Some((at, _)) = branch {
       self.detail_tile(Tile::branch(owner, &layer.id, at), 40., 40.)
+    } else if nested.is_some() {
+      // Sample the entire placed scene, including its control overrides,
+      // without cropping to the shot. Disabled inputs remain inspectable.
+      if active && let Some(at) = local.and_then(|t| layer.span.start.sample_plus(t).ok()) {
+        self.detail_tile(Tile::branch(owner, &layer.id, at), 48., 48.)
+      } else {
+        self.inspector_thumbnail(&layer.source, 48., 48.)
+      }
     } else if let Some(model) = ModelTile::for_layer(project, owner, layer) {
       let at = layer
         .span
@@ -427,7 +459,7 @@ impl Review {
     } else {
       tile
     };
-    let tile = if branch.is_some() {
+    let tile = if portrait {
       self.trace_control(
         format!("portrait-{}", layer.id),
         div().flex_none().child(tile),
@@ -437,6 +469,8 @@ impl Review {
     };
     let tip = if branch.is_some() {
       format!("Open root artwork · {name}")
+    } else if let Some(count) = nested {
+      format!("Open {name} · {}", count_label(count, "layer"))
     } else {
       format!("Open {name}")
     };
@@ -960,6 +994,14 @@ impl Review {
       }
       panel
     };
+    // Keep the set and performers reachable from a static shot without
+    // scrolling past camera values and finishing overlays.
+    let layers_first = shot.motion.is_none()
+      && m.view_mode() == Mode::Camera
+      && matches!(&pic.content, Content::Scene { scene, .. } if m.part_list_in(project, scene).is_some_and(|list| list.nested));
+    if layers_first && let Content::Scene { scene, at, .. } = &pic.content {
+      body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
+    }
     if shot.motion.is_none() {
       body = post(body, cx);
     }
@@ -1088,7 +1130,7 @@ impl Review {
     if shot.motion.is_some() {
       body = post(body, cx);
     }
-    if let Content::Scene { scene, at, .. } = &pic.content {
+    if !layers_first && let Content::Scene { scene, at, .. } = &pic.content {
       body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
     } else if let Content::Media { input, .. } = &pic.content
       && input.media != shot.source

@@ -23,6 +23,7 @@ pub struct PartList<'a> {
   state: Option<&'a Disclosure>,
   selected: Option<ScenePart<'a>>,
   pub grouped: bool,
+  pub nested: bool,
   pub tree: bool,
 }
 
@@ -35,7 +36,26 @@ pub struct PartRow<'a> {
   pub folded: Option<&'a Id>,
 }
 
+/// A nested stage is already a complete composition. A clip of a
+/// filmed stage has its own framing, so it stays with the other inputs.
+fn mixed_stages(project: &Project, parts: SceneParts<'_>) -> bool {
+  if parts.grouped() {
+    return false;
+  }
+  let mut rows = parts
+    .rows()
+    .map(|row| PartList::stage_layers(project, row.source).is_some());
+  rows
+    .next()
+    .is_some_and(|first| rows.any(|nested| nested != first))
+}
+
 impl<'a> PartList<'a> {
+  pub fn stage_layers(project: &Project, source: &Id) -> Option<usize> {
+    let stage = project.get(source).ok()?.object.stage()?;
+    Some(stage.layers.len())
+  }
+
   pub fn selected_group(self) -> Option<ScenePart<'a>> {
     self
       .selected
@@ -77,7 +97,7 @@ impl PartNavigation {
       state
         .bindings
         .retain(|b| parts.bindings().iter().any(|item| item.id == *b));
-      if !parts.grouped() {
+      if !parts.grouped() && !mixed_stages(p, parts) {
         state.stack = false;
       }
       state.stack || !state.open.is_empty() || !state.bindings.is_empty()
@@ -161,7 +181,8 @@ impl Model {
   ) -> Option<PartList<'a>> {
     let parts = project.scene_parts(scene).ok()?;
     let state = self.navigation.parts.0.get(scene);
-    let grouped = parts.grouped();
+    let nested = mixed_stages(project, parts);
+    let grouped = parts.grouped() || nested;
     let tree = grouped && !state.is_some_and(|s| s.stack);
     let selected = self
       .expanded_layer
@@ -174,6 +195,7 @@ impl Model {
       state,
       selected,
       grouped,
+      nested,
       tree,
     })
   }
@@ -193,6 +215,7 @@ impl Model {
     let state = list.state.unwrap_or(&empty);
     Some(serde_json::json!({
       "scene":list.scene,"tree":list.tree,"total":total,"shown":shown,
+      "scenes_first":list.nested && list.tree,
       "open":state.open,"bindings":state.bindings,
       "root":list.selected.map(|v|v.root)
     }))
@@ -234,8 +257,9 @@ impl Model {
 
   pub fn layer_tree(&mut self, scene: Id, enabled: bool) -> Result<()> {
     ensure!(
-      self.current_parts(&scene)?.grouped(),
-      "this scene has no attached parts"
+      self.inspected_scene() == Some(&scene)
+        && self.part_list(&scene).is_some_and(|list| list.grouped),
+      "inspect a scene with attachments or a mix of scenes and other layers"
     );
     self.navigation.parts.0.entry(scene).or_default().stack = !enabled;
     if enabled {

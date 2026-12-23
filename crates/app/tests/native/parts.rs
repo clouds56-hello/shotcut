@@ -274,3 +274,76 @@ fn track_a_reparented_part_during_playback_without_taking_over_scroll() -> Resul
   assert_eq!(after, docs());
   app.quit()
 }
+
+#[test]
+fn open_complete_nested_scenes_before_individual_overlays() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("scene-portraits", 860, 588)?;
+  let start = app.ready()?;
+  let duration = json!({"ticks":5,"scale":2});
+  let size = json!({"width":1600,"height":900});
+  let layer = |id: &str, source: &str, x: i32, offset: u64| {
+    json!({"id":id,"source":source,"span":{"start":Time::ZERO,"duration":duration},
+      "offset":Time::millis(offset),"transform":{"x":x,"width":800,"height":450}})
+  };
+  // Two uses of the same animated scene, with different input times.
+  // In authored stack order the loose drawing covers both.
+  let changed = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"create","id":"split","name":"Split screen","object":{
+      "kind":"scene_2d","size":size,"duration":duration,"layers":[
+        layer("left", "crossing", -400, 250),
+        layer("right", "crossing", 400, 1000),
+        layer("border", "forest", 0, 0)
+      ]}},
+    {"op":"replace","id":"opening","object":{
+      "kind":"shot","size":size,"source":"split","duration":duration}}
+  ]}))?;
+  app.wait(|v| v["token"] == changed["token"] && v["ready"] == true)?;
+  app.send(seek(1, 2))?;
+  let at = json!(Time::millis(500));
+  let before = documents(&project)?;
+  let visible = app.wait(|v| {
+    let rows = &v["inspector_rows"];
+    v["at"] == at
+      && v["ready"] == true
+      && v["pending"] == 0
+      && rows["ready"] == rows["visible"]
+      && ["left", "right"]
+        .iter()
+        .all(|key| rows["links"][format!("portrait-{key}")].is_array())
+  })?;
+  assert_eq!(visible["layer_browser"]["scenes_first"], true);
+  let samples = visible["inspector_rows"]["samples"].as_array().unwrap();
+  for key in ["left", "right"] {
+    assert!(
+      samples
+        .iter()
+        .any(|s| s["id"] == "split" && s["layer"] == key && s["time"] == at)
+    );
+  }
+  let preview = app.capture("two-performances")?;
+  let flat = app.click_control("layer-tree")?;
+  assert_eq!(flat["layer_browser"]["scenes_first"], false);
+  assert!(flat["inspector_rows"]["links"]["pose-split-border"].is_array());
+  let restored = app.click_control("layer-tree")?;
+  assert_eq!(restored["layer_browser"], visible["layer_browser"]);
+  for (side, millis) in [("left", 750), ("right", 1500)] {
+    let inside = app.click_control(&format!("portrait-{side}"))?;
+    assert_eq!(inside["source"], "crossing");
+    assert_eq!(inside["at"], json!(Time::millis(millis)));
+    app.send(json!({"op":"source_back"}))?;
+    let back = app.ready()?;
+    for field in ["source", "placement", "token", "at", "layer_browser"] {
+      assert_eq!(back[field], visible[field], "{field}");
+    }
+  }
+  let solo = app.click_control("solo-split-right")?;
+  assert_eq!(solo["token"], visible["token"]);
+  let single = app.capture("one-performance")?;
+  let bounds = |im: &image::RgbImage| image::imageops::crop_imm(im, 223, 125, 381, 170).to_image();
+  assert_ne!(bounds(&preview), bounds(&single));
+  app.click_control("solo-split-right")?;
+  assert_eq!(bounds(&preview), bounds(&app.capture("both-again")?));
+  assert_eq!(before, documents(&project)?);
+  app.quit()
+}
