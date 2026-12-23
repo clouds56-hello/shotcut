@@ -187,6 +187,7 @@ mod tests {
         placement: "take".parse().unwrap(),
         shot: None,
         layers: vec![],
+        layer_owners: vec![],
         post: None,
         binding: None,
         grade: None,

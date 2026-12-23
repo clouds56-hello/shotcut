@@ -98,12 +98,8 @@ impl Review {
             |s| name_of(&s.source),
           )
       };
-      let route = u
-        .layers
-        .iter()
-        .map(|layer| layer.as_str())
-        .collect::<Vec<_>>()
-        .join(" / ");
+      let parts = PartPath::new(project, &u.layer_owners, &u.layers);
+      let route = parts.full();
       let (action, side, accent) = if target.reference {
         (
           Action::VisitReference {
@@ -177,7 +173,7 @@ impl Review {
                 .child(name),
             )
             .child(txt(description, SOFT, 11.))
-            .when(!route.is_empty(), |s| s.child(txt(route, DIM, 11.)))
+            .when(!route.is_empty(), |s| s.child(parts.line(SOFT, 11.)))
             .when_some(u.grade.as_ref(), |s, key| {
               s.child(txt(format!("Grade · {key}"), DIM, 11.))
             })

@@ -347,6 +347,8 @@ pub struct GradeUse {
   pub at: Time,
   pub placement: Option<Id>,
   pub layers: Vec<Id>,
+  /// Scene, shot or sequence owning each local ID in `layers`, in the same order.
+  pub layer_owners: Vec<Id>,
   pub table: Option<Id>,
   pub neutral: bool,
 }
@@ -354,7 +356,7 @@ pub struct GradeUse {
 #[derive(Default)]
 struct Trace<'a> {
   placement: Option<&'a Id>,
-  path: Vec<Id>,
+  path: Vec<(Id, Id)>,
   uses: Vec<GradeUse>,
 }
 
@@ -367,14 +369,15 @@ impl Trace<'_> {
   fn post(&mut self, owner: &Id, at: Time, effects: &[crate::ResolvedEffect]) {
     for effect in effects {
       if let Some(plane) = effect.overlay() {
-        self.plane(plane);
+        self.plane(owner, plane);
       } else if let Some((pass, grade)) = effect.grade() {
         self.uses.push(GradeUse {
           owner: owner.clone(),
           pass: pass.clone(),
           at,
           placement: self.placement.cloned(),
-          layers: self.path.clone(),
+          layers: self.path.iter().map(|(_, id)| id.clone()).collect(),
+          layer_owners: self.path.iter().map(|(owner, _)| owner.clone()).collect(),
           table: grade.lut.as_ref().map(|l| l.source.media.clone()),
           neutral: grade.neutral(),
         });
@@ -382,8 +385,8 @@ impl Trace<'_> {
     }
   }
 
-  fn plane(&mut self, plane: &crate::Plane) {
-    self.path.push(plane.layer.clone());
+  fn plane(&mut self, owner: &Id, plane: &crate::Plane) {
+    self.path.push((owner.clone(), plane.layer.clone()));
     self.content(&plane.content);
     self.path.pop();
   }
@@ -392,9 +395,9 @@ impl Trace<'_> {
     use crate::Content::*;
     match input {
       Filmed { picture, .. } => self.picture(picture),
-      Scene { layers, .. } => {
+      Scene { scene, layers, .. } => {
         for layer in layers {
-          self.plane(layer);
+          self.plane(scene, layer);
         }
       }
       Geometry {

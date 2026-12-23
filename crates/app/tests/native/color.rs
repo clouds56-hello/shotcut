@@ -85,6 +85,7 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
   app.capture("nested")?;
   let nested = app.ready()?;
   assert_eq!(nested["grade_uses"][0]["layers"], json!(["ne"]));
+  assert_eq!(nested["grade_uses"][0]["layer_owners"], json!(["windows"]));
   assert_eq!(nested["grade_uses"][1]["layers"], json!(["sw"]));
   assert_eq!(nested["grade_uses"][0]["placement"], "panes");
   let trace = app.send(json!({"op":"color_at","sequence":"film","at":nested["at"]}))?;

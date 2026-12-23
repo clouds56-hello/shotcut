@@ -551,25 +551,14 @@ impl Review {
         UseTime::Start => "Start",
         UseTime::Disabled => "Disabled",
       };
-      let route = usage
-        .layers
-        .iter()
-        .map(|i| i.as_str())
-        .collect::<Vec<_>>()
-        .join("  /  ");
+      let parts = PartPath::new(&m.project, &usage.layer_owners, &usage.layers);
+      let route = parts.full();
       let name = if let (Some(pass), Some(owner)) = (&usage.grade, &usage.post) {
         format!("{} · {pass}", m.label(owner))
       } else {
         match (&usage.shot, &usage.post) {
           (Some(shot), Some(_)) => format!("{} · Overlay", m.label(shot)),
-          (Some(shot), None) if shot == id => {
-            let index = m
-              .project
-              .shot_position(&sequence, &usage.placement)
-              .unwrap_or(i)
-              + 1;
-            format!("Shot {index:02} · {}", usage.placement)
-          }
+          (Some(shot), None) if shot == id => usage.placement.to_string(),
           (Some(shot), None) => m.label(shot),
           (None, Some(_)) => format!("Overlay · {}", usage.placement),
           _ => format!("Audio · {}", usage.placement),
@@ -601,15 +590,20 @@ impl Review {
       };
       let action = target.visit();
       let matched = sample.matches_shot(item, m.sequence.as_ref());
-      let shot_number = matched
-        .then(|| m.project.shot_position(&sequence, &usage.placement))
-        .flatten();
+      let shot_number = usage
+        .shot
+        .as_ref()
+        .and_then(|_| m.project.shot_position(&sequence, &usage.placement));
+      let number = shot_number.map(|index| format!("Shot {:02}", index + 1));
+      let title = number
+        .as_ref()
+        .map_or_else(|| name.clone(), |n| format!("{n} · {name}"));
       let link = clickable(
         ("use", i),
         if route.is_empty() {
-          format!("Go to {destination} · {name} at {}", seconds(at))
+          format!("Go to {destination} · {title} at {}", seconds(at))
         } else {
-          format!("Go to {destination} · {name} · {route} at {}", seconds(at))
+          format!("Go to {destination} · {title} · {route} at {}", seconds(at))
         },
       )
       .min_w_0()
@@ -624,14 +618,14 @@ impl Review {
           .child(
             row()
               .gap_1()
-              .when_some(shot_number, |r, number| {
-                r.child(strong(format!("Shot {:02}", number + 1), MINT, 11.).flex_none())
+              .when_some(number, |r, label| {
+                r.child(strong(label, if matched { MINT } else { SOFT }, 11.).flex_none())
               })
               .child(Icon::Video.draw(DIM, 11.))
               .child(txt(destination.clone(), SOFT, 11.)),
           )
           .child(strong(name, TEXT, 12.))
-          .when(!route.is_empty(), |c| c.child(txt(route, SOFT, 10.5)))
+          .when(!route.is_empty(), |c| c.child(parts.line(SOFT, 10.5)))
           .child(mono(
             format!("{time}  {}", seconds(at)),
             if matched || matches!(target.timing, UseTime::Here | UseTime::Match) {

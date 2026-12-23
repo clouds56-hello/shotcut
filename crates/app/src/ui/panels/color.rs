@@ -273,28 +273,30 @@ impl Review {
     self.detail_scroll().reveal_section(grade_key(owner, pass));
   }
 
-  fn grade_path(&self, usage: &GradeUse) -> Div {
+  fn grade_path(&self, usage: &GradeUse, index: usize) -> impl IntoElement {
     let m = &self.model;
-    let mut parts = vec![];
-    if let Some(placement) = &usage.placement {
-      let name = m
-        .sequence
+    let project = self.preview.shown_project(m);
+    let name = if let Some(placement) = &usage.placement {
+      m.sequence
         .as_ref()
-        .and_then(|id| m.project.placement(id, placement).ok())
-        .map(|cut| m.label(&cut.shot))
-        .unwrap_or_else(|| placement.to_string());
-      parts.push(name);
+        .and_then(|id| project.placement(id, placement).ok())
+        .and_then(|cut| project.get(&cut.shot).ok())
+        .map_or_else(|| placement.to_string(), |e| e.name.clone())
     } else if let Some(input) = &m.source {
-      parts.push(m.label(input));
+      project
+        .get(input)
+        .map_or_else(|_| input.to_string(), |e| e.name.clone())
     } else {
-      parts.push("Sequence".to_owned());
-    }
-    parts.extend(usage.layers.iter().map(ToString::to_string));
-    row()
+      "Sequence".to_owned()
+    };
+    let parts = PartPath::new(project, &usage.layer_owners, &usage.layers).under(name);
+    let hint = parts.full();
+    let line = row()
       .gap_1()
-      .child(txt(parts.join("  /  "), SOFT, 11.))
+      .child(parts.line(SOFT, 11.))
       .child(space())
-      .child(mono(seconds(usage.at), DIM, 10.).flex_none())
+      .child(mono(seconds(usage.at), DIM, 10.).flex_none());
+    icons::hinted(line, (grade_key(&usage.owner, &usage.pass), index), hint)
   }
 
   pub(super) fn color_details(&self, cx: &mut Context<Self>) -> Div {
@@ -411,8 +413,8 @@ impl Review {
             .child(txt(m.label(owner), TEXT, 12.)),
         );
       if group.len() > 1 || !first.layers.is_empty() {
-        for usage in group {
-          card = card.child(self.grade_path(usage));
+        for (index, usage) in group.into_iter().enumerate() {
+          card = card.child(self.grade_path(usage, index));
         }
       }
       card = card.child(self.grade_row(owner, pass, grade, first.at, cx));

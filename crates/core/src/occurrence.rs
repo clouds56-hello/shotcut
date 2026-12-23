@@ -26,6 +26,8 @@ pub struct Occurrence {
   pub grade: Option<Id>,
   /// Layer and overlay IDs from the outside inward.
   pub layers: Vec<Id>,
+  /// Scene, shot or sequence owning each local ID in `layers`, in the same order.
+  pub layer_owners: Vec<Id>,
   /// The scene cue using this animation, counted once across all roles.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub binding: Option<Id>,
@@ -183,6 +185,11 @@ impl Occurrence {
 }
 
 impl Occurrence {
+  fn push_layer(&mut self, owner: &Id, layer: &Id) {
+    self.layers.push(layer.clone());
+    self.layer_owners.push(owner.clone());
+  }
+
   fn placed(sequence: &Id, cut: &crate::Cut) -> Self {
     Self {
       sequence: sequence.clone(),
@@ -192,6 +199,7 @@ impl Occurrence {
       binding: None,
       grade: None,
       layers: vec![],
+      layer_owners: vec![],
       span: cut.span,
       offset: Time::ZERO,
       clocks: vec![],
@@ -353,6 +361,7 @@ impl Trace<'_> {
             grade: Some(pass.clone()),
             binding: None,
             layers: vec![],
+            layer_owners: vec![],
             span: Span {
               start: Time::ZERO,
               duration,
@@ -373,6 +382,7 @@ impl Trace<'_> {
         binding: None,
         grade: None,
         layers: vec![layer.id.clone()],
+        layer_owners: vec![sequence.clone()],
         span: layer.span,
         offset: Time::ZERO,
         clocks: vec![],
@@ -393,6 +403,7 @@ impl Trace<'_> {
           binding: None,
           grade: None,
           layers: vec![],
+          layer_owners: vec![],
           span: sound.span,
           offset: sound.offset,
           clocks: vec![],
@@ -409,12 +420,18 @@ impl Trace<'_> {
     Ok(())
   }
 
-  fn layer(&mut self, item: &Occurrence, layer: &Layer, post: Option<&Id>) -> Result<(), Error> {
+  fn layer(
+    &mut self,
+    item: &Occurrence,
+    owner: &Id,
+    layer: &Layer,
+    overlay: bool,
+  ) -> Result<(), Error> {
     if let Some(mut nested) = item.intersect(layer.span)? {
-      if let Some(id) = post {
-        nested.post = Some(id.clone());
+      if overlay {
+        nested.post = Some(owner.clone());
       }
-      nested.layers.push(layer.id.clone());
+      nested.push_layer(owner, &layer.id);
       nested.enabled &= layer.visible;
       self.motion(layer.motion.as_ref(), &nested)?;
       nested.map(Time::ZERO, layer.offset, &layer.time_map)?;
@@ -449,7 +466,7 @@ impl Trace<'_> {
           }
         }
         for layer in shot.post.iter().filter_map(Effect::overlay) {
-          self.layer(&item, layer, Some(id))?;
+          self.layer(&item, id, layer, true)?;
         }
         item.map(Time::ZERO, shot.offset, &shot.time_map)?;
         self.record(&shot.source, item)?;
@@ -467,7 +484,7 @@ impl Trace<'_> {
           }
         }
         for layer in &scene.layers {
-          self.layer(&item, layer, None)?;
+          self.layer(&item, id, layer, false)?;
         }
       }
       Object::Geometry(_)
@@ -524,6 +541,7 @@ impl Project {
               shot: None,
               post: None,
               layers: vec![],
+              layer_owners: vec![],
               binding: None,
               grade: None,
               span: sound.span,
@@ -566,7 +584,7 @@ impl Project {
       for usage in uses {
         for layer in &layers {
           if let Some(mut destination) = usage.intersect(layer.span)? {
-            destination.layers.push(layer.id.clone());
+            destination.push_layer(&at.object, &layer.id);
             destination.enabled &= layer.visible;
             destination.map(Time::ZERO, layer.offset, &layer.time_map)?;
             found.push(destination);

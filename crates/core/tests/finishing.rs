@@ -126,6 +126,14 @@ fn trace_clipped_overlays_and_change_only_the_text() {
   let words = id("words");
   let list = base.occurrences(&words).unwrap();
   assert_eq!(list.len(), 5);
+  assert_eq!(list[0].layer_owners, [id("room")]);
+  assert_eq!(list[1].layer_owners, [id("first")]);
+  assert_eq!(list[2].layer_owners, [id("film")]);
+  let sign = list
+    .iter()
+    .find(|s| s.layers == [id("pip"), id("sign")])
+    .unwrap();
+  assert_eq!(sign.layer_owners, [id("last"), id("room")]);
   assert_eq!(list[0].offset, Time::seconds(1));
   assert_eq!(list[1].post, Some(id("first")));
   assert_eq!(list[2].post, Some(id("film")));
@@ -142,6 +150,7 @@ fn trace_clipped_overlays_and_change_only_the_text() {
       duration: Time::millis(1250)
     }
   );
+  assert_eq!(nested.layer_owners, [id("last"), id("first")]);
   assert_eq!(nested.offset, Time::millis(250));
   assert_eq!(
     nested.sequence_time(Time::millis(350)).unwrap(),

@@ -5,6 +5,7 @@ mod framing;
 mod history;
 mod inputs;
 mod parts;
+mod path;
 mod rig;
 mod shots;
 mod spatial;
@@ -13,6 +14,7 @@ mod usage;
 
 use super::*;
 use crate::preview::{ModelTile, Tile, TileLayer};
+use path::PartPath;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 struct Reveal {

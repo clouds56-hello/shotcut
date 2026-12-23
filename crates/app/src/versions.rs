@@ -137,6 +137,7 @@ fn destinations(a: &Project, b: &Project, change: &ComponentChange) -> Result<Ve
       u.post.clone(),
       u.grade.clone(),
       u.layers.clone(),
+      u.layer_owners.clone(),
       u.binding.clone(),
     )
   };

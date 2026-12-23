@@ -38,6 +38,7 @@ fn follow_a_static_table_through_a_join_a_nested_clip_and_the_final_pass() -> Re
   }
   let nested = uses.iter().find(|o| o.placement == id("two")).unwrap();
   assert_eq!(nested.layers, [id("pip")]);
+  assert_eq!(nested.layer_owners, [id("last")]);
   assert_eq!(nested.post, Some(id("first")));
   assert_eq!(nested.grade, Some(id("sky")));
   assert_eq!(
@@ -57,6 +58,7 @@ fn follow_a_static_table_through_a_join_a_nested_clip_and_the_final_pass() -> Re
   assert_eq!(grades[0].pass, id("sky"));
   assert_eq!(grades[0].at, at);
   assert_eq!(grades[1].layers, [id("pip")]);
+  assert_eq!(grades[1].layer_owners, nested.layer_owners);
   assert_eq!(grades[1].placement, Some(id("two")));
   assert_ne!(grades[0].at, grades[1].at);
   assert_eq!(grades[2].placement, None);

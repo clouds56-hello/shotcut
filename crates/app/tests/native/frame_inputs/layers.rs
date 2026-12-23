@@ -74,6 +74,15 @@ fn inspect_the_displayed_use_in_place_and_return_from_a_nested_camera() -> Resul
   // through the 250 ms trim of the close camera.
   let cabin = find(&same, "cabin", Some("panes"));
   assert_eq!(cabin["open"]["id"], "detail");
+  let input = &rows(&same)[cabin["row"].as_u64().unwrap() as usize];
+  let uses = app.send(json!({"op":"occurrences","id":input["id"]}))?;
+  let matching =
+    |item: &&Value| item["placement"] == "panes" && item["layers"] == json!(["ne", "cabin"]);
+  let path = uses.as_array().unwrap().iter().find(matching).unwrap();
+  assert_eq!(path["layer_owners"], json!(["windows", "crossing"]));
+  let hits = app.send(json!({"op":"locate_source","id":input["id"],"at":path["offset"]}))?;
+  let hit = hits.as_array().unwrap().iter().find(matching).unwrap();
+  assert_eq!(hit["layer_owners"], path["layer_owners"]);
   let inner_time = rows(&same)[near["row"].as_u64().unwrap() as usize]["at"].clone();
   let clip_at: Time = serde_json::from_value(inner_time)?;
   assert_eq!(cabin["open"]["at"], json!(t(250).plus(clip_at)?));

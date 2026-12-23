@@ -780,7 +780,8 @@ impl Session {
         for u in project.occurrences(&id)? {
           if let Some(sequence_at) = u.sequence_time(at)? {
             hits.push(json!({"sequence":u.sequence,"placement":u.placement,
-              "shot":u.shot,"layers":u.layers,"post":u.post,"binding":u.binding,"enabled":u.enabled,
+              "shot":u.shot,"layers":u.layers,"layer_owners":u.layer_owners,
+              "post":u.post,"binding":u.binding,"enabled":u.enabled,
               "at":sequence_at,"input":u.input_time(sequence_at)?}));
           }
         }

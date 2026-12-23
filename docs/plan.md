@@ -1335,3 +1335,9 @@ V1 used the monitor time for camera values and nearby keys. In V2 the [displayed
 The V1 observer kept a compact numeric camera reading and offered more detail on hover. Its inspector refitted an expanded section once when the layout changed. Keep these two behaviors for V2 layers. Compare [authored, animated and scene coordinates](../crates/app/src/ui/panels/rig/pose.rs) in fixed rows. Use the existing pose solver and the displayed snapshot. Show the final center alongside the actual guide on a tilted surface. Switching between Camera, Canvas and Scene should keep the selected row visible unless the reviewer has scrolled away.
 
 [Watch a parent move](../crates/app/tests/native/parts.rs) with a fixed helmet. Only the scene position should change. [Follow a marked surface](../crates/app/tests/native/trails/point.rs) through all three views, hiding and restoring its guide. [Check the Z scale](../crates/app/tests/native/spatial.rs) on a model and a nested scene and keep the material and map accessible on a panel. Verify a real composition at both widths, including temporary spacing and an oblique observer angle.
+
+### Trace reused parts across shots
+
+From a visible layer, inspect a nested composition and its input, find the other shots that use it and return to the original frame. Check two layers with the same local ID in different scenes, a clip filmed through another shot and a screen overlay. A narrow inspector must still identify the leaf part. Verify the name on each side of a change, the shot number on each placement and the exact source time when available. Navigation must preserve the parked sequence and comparison on return and leave both files untouched.
+
+V1 distinguished a reusable input from the display name of its local use. V2 resolves the name of each step from its owning object in the viewed revision. The route is derived during traversal, with no saved index or duplicated names.

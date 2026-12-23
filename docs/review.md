@@ -122,7 +122,7 @@ Select a library source for its own scrubber. Clip notes mark the local time. Se
 
 While you inspect a source, look above the Shots track. The back arrow returns to the parked sequence time. The button with a shot number takes the frame you are looking at to its place in the cut. The displayed timecode uses the sequence frame rate. Inside a freeze it keeps your parked time if the same frame is already there. **Middle** means a still with no clock of its own. In an overlap the button selects the shot that uses the input.
 
-A source can appear twice, even as two layers in one shot. Click the match count to open **Used in project** at the first match. Look for the shot numbers in mint. Other sequences, disabled layers and time ranges outside the selected frame remain available in the inspector. Only matching uses in the current sequence get a shortcut.
+A source can appear twice, even as two layers in one shot. Click the match count to open **Used in project** at the first match. Every shot placement shows its number. Mint marks a match in this sequence. Read the named parts from the outer layer to the input. In a narrow inspector, hover over the link to see the entire path. Other sequences, disabled layers and time ranges outside the selected frame remain available in the inspector. Only matching uses in the current sequence get a shortcut.
 
 In a narrow A/B view, **v7** means revision 7. Hover the letter or the name for the full identity. A filmed selection shows the shot time above the image. Its own clock stays below. When space is tight, hover the time to check camera zoom.
 

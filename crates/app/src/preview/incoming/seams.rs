@@ -122,6 +122,7 @@ mod tests {
       grade: None,
       binding: None,
       layers: vec![],
+      layer_owners: vec![],
       enabled: true,
       span: Span {
         start: ms(101),
