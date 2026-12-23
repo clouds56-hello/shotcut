@@ -1,7 +1,7 @@
 //! Layer order and disclosures belong to this workstation. The scene and
 //! its poses retain their own stable layer identities and draw order.
 use super::*;
-use review_core::{ScenePart, SceneParts};
+use review_core::{ScenePart, SceneParts, Stage};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -14,6 +14,43 @@ struct Disclosure {
   stack: bool,
   open: BTreeSet<Id>,
   bindings: BTreeSet<Id>,
+}
+
+/// A placed input has a half-open span. Inspect the nearest usable pose
+/// outside that span without making the placement active in the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerEdge {
+  Entry,
+  Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerSample {
+  pub at: Time,
+  pub local: Time,
+  pub edge: Option<LayerEdge>,
+}
+
+impl LayerSample {
+  pub fn new(span: review_core::Span, at: Time, step: Time) -> Self {
+    let (at, edge) = if at < span.start {
+      (span.start, Some(LayerEdge::Entry))
+    } else if let Ok(end) = span.end()
+      && at >= end
+    {
+      (
+        last_frame_before(end, step).max(span.start),
+        Some(LayerEdge::Exit),
+      )
+    } else {
+      (at, None)
+    };
+    Self {
+      at,
+      local: at.sample_since(span.start).unwrap_or_default(),
+      edge,
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -36,9 +73,8 @@ pub struct PartRow<'a> {
   pub folded: Option<&'a Id>,
 }
 
-/// Keep the leading group fixed during playback. A photographed caption
-/// may itself be a scene. Public or placed controls distinguish reusable
-/// performances without relying on names, file types or the current time.
+/// A photographed caption may itself be a scene. Public or placed controls
+/// distinguish reusable performances without guessing from names or files.
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 enum InputGroup {
   Controlled,
@@ -64,7 +100,7 @@ impl InputGroup {
     }
   }
 
-  fn leading(project: &Project, parts: SceneParts<'_>) -> Option<Self> {
+  fn leading(project: &Project, scene: &Id, parts: SceneParts<'_>) -> Option<Self> {
     if parts.grouped() {
       return None;
     }
@@ -79,13 +115,20 @@ impl InputGroup {
         break;
       }
     }
+    // Even identical instances can take turns. Offer the stack switch
+    // when the grouped view can differ from the authored layer order.
+    if !mixed && best != Self::Other {
+      let layers = &project.get(scene).ok()?.object.stage()?.layers;
+      mixed = layers
+        .windows(2)
+        .any(|pair| pair[0].span != pair[1].span || pair[0].visible != pair[1].visible);
+    }
     mixed.then_some(best)
   }
 }
 
 impl<'a> PartList<'a> {
   /// A single nested scene still deserves space above finishing controls.
-  /// Only dissimilar inputs need a view order separate from the layer stack.
   pub fn composed(self, project: &Project) -> bool {
     self.mixed()
       || self
@@ -98,8 +141,27 @@ impl<'a> PartList<'a> {
     self.leading.is_some()
   }
 
-  pub fn leading_input(self, project: &Project, source: &Id) -> bool {
-    self.leading == Some(InputGroup::of(project, source))
+  /// Rank the groups at the displayed scene time. The preview mask and
+  /// fades must never move a row while someone is toggling its eye.
+  pub fn input_rows(self, project: &Project, stage: &Stage, at: Time) -> (Vec<usize>, Vec<usize>) {
+    debug_assert!(self.tree && self.mixed());
+    let (mut cast, mut scenes, mut pictures, mut later) = (vec![], vec![], vec![], vec![]);
+    for (i, layer) in stage.layers.iter().enumerate().rev() {
+      if !layer.visible || !matches!(layer.span.local(at), Ok(Some(_))) {
+        later.push(i);
+        continue;
+      }
+      match InputGroup::of(project, &layer.source) {
+        InputGroup::Controlled => cast.push(i),
+        InputGroup::Scene => scenes.push(i),
+        InputGroup::Other => pictures.push(i),
+      }
+    }
+    let mut groups = [cast, scenes, pictures, later]
+      .into_iter()
+      .filter(|g| !g.is_empty());
+    let first = groups.next().unwrap_or_default();
+    (first, groups.flatten().collect())
   }
 
   pub fn stage_layers(project: &Project, source: &Id) -> Option<usize> {
@@ -149,7 +211,7 @@ impl PartNavigation {
       state
         .bindings
         .retain(|b| parts.bindings().iter().any(|item| item.id == *b));
-      if !parts.grouped() && InputGroup::leading(p, parts).is_none() {
+      if !parts.grouped() && InputGroup::leading(p, id, parts).is_none() {
         state.stack = false;
       }
       state.stack || !state.open.is_empty() || !state.bindings.is_empty()
@@ -233,7 +295,7 @@ impl Model {
   ) -> Option<PartList<'a>> {
     let parts = project.scene_parts(scene).ok()?;
     let state = self.navigation.parts.0.get(scene);
-    let leading = InputGroup::leading(project, parts);
+    let leading = InputGroup::leading(project, scene, parts);
     let grouped = parts.grouped() || leading.is_some();
     let tree = grouped && !state.is_some_and(|s| s.stack);
     let selected = self
@@ -312,7 +374,7 @@ impl Model {
     ensure!(
       self.inspected_scene() == Some(&scene)
         && self.part_list(&scene).is_some_and(|list| list.grouped),
-      "inspect a scene with attachments or a mix of scenes and other layers"
+      "inspect a scene with attachments, different inputs or staggered scenes"
     );
     self.navigation.parts.0.entry(scene).or_default().stack = !enabled;
     if enabled {
@@ -385,4 +447,36 @@ pub fn part_name(project: &Project, scene: &Id, layer: &Id) -> String {
       || layer.to_string(),
       |part| part_label(project, layer, part.source, part.name),
     )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use review_core::Span;
+
+  #[test]
+  fn layer_boundaries_remain_inside_short_and_offset_placements() {
+    let grid = Time::new(1, 24).unwrap();
+    let span = Span {
+      start: Time::millis(10),
+      duration: Time::millis(990),
+    };
+    let read = |time| LayerSample::new(span, Time::millis(time), grid);
+    assert_eq!(read(9).edge, Some(LayerEdge::Entry));
+    assert_eq!(read(9).at, span.start);
+    assert_eq!(read(10).edge, None);
+    assert_eq!(read(999).local, Time::millis(989));
+    assert_eq!(read(1000).edge, Some(LayerEdge::Exit));
+    assert_eq!(read(1000).at, grid.times(23).unwrap());
+    assert_eq!(read(1300), read(1000));
+    let end = Time::millis(1500);
+    let narrow = Span {
+      start: Time::millis(5),
+      duration: Time::millis(1),
+    };
+    let sample = LayerSample::new(narrow, end, grid);
+    assert_eq!(sample.at, narrow.start);
+    assert_eq!(sample.local, Time::ZERO);
+    assert_eq!(sample.edge, Some(LayerEdge::Exit));
+  }
 }

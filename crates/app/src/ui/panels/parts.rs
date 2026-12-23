@@ -21,7 +21,7 @@ impl Review {
       if tree {
         "Show layers in stack order"
       } else if list.mixed() {
-        "Show controlled scenes and groups first"
+        "Show current characters and scenes first"
       } else {
         "Group parts by attachment"
       },

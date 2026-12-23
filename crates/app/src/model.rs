@@ -15,7 +15,7 @@ pub use comparison::{Alignment, Gap};
 pub(crate) use comparison::{CameraPair, CameraReturn, ShotReturn};
 pub(crate) use navigation::PictureClock;
 pub use navigation::{Navigation, Viewpoints};
-pub use parts::{MotionPoint, PartList, PartRow, part_label, part_name};
+pub use parts::{LayerEdge, LayerSample, MotionPoint, PartList, PartRow, part_label, part_name};
 pub use ranges::{Occurrences, UseTarget, UseTime};
 use review_core::{
   Content, Cut, Effect, Frame, Id, MediaKind, Object, Picture, Project, ResolvedEffect, Time,

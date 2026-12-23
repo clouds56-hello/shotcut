@@ -661,3 +661,119 @@ fn show_an_only_scene_before_finishing_controls_without_a_stack_switch() -> Resu
   assert_eq!(files, documents(&project)?);
   app.quit()
 }
+
+#[test]
+fn find_the_current_scene_when_the_cast_leaves_the_frame() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("layer-entrances", 860, 588)?;
+  let start = app.ready()?;
+  let size = json!({"width":1600,"height":900});
+  let duration = Time::millis(2500);
+  let placed = |id: &str, source: &str, from: u64, ms: u64| {
+    json!({
+      "id":id,"source":source,"transform":size,
+      "span":{"start":Time::millis(from),"duration":Time::millis(ms)}
+    })
+  };
+  let mut off = placed("unused", "crossing", 0, 2500);
+  off["visible"] = json!(false);
+  let edit = app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"create","id":"handoff","name":"Entrance","object":{
+      "kind":"scene_2d","size":size,"duration":duration,"layers":[
+        placed("light","crossing",1000,1000),
+        placed("first","crossing",0,1000),
+        placed("second","crossing",0,1000),
+        placed("third","crossing",0,1000),
+        off,
+        placed("floor","forest",0,2300)
+      ]}},
+    {"op":"replace","id":"opening","object":{
+      "kind":"shot","size":size,"source":"handoff","duration":duration}}
+  ]}))?;
+  app.wait(|v| v["ready"] == true && v["token"] == edit["token"])?;
+  let before = documents(&project)?;
+  let at = |ms: u64, name: &str| -> Result<Value> {
+    app.send(seek(ms, 1000))?;
+    let v = app.capture_layout(name)?;
+    assert_eq!(v["at"], json!(Time::millis(ms)));
+    assert_eq!(v["token"], edit["token"]);
+    Ok(v)
+  };
+  let first = |v: &Value, id: &str| {
+    let links = &v["inspector_rows"]["links"];
+    let y = links[format!("pose-handoff-{id}")][1]
+      .as_f64()
+      .expect("current layer above fold");
+    for other in ["light", "first", "second", "third", "unused", "floor"] {
+      if let Some(next) = links[format!("pose-handoff-{other}")][1].as_f64() {
+        assert!(y <= next, "{other} is above {id}");
+      }
+    }
+  };
+  let late = at(1000, "arrival")?;
+  first(&late, "light");
+  assert_eq!(late["layer_browser"]["shown"], 6);
+  first(&app.click_control("eye-handoff-light")?, "light");
+  first(&app.click_control("eye-handoff-light")?, "light");
+  let opened = app.click_control("portrait-light")?;
+  assert_eq!(opened["source"], "crossing");
+  assert_eq!(opened["at"], json!(Time::ZERO));
+  app.send(json!({"op":"source_back"}))?;
+  first(&app.capture_layout("returned")?, "light");
+  first(&app.click_control("layer-tree")?, "floor");
+  first(&app.click_control("layer-tree")?, "light");
+  first(&at(500, "earlier")?, "third");
+  first(&at(2000, "only-floor")?, "floor");
+  let gap = at(2400, "after-exit")?;
+  assert_eq!(gap["layer_browser"]["shown"], 6);
+  assert_eq!(documents(&project)?, before);
+  app.quit()
+}
+
+#[test]
+fn read_a_placed_pose_before_entry_and_after_exit_without_moving_the_cut() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("held-controls", 860, 588)?;
+  let start = app.ready()?;
+  let duration = Time::millis(2500);
+  let size = json!({"width":1600,"height":900});
+  let changed=app.send(json!({"op":"apply","token":start["token"],"edits":[
+    {"op":"set_rig","id":"crossing","rig":{"morphs":[
+      {"id":"hide","keys":[{"at":Time::ZERO,"value":0}],"control":{"min":0,"max":1},"opacity_targets":{"cabin":-1}}
+    ]}},
+    {"op":"create","id":"visits","name":"Two visits","object":{
+      "kind":"scene_2d","size":size,"duration":duration,"layers":[
+       {"id":"early","source":"crossing","transform":size,"span":{"start":Time::ZERO,"duration":Time::millis(500)}},
+       {"id":"late","source":"crossing","transform":size,"span":{"start":Time::millis(500),"duration":Time::millis(1000)},
+        "offset":Time::millis(250),"controls":{"scene":"crossing","values":{"hide":{"keys":[
+          {"at":Time::ZERO,"value":0.25},{"at":Time::millis(950),"value":1.0}
+        ]}}}}
+      ]}},
+    {"op":"replace","id":"opening","object":{"kind":"shot","size":size,"duration":duration,"source":"visits"}}
+  ]}))?;
+  app.wait(|v| v["ready"] == true && v["token"] == changed["token"])?;
+  let before = documents(&project)?;
+  app.send(seek(1, 1))?;
+  let selected = app.click_control("pose-visits-late")?;
+  assert_eq!(selected["layer_browser"]["tree"], true);
+  let read = |t: u64, name: &str, target: Time| -> Result<Value> {
+    app.send(seek(t, 4))?;
+    let v = app.capture_layout(name)?;
+    let links = &v["inspector_rows"]["links"];
+    assert!(links["control-source-visits-late"].is_array());
+    let input = app.click_control("portrait-late")?;
+    assert_eq!(input["at"], json!(target));
+    assert_eq!(input["source"], "crossing");
+    assert_eq!(input["performance"]["link"]["layer"], "late");
+    app.send(json!({"op":"source_back"}))?;
+    let returned = app.ready()?;
+    assert_eq!(returned["at"], v["at"]);
+    assert_eq!(returned["token"], changed["token"]);
+    Ok(links["portrait-late"].clone())
+  };
+  let entry = read(1, "before", Time::millis(250))?;
+  let exit = read(8, "after", Time::new(29, 24)?)?;
+  assert_eq!(entry, exit);
+  assert_eq!(documents(&project)?, before);
+  app.quit()
+}

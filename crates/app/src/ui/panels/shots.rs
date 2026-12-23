@@ -1,12 +1,12 @@
 use super::switches::LayerButtons;
 use super::*;
-use crate::model::PartList;
+use crate::model::{LayerEdge, LayerSample, PartList};
 use review_core::{Content, Effect, Layer, Motion, Picture, Projection};
 
 struct LayerRow<'a> {
   owner: &'a Id,
   layer: &'a Layer,
-  local: Option<Time>,
+  clock: LayerSample,
   z: Option<f64>,
   opacity: f64,
   focus: Option<String>,
@@ -111,6 +111,7 @@ impl Review {
     let draw = |i: usize, part: Option<crate::model::PartRow<'_>>, cx: &mut Context<Self>| {
       let layer = &s.layers[i];
       let sample = &pose.layers[i];
+      let clock = LayerSample::new(layer.span, at, m.step());
       let expanded = m
         .expanded_layer
         .as_ref()
@@ -123,7 +124,7 @@ impl Review {
           owner: scene,
           buttons: LayerButtons::new(scene, layer, members, &mask),
           layer,
-          local: sample.local,
+          clock,
           tree: part.map(|p| (at, p.part.descendants)),
           z: Some(sample.world.z),
           opacity: sample.opacity,
@@ -159,9 +160,7 @@ impl Review {
         let spatial = illumination
           .and_then(|_| project.get(&layer.source).ok())
           .map(|e| &e.object);
-        let input_at = layer
-          .timing(sample.local.unwrap_or_default())
-          .map_or(layer.offset, |t| t.input);
+        let input_at = layer.timing(clock.local).map_or(layer.offset, |t| t.input);
         let mut readout = column()
           .flex_none()
           .child(opacity_field(layer.opacity, sample.opacity));
@@ -193,7 +192,7 @@ impl Review {
             .when(members.is_some(), |c| {
               c.child(LayerButtons::new(scene, layer, None, &mask).root(self, cx))
             })
-            .children(self.instance_controls(scene, &layer.id, at, cx))
+            .children(self.instance_controls(scene, &layer.id, clock, cx))
             .child(self.trace_control("layer-surface", readout))
             .when_some(spatial, |c, input| {
               c.child(self.instance_input(layer, input, input_at, cx))
@@ -211,18 +210,23 @@ impl Review {
       }
     };
     body = if list.tree && list.mixed() {
-      let (nested, remaining): (Vec<_>, Vec<_>) = (0..s.layers.len())
-        .rev()
-        .partition(|&i| list.leading_input(project, &s.layers[i].source));
+      let expanded = m
+        .expanded_layer
+        .as_ref()
+        .is_some_and(|(owner, _)| owner == scene);
+      let order_time = self.detail_scroll().order_time(scene, at, expanded);
+      let (primary, remaining) = list.input_rows(project, s, order_time);
       body
-        .children(nested.into_iter().map(|i| draw(i, None, cx)))
-        .child(
-          row()
-            .h(px(23.))
-            .gap_1()
-            .child(txt("Other layers", SOFT, 11.))
-            .child(div().flex_1().h(px(1.)).bg(rgb(EDGE))),
-        )
+        .children(primary.into_iter().map(|i| draw(i, None, cx)))
+        .when(!remaining.is_empty(), |body| {
+          body.child(
+            row()
+              .h(px(23.))
+              .gap_1()
+              .child(txt("Other layers", SOFT, 11.))
+              .child(div().flex_1().h(px(1.)).bg(rgb(EDGE))),
+          )
+        })
         .children(remaining.into_iter().map(|i| draw(i, None, cx)))
     } else if list.tree {
       body.children(
@@ -304,26 +308,23 @@ impl Review {
           post_value("Gaussian blur", sigma, format!("{:.2} px", sigma.at(at)))
         }
         Effect::Overlay { layer } => {
+          let clock = LayerSample::new(layer.span, at, self.model.step());
           let line = self.layer_row(
             LayerRow {
               owner,
               buttons: LayerButtons::new(owner, layer, None, &mask),
               layer,
-              local: layer.span.local(at).ok().flatten(),
+              clock,
               z: None,
-              opacity: layer
-                .span
-                .local(at)
-                .ok()
-                .flatten()
-                .and_then(|local| project.layer_at(layer, local).ok())
+              opacity: project
+                .layer_at(layer, clock.local)
                 .map_or(layer.opacity, |(_, value, _)| value),
               focus: None,
               tree: None,
             },
             cx,
           );
-          if let Some(controls) = self.instance_controls(owner, &layer.id, at, cx) {
+          if let Some(controls) = self.instance_controls(owner, &layer.id, clock, cx) {
             column().flex_none().child(line).child(controls)
           } else {
             line
@@ -339,7 +340,7 @@ impl Review {
     let LayerRow {
       owner,
       layer,
-      local,
+      clock,
       z,
       opacity,
       focus,
@@ -370,8 +371,8 @@ impl Review {
       layer.name.clone().unwrap_or_else(|| name.clone())
     };
     let source = layer.source.clone();
-    let active = layer.visible && local.is_some();
-    let timing = local.and_then(|t| layer.timing(t).ok());
+    let active = layer.visible && clock.edge.is_none();
+    let timing = layer.timing(clock.local).ok();
     let source_time = timing.map_or(layer.offset, |t| t.input);
     let mapped = !layer.time_map.is_empty();
     let opened = m.expanded_layer.as_ref() == Some(&key);
@@ -389,14 +390,12 @@ impl Review {
         },
         |value| format!("Z {}", monitor::signed_z(value)),
       )
-    } else if layer.visible {
-      if z.is_some() {
-        "Out of range".into()
-      } else {
-        format!("At {}", seconds(layer.span.start))
-      }
-    } else {
+    } else if !layer.visible {
       "Disabled".into()
+    } else if clock.edge == Some(LayerEdge::Entry) {
+      format!("From {}", seconds(layer.span.start))
+    } else {
+      format!("To {}", seconds(layer.span.end().unwrap_or(clock.at)))
     };
     let readout = row()
       .gap_1()
@@ -419,7 +418,7 @@ impl Review {
         el.child(Icon::Animation.draw(MINT, 11.))
       })
       .when_some(
-        timing.filter(|_| mapped && !opened && z.is_some()),
+        timing.filter(|_| active && mapped && !opened && z.is_some()),
         |el, t| el.child(mono(retime::label(t), AMBER, 10.)),
       );
     let (readout, annotation) = match focus {
@@ -434,22 +433,19 @@ impl Review {
       ),
       None => (Some(readout), None),
     };
-    let driven = layer.controls.is_some() && local.is_some() && !m.reference_only();
-    let driver = local
-      .filter(|_| driven)
-      .and_then(|t| layer.span.start.sample_plus(t).ok());
+    let driven = layer.controls.is_some() && !m.reference_only();
     let photographed = nested.and_then(|_| {
       let scene = project.input_scene(&source)?;
       (scene != &source).then_some(scene)
     });
     let open = |inside: Option<&Id>| {
-      if let Some(at) = driver {
+      if driven {
         Action::InspectPerformance {
           owner: owner.clone(),
           layer: layer.id.clone(),
           source: source.clone(),
           inside: inside.cloned(),
-          at,
+          at: clock.at,
         }
       } else {
         let at = inside
@@ -490,18 +486,9 @@ impl Review {
     } else if nested.is_some() {
       // Sample the entire placed scene, including its control overrides,
       // without cropping to the shot. Disabled inputs remain inspectable.
-      if let Some(at) = local.and_then(|t| layer.span.start.sample_plus(t).ok()) {
-        self.detail_tile(Tile::branch(owner, &layer.id, at), 48., 48.)
-      } else {
-        self.inspector_thumbnail(photographed.unwrap_or(&layer.source), 48., 48.)
-      }
+      self.detail_tile(Tile::branch(owner, &layer.id, clock.at), 48., 48.)
     } else if let Some(model) = ModelTile::for_layer(project, owner, layer) {
-      let at = layer
-        .span
-        .start
-        .sample_plus(local.unwrap_or_default())
-        .unwrap_or(layer.span.start);
-      self.detail_tile(model.tile(false, at), 34., 22.)
+      self.detail_tile(model.tile(false, clock.at), 34., 22.)
     } else if show_input {
       self.sample_thumbnail(&layer.source, source_time, 34., 22.)
     } else {
@@ -532,9 +519,13 @@ impl Review {
     } else {
       format!("Open {name}")
     };
-    let tip = match nested {
-      Some(_) if active && opacity < 1. => format!("{tip} · {}", placement_opacity(opacity)),
-      _ => tip,
+    let tip = match clock.edge {
+      Some(LayerEdge::Entry) => format!("{tip} · Entry at {}", seconds(clock.at)),
+      Some(LayerEdge::Exit) => format!("{tip} · Last sample at {}", seconds(clock.at)),
+      None if nested.is_some() && active && opacity < 1. => {
+        format!("{tip} · {}", placement_opacity(opacity))
+      }
+      None => tip,
     };
     let input = open(photographed);
     line = line.child(
@@ -602,7 +593,7 @@ impl Review {
           false,
           Action::InspectInput {
             id: id.clone(),
-            at: local.unwrap_or_default(),
+            at: clock.local,
           },
         )
         .size(px(23.)),
@@ -649,13 +640,13 @@ impl Review {
     };
     if mapped
       && (opened || z.is_none())
-      && let (Some(at), Some(timing)) = (local, timing)
+      && let Some(timing) = timing
     {
       column()
         .flex_none()
         .gap_1()
         .child(line)
-        .child(self.speed_readout(owner, Some(layer), at, timing, cx))
+        .child(self.speed_readout(owner, Some(layer), clock.local, timing, cx))
     } else {
       line
     }

@@ -29,12 +29,33 @@ struct Reveal {
 pub struct InspectorScroll {
   handle: gpui::ScrollHandle,
   defer_reveal: bool,
+  order: Rc<RefCell<LayerOrder>>,
   selected_top: Rc<std::cell::Cell<Option<Pixels>>>,
   requested: Rc<RefCell<Option<Reveal>>>,
   pub(super) camera_details: Rc<std::cell::Cell<Option<bool>>>,
 }
 
+/// Only the order is held. Poses, thumbnails and time labels still follow
+/// the picture, including when the selected actor has left the frame.
+#[derive(Default)]
+struct LayerOrder {
+  anchor: Option<(Id, Time)>,
+  pointing: bool,
+}
+
 impl InspectorScroll {
+  fn order_time(&self, scene: &Id, at: Time, expanded: bool) -> Time {
+    let mut order = self.order.borrow_mut();
+    if (expanded || order.pointing || self.handle.offset().y < px(-0.5))
+      && let Some((owner, time)) = &order.anchor
+      && owner == scene
+    {
+      return *time;
+    }
+    order.anchor = Some((scene.clone(), at));
+    at
+  }
+
   pub fn following_selection(&self) -> bool {
     self.selected_top.get().is_some()
   }
@@ -545,7 +566,7 @@ impl Review {
       .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)))
   }
 
-  pub(super) fn inspector(&self, width: f32, cx: &mut Context<Self>) -> Div {
+  pub(super) fn inspector(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
     let mut head = row()
       .flex_none()
       .h(px(45.))
@@ -630,7 +651,10 @@ impl Review {
       return frame.child(self.exports_panel(cx));
     }
     if self.active_panel() == Panel::Picture {
-      self.detail_scroll().selected_top.set(None);
+      let scroll = self.detail_scroll();
+      scroll.selected_top.set(None);
+      scroll.order.borrow_mut().pointing =
+        window.is_window_hovered() && scroll.handle.bounds().contains(&window.mouse_position());
     }
     let (key, body) = if self.coloring() {
       (self.detail_key(), self.color_details(cx))
@@ -648,6 +672,10 @@ impl Review {
         .flex_1()
         .id(key)
         .overflow_y_scroll()
+        .when(self.active_panel() == Panel::Picture, |el| {
+          // A paused picture can acquire a new order as the pointer leaves.
+          el.on_mouse_exit(cx.listener(|_, _, _, cx| cx.notify()))
+        })
         .when(
           matches!(self.active_panel(), Panel::Picture | Panel::Color),
           |el| el.track_scroll(&self.detail_scroll().handle),

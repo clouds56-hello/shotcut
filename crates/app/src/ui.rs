@@ -653,7 +653,7 @@ impl Render for Review {
     }
     split = split.child(self.monitor(left, w - left - right, cx));
     if self.inspector_visible() {
-      split = split.child(self.inspector(right, cx));
+      split = split.child(self.inspector(right, window, cx));
     }
     let error = self
       .document_error

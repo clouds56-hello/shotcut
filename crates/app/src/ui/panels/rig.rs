@@ -1,6 +1,7 @@
 //! Local channels, scene relationships and their solved result are
 //! different quantities. Show all three without editing the document.
 use super::*;
+use crate::model::{LayerEdge, LayerSample};
 mod pose;
 use review_core::{
   BindingMode, Constraint, LayerPose, LinkKind, Motion, ScenePose, Stage, Transform,
@@ -60,14 +61,19 @@ impl Review {
     &self,
     owner: &Id,
     layer: &Id,
-    at: Time,
+    clock: LayerSample,
     cx: &mut Context<Self>,
   ) -> Option<Div> {
     let project = self.preview.shown_project(&self.model);
-    let sample = project.layer_controls(owner, layer, at).ok()??;
+    let sample = project.layer_controls(owner, layer, clock.at).ok()??;
     if sample.controls.is_empty() {
       return None;
     }
+    let (title, color) = match clock.edge {
+      None => ("Scene controls", SOFT),
+      Some(LayerEdge::Entry) => ("At entry", AMBER),
+      Some(LayerEdge::Exit) => ("At exit", AMBER),
+    };
     let name = crate::model::label_in(project, &sample.scene);
     let key = format!("control-source-{owner}-{layer}");
     let action = Action::InspectInput {
@@ -103,7 +109,7 @@ impl Review {
       .child(self.trace_control(key, div().w_full().child(link)))
       .child(
         row()
-          .child(txt("Scene controls", SOFT, 10.5))
+          .child(txt(title, color, 10.5))
           .child(space())
           .child(txt("Default", DIM, 10.).w(px(49.)).flex_none().text_right())
           .child(txt("Here", SOFT, 10.).w(px(49.)).flex_none().text_right()),

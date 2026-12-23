@@ -675,7 +675,9 @@ The native viewer can open the same hierarchy on an inspected scene. These reque
 {"op":"layer_details","scene":"downhill","layer":"lead-glove"}
 ```
 
-`layer_details` opens the path to the part even through folded branches. Set `layer_tree.enabled` to false to see the entire stack. `view.layer_browser` reports the open branches and bindings, row counts and the selected root. A scene with no groups or bindings has no browser state.
+`layer_details` opens the path to the part even through folded branches. Set `layer_tree.enabled` to false to see the entire stack. `view.layer_browser` reports the open branches and bindings, row counts and the selected root. A scene with no groups or bindings has no browser state. A grouped view is also available when several placements of one scene enter at different times.
+
+The grouped list gives priority to inputs in range on the displayed scene clock. `scenes_first` and `controls_first` describe the grouping preference. They do not describe the visibility of a specific layer. Use IDs from `parts` and the evaluated time from `pose` for an exact selection. Inspector thumbnails and instance controls can hold the entry or last in-range sample outside the placement. This is a viewing aid. It does not change the half-open span, the result of `frame_inputs` or the time accepted by `layer_controls`.
 
 ### Check a group in the monitor and on the timeline
 
