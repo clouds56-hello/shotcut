@@ -903,7 +903,7 @@ Use `{"op":"set_text","id":"route","text":"Last descent"}` inside the next edit 
 
 ### Animate a pass on its own clock
 
-In a simple pass, `sigma`, `stops` and `amount` accept a constant or an object with `keys`. A named grade can include one curve per scalar property. The supported properties are `exposure`, `temperature`, `tint`, `shadows`, `highlights`, `glow`, `contrast`, `pivot` and `saturation`. Grade and LUT mix amounts remain fixed. To hold a constant instead, remove that property from `curves` and supply the desired base value.
+In a simple pass, `sigma`, `stops` and `amount` accept a constant or an object with `keys`. A named grade can include one curve per scalar property. The supported properties are `amount`, `exposure`, `temperature`, `tint`, `shadows`, `highlights`, `glow`, `contrast`, `pivot` and `saturation`. An `amount` curve mixes the entire grade from 0 to 1 on its local clock. The separate `lut.amount` controls the table inside that grade and stays constant. To hold a constant instead, remove that property from `curves` and supply the desired base value.
 
 For a shot lasting at least one second, these edits soften the opening and bring the light up before the rest of the stack.
 
@@ -914,6 +914,10 @@ For a shot lasting at least one second, these edits soften the opening and bring
     {"at":{"ticks":1,"scale":1},"value":0}
   ]}}},
   {"op":"insert_post","id":"wide","index":1,"effect":{"kind":"grade","id":"rise","grade":{"curves":[
+    {"property":"amount","keys":[
+      {"at":{"ticks":0,"scale":1},"value":0},
+      {"at":{"ticks":1,"scale":2},"value":1,"easing":"hold"}
+    ]},
     {"property":"exposure","keys":[
       {"at":{"ticks":0,"scale":1},"value":-1},
       {"at":{"ticks":1,"scale":1},"value":0}
@@ -963,7 +967,7 @@ Pass exactly one of `sequence` and `source` to `color_at`. The result contains `
 
 The same Color button and `compare_grade` request work on a selected shot, filmed clip or sequence. They enter Camera on the current input. The parked sequence keeps its view. Changing inputs or switching out of Camera ends the temporary pair. For a selected input, choose a pass belonging to that shot or one of its nested pictures.
 
-Each occurrence includes the owner, pass, local time, placement, layer path, optional table ID and neutral flag. A filmed clip can use a grade twice at different times. Resolve each ID against its owner's `post` list. The trace follows the render graph, including branches that may be occluded by other pixels. It excludes zero-weight incoming shots. Use `occurrences` on the table to see its authored intervals in every sequence, including disabled uses. The `grade` field names the pass and `post` identifies the owner. The static table has input time zero.
+Each occurrence includes the owner, pass, local time, placement, layer path, optional table ID, effective `amount` and neutral flag. The viewer reports zero when a pass is bypassed. A zero sample skips the table read and preserves its reference. A filmed clip can use a grade twice at different times. Resolve each ID against its owner's `post` list. The trace follows the render graph, including branches that may be occluded by other pixels. It excludes zero-weight incoming shots. Use `occurrences` on the table to see its authored intervals in every sequence, including disabled uses. The `grade` field names the pass and `post` identifies the owner. The static table has input time zero.
 
 ```json
 {

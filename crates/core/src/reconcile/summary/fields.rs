@@ -193,7 +193,11 @@ pub(in crate::reconcile) fn grade(all: [&Grade; 3], value: &Grade) -> String {
         });
         let changes = curve_changes(keys, &curve.keys);
         if !changes.is_empty() {
-          details.push(format!("{:?} · {changes}", curve.property));
+          if curve.property == crate::GradeProperty::Amount {
+            details.push(format!("Mix · {changes}"));
+          } else {
+            details.push(format!("{:?} · {changes}", curve.property));
+          }
         }
       }
       if details.is_empty() {

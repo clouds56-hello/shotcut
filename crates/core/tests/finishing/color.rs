@@ -352,3 +352,69 @@ fn input_grades_keep_the_trimmed_clock_and_exclude_the_parked_sequence() -> Resu
   assert_eq!(nested[0].at, uses[0].at);
   Ok(())
 }
+
+#[test]
+fn a_mix_curve_controls_table_use_at_each_clock() -> Result<(), Error> {
+  let base = project();
+  let film = id("film");
+  let table = id("table");
+  let change = |owner: &str, pass: &str, amount: f64, keys: serde_json::Value| {
+    json!({
+      "op":"set_grade","id":owner,"pass":pass,"grade":{
+        "amount":amount,"exposure":-1,"lut":{"source":"table","amount":0.5},
+        "curves":[{"property":"amount","keys":keys}]
+      }
+    })
+  };
+  let rise = json!([
+    {"at":Time::ZERO,"value":0,"easing":"hold"},
+    {"at":Time::seconds(1),"value":0},
+    {"at":Time::seconds(2),"value":1}
+  ]);
+  let off = json!([{"at":Time::ZERO,"value":0}]);
+  let p = base.edit(&batch(json!([
+    change("first", "sky", 0., rise),
+    change("film", "print", 1., off)
+  ])))?;
+  let uses = p.occurrences(&table)?;
+  assert_eq!(uses.len(), 3);
+  assert!(
+    uses
+      .iter()
+      .all(|u| u.enabled == (u.grade == Some(id("sky"))))
+  );
+  let sky = p.get(&id("first"))?.object.grade(&id("sky")).unwrap();
+  assert!(!sky.neutral() && sky.active_table().is_some());
+  let print = p.get(&film)?.object.grade(&id("print")).unwrap();
+  assert!(print.neutral() && print.active_table().is_none());
+  for (time, amount) in [(0, 0.), (1000, 0.), (1500, 0.5), (2000, 1.)] {
+    let pic = p.picture(&id("first"), Time::millis(time))?;
+    let (_, pass) = pic.post[1].grade().unwrap();
+    assert_eq!(pass.amount, amount);
+    assert_eq!(pass.lut.as_ref().unwrap().amount, 0.5);
+    assert_eq!(pic.sources().iter().any(|s| s.media == table), amount > 0.);
+  }
+  // A second placement of the same film is between keys during the join.
+  let frame = p.frame(&film, Time::millis(2700))?;
+  let grades = frame.grade_uses();
+  assert_eq!(grades.len(), 3);
+  assert_eq!(grades[0].at, Time::millis(2700));
+  assert_eq!(grades[1].at, Time::millis(1450));
+  assert!(!grades[0].neutral && !grades[1].neutral && grades[2].neutral);
+  assert_eq!(grades[0].amount, 1.);
+  assert!((grades[1].amount - 0.45).abs() < 1e-8);
+  assert_eq!(grades[2].amount, 0.);
+  assert_eq!(
+    frame.sources().iter().filter(|s| s.media == table).count(),
+    2
+  );
+  let sample = sky.sampled(grades[1].at);
+  assert!((sample.amount - 0.45).abs() < 1e-8);
+  assert!(sample.curves.is_empty());
+  assert_eq!(sky.amount, 0.);
+  for x in [-0.01, 1.01] {
+    let invalid = change("first", "sky", 0., json!([{"at":Time::ZERO,"value":x}]));
+    assert!(p.edit(&batch(json!([invalid]))).is_err());
+  }
+  Ok(())
+}

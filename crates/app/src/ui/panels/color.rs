@@ -100,6 +100,9 @@ impl Review {
       .gap_1()
       .h(px(25.))
       .child(title)
+      .when(keyed(Prop::Amount), |row| {
+        row.child(Icon::Curves.draw(if bypass { DIM } else { MINT }, 11.))
+      })
       .child(
         mono(
           if bypass {

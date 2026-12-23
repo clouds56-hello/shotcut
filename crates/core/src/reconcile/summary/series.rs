@@ -339,7 +339,11 @@ pub(in crate::reconcile) fn post(all: [&[Effect]; 3], current: &[Effect]) -> Str
           || "Correction".to_owned(),
           |lut| format!("LUT {}", lut.source),
         );
-        format!("{id} · {detail} · {}%", 100. * grade.amount)
+        if let Some(keys) = grade.mix_keys() {
+          format!("{id} · {detail} · Mix · {} keys", keys.len())
+        } else {
+          format!("{id} · {detail} · {}%", 100. * grade.amount)
+        }
       }
       Effect::Exposure { stops } => {
         format!("Exposure {}", describe(stops, |n| format!("{n:+} EV")))

@@ -282,3 +282,61 @@ fn compare_a_filmed_input_without_changing_the_parked_camera() -> Result<()> {
   assert_eq!(before, docs());
   app.quit()
 }
+
+#[test]
+fn follow_a_keyed_grade_mix_through_a_trim_and_a_temporary_bypass() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?;
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let project = dir.join("sample");
+  review_demo::create_color(&project)?;
+  let out = capture_directory("grade-mix")?;
+  let app = Hidden::open(&dir, &project, 1030, 722, &out)?;
+  let original = app.ready()?;
+  let saved = fs::read(project.join("first-light.review"))?;
+  let edited = app.send(json!({"op":"apply","token":original["token"],"edits":[
+    {"op":"set_grade","id":"wide","pass":"valley-air","grade":{
+      "amount":0.,"exposure":-3.,"lut":{"source":"sunrise","amount":0.3},
+      "curves":[{"property":"amount","keys":[
+        {"at":seek(1,2)["at"],"value":0.},{"at":seek(3,2)["at"],"value":1.,"easing":"hold"},
+        {"at":seek(2,1)["at"],"value":0.}
+      ]}]
+    }}
+  ]}))?;
+  app.wait(|v| v["token"] == edited["token"])?;
+  app.send(json!({"op":"select_source","id":"wide-view","at":seek(1,2)["at"]}))?;
+  app.send(json!({"op":"color_panel","open":true,"focus":{"owner":"wide","pass":"valley-air"}}))?;
+  let changes = fs::read(project.join("take.changes"))?;
+  let toggle = |enabled: bool| {
+    app.send(json!({"op":"preview_grade","owner":"wide","pass":"valley-air","enabled":enabled}))
+  };
+  for (tick, amount) in [(0, 0.), (1, 0.5), (2, 1.), (3, 0.)] {
+    app.send(seek(tick, 2))?;
+    let v = app.ready()?;
+    let trace = app.send(json!({"op":"color_at","source":"wide-view","at":v["at"]}))?;
+    assert_eq!(trace["grades"], v["grade_uses"]);
+    assert_eq!(v["grade_uses"][0]["amount"], amount);
+    assert_eq!(v["grade_uses"][0]["neutral"], amount == 0.);
+    let ready = app.capture(&format!("mix-{tick}"))?;
+    toggle(false)?;
+    let off = app.ready()?;
+    assert_eq!(off["grade_uses"][0]["amount"], 0.);
+    let delta = monitor_patch_delta(&ready, &app.capture(&format!("bypass-{tick}"))?, 0.5);
+    ensure!(
+      if amount == 0. {
+        delta < 0.1
+      } else {
+        delta > 2.
+      },
+      "mix {amount} delta {delta}"
+    );
+    toggle(true)?;
+    ensure!(monitor_patch_delta(&ready, &app.capture(&format!("back-{tick}"))?, 0.5) < 0.1);
+  }
+  assert_eq!(changes, fs::read(project.join("take.changes"))?);
+  let undo = app.send(json!({"op":"undo","token":edited["token"]}))?;
+  app.wait(|v| v["token"] == undo["token"])?;
+  assert!(!app.ready()?["grade_uses"][0]["neutral"].as_bool().unwrap());
+  assert_eq!(saved, fs::read(project.join("first-light.review"))?);
+  app.quit()
+}

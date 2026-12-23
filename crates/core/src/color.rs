@@ -73,10 +73,11 @@ pub struct Lookup<T = Id> {
 }
 
 /// Each named grade can animate its correction without changing table
-/// identity, mix amount, bypass state or the order of the post stack.
+/// identity, table intensity, bypass state or the order of the post stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GradeProperty {
+  Amount,
   Exposure,
   Temperature,
   Tint,
@@ -93,7 +94,7 @@ impl GradeProperty {
     match self {
       Self::Exposure => -16.0..=16.,
       Self::Temperature | Self::Tint | Self::Shadows | Self::Highlights => -1.0..=1.,
-      Self::Glow | Self::Pivot => 0.0..=1.,
+      Self::Amount | Self::Glow | Self::Pivot => 0.0..=1.,
       Self::Contrast | Self::Saturation => 0.0..=8.,
     }
   }
@@ -170,6 +171,7 @@ impl<T> Grade<T> {
   fn apply_curves(&mut self, curves: &[GradeCurve], at: Time) {
     for c in curves {
       let value = match c.property {
+        GradeProperty::Amount => &mut self.amount,
         GradeProperty::Exposure => &mut self.exposure,
         GradeProperty::Temperature => &mut self.temperature,
         GradeProperty::Tint => &mut self.tint,
@@ -186,18 +188,37 @@ impl<T> Grade<T> {
     }
   }
 
+  pub fn mix_keys(&self) -> Option<&[Key]> {
+    self
+      .curves
+      .iter()
+      .find(|c| c.property == GradeProperty::Amount)
+      .map(|c| c.keys.as_ref())
+  }
+
+  // Authored references cover an interval. Resolved grades carry only
+  // the sampled amount, so a zero frame needs no table read.
+  fn contributes(&self) -> bool {
+    self
+      .mix_keys()
+      .map_or(self.amount > 0., |keys| keys.iter().any(|k| k.value > 0.))
+  }
+
   pub fn active_table(&self) -> Option<&Lookup<T>> {
     self
       .lut
       .as_ref()
-      .filter(|l| l.amount > 0. && self.amount > 0.)
+      .filter(|l| l.amount > 0. && self.contributes())
   }
 
   /// Preserve a named identity pass for later adjustments without spending
   /// a full screen draw or clamping an out-of-gamut component.
   pub fn neutral(&self) -> bool {
-    self.amount == 0.
-      || (self.curves.is_empty()
+    !self.contributes()
+      || (self
+        .curves
+        .iter()
+        .all(|c| c.property == GradeProperty::Amount)
         && self.exposure == 0.
         && self.temperature == 0.
         && self.tint == 0.
@@ -270,7 +291,7 @@ impl Grade {
       }
     }
     for (name, v, range) in [
-      ("amount", self.amount, 0.0..=1.),
+      ("amount", self.amount, GradeProperty::Amount.range()),
       ("exposure", self.exposure, GradeProperty::Exposure.range()),
       (
         "temperature",
@@ -350,6 +371,8 @@ pub struct GradeUse {
   /// Scene, shot or sequence owning each local ID in `layers`, in the same order.
   pub layer_owners: Vec<Id>,
   pub table: Option<Id>,
+  /// Effective strength of the full pass at this local time.
+  pub amount: f64,
   pub neutral: bool,
 }
 
@@ -379,6 +402,7 @@ impl Trace<'_> {
           layers: self.path.iter().map(|(_, id)| id.clone()).collect(),
           layer_owners: self.path.iter().map(|(owner, _)| owner.clone()).collect(),
           table: grade.lut.as_ref().map(|l| l.source.media.clone()),
+          amount: grade.amount,
           neutral: grade.neutral(),
         });
       }

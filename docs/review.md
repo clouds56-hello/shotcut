@@ -521,6 +521,8 @@ Open the [Sunrise example](../README.md#match-the-color-across-a-cut) and choose
 3. Use **B** to end the pair. At five seconds expand **print** and follow **Sunrise**. The left half shows reference patches and the right half shows the table at full strength. Inspect the neutral ramp, shadow and highlight steps, skin tones and saturated colors. A link from a grade opens in its input space. Switch between **sRGB** and **Linear** to test the interpretation. Choose **Back** for the prior view, or choose a listed use to reach the grade in that shot.
 4. Compare **print**. Turn on the histogram and the striped warning icon. Red, green, blue and white lines show the display channels and luma on a shared log scale. The percentages count pixels with at least one channel below zero or above one before display clipping. Blue and gold stripes locate those regions on the picture. Inspect a pinned frame at full size for a [delivery reading](agent.md#grade-a-shot-and-measure-the-output). Preview resolution, especially in A/B, can change the counts.
 
+The percentage beside a grade is its strength at the displayed instant. A curve icon marks an animated mix. The percentage beside a table controls only that table inside the grade.
+
 The eye bypasses a grade temporarily. **Esc** clears preview overrides. Changing views, choosing a space for the chart, enabling warnings and comparing a grade leave the working file alone. The active Color panel uses Camera. Opening an input, switching to Canvas or Scene or closing Color suspends the scope work. Starting a revision comparison uses the separate history controls.
 
 ## Listen to one placement
