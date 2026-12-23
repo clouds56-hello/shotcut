@@ -41,6 +41,39 @@ pub(super) fn path(mut raw: Vec<f64>, step: f64, rate: f64, seconds: f64) -> Vec
   smooth(&raw, step, seconds)
 }
 
+/// Use the same fit for fresh detections and reviewed connections. The
+/// original angular bounds remain independent of the taking direction.
+pub(super) fn fit_person(bodies: &mut [TrackedPerson], step: f64) {
+  let mut yaw = Vec::with_capacity(bodies.len());
+  let mut pitch = Vec::with_capacity(bodies.len());
+  let mut steep = Vec::with_capacity(bodies.len());
+  for p in bodies.iter() {
+    let last = yaw.last().copied().unwrap_or(p.yaw);
+    yaw.push(last + delta(last, p.yaw));
+    // Near the lens an entire body may not fit in the shot. Move the
+    // anchor toward the upper torso before damping to leave headroom.
+    let lift = ((p.height - 28.) * 0.31).clamp(0., p.height * 0.18);
+    pitch.push((p.pitch + lift).min(90.));
+    // Near a pole of the sphere a small change in position turns into
+    // a large change in azimuth, seen mostly as a roll of the picture.
+    steep.push(((p.pitch.abs() - 42.) / 20.).clamp(0., 1.));
+  }
+  let overhead = steep.iter().any(|&w| w > 0.).then(|| {
+    (
+      smooth(&steep, step, 0.4),
+      path(yaw.clone(), step, 58., 0.54),
+    )
+  });
+  let yaw = path(yaw, step, 95., 0.28);
+  let pitch = path(pitch, step, 45., 0.36);
+  for (i, p) in bodies.iter_mut().enumerate() {
+    p.aim_yaw = overhead
+      .as_ref()
+      .map_or(yaw[i], |(w, slow)| yaw[i] + w[i] * (slow[i] - yaw[i]));
+    p.aim_pitch = pitch[i].clamp(-90., 90.);
+  }
+}
+
 fn bounds(track: &Track, id: u32, step: f64, frames: &mut [FollowFrame]) {
   let hits = &track.hits;
   let first = hits[0].index;
@@ -75,11 +108,8 @@ fn bounds(track: &Track, id: u32, step: f64, frames: &mut [FollowFrame]) {
     aim_yaw: 0.,
     aim_pitch: 0.,
   });
-  let yaw = path(bodies.iter().map(|p| p.yaw).collect(), step, 95., 0.28);
-  let pitch = path(bodies.iter().map(|p| p.pitch).collect(), step, 45., 0.36);
-  for (i, mut p) in bodies.into_iter().enumerate() {
-    p.aim_yaw = yaw[i];
-    p.aim_pitch = pitch[i];
+  fit_person(&mut bodies, step);
+  for (i, p) in bodies.into_iter().enumerate() {
     frames[first + i].people.push(p);
   }
 }

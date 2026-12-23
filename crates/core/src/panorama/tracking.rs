@@ -75,7 +75,8 @@ pub struct TrackedPerson {
   pub height: f64,
   pub aim_yaw: f64,
   pub aim_pitch: f64,
-  /// Only observations are eligible for a personal lock or picking.
+  /// Only observations can be picked. An invisible sample may carry a
+  /// temporary camera direction between two sightings of this person.
   pub visible: bool,
 }
 
@@ -196,18 +197,16 @@ impl PanoramaTracking {
     } else {
       FollowFrame { at, ..a.clone() }
     };
+    // Stored release estimates cannot take over a lock or hide a
+    // real observation from a different fragment of the same track.
+    pose.people.retain(|p| p.visible);
     if !self.subjects.is_empty() {
-      // Superseded estimates outside a visible run can overlap a
-      // different fragment. They must never cover a real observation.
-      pose.people.retain(|p| p.visible);
       for p in &mut pose.people {
         p.id = self.subject(p.id);
       }
       pose.leader = pose.leader.map(|id| self.subject(id));
     }
-    if between.is_some() && !linear(&self.easing) {
-      aim::interpolate(self, next, &mut pose);
-    }
+    aim::interpolate(self, next, &mut pose);
     Some(pose)
   }
 }
@@ -302,7 +301,10 @@ impl PanoramaTracking {
             .find(|p| p.visible && self.subject(p.id) == id)
             .map(|p| (p.aim_yaw, p.aim_pitch))
         };
-        (camera.yaw, camera.pitch) = frame.and_then(observed).or_else(|| {
+        // Normalized samples can also carry an aim during a short gap.
+        // Only observed directions are safe to use from the raw pass.
+        let current = frame.and_then(|f| f.people.iter().find(|p| p.id == id));
+        (camera.yaw, camera.pitch) = current.map(|p| (p.aim_yaw, p.aim_pitch)).or_else(|| {
           // During a loss hold the last observed aim, even when the
           // automatic director has acquired another skier. Before the
           // first observation use that first bearing, never a new ID.

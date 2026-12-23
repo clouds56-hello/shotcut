@@ -9,8 +9,10 @@ pub(crate) struct PanoramaTargets {
   pub travel_yaw: Option<f64>,
   pub leader: Option<u32>,
   pub selected: Option<u32>,
-  /// Selected person has no current observation. The camera holds its bearing.
+  /// No reliable path is available. The camera holds its bearing.
   pub holding: bool,
+  /// The lock moves between two sightings, without a selectable region.
+  pub bridging_gap: bool,
   pub people: Vec<BodyRegion>,
 }
 
@@ -36,6 +38,7 @@ impl PanoramaTargets {
         leader: None,
         selected: Some(id),
         holding: true,
+        bridging_gap: false,
         people: vec![],
       });
     };
@@ -82,12 +85,15 @@ impl PanoramaTargets {
       Some(PanoramaFollow::Ahead) => sample.leader,
       None => None,
     };
+    let personal = matches!(follow, Some(PanoramaFollow::Person(_)));
+    let target = sample.people.iter().find(|p| Some(p.id) == selected);
     Some(Self {
       source_at: sample.at,
       travel_yaw: sample.travel_yaw,
       leader: sample.leader,
       selected,
-      holding: matches!(follow,Some(PanoramaFollow::Person(id)) if !sample.people.iter().any(|p|p.id==id && p.visible)),
+      holding: personal && target.is_none(),
+      bridging_gap: personal && target.is_some_and(|p| !p.visible),
       people,
     })
   }
@@ -130,6 +136,7 @@ mod tests {
       leader: Some(1),
       selected: Some(1),
       holding: false,
+      bridging_gap: false,
       people: vec![p(1, 0.50), p(2, 0.52)],
     };
     let gate = [500., 250.];

@@ -516,3 +516,109 @@ fn a_person_lock_holds_through_a_loss_even_when_someone_else_leads() -> Result<(
   }
   Ok(())
 }
+
+fn crossing() -> PanoramaTracking {
+  let mut pass = tracking();
+  pass.easing = Easing::Monotone;
+  pass.subjects = vec![vec![7, 23]];
+  let f = std::sync::Arc::make_mut(&mut pass.frames);
+  f[1].at = Time::millis(200);
+  f[2].at = Time::millis(400);
+  f[0].people[1].yaw = 178.;
+  f[0].people[1].aim_yaw = 178.;
+  f[1].people[1].visible = false;
+  f[1].people[1].aim_yaw = 12.;
+  f[2].people[0].id = 23;
+  f[2].people[0].yaw = -178.;
+  f[2].people[0].aim_yaw = -178.;
+  pass
+}
+
+#[test]
+fn a_crossing_moves_the_lock_through_the_seam_without_a_target_under_the_pointer()
+-> Result<(), Error> {
+  let pass = crossing();
+  let project = setup().edit(&[set_tracking(Some(pass.clone()))])?;
+  let pick = Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(PanoramaFollow::Person(23)));
+  for ms in [200, 0, 350, 50, 400, 210, 200] {
+    let at = Time::millis(ms);
+    let picture = project.source_picture(&id("pair"), at)?;
+    let f = picture.content.panorama_frame().unwrap();
+    assert_eq!(f.leader, Some(3));
+    let person = f.people.iter().find(|p| p.id == 7).unwrap();
+    assert_eq!(person.visible, !(100..300).contains(&ms));
+    let lock = project.panorama_view(pick, &picture.content)?;
+    assert_eq!(Some(lock), pass.camera_at(pick, at));
+    assert_eq!(
+      lock.panorama().unwrap().follow,
+      Some(PanoramaFollow::Person(7))
+    );
+    let yaw = lock.yaw.rem_euclid(360.);
+    assert_eq!(yaw.total_cmp(&180.), ms.cmp(&200));
+    if ms > 0 && ms < 400 {
+      assert!(yaw > 178. && yaw < 182.);
+    }
+  }
+  assert_eq!(pass.frames[1].people[1].aim_yaw, 12.);
+  Ok(())
+}
+
+#[test]
+fn disconnected_or_unreliable_sightings_hold_the_lock() {
+  let lock = Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(PanoramaFollow::Person(7)));
+  for which in 0..5 {
+    let mut pass = crossing();
+    let f = std::sync::Arc::make_mut(&mut pass.frames);
+    match which {
+      0 => pass.subjects.clear(),
+      1 => f[2].at = Time::millis(700),
+      2 => f[2].people[0].aim_yaw = 64.,
+      3 => f[2].people[0].yaw = 64.,
+      _ => f[2].people[0].visible = false,
+    }
+    let at = Time::millis(200);
+    let sample = pass.sample(at).unwrap();
+    assert!(!sample.people.iter().any(|p| p.id == 7));
+    assert_eq!(pass.camera_at(lock, at).unwrap().yaw, 178.);
+  }
+}
+
+#[test]
+fn two_missing_samples_keep_the_motion_of_the_neighbouring_turns() {
+  let mut pass = crossing();
+  let mut frames = vec![];
+  for (i, ms) in [0, 100, 180, 400, 570, 780, 1050, 1300]
+    .into_iter()
+    .enumerate()
+  {
+    let mut f = pass.frames[0].clone();
+    f.at = Time::millis(ms);
+    if (3..5).contains(&i) {
+      f.people.pop();
+    } else {
+      let p = &mut f.people[1];
+      p.id = if i < 3 { 7 } else { 23 };
+      p.aim_yaw = 176. + ms as f64 * 0.01;
+      p.yaw = p.aim_yaw;
+    }
+    frames.push(f);
+  }
+  pass.frames = frames.into();
+  let pick = Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(PanoramaFollow::Person(7)));
+  for ms in [780, 179, 181, 400, 570, 700, 779, 781, 180, 310] {
+    let c = pass.camera_at(pick, Time::millis(ms)).unwrap();
+    assert!(
+      (c.yaw - 176. - ms as f64 * 0.01).abs() < 1e-6,
+      "{ms} {}",
+      c.yaw
+    );
+  }
+  pass.easing = Easing::Linear;
+  assert_eq!(pass.camera_at(pick, Time::millis(400)).unwrap().yaw, 180.);
+}

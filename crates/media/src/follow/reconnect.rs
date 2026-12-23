@@ -1,7 +1,7 @@
 //! Connect only tracks a reviewer has identified as the same person.
 //! A fresh detection gets its own number. Existing bounds, cuts and
 //! automatic framing can therefore be checked against the previous pass.
-use super::{delta, framing, recovery};
+use super::{framing, recovery};
 use crate::MediaRoot;
 use anyhow::{Context, Result, ensure};
 use review_core::{FollowFrame, Id, Object, PanoramaTracking, Project, TrackedPerson};
@@ -146,20 +146,12 @@ fn refit(frames: &mut [FollowFrame], numbers: &[u32]) {
     {
       continue;
     }
-    let mut yaw = Vec::with_capacity(run.len());
-    let mut pitch = Vec::with_capacity(run.len());
-    for &(i, j) in run {
-      let p = frames[i].people[j];
-      let last = yaw.last().copied().unwrap_or(p.yaw);
-      yaw.push(last + delta(last, p.yaw));
-      pitch.push(p.pitch);
-    }
-    let yaw = framing::path(yaw, step, 95., 0.28);
-    let pitch = framing::path(pitch, step, 45., 0.36);
-    for (k, &(i, j)) in run.iter().enumerate() {
+    let mut bodies: Vec<_> = run.iter().map(|&(i, j)| frames[i].people[j]).collect();
+    framing::fit_person(&mut bodies, step);
+    for (&(i, j), aim) in run.iter().zip(bodies) {
       let body = &mut frames[i].people[j];
-      body.aim_yaw = framing::rounded(yaw[k]);
-      body.aim_pitch = framing::rounded(pitch[k]);
+      body.aim_yaw = framing::rounded(aim.aim_yaw);
+      body.aim_pitch = framing::rounded(aim.aim_pitch);
     }
   }
 }

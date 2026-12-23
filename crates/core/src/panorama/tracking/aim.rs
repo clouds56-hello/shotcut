@@ -1,69 +1,171 @@
-//! Interpolate a camera direction across nearby observations on the sphere.
-//! Reuse the editor's time-aware key curves after unwrapping the seam.
-use super::{FollowFrame, PanoramaTracking};
-use crate::Key;
+//! Sample the taking direction on the recording clock. At a crossing the
+//! two nearest observations can be several analysis ticks apart. Only
+//! real observations may set the direction, the tangents or a pick region.
+use super::{FollowFrame, PanoramaTracking, TrackedPerson};
+use crate::{Easing, Key, Time};
+
+#[derive(Clone, Copy)]
+struct Aim {
+  at: Time,
+  yaw: f64,
+  pitch: f64,
+}
+
+fn turn(a: f64, b: f64) -> f64 {
+  (b - a + 180.).rem_euclid(360.) - 180.
+}
+
+fn curve(points: [Option<Aim>; 4], at: Time, easing: Easing) -> (f64, f64) {
+  // Unwrap just the neighbourhood used for the two monotone tangents.
+  let key = Key {
+    at,
+    value: 0.,
+    easing,
+  };
+  let (mut yaw, mut pitch) = ([key; 4], [key; 4]);
+  let mut count = 0;
+  for p in points.into_iter().flatten() {
+    let value = if count == 0 {
+      p.yaw
+    } else {
+      let previous = yaw[count - 1].value;
+      previous + turn(previous, p.yaw)
+    };
+    yaw[count] = Key {
+      at: p.at,
+      value,
+      easing,
+    };
+    pitch[count] = Key {
+      at: p.at,
+      value: p.pitch,
+      easing,
+    };
+    count += 1;
+  }
+  let sample = |keys: &[Key]| Key::sample(&keys[..count], at).expect("two bounding keys");
+  (sample(&yaw), sample(&pitch))
+}
+
+#[derive(Clone, Copy)]
+struct Sighting {
+  index: usize,
+  at: Time,
+  body: TrackedPerson,
+}
+
+impl Sighting {
+  fn aim(self) -> Aim {
+    Aim {
+      at: self.at,
+      yaw: self.body.aim_yaw,
+      pitch: self.body.aim_pitch,
+    }
+  }
+
+  fn connects(self, next: Self) -> bool {
+    if next.index == self.index + 1 {
+      return true;
+    }
+    // A long break, a sudden jump or a large motion under heavy damping
+    // must hold the last known direction. Check the raw position too.
+    let seconds = next.at.interval_seconds(self.at);
+    let limit = (95. * seconds).min(32.);
+    let (a, b) = (self.body, next.body);
+    seconds <= 0.65
+      && turn(a.yaw, b.yaw).hypot(b.pitch - a.pitch) <= limit
+      && turn(a.aim_yaw, b.aim_yaw).hypot(b.aim_pitch - a.aim_pitch) <= limit
+  }
+}
+
+fn follow(track: &PanoramaTracking, next: usize, pose: &mut FollowFrame, a: Sighting) {
+  let id = track.subject(a.body.id);
+  let sighting = |index: usize| {
+    let frame = track.frames.get(index)?;
+    let body = *frame
+      .people
+      .iter()
+      .find(|p| p.visible && track.subject(p.id) == id)?;
+    Some(Sighting {
+      index,
+      at: frame.at,
+      body,
+    })
+  };
+  // At most two absent samples, even on a denser observation grid.
+  let before = |i: usize| (i.saturating_sub(3)..i).rev().find_map(sighting);
+  let after = |i: usize| (i..i + 3).find_map(sighting);
+  let Some(b) = after(a.index + 1) else { return };
+  if b.index < next || !a.connects(b) {
+    return;
+  }
+  let gap = a.index + 1 < b.index;
+  if !gap && track.easing == Easing::Linear {
+    return;
+  }
+  let points = [
+    before(a.index).filter(|p| p.connects(a)).map(Sighting::aim),
+    Some(a.aim()),
+    Some(b.aim()),
+    after(b.index + 1)
+      .filter(|p| b.connects(*p))
+      .map(Sighting::aim),
+  ];
+  let (yaw, pitch) = curve(points, pose.at, track.easing);
+  if let Some(p) = pose.people.iter_mut().find(|p| p.id == id) {
+    (p.aim_yaw, p.aim_pitch) = (yaw, pitch);
+  } else if gap {
+    // A transient aim only. No box can be picked at a missing observation.
+    pose.people.push(TrackedPerson {
+      id,
+      visible: false,
+      aim_yaw: yaw,
+      aim_pitch: pitch,
+      ..a.body
+    });
+  }
+}
 
 pub(super) fn interpolate(track: &PanoramaTracking, next: usize, pose: &mut FollowFrame) {
-  // KeyCurve only needs the current interval and its two neighbours.
-  let start = next.saturating_sub(2);
-  let end = (next + 2).min(track.frames.len());
-  let at = pose.at;
-  let direction = |id: Option<u32>| -> Option<(f64, f64)> {
-    let key = Key {
-      at,
-      value: 0.,
-      easing: track.easing,
-    };
-    let (mut yaw, mut pitch) = ([key; 4], [key; 4]);
-    let mut count = 0;
-    for i in start..end {
-      let f = &track.frames[i];
-      let (angle, tilt) = if let Some(id) = id {
-        let Some(p) = f
-          .people
-          .iter()
-          .find(|p| p.visible && track.subject(p.id) == id)
-        else {
-          // A partial segment keeps the nearest visible aim.
-          // A missing neighbour only flattens the tangent at this end.
-          if i == next || i + 1 == next {
-            return None;
-          }
-          continue;
-        };
-        (p.aim_yaw, p.aim_pitch)
-      } else {
-        (f.yaw, f.pitch)
-      };
-      let angle = if count == 0 {
-        angle
-      } else {
-        let previous = yaw[count - 1].value;
-        previous + (angle - previous + 180.).rem_euclid(360.) - 180.
-      };
-      yaw[count] = Key {
-        at: f.at,
-        value: angle,
-        ..key
-      };
-      pitch[count] = Key {
-        at: f.at,
-        value: tilt,
-        ..key
-      };
-      count += 1;
-    }
-    Some((
-      Key::sample(&yaw[..count], at)?,
-      Key::sample(&pitch[..count], at)?,
-    ))
-  };
-  if let Some(aim) = direction(None) {
-    (pose.yaw, pose.pitch) = aim;
+  if next == track.frames.len() {
+    return;
   }
-  for p in &mut pose.people {
-    if let Some(aim) = direction(Some(p.id)) {
-      (p.aim_yaw, p.aim_pitch) = aim;
+  let between = track.frames[next - 1].at != pose.at;
+  let curved = between && track.easing != Easing::Linear;
+  if curved {
+    let point = |index: usize| {
+      track.frames.get(index).map(|f| Aim {
+        at: f.at,
+        yaw: f.yaw,
+        pitch: f.pitch,
+      })
+    };
+    let points = [
+      next.checked_sub(2).and_then(point),
+      point(next - 1),
+      point(next),
+      point(next + 1),
+    ];
+    (pose.yaw, pose.pitch) = curve(points, pose.at, track.easing);
+  }
+  // Only identities observed on the left can span this instant. A stored
+  // release or another skier behind the same part of the image cannot.
+  for index in next.saturating_sub(3)..next {
+    let frame = &track.frames[index];
+    if frame.at == pose.at {
+      continue;
+    }
+    for &body in frame.people.iter().filter(|p| p.visible) {
+      follow(
+        track,
+        next,
+        pose,
+        Sighting {
+          index,
+          at: frame.at,
+          body,
+        },
+      );
     }
   }
 }

@@ -218,3 +218,55 @@ fn an_empty_run_stays_downhill_when_the_only_person_is_behind() {
   );
   assert_eq!(new.frames[5].people, old.frames[5].people);
 }
+
+#[test]
+fn fitting_a_large_nearby_skier_leaves_headroom_but_does_not_shift_a_distant_one() {
+  let pass = take(40, |i| {
+    let mut near = skier(-44., [88; 3]);
+    near.height = if i == 21 { 28. } else { 54. };
+    near.pitch = -19.;
+    (0., vec![near, skier(3., [130; 3])])
+  });
+  for f in pass.frames.iter() {
+    let close = f.people.iter().find(|p| p.height > 24.).unwrap();
+    assert_eq!(close.pitch, -19.);
+    assert!((5.8..=8.1).contains(&(close.aim_pitch - close.pitch)));
+    let other = f.people.iter().find(|p| p.id != close.id).unwrap();
+    assert_eq!(other.aim_pitch, other.pitch);
+    assert_eq!(f.leader, Some(other.id));
+  }
+}
+
+#[test]
+fn an_overhead_turn_slows_azimuth_while_preserving_the_original_bounds() {
+  let paths = |pitch| {
+    let mut line: Vec<_> = (0..35)
+      .map(|i| {
+        let yaw = if i < 17 { 145. } else { -128. };
+        review_core::TrackedPerson {
+          id: 12,
+          visible: true,
+          pitch,
+          yaw,
+          width: 32.,
+          height: 26.,
+          aim_yaw: 0.,
+          aim_pitch: 0.,
+        }
+      })
+      .collect();
+    framing::fit_person(&mut line, 0.2);
+    let max = line
+      .windows(2)
+      .map(|p| (p[0].aim_yaw - p[1].aim_yaw).abs())
+      .fold(0_f64, f64::max);
+    (line, max)
+  };
+  let (level, fast) = paths(-15.);
+  let (down, soft) = paths(-68.);
+  assert!(soft < 0.80 * fast);
+  assert_eq!(down[17].yaw, level[17].yaw);
+  assert_eq!(down[17].pitch, -68.);
+  assert!(down.windows(2).all(|w| w[1].aim_yaw >= w[0].aim_yaw - 1e-8));
+  assert!(delta(-128., down.last().unwrap().aim_yaw).abs() < 1e-6);
+}
