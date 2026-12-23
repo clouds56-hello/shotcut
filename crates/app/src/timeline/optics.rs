@@ -137,7 +137,6 @@ impl LensPlots {
             .context("Lens review cancelled")?;
           let mut points = Vec::with_capacity(path.samples.len() + 1);
           let mut previous: Option<CurvePoint> = None;
-          let mut visible = false;
           for (sample, link) in path.samples.iter().zip(&path.connect) {
             let at = sample.at.sample_since(cut.span.start)?;
             let value = sample
@@ -145,11 +144,10 @@ impl LensPlots {
               .and_then(|c| c.lens)
               .context("Missing bound lens")?
               .focus_distance;
-            let active = sample.point.as_ref().is_some_and(|p| p.active);
-            // A controller may stay bound when its artwork is hidden.
-            // Show discrete jumps as steps instead of interpolating them.
+            // Visibility is independent of the focus controller. A
+            // hidden parent can still move the focal plane in a step.
             if let Some(prev) = previous
-              && (!link.camera || (active && visible && !link.point))
+              && !link.focus
             {
               points.push(CurvePoint {
                 at,
@@ -159,7 +157,6 @@ impl LensPlots {
             let point = CurvePoint { at, value };
             points.push(point);
             previous = Some(point);
-            visible = active;
           }
           if let Some(last) = previous
             && last.at < shot.duration
@@ -253,6 +250,30 @@ mod tests {
     assert_eq!(curves.focus.count, 3);
     assert_eq!(curves.aperture.count, 0);
     assert!(LensPlots::build(&p, &seq, || false).is_err());
+    Ok(())
+  }
+
+  #[test]
+  fn keep_a_hidden_controller_step_vertical() -> Result<()> {
+    let t = Time::millis;
+    let change: Edit = serde_json::from_value(json!({
+      "op":"set_motion","id":"stage","layer":"glass","motion":{"kind":"inline","animation":{
+        "duration":t(3000),"channels":[
+          {"property":"opacity","keys":[{"at":t(0),"value":0}]},
+          {"property":"z","keys":[{"at":t(0),"value":-10,"easing":"hold"},{"at":t(960),"value":60}]}
+        ]
+      }}
+    }))?;
+    let p = sequence().edit(&[change])?;
+    let curves = LensPlots::build(&p, &"film".parse().unwrap(), || true)?;
+    let bound = &curves.focus.strips[0].curve;
+    let steps: Vec<_> = bound
+      .points
+      .windows(2)
+      .filter(|w| w[0].at == w[1].at)
+      .map(|w| (w[0].at, w[0].value, w[1].value))
+      .collect();
+    assert_eq!(steps, [(t(480), 1010., 940.)]);
     Ok(())
   }
 

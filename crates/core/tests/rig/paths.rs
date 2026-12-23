@@ -273,3 +273,51 @@ fn a_complex_set_keeps_an_exact_time_and_both_ends_within_the_pose_budget() -> R
   assert!(path.samples.iter().any(|s| Some(s.at) == req.at));
   Ok(())
 }
+
+#[test]
+fn distinguish_a_focus_step_from_a_camera_jump_or_a_hidden_point() -> Result<(), Error> {
+  let mut req = request(use_shot("second"), Some("mitt"));
+  req.samples = Some(5);
+  let lens = json!({"focus_distance":400,"aperture":18});
+  let keyed = pair().edit(&batch(json!([
+    {"op":"set_lens","id":"close","lens":lens},
+    {"op":"set_motion","id":"close","motion":{"kind":"inline","animation":{
+      "duration":Time::seconds(4),"channels":[
+        {"property":"focus_distance","keys":[{"at":Time::ZERO,"value":340,"easing":"hold"},
+          {"at":Time::millis(570),"value":490}]},
+        {"property":"aperture","keys":[{"at":Time::ZERO,"value":10,"easing":"hold"},
+          {"at":Time::millis(1280),"value":23}]}
+      ]}}}
+  ])))?;
+  let path = keyed.motion_path(&req)?;
+  assert!(path.sparse);
+  assert!(path.connect[1].camera && path.connect[1].point);
+  assert!(!path.connect[0].focus && !path.connect[1].focus);
+  assert!(path.connect[2..].iter().all(|link| link.focus));
+  let bound = pair().edit(&batch(json!([
+    {"op":"set_lens","id":"close","lens":lens,"target":{"layer":"glove"}},
+    {"op":"set_motion","id":"stage","layer":"glove","motion":{"kind":"inline","animation":{
+      "duration":Time::seconds(6),"channels":[
+        {"property":"opacity","keys":[{"at":Time::ZERO,"value":0}]}
+      ]}}},
+    {"op":"set_motion","id":"stage","layer":"a","motion":{"kind":"inline","animation":{
+      "duration":Time::seconds(6),"channels":[
+        {"property":"z","keys":[{"at":Time::ZERO,"value":60,"easing":"hold"},
+          {"at":Time::millis(1460),"value":-40}]}
+      ]}}}
+  ])))?;
+  let path = bound.motion_path(&req)?;
+  assert!(path.connect[1].camera && path.connect[1].point);
+  assert!(!path.connect[1].focus);
+  assert!(path.connect[2].focus && !path.connect[2].point);
+  assert!(!path.connect[4].focus && path.connect[4].point);
+  let distance = |i: usize| path.samples[i].camera.unwrap().lens.unwrap().focus_distance;
+  near(distance(1) - distance(0), 100.);
+  req.target = Some(serde_json::from_value(json!({"layer":"glove"})).unwrap());
+  let hidden = bound.motion_path(&req)?;
+  assert!(hidden.connect.iter().all(|link| !link.point));
+  assert!(hidden.connect[2].focus && !hidden.connect[1].focus);
+  let bare = pair().motion_path(&req)?;
+  assert!(bare.connect.iter().all(|link| !link.focus));
+  Ok(())
+}

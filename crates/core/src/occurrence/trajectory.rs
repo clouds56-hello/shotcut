@@ -83,6 +83,9 @@ pub struct PathSample {
 pub struct PathLinks {
   pub camera: bool,
   pub point: bool,
+  /// The focal distance can jump independently of both the taking
+  /// camera's pose and the point being inspected.
+  pub focus: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

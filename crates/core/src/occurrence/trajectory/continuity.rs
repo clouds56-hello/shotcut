@@ -29,26 +29,30 @@ impl<'a> Continuity<'a> {
   pub fn new(plan: &Plan<'a>) -> Result<Self, Error> {
     let p = plan.project;
     let mut out = Self::default();
+    let bound = plan
+      .shot
+      .and_then(|s| s.focus_target.as_ref())
+      .map(|a| &a.layer);
     if let Some(motion) = plan.shot.and_then(|s| s.motion.as_ref()) {
       let clock = match motion {
         Motion::Input { .. } => Clock::Input,
         _ => Clock::Shot,
       };
       for channel in &p.animation(motion)?.channels {
-        if !matches!(
-          channel.property,
-          Property::FocusDistance | Property::Aperture
-        ) {
-          out.curves.push(Curve {
-            keys: &channel.keys,
-            opacity: channel.property == Property::Opacity,
-            clock,
-            affects: PathLinks {
-              camera: true,
-              point: false,
-            },
-          });
+        if channel.property == Property::Aperture {
+          continue;
         }
+        let distance = channel.property == Property::FocusDistance;
+        out.curves.push(Curve {
+          keys: &channel.keys,
+          opacity: false,
+          clock,
+          affects: PathLinks {
+            camera: !distance,
+            point: false,
+            focus: distance || bound.is_some(),
+          },
+        });
       }
     }
     let target = plan.target.map(|(a, _, _)| &a.layer);
@@ -56,7 +60,7 @@ impl<'a> Continuity<'a> {
       .shot
       .and_then(|s| s.tracking.as_ref())
       .map(|t| &t.target.layer);
-    if target.is_none() && tracking.is_none() && !plan.shot.is_some_and(crate::Shot::needs_pose) {
+    if target.is_none() && tracking.is_none() && bound.is_none() {
       return Ok(out);
     }
     let Some(stage) = p.get(&plan.input)?.object.stage() else {
@@ -72,6 +76,7 @@ impl<'a> Continuity<'a> {
     };
     let point = inputs(target);
     let camera = inputs(tracking);
+    let focus = inputs(bound);
     let mut add = |id: &Id, channel: &'a Channel, clock: Clock| {
       let affects = if channel.property == Property::Opacity {
         // Visibility only suppresses the artwork. An invisible parent
@@ -79,14 +84,16 @@ impl<'a> Continuity<'a> {
         PathLinks {
           camera: false,
           point: target == Some(id),
+          focus: false,
         }
       } else {
         PathLinks {
           camera: camera.contains(id),
           point: point.contains(id),
+          focus: focus.contains(id),
         }
       };
-      if affects.point || affects.camera {
+      if affects.point || affects.camera || affects.focus {
         out.curves.push(Curve {
           keys: &channel.keys,
           opacity: channel.property == Property::Opacity,
@@ -125,8 +132,9 @@ impl<'a> Continuity<'a> {
       let affects = PathLinks {
         point: morph.targets.keys().any(|id| point.contains(id)),
         camera: morph.targets.keys().any(|id| camera.contains(id)),
+        focus: morph.targets.keys().any(|id| focus.contains(id)),
       };
-      if affects.point || affects.camera {
+      if affects.point || affects.camera || affects.focus {
         out.curves.push(Curve {
           keys: &morph.keys,
           opacity: false,
@@ -141,16 +149,22 @@ impl<'a> Continuity<'a> {
   pub fn between(&self, a: &PathSample, b: &PathSample) -> Result<PathLinks, Error> {
     let mut links = PathLinks {
       camera: a.camera.is_some() && b.camera.is_some(),
+      focus: [a.camera, b.camera]
+        .into_iter()
+        .all(|c| c.is_some_and(|c| c.lens.is_some())),
       point: [&a.point, &b.point]
         .into_iter()
         .all(|p| p.as_ref().is_some_and(|p| p.active)),
     };
     for curve in &self.curves {
-      if (links.camera && curve.affects.camera || links.point && curve.affects.point)
+      if (links.camera && curve.affects.camera
+        || links.point && curve.affects.point
+        || links.focus && curve.affects.focus)
         && curve.breaks(a, b)?
       {
         links.camera &= !curve.affects.camera;
         links.point &= !curve.affects.point;
+        links.focus &= !curve.affects.focus;
       }
     }
     Ok(links)

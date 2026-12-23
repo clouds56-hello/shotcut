@@ -1263,3 +1263,7 @@ A changed layer animation, a change to a source lens and its undo each require o
 ### Reopen the installed reviewer during development
 
 Keep V1's separation between an installed application and temporary build products. A stopped window can resume from the signed V2 installation when it matches the current commit. Check the bundle identity, signature, private lease and process before declaring a window ready. A dirty checkout must never trigger an installation or a transfer to a different build. Run the private check from a copy of the generated example sealed into the app, independent of the build directory and the editable example. Verify both a stopped and an occupied directory, a different commit, a changed signature and a failed source status read.
+
+### Read a focus change independently of camera movement
+
+The working shot can have a moving camera, a focus target and a separately inspected part. V1 positioned camera keys on the timeline. V2 also resolves continuity on each channel's own clock. Preserve the camera and part trails through a focus step. Break only the distance plot when a focal controller jumps, including a hidden one driven by a parent. Verify sparse paths over a direct distance step, an aperture step, an independent bound target and a lens-free shot.
