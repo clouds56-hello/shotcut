@@ -307,13 +307,7 @@ impl Pane {
     Some((key, projection.clone()))
   }
 
-  fn poll(
-    &mut self,
-    desired: Option<Choice<'_>>,
-    playing: bool,
-    retain: bool,
-    scene: bool,
-  ) -> bool {
+  fn poll(&mut self, desired: Option<Choice<'_>>, retain: bool) -> bool {
     let mut changed = false;
     if let Some(result) = Job::take(&mut self.resolving)
       && !self.cancel.load(Ordering::Acquire)
@@ -347,21 +341,17 @@ impl Pane {
     if self.resolving.is_some() {
       return changed;
     }
-    let include_time = scene && want.reading.is_none();
-    let needs_exact = include_time
-      && !playing
-      && matches!(&self.data,Some(Ok(path)) if path.samples.binary_search_by_key(&want.at,|s|s.at).is_err());
-    if matches && self.data.is_some() && !needs_exact {
+    if matches && self.data.is_some() {
       return changed;
     }
     let graph = want.graph.clone();
     self.key = Some(want.key());
     let mut query = want.request(Some(SAMPLES));
-    // Both a frame-owned reading and a projected Camera or Canvas mark
-    // supply their own exact time. Keep navigation on a stable grid.
-    if !include_time {
-      query.at = None;
-    }
+    // A new selection can arrive before its frame-owned sample.
+    // Keep the overview identical to the one built on the render
+    // worker. Adopting it refreshes a paused picture with the exact
+    // reading, including times between regular samples.
+    query.at = None;
     self.cancel = Arc::default();
     let cancel = self.cancel.clone();
     self.resolving = Some(Job::start(move || {
@@ -468,7 +458,7 @@ impl Trails {
         && m.observing()
         && (m.viewpoints() == crate::model::Viewpoints::Film || m.selected_part().is_some())
         && (!reference || m.reference.is_some());
-      changed |= pane.poll(desired, playing, retain, m.observing());
+      changed |= pane.poll(desired, retain);
     }
     // Compute the numeric overlay once per path. It has no independent
     // render job and never runs the pose solver during paint.

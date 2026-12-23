@@ -71,6 +71,13 @@ fn compare_the_shot_above_a_missing_scene_at_its_parked_time() -> Result<()> {
   key("3")?;
   mark()?;
   let wide = app.wait(ready)?;
+  // Three quarters of a second is between the 30 Hz path samples.
+  // Changing the selection before the new surface arrives must not
+  // insert that time permanently into either overview.
+  for side in ["a", "b"] {
+    assert_eq!(wide["motion_trails"][side]["samples"], 105);
+    assert_eq!(wide["motion_trails"][side]["exact"]["at"], json!(t(750)));
+  }
   let stage = gap(&app, "from-shot")?;
   let route = &stage["shown_shot_return"];
   assert_eq!(route["id"], "wide");
