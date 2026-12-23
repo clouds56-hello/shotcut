@@ -1089,6 +1089,10 @@ Read the authored mix through the same commands in the standalone agent or over 
 
 The first two requests accept an optional `revision`. Regions identify the original recording and first source time. `audio` returns the active placements in mix order, each local and original time, combined gain and final channel multipliers. Neither request opens media. `measure_audio` reads PCM from the same pinned origins as export. Omit `span` for the entire sequence. Its report contains the half-open sample range at 48 kHz, per-placement levels during each intersection, the sum before clipping and the output. Each level has a frame count and left/right arrays for linear peak, RMS and the number of samples above full scale. This measures the mix before AAC encoding. Listening controls never change these results.
 
+## Reframe a panorama
+
+[Inspect, animate and export a dual-fisheye recording](panorama.md) using the normal media, clip and shot operations. A saved `set_panorama_calibration` edit on the source is shared by its trims. A live `look_around` request changes only the monitor. Use the same projection in `render_source` for a one-off inspection or in `set_camera` and `set_motion` to author a shot.
+
 ## Sources and delivery
 
 Pass `--media-root DIR` to select the primary folder. A native session already has its own root. Leave `folder` out for the primary root. Refer to other folders by their portable IDs. Paths are always relative to the selected folder. Audio, video, stills and numbered PNGs can share one import across multiple folders.
@@ -1107,7 +1111,7 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
 | `measure_color` | `from`, `sequence`, `at` | [Measure a frame](#grade-a-shot-and-measure-the-output) with optional `without` and `preview_edge` |
-| `render_source` | `from`, `id`, `at`, optional `layer`, `suggested`, `gate` and `preview_edge` | Render an input, isolated model or [proposed camera](#try-a-suggested-camera-on-a-clip) to one PNG |
+| `render_source` | `from`, `id`, `at`, optional `layer`, `suggested`, `panorama`, `gate` and `preview_edge` | Render an input, isolated model or [proposed camera](#try-a-suggested-camera-on-a-clip) to one PNG |
 | `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
 | `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to require hardware encoding. See [recording options](#find-the-edit-behind-a-movie) |
 | `deliveries` | optional `sequence`, `pending` | List recorded exports newest first or inspect only interrupted ones |

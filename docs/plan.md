@@ -1353,3 +1353,9 @@ Use one expression curve to exchange drawings while the character moves. Verify 
 ### Locate a drawing in a shared performance
 
 Place a closed-eye drawing in several shots. Keep all references in the inspector. Identify the take that never closes its eyes and jump to the blink in the others. Check that a parked frame with nonzero opacity stays parked, including an overlapping shot, while an open eye leads to a useful frame of the closed drawing. Verify one-frame poses, layer and role keys, held pictures, shot and sequence overlays with identical local IDs and a search that cannot examine every frame. Changes to private visibility must leave these results unchanged.
+
+### Inspect and film a panorama
+
+Open a synchronized dual-fisheye recording in the native library. Drag and change field of view during playback, inspect both lenses and both boundaries, then compare a trim and a shot. Check the inspector against the authored camera after a free look. Confirm that the monitor leaves the working token and history intact. Verify that an agent can frame a source, author a turn across the rear meridian and export the same perspective with sound. Confirm that directions agree when seeking and crossing vertical, and that mismatched tracks and metadata fail explicitly.
+
+Check air and underwater optics independently. A measured fit follows its source through trims and history. A corner can reveal real image content beyond the nominal lens circle. An out-of-range ray stays black, even with a valid adjacent pixel. Test the radial inverse, square sensor clipping, invalid fits, shared calibration, a cleared fit and an explicit air shot on a calibrated source. The V1 flat observer geometry had no paired sensor, attitude clock or spherical projection to extract. These paths use the V2 media reader and GPU renderer.

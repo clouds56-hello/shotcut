@@ -144,6 +144,12 @@ Choose the blue shot time by the playback controls to open **On the lift** at 0.
 
 While comparing two cuts of a filmed clip, the scrubber shows time inside the selection. The **Shot** times above the pictures include each version's own in point. If one version uses a recording directly, its full frame remains beside the other camera's setup. A selection may also carry a suggested crop over the shot output. Use the controls under **Suggested camera** in the inspector to try it. The highlighted Gate or Framed control over the monitor restores the full frame. The three number keys continue to inspect the underlying shot. Normal clips of recordings use the framing keys below.
 
+## Turn inside an OSV recording
+
+Open a spherical source, a trim and its shot in Camera view. Check that the same gesture can turn a paused or playing view. A temporary look follows just one placement. Check another use of the shot, return to the authored direction and compare with the original. The displayed picture should remain visible during a turn.
+
+Check the two sides with **Seam** and switch **Water** at a fixed angle. Inspect black regions, surface direction and the sensor corners. The inspector describes the saved calibration. The monitor reports its temporary lens and orientation. Changes to these controls must leave the working token and history untouched. See the [panorama walkthrough](panorama.md) for camera modes, editing and export.
+
 ## Compare a proposed composition
 
 In a new First Light project open Clips and select Dawn over the ridge. A camera glyph marks a selection with a suggestion. The clip opens on Full frame. Press 2 for Gate, 3 for Framed or 1 for Full frame. The framing selection and the choice of original or proxy video are independent. The green gate indicates the region that will fill the proposed output. Amber marks a subject measurement. Measurements may disappear during a gap. The gate turns red where framing reveals transparent pixels outside the original. The inspector reports the center, zoom, roll and subject position relative to the gate. Blue marks above the scrubber are camera keys. Amber marks are timed notes. Select a key or note to jump. An End key takes you to the last playable frame.
