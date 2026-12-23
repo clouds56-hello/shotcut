@@ -7,6 +7,7 @@ use crate::model::{Model, Reference, ReferenceSource};
 use anyhow::{Context, Result, ensure};
 use changes::Comparison;
 pub use changes::{ChangeScope, SourceChange, SourceDifference};
+pub(crate) use changes::{FrameChanges, FrameLevel};
 use review_core::{
   Address, ChangeSource, ComponentChange, Id, Occurrence, Project, Resolution, Side,
 };

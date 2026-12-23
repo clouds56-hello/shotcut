@@ -26,7 +26,11 @@ fn visible(v: &Value, row: usize) -> bool {
   v["inspector_rows"]["links"][format!("frame-input-{row}")].is_array()
 }
 
-fn setup(label: &str, width: u32, height: u32) -> Result<(tempfile::TempDir, PathBuf, Hidden)> {
+pub(super) fn setup(
+  label: &str,
+  width: u32,
+  height: u32,
+) -> Result<(tempfile::TempDir, PathBuf, Hidden)> {
   let temp = tempfile::tempdir()?;
   let dir = temp.path().canonicalize()?;
   fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;

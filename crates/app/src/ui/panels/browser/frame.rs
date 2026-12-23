@@ -327,6 +327,14 @@ impl Review {
     } else {
       58.
     };
+    let outer = if dense { 3. } else { 5. };
+    let gap = if dense { 5. } else { 7. };
+    let pad = if compact { 3. } else { 6. };
+    let gutter = if item.nested > 0 || dense && indent > 0. {
+      20.
+    } else {
+      0.
+    };
     let thumb = if pictorial {
       if let Some(at) = row_data.at {
         self.sample_thumbnail(id, at, tw, tw * 0.6)
@@ -374,14 +382,20 @@ impl Review {
         },
         if compact { 11.5 } else { 12. },
       ));
+    let size = if compact { 10. } else { 10.5 };
+    let clock_width = time
+      .as_ref()
+      .map_or(0., |s| s.len() as f32 * size * 0.61 + 6.);
+    let room = layout.width - 13. - indent * pad - gutter - outer * 2. - tw - gap - clock_width;
+    let context = self
+      .frame_change(rows, index, detail, room, cx)
+      .unwrap_or_else(|| txt(detail.to_owned(), color, 10.5));
     let detail = row()
       .w_full()
       .gap(px(3.))
-      .child(txt(detail.to_owned(), color, 10.5))
+      .child(context)
       .child(space())
-      .when_some(time, |r, t| {
-        r.child(mono(t, SOFT, if compact { 10. } else { 10.5 }).flex_none())
-      });
+      .when_some(time, |r, t| r.child(mono(t, SOFT, size).flex_none()));
     let caption = column()
       .flex_1()
       .gap(px(if dense { 1. } else { 3. }))
@@ -412,14 +426,13 @@ impl Review {
       .w_full()
       .h_full()
       .flex_none()
-      .px(px(if dense { 3. } else { 5. }))
-      .gap(px(if dense { 5. } else { 7. }))
+      .px(px(outer))
+      .gap(px(gap))
       .rounded(px(5.))
       .when(taking, |r| r.bg(rgb(RAISED)))
       .when(chosen, |r| r.bg(rgb(SELECTED)))
-      .child(div().flex_none().child(thumb))
+      .child(self.trace_control(key, div().flex_none().child(thumb)))
       .child(caption);
-    let pad = if compact { 3. } else { 6. };
     let mut line_box = row()
       .w_full()
       .h(px(row_height(dense)))
@@ -430,8 +443,7 @@ impl Review {
     } else if dense && indent > 0. {
       line_box = line_box.child(div().w(px(20.)).flex_none());
     }
-    let line_box =
-      line_box.child(self.trace_control(key, div().min_w_0().flex_1().h_full().child(content)));
+    let line_box = line_box.child(div().min_w_0().flex_1().h_full().child(content));
     Some(
       self
         .library

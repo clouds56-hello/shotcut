@@ -42,6 +42,13 @@ impl UseTarget {
 }
 
 impl Review {
+  pub(crate) fn frame_changes(&self) -> Option<crate::versions::FrameChanges<'_>> {
+    if self.preview.held_token().is_some() {
+      return None;
+    }
+    self.versions.input_changes(&self.model)
+  }
+
   /// Only a single enabled route through a working shot is unambiguous.
   /// Count from cached input windows. Invert clocks only for that route.
   pub(crate) fn source_context(&self) -> Option<SourceContext<'_>> {

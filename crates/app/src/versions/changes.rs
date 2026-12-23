@@ -2,6 +2,8 @@
 //! into those same rows, including inputs that only survive on one side.
 use super::*;
 use review_core::{Object, Part, Time};
+mod inputs;
+pub(crate) use inputs::{FrameChanges, FrameLevel};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,11 +40,33 @@ struct Origin {
   components: usize,
 }
 
+impl Origin {
+  // Prefer a lens or a picture change over a note about the same
+  // subject. Use the same order for a local occurrence and its owner.
+  fn pick(rows: &[ComponentChange], indices: impl Iterator<Item = usize>) -> Option<Self> {
+    let mut components = 0;
+    let index = indices
+      .inspect(|_| components += 1)
+      .min_by_key(|&i| match rows[i].at.part {
+        Part::Camera | Part::Lens | Part::Tracking => 0,
+        Part::Name
+        | Part::LayerName
+        | Part::Description
+        | Part::ImageQuality
+        | Part::Moments
+        | Part::SuggestedCamera => 2,
+        _ => 1,
+      })?;
+    Some(Self { index, components })
+  }
+}
+
 #[derive(Default)]
 pub(super) struct Comparison {
   pub rows: Arc<[ComponentChange]>,
   pub cuts: BTreeMap<Id, Vec<usize>>,
   origins: BTreeMap<Id, Origin>,
+  items: inputs::ItemIndex,
 }
 
 impl Comparison {
@@ -52,7 +76,9 @@ impl Comparison {
       return Self::default();
     }
     let mut owners = BTreeMap::<_, Vec<usize>>::new();
+    let mut items = inputs::ItemIndex::default();
     for (i, row) in rows.iter().enumerate() {
+      items.record(i, &row.at);
       owners.entry(&row.at.object).or_default().push(i);
     }
     let sequences: BTreeSet<_> = a
@@ -115,19 +141,23 @@ impl Comparison {
       rows: rows.into(),
       cuts,
       origins,
+      items,
     }
   }
 
   fn source_difference(&self, id: &Id) -> Option<SourceDifference<'_>> {
-    let origin = self.origins.get(id)?;
+    Some(self.field(*self.origins.get(id)?))
+  }
+
+  fn field(&self, origin: Origin) -> SourceDifference<'_> {
     let row = &self.rows[origin.index];
-    Some(SourceDifference {
+    SourceDifference {
       at: &row.at,
       label: row.at.part.label(),
       before: row.base.as_deref(),
       after: row.working.as_deref(),
       components: origin.components,
-    })
+    }
   }
 }
 
@@ -150,16 +180,8 @@ fn source_origins(
   let mut origins = BTreeMap::new();
   let mut pending = VecDeque::new();
   for (&id, indices) in owners {
-    let Some(&index) = indices.iter().min_by_key(|&&i| match rows[i].at.part {
-      Part::Camera | Part::Lens | Part::Tracking => 0,
-      Part::Name | Part::Description | Part::ImageQuality | Part::Moments => 2,
-      _ => 1,
-    }) else {
+    let Some(origin) = Origin::pick(rows, indices.iter().copied()) else {
       continue;
-    };
-    let origin = Origin {
-      index,
-      components: indices.len(),
     };
     origins.insert(id.clone(), origin);
     pending.push_back((id, origin));
@@ -232,19 +254,11 @@ impl Versions {
       && self.pair.as_ref().is_some_and(|p| p.matches(m))
   }
 
-  pub fn source_change(&self, m: &Model) -> Option<(SourceChange, Option<SourceDifference<'_>>)> {
-    let id = m.source.as_ref()?;
-    if !self.current_comparison(m) {
-      return None;
-    }
-    let difference = self.comparison.source_difference(id);
-    let change = match &difference {
-      None => SourceChange::Unchanged,
-      Some(row) if row.at.object != *id => SourceChange::InputChanged,
-      Some(_) if m.reference.as_ref()?.project.get(id).is_err() => SourceChange::OnlyInB,
-      Some(_) => SourceChange::Changed,
-    };
-    Some((change, difference))
+  pub fn source_change<'a>(
+    &'a self,
+    m: &'a Model,
+  ) -> Option<(SourceChange, Option<SourceDifference<'a>>)> {
+    Some(self.input_changes(m)?.source(m.source.as_ref()?))
   }
 
   pub fn available_sequence<'a>(&self, m: &'a Model) -> Option<&'a Id> {

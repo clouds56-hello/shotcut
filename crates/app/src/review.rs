@@ -1222,13 +1222,20 @@ impl Review {
     let m = &self.model;
     let rows = p.frame_inputs(m);
     let at = p.monitor_slot(m);
+    let outline = self.library.frame_tree.outline(m, at, &rows);
+    let changes=self.frame_changes().map(|pair|{
+      outline.items.iter().filter_map(|item|{
+        let (level,field)=pair.link(&rows,item.row)?;
+        Some(json!({"row":item.row,"level":level,"at":field.at,"label":field.label,"components":field.components}))
+      }).collect::<Vec<_>>()
+    });
     Some(json!({
       "at":at,
       "held":at!=m.current(),
       "back":m.back_target().map(|(id,at)|json!({"id":id,"at":at})),
       "offset":self.library.frame_scroll.offset(),
       "rows":rows.as_ref(),
-      "outline":self.library.frame_tree.outline(m,at,&rows),
+      "outline":outline,"changes":changes,
     }))
   }
   pub fn status(&self, window: &Window) -> Value {

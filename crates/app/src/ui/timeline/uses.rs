@@ -40,17 +40,7 @@ impl Review {
       };
       format!("{level} · {}{extra}", row.label)
     };
-    let mut help = format!(
-      "Inspect {} · {} in History",
-      self.model.label(&row.at.object),
-      row.label
-    );
-    if let (Some(a), Some(b)) = (row.before, row.after) {
-      help.push_str(&format!("\nA   {a}\nB   {b}"));
-    }
-    if indirect {
-      help.push_str("\nThe source itself is unchanged. This is a change in one of its inputs.");
-    }
+    let help = self.difference_hint(row, indirect);
     let at = row.at.clone();
     let link = clickable("source-difference", help)
       .gap_1()
@@ -67,14 +57,7 @@ impl Review {
           .and_then(|s| s.difference)
           .is_some_and(|row| row.at == &at)
         {
-          v.apply(Action::HistoryPanel { open: true }, w, c);
-          v.apply(
-            Action::InspectChange {
-              at: Some(at.clone()),
-            },
-            w,
-            c,
-          );
+          v.reveal_difference(&at, w, c);
         }
       }));
     self.trace_control("source-difference", div().flex_none().child(link))
