@@ -247,6 +247,12 @@ fn overlay(all: [Option<&Layer>; 3], item: &Layer) -> String {
       item.motion.as_ref(),
     ));
   }
+  if layers.iter().any(|l| l.controls != item.controls) {
+    parts.push(controls(
+      layers.map(|l| l.controls.as_ref()),
+      item.controls.as_ref(),
+    ));
+  }
   if layers.iter().any(|l| l.mesh != item.mesh) {
     parts.push(mesh(layers.map(|l| l.mesh.as_ref()), item.mesh.as_ref()));
   }
@@ -265,7 +271,38 @@ pub(in crate::reconcile) fn curve_changes(all: [&[Key]; 3], current: &[Key]) -> 
   })
 }
 
-fn scalar_effect(effect: &Effect) -> Option<&PostValue> {
+pub(in crate::reconcile) fn controls(
+  all: [Option<&SceneOverrides>; 3],
+  current: Option<&SceneOverrides>,
+) -> String {
+  let Some(values) = current else {
+    return "Scene defaults".into();
+  };
+  let mut notes = vec![values.scene.to_string()];
+  let ids = all
+    .into_iter()
+    .flatten()
+    .flat_map(|c| c.values.keys())
+    .collect::<std::collections::BTreeSet<_>>();
+  for id in ids {
+    let peers = all.map(|set| set.and_then(|s| s.values.get(id)));
+    let v = values.values.get(id);
+    if peers.iter().all(|p| *p == v) {
+      continue;
+    }
+    let detail = match v {
+      Some(Scalar::Constant(n)) => n.to_string(),
+      Some(Scalar::Curve { keys }) => {
+        curve_changes(peers.map(|v| v.map_or(&[][..], Scalar::keys)), keys)
+      }
+      None => "Default".to_string(),
+    };
+    notes.push(format!("{id} {detail}"));
+  }
+  notes.join(" · ")
+}
+
+fn scalar_effect(effect: &Effect) -> Option<&Scalar> {
   match effect {
     Effect::Exposure { stops } => Some(stops),
     Effect::Saturation { amount } | Effect::Contrast { amount } => Some(amount),
@@ -279,14 +316,14 @@ pub(in crate::reconcile) fn post(all: [&[Effect]; 3], current: &[Effect]) -> Str
     return "None".into();
   }
   samples(all, current, "Pass", |i, e| {
-    let describe = |v: &PostValue, constant: fn(f64) -> String| match v {
-      PostValue::Constant(n) => constant(*n),
-      PostValue::Curve { keys } => {
+    let describe = |v: &Scalar, constant: fn(f64) -> String| match v {
+      Scalar::Constant(n) => constant(*n),
+      Scalar::Curve { keys } => {
         let peers = all.map(|list| {
           list
             .get(i)
             .and_then(scalar_effect)
-            .map_or(&[][..], PostValue::keys)
+            .map_or(&[][..], Scalar::keys)
         });
         let changed = curve_changes(peers, keys);
         if changed.is_empty() {
@@ -400,11 +437,13 @@ pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
     "Morph",
     |_, v| {
       format!(
-        "{} ×{} · {} keys · {} layers",
+        "{} ×{} · {} keys · {} layers{}",
         v.id,
         v.strength,
         v.keys.len(),
-        v.targets.len()
+        v.targets.len(),
+        v.control
+          .map_or_else(String::new, |r| format!(" · Public {}…{}", r.min, r.max))
       )
     },
   );

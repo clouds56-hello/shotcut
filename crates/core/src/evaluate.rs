@@ -251,7 +251,7 @@ impl Project {
       let previous = self.placement(sequence, &t.from)?;
       Some(Outgoing {
         placement: t.from.clone(),
-        picture: evaluator.picture(&previous.shot, at.sample_since(previous.span.start)?)?,
+        picture: evaluator.picture(&previous.shot, at.sample_since(previous.span.start)?, None)?,
         blend: t.blend,
         duration: t.duration,
         progress,
@@ -264,7 +264,7 @@ impl Project {
       at,
       size: seq.size,
       placement: current.placement.clone(),
-      picture: evaluator.picture(&current.shot, local)?,
+      picture: evaluator.picture(&current.shot, local, None)?,
       transition,
       post: evaluator.post(&seq.post, at)?,
       audio: self.audio(sequence, at)?,
@@ -343,7 +343,7 @@ impl Project {
         "expected visual media, a title, geometry, a clip or a scene",
       ));
     }
-    Evaluator::new(self).content(id, at)
+    Evaluator::new(self).content(id, at, None)
   }
 
   /// Only the outermost filming belongs to this input. Do not walk
@@ -418,7 +418,7 @@ impl Project {
       .stack(layer)
       .ok_or_else(|| invalid(scene, format!("unknown layer '{layer}'")))?;
     let content =
-      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false)?;
+      Evaluator::new(self).stage_content(scene, stage, at, indices.into_iter(), false, None)?;
     let size = Size {
       width: 512,
       height: 512,
@@ -568,7 +568,7 @@ impl Project {
 
   pub fn picture(&self, shot: &Id, at: Time) -> Result<Picture, Error> {
     // Bound expansion of graphs in which repeated placements share inputs.
-    Evaluator::new(self).picture(shot, at)
+    Evaluator::new(self).picture(shot, at, None)
   }
 }
 
@@ -600,25 +600,41 @@ impl<'a> Evaluator<'a> {
     if let Some(pose) = self.poses.get(&key) {
       return Ok(pose.clone());
     }
-    let pose = Arc::new(self.project.scene_pose(id, at)?);
-    self.remaining = self
-      .remaining
-      .checked_sub(pose.layers.len())
-      .ok_or_else(|| invalid(id, "too many posed layers in one frame"))?;
+    let pose = self.solve(id, at, None)?;
     self.poses.insert(key, pose.clone());
     Ok(pose)
   }
 
-  fn picture(&mut self, id: &Id, at: Time) -> Result<Picture, Error> {
+  fn solve(
+    &mut self,
+    id: &Id,
+    at: Time,
+    controls: Option<(&SceneOverrides, Time)>,
+  ) -> Result<Arc<ScenePose>, Error> {
+    let pose = Arc::new(self.project.pose_with_controls(id, at, controls)?);
+    self.remaining = self
+      .remaining
+      .checked_sub(pose.layers.len())
+      .ok_or_else(|| invalid(id, "too many posed layers in one frame"))?;
+    Ok(pose)
+  }
+
+  fn picture(
+    &mut self,
+    id: &Id,
+    at: Time,
+    instance: Option<Arc<ScenePose>>,
+  ) -> Result<Picture, Error> {
     let shot = self.project.shot(id)?;
     if at >= shot.duration {
       return Err(invalid(id, "time outside the shot"));
     }
     let source_at = shot.timing(at)?.input;
-    let pose = shot
-      .needs_pose()
-      .then(|| self.pose(&shot.source, source_at))
-      .transpose()?;
+    let pose = match instance {
+      Some(pose) => Some(pose),
+      None if shot.needs_pose() => Some(self.pose(&shot.source, source_at)?),
+      None => None,
+    };
     let target = pose
       .as_deref()
       .zip(shot.tracking.as_ref())
@@ -630,7 +646,7 @@ impl<'a> Evaluator<'a> {
       size: shot.size,
       camera: self.project.camera_with_pose(shot, at, pose.as_deref())?,
       target,
-      content: self.content(&shot.source, source_at)?,
+      content: self.content(&shot.source, source_at, pose)?,
       post: self.post(&shot.post, at)?,
     })
   }
@@ -690,7 +706,16 @@ impl<'a> Evaluator<'a> {
       return Ok(None);
     }
     let time = layer.timing(local)?.input;
-    let mut content = self.content(&layer.source, time)?;
+    // A controlled placement can share the exact same scene clock with
+    // another performance. Solve once outside the default pose cache and
+    // pass this solution to both the taking camera and the scene contents.
+    let instance = if let Some(controls) = &layer.controls {
+      let scene_at = self.project.control_time(layer, time)?;
+      Some(self.solve(&controls.scene, scene_at, Some((controls, local)))?)
+    } else {
+      None
+    };
+    let mut content = self.content(&layer.source, time, instance)?;
     if let Content::Geometry {
       material, texture, ..
     } = &mut content
@@ -698,7 +723,7 @@ impl<'a> Evaluator<'a> {
     {
       *material = surface.clone();
       if let Some(source) = &surface.texture {
-        *texture = Some(Box::new(self.content(source, time)?));
+        *texture = Some(Box::new(self.content(source, time, None)?));
       }
     }
     Ok(Some(Plane {
@@ -719,11 +744,15 @@ impl<'a> Evaluator<'a> {
     at: Time,
     indices: impl Iterator<Item = usize>,
     include_links: bool,
+    instance: Option<Arc<ScenePose>>,
   ) -> Result<Content, Error> {
-    let posed = if s.rig.is_empty() {
-      self.poses.get(&(id.clone(), at)).cloned()
-    } else {
-      Some(self.pose(id, at)?)
+    let posed = match instance {
+      Some(pose) => {
+        debug_assert!(pose.scene == *id && pose.at == at);
+        Some(pose)
+      }
+      None if s.rig.is_empty() => self.poses.get(&(id.clone(), at)).cloned(),
+      None => Some(self.pose(id, at)?),
     };
     let mut layers = Vec::new();
     for i in indices {
@@ -756,7 +785,12 @@ impl<'a> Evaluator<'a> {
     })
   }
 
-  fn content(&mut self, id: &Id, at: Time) -> Result<Content, Error> {
+  fn content(
+    &mut self,
+    id: &Id,
+    at: Time,
+    instance: Option<Arc<ScenePose>>,
+  ) -> Result<Content, Error> {
     self.remaining = self
       .remaining
       .checked_sub(1)
@@ -790,11 +824,11 @@ impl<'a> Evaluator<'a> {
         texture: None,
       }),
       Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => {
-        self.stage_content(id, s, at, 0..s.layers.len(), true)
+        self.stage_content(id, s, at, 0..s.layers.len(), true, instance)
       }
       Object::Shot(_) => Ok(Content::Filmed {
         clip: id.clone(),
-        picture: Box::new(self.picture(&input.media, input.at)?),
+        picture: Box::new(self.picture(&input.media, input.at, instance)?),
       }),
       _ => Err(invalid(id, "unsupported picture input")),
     }

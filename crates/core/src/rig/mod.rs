@@ -2,12 +2,14 @@
 //! onto local layer IDs. Constraints consume poses rather than pixels, so
 //! painter order, occlusion and temporary review visibility are irrelevant.
 mod compile;
+mod controls;
 mod morph;
 mod parts;
 mod solve;
 mod surface;
 use crate::{Error, Id, Mesh, Motion, Span, Time, Transform, invalid};
 pub(crate) use compile::Plan;
+pub use controls::{ControlRange, ControlSample, LayerControls, SceneOverrides};
 pub use morph::{Morph, MorphSample, MorphTarget};
 pub use parts::{Attachment, ScenePart, SceneParts};
 use serde::{Deserialize, Serialize};

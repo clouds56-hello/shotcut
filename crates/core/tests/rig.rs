@@ -1,6 +1,8 @@
 use review_core::*;
 use serde_json::{Value, json};
 
+#[path = "rig/controls.rs"]
+mod controls;
 #[path = "rig/morphs.rs"]
 mod morphs;
 #[path = "rig/parts.rs"]

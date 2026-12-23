@@ -12,6 +12,9 @@ pub struct Morph {
   pub name: Option<String>,
   #[serde(default = "unit")]
   pub strength: f64,
+  /// Only explicitly exposed morphs can be driven by a containing layer.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub control: Option<ControlRange>,
   pub keys: Vec<Key>,
   #[serde(deserialize_with = "crate::model::unique_ids")]
   pub targets: BTreeMap<Id, MorphTarget>,
@@ -59,7 +62,24 @@ impl Morph {
         ),
       ));
     }
-    Ok(self.keys.iter().map(|k| k.value.abs()).fold(0., f64::max) * self.strength)
+    let peak = match self.control {
+      Some(range) => {
+        if !range.valid() || !Key::in_range(&self.keys, duration, range.min..=range.max) {
+          return Err(invalid(
+            id,
+            format!("invalid control range for morph '{}'", self.id),
+          ));
+        }
+        // A placement may reach values the default curve never visits.
+        range.min.abs().max(range.max.abs())
+      }
+      None => self.keys.iter().map(|k| k.value.abs()).fold(0., f64::max),
+    };
+    Ok(peak * self.strength)
+  }
+
+  pub(super) fn authored(&self, at: Time) -> f64 {
+    Key::sample(&self.keys, at).expect("validated morph keys")
   }
 
   pub fn label(&self) -> &str {
@@ -121,9 +141,16 @@ impl Plan {
     Ok(())
   }
 
-  pub(super) fn apply_morphs(&self, rig: &Rig, pose: &mut ScenePose) {
+  pub(super) fn apply_morphs(
+    &self,
+    rig: &Rig,
+    pose: &mut ScenePose,
+    instance: Option<(&SceneOverrides, Time)>,
+  ) {
     for m in &rig.morphs {
-      let value = Key::sample(&m.keys, pose.at).expect("validated morph keys");
+      let value = instance
+        .and_then(|(values, local)| values.sample(&m.id, local))
+        .unwrap_or_else(|| m.authored(pose.at));
       pose.morphs.push(MorphSample {
         id: m.id.clone(),
         value,

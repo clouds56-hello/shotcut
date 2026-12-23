@@ -253,6 +253,9 @@ impl Member for Layer {
       transform: owner.field(P::Transform, v.map(|l| &l.transform), |t| {
         show::transform(v.map(|l| &l.transform), t)
       }),
+      controls: owner.field(P::LayerControls, v.map(|l| &l.controls), |set| {
+        show::controls(v.map(|l| l.controls.as_ref()), set.as_ref())
+      }),
       name: owner.field(P::LayerName, v.map(|l| &l.name), |name| {
         name.clone().unwrap_or_else(|| "Automatic".to_owned())
       }),

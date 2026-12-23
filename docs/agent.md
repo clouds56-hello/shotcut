@@ -94,7 +94,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `describe_shots`, `pose`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `describe_shots`, `pose`, `layer_controls`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 Each `occurrences` row includes an `input_window` on the requested source clock. The window has `start`, `end` and `includes_end`. Ordinary intervals exclude their end. A final hold can include it, and a freeze can reduce the whole use to one instant. Untimed inputs and routes outside the playable input clock have a null window. Disabled routes retain this information. The original `span` stays on the sequence clock.
 
@@ -104,7 +104,7 @@ The native source ruler shows clip coverage above the seek rail. Two thin marks 
 
 For an occurrence without `clocks`, the source at sequence time `t` within `span` is `offset + t - span.start`. If `clocks` is present, start with `t`. At each step subtract `start`, sample `time_map` when present and add `offset`. The top-level `offset` already describes the input at the start of that occurrence. Use `locate_source` to take the reverse path. A null `shot` with no `post` indicates a sound placement. Screen overlays have a `post` owner ID. Their layer path includes the overlay ID. An overlay on the sequence has a null shot and its own placement ID. Disabled layers still have an authored occurrence with `enabled: false`. A trim that removes the entire layer's time range removes that occurrence. For an animation, offset refers to the local driver clock, including its held end. Temporary visibility, camera cropping and occlusion have no effect on these intervals.
 
-The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_morph_strength`, `set_layer_name`, `set_blend`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
+The [typed edits](../crates/core/src/edit.rs) include `create`, `replace`, `rename`, `remove`, `set_clip_quality`, `set_clip_notes`, `set_suggested_camera`, `apply_suggested_camera`, `set_camera`, `set_lens`, `set_tracking`, `set_material`, `set_lighting`, `set_rig`, `set_morph_strength`, `set_morph_control`, `set_layer_control`, `set_layer_name`, `set_blend`, `set_motion`, `set_time_map`, `set_text`, `set_post`, `set_transform`, `set_opacity`, `set_mesh`, `set_visibility`, `set_transition`, `set_audio`, `set_mix`, `set_sound_input` and `reorder`. Replace accepts a complete [object](../crates/core/src/model.rs) of the existing kind. Reorder accepts every placement ID exactly once. Use `set_transform`, `set_visibility`, `set_opacity` or `set_mesh` on a scene layer or a screen overlay. Supply the scene, shot or sequence ID and the local layer ID. Opacity ranges from 0 to 1. The optional animation and bindings can change its value at playback. Send a complete grid as `mesh` or explicitly send `null` to remove it. Remove dependent deformation channels and surface targets in the same transaction. Temporary preview visibility belongs to the viewer alone.
 
 Every successful working edit rotates the working token. Export records change only project history. On `stale_working_copy`, read the current state and reconcile the changes before retrying. On `branch_moved`, the working file is intact. An explicit branch from its base can receive the alternative. After a timeout, read status and events to learn whether the operation took effect.
 
@@ -568,6 +568,29 @@ To adjust just the strength, include the first edit below in an `apply` batch. S
 The optional `blend_space` selects `linear` or `srgb` for a flat layer. Use the latter for paint and glows drawn against display colors. New layers default to linear. Omitting this field in `set_blend` preserves the layer's current choice. Use an explicit `"blend_space":"linear"` to reset it. A spatial surface or a live scene cannot choose a non-default blend or space. Film it into a clip first.
 
 The solver starts with the grid's animated amount and adds each signed contribution. The sum of absolute displacements at peak weights, including the full rest shape, must fit within sixteen layer widths and heights. `pose` reports each morph's sample, strength and effective weight. The layer mesh in the pose already includes those contributions. Use `object` for the original offsets. Scene tracks label the keys with `kind: "morph"` and the control ID. The native motion panel follows the same scene time.
+
+### Direct one use of a shared scene
+
+Select a morph to make it available to layers that place the scene or a clip filmed from it. The scene still owns the name, default curve and strength. In this example the `left` layer in `wall` shows `stage` and lasts at least one second. These edits can be submitted in a single `apply` request.
+
+```json
+[
+  {"op":"set_morph_control","id":"stage","morph":"wind","range":{"min":-1,"max":1}},
+  {"op":"set_layer_control","id":"wall","layer":"left","scene":"stage","control":"wind","value":{
+    "keys":[{"at":{"ticks":0,"scale":1},"value":-0.2,"easing":"monotone"},
+            {"at":{"ticks":1,"scale":1},"value":0.8}]}}
+]
+```
+
+A number sets a constant. Pass `"value":null` to follow the scene again. The last reset removes the override container. To make the morph private, use `"range":null` after clearing all its overrides, or in the same transaction. Both fields require explicit values. Limits must be ordered and within −1 to 1. All default and instance keys must fit. The displacement bound includes the extreme public values. Key times are local to the layer before input retiming. A frozen input can still have a moving control.
+
+Read the layer at a time on its owner's clock. The owner may be a scene, a shot overlay or a sequence overlay. Supply a revision UUID to inspect history.
+
+```json
+{"op":"layer_controls","id":"wall","layer":"left","at":{"ticks":1,"scale":2}}
+```
+
+The result includes `from` and `instance`. The latter contains `scene`, `scene_at`, `local` and an ordered `controls` list, or is null for a non-scene input. Each row gives the ID, name, range, default sample in `authored`, effective `value`, shared `strength` and final `weight`. Only a local override has `custom`. A request outside the active span of a placed scene fails. `pose` on the definition keeps the default motion. Read `picture` or `frame` for the full performance. `scene_tracks` reports override key times on the enclosing layer with source kind `control`.
 
 ### Inspect the inputs of a filmed scene
 

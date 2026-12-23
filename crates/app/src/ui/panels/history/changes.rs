@@ -24,7 +24,12 @@ fn change_icon(part: Part) -> Icon {
     | Part::Gain
     | Part::Balance
     | Part::Envelope => Icon::Music,
-    Part::Animation | Part::Rig | Part::Mesh | Part::Motion | Part::Transform => Icon::Animation,
+    Part::Animation
+    | Part::Rig
+    | Part::LayerControls
+    | Part::Mesh
+    | Part::Motion
+    | Part::Transform => Icon::Animation,
     Part::Environment | Part::Light | Part::LightOrder => Icon::Light,
     Part::Style | Part::TitleText => Icon::Title,
     Part::Layer

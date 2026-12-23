@@ -114,6 +114,15 @@ impl Project {
   /// Includes disabled layers and held transforms outside visible spans.
   /// Controllers remain usable even when no artwork is drawn for them.
   pub fn scene_pose(&self, id: &Id, at: Time) -> Result<ScenePose, Error> {
+    self.pose_with_controls(id, at, None)
+  }
+
+  pub(crate) fn pose_with_controls(
+    &self,
+    id: &Id,
+    at: Time,
+    controls: Option<(&SceneOverrides, Time)>,
+  ) -> Result<ScenePose, Error> {
     let object = &self.get(id)?.object;
     let Some(scene) = object.stage() else {
       return Err(invalid(id, "expected a scene"));
@@ -152,7 +161,7 @@ impl Project {
     }
     if let Some(plan) = self.rigs.get(id) {
       plan.animate(self, scene, &mut out)?;
-      plan.apply_morphs(&scene.rig, &mut out);
+      plan.apply_morphs(&scene.rig, &mut out, controls);
       plan.solve(scene, &mut out, object.lighting().is_some())?;
     }
     Ok(out)

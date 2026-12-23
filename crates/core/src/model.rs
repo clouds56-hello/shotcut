@@ -271,6 +271,9 @@ impl BlendMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
+  /// Curves run in placement time, before the input is trimmed or retimed.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub controls: Option<crate::SceneOverrides>,
   /// The instance can have a different display name from its shared input.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,

@@ -229,6 +229,44 @@ impl KeyCurve {
   }
 }
 
+/// A constant or a keyed value on its owner's clock. The owner supplies
+/// the duration and allowed range during project validation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Scalar {
+  Constant(f64),
+  Curve { keys: Arc<[Key]> },
+}
+
+impl From<f64> for Scalar {
+  fn from(value: f64) -> Self {
+    Self::Constant(value)
+  }
+}
+
+impl Scalar {
+  pub fn at(&self, at: Time) -> f64 {
+    match self {
+      Self::Constant(x) => *x,
+      Self::Curve { keys } => Key::sample(keys, at).unwrap_or_default(),
+    }
+  }
+
+  pub(crate) fn valid(&self, duration: Time, range: std::ops::RangeInclusive<f64>) -> bool {
+    match self {
+      Self::Constant(x) => range.contains(x),
+      Self::Curve { keys } => Key::in_range(keys, duration, range),
+    }
+  }
+
+  pub fn keys(&self) -> &[Key] {
+    match self {
+      Self::Constant(_) => &[],
+      Self::Curve { keys } => keys,
+    }
+  }
+}
+
 impl Channel {
   pub fn sample(&self, at: Time) -> Option<f64> {
     Key::sample(&self.keys, at)

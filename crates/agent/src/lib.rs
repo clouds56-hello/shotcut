@@ -293,6 +293,12 @@ pub enum Request {
     at: Time,
     revision: Option<Uuid>,
   },
+  LayerControls {
+    id: Id,
+    layer: Id,
+    at: Time,
+    revision: Option<Uuid>,
+  },
   SceneParts {
     scene: Id,
     revision: Option<Uuid>,
@@ -786,6 +792,16 @@ impl Session {
           }
         }
         value(hits)
+      }
+      LayerControls {
+        id,
+        layer,
+        at,
+        revision,
+      } => {
+        let (from, project) = self.versioned(revision)?;
+        let instance = project.layer_controls(&id, &layer, at)?;
+        Ok(json!({"from":from, "instance":instance}))
       }
       SceneParts { scene, revision } => {
         let (from, project) = self.versioned(revision)?;

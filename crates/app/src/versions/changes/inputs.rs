@@ -114,6 +114,7 @@ impl<'a> FrameChanges<'a> {
           Part::Layer
             | Part::LayerInput
             | Part::LayerName
+            | Part::LayerControls
             | Part::Transform
             | Part::Motion
             | Part::TimeMap

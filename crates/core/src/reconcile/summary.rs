@@ -28,6 +28,7 @@ impl Part {
       Self::Layer => "Layer",
       Self::LayerInput => "Layer source & trim",
       Self::LayerName => "Layer name",
+      Self::LayerControls => "Scene controls",
       Self::Transform => "Transform",
       Self::Motion => "Motion",
       Self::TimeMap => "Input timing",

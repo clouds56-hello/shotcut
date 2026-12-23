@@ -71,6 +71,9 @@ pub enum LayerKeySource {
   Motion {
     property: Property,
   },
+  Control {
+    control: Id,
+  },
   Morph {
     morph: Id,
   },
@@ -235,6 +238,19 @@ impl Project {
                 key.at,
                 LayerKeySource::Motion {
                   property: channel.property,
+                },
+              )?;
+            }
+          }
+        }
+        if let Some(controls) = &layer.controls {
+          for (control, value) in &controls.values {
+            for key in local.in_view(value.keys(), |k| k.at)? {
+              mark(
+                &local,
+                key.at,
+                LayerKeySource::Control {
+                  control: control.clone(),
                 },
               )?;
             }

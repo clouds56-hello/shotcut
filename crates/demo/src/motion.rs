@@ -63,6 +63,7 @@ impl Rider<'_> {
     let [x, y] = position.map(|n| self.scale * n);
     let [width, height] = size.map(|n| self.scale * n);
     self.layers.push(Layer {
+      controls: None,
       name: None,
       blend: Default::default(),
       blend_space: Default::default(),

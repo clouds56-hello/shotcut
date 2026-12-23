@@ -44,7 +44,9 @@ pub(super) fn marks(
     }
     let kind = match key.source {
       LayerKeySource::Motion { .. } => 0,
-      LayerKeySource::Role { .. } | LayerKeySource::Morph { .. } => 1,
+      LayerKeySource::Control { .. }
+      | LayerKeySource::Role { .. }
+      | LayerKeySource::Morph { .. } => 1,
       LayerKeySource::Retime => 2,
     };
     if p - last[kind] < 4. && !key.terminal {

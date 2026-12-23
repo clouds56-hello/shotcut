@@ -23,7 +23,7 @@ pub(super) fn opacity_field(authored: f64, now: f64) -> Div {
   field("Opacity", value)
 }
 
-fn post_value(name: &'static str, v: &review_core::PostValue, value: String) -> Div {
+fn post_value(name: &'static str, v: &review_core::Scalar, value: String) -> Div {
   let count = v.keys().len();
   if count == 0 {
     field(name, value)
@@ -175,6 +175,7 @@ impl Review {
             .when(members.is_some(), |c| {
               c.child(LayerButtons::new(scene, layer, None, &mask).root(self, cx))
             })
+            .children(self.instance_controls(scene, &layer.id, at, cx))
             .child(self.trace_control("layer-surface", readout))
             .when_some(spatial, |c, input| {
               c.child(self.instance_input(layer, input, input_at, cx))
@@ -263,25 +264,32 @@ impl Review {
         Effect::Blur { sigma } => {
           post_value("Gaussian blur", sigma, format!("{:.2} px", sigma.at(at)))
         }
-        Effect::Overlay { layer } => self.layer_row(
-          LayerRow {
-            owner,
-            buttons: LayerButtons::new(owner, layer, None, &mask),
-            layer,
-            local: layer.span.local(at).ok().flatten(),
-            z: None,
-            opacity: layer
-              .span
-              .local(at)
-              .ok()
-              .flatten()
-              .and_then(|local| project.layer_at(layer, local).ok())
-              .map_or(layer.opacity, |(_, value, _)| value),
-            focus: None,
-            tree: None,
-          },
-          cx,
-        ),
+        Effect::Overlay { layer } => {
+          let line = self.layer_row(
+            LayerRow {
+              owner,
+              buttons: LayerButtons::new(owner, layer, None, &mask),
+              layer,
+              local: layer.span.local(at).ok().flatten(),
+              z: None,
+              opacity: layer
+                .span
+                .local(at)
+                .ok()
+                .flatten()
+                .and_then(|local| project.layer_at(layer, local).ok())
+                .map_or(layer.opacity, |(_, value, _)| value),
+              focus: None,
+              tree: None,
+            },
+            cx,
+          );
+          if let Some(controls) = self.instance_controls(owner, &layer.id, at, cx) {
+            column().flex_none().child(line).child(controls)
+          } else {
+            line
+          }
+        }
       });
     }
     effects

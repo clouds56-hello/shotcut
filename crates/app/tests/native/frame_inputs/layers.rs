@@ -237,3 +237,64 @@ fn park_a_held_sample_but_refuse_a_picture_from_an_older_document() -> Result<()
   assert_eq!(docs, documents(&project)?);
   app.quit()
 }
+
+#[test]
+fn inspect_shared_motion_and_return_to_only_the_adjusted_pane() -> Result<()> {
+  let (_tmp, project, app) = outline::setup("instance-controls", 1250, 780)?;
+  app.send(seek(3, 1))?;
+  let before = app.ready()?;
+  let edit = |token: &Value, edits: Value| -> Result<Value> {
+    let next = app.send(json!({"op":"apply","token":token,"edits":edits}))?;
+    app.wait(|v| v["ready"] == true && v["token"] == next["token"])
+  };
+  let changed = edit(
+    &before["token"],
+    json!([
+      {"op":"set_mesh","id":"crossing","layer":"cabin","mesh":{
+        "columns":2,"rows":2,"amount":1,"offsets":[[0,0],[0,0],[0,0],[0,0]]}},
+      {"op":"set_rig","id":"crossing","rig":{"morphs":[
+        {"id":"sway","name":"Swing","keys":[{"at":Time::ZERO,"value":0.25}],
+          "targets":{"cabin":{"columns":2,"rows":2,"offsets":[[0,0],[0,0],[0.2,0],[0.2,0]]}}}
+      ]}},
+      {"op":"set_morph_control","id":"crossing","morph":"sway","range":{"min":-1,"max":1}},
+      {"op":"set_layer_control","id":"windows","layer":"ne","scene":"crossing","control":"sway","value":-0.5}
+    ]),
+  )?;
+  assert_eq!(changed["placement"], "panes");
+  let files = documents(&project)?;
+  let get = |layer: &str| -> Result<Value> {
+    Ok(app.send(json!({"op":"layer_controls","id":"windows","layer":layer,"at":changed["local"]}))?["instance"].clone())
+  };
+  let sample = get("ne")?;
+  assert_eq!(sample["scene"], "crossing");
+  let first = &sample["controls"][0];
+  assert_eq!(first["authored"], 0.25);
+  assert_eq!(first["value"], -0.5);
+  assert_eq!(first["custom"], -0.5);
+  let other = get("sw")?;
+  assert_eq!(other["controls"][0]["value"], 0.25);
+  assert!(other["controls"][0].get("custom").is_none());
+  app.send(json!({"op":"layer_details","scene":"windows","layer":"ne"}))?;
+  app.reveal_inspector("control-source-windows-ne")?;
+  app.capture("instance")?;
+  let source = app.click_control("control-source-windows-ne")?;
+  assert_eq!(source["source"], "crossing");
+  assert_eq!(source["at"], sample["scene_at"]);
+  assert_eq!(source["sequence_at"], changed["at"]);
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["token"], changed["token"]);
+  assert_eq!(back["at"], changed["at"]);
+  assert_eq!(back["expanded_layer"], json!(["windows", "ne"]));
+  assert_eq!(files, documents(&project)?);
+  let restored = edit(
+    &changed["token"],
+    json!([
+      {"op":"set_layer_control","id":"windows","layer":"ne","scene":"crossing","control":"sway","value":null}
+    ]),
+  )?;
+  assert_eq!(restored["at"], changed["at"]);
+  assert_eq!(get("ne")?["controls"], other["controls"]);
+  assert_eq!(get("sw")?, other);
+  Ok(())
+}

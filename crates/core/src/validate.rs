@@ -455,6 +455,9 @@ impl Project {
       )?;
     }
     layer.time_map.check(id, layer.span.duration)?;
+    if let Some(controls) = &layer.controls {
+      self.validate_controls(id, layer, controls)?;
+    }
     if geometry {
       layer
         .offset

@@ -31,9 +31,19 @@ fn morph_row(morph: &review_core::Morph, sample: &review_core::MorphSample) -> D
       column()
         .min_w_0()
         .flex_1()
-        .child(strong(morph.label().to_owned(), TEXT, 11.))
+        .child(
+          row()
+            .gap_1()
+            .when(morph.control.is_some(), |r| {
+              r.child(Icon::Link.draw(BLUE, 11.))
+            })
+            .child(strong(morph.label().to_owned(), TEXT, 11.)),
+        )
         .child(txt(
-          format!("{} · {count} {noun} · ×{:.2}", morph.id, sample.strength),
+          match morph.control {
+            Some(range) => format!("Public {}…{} · {count} {noun}", range.min, range.max),
+            None => format!("{} · {count} {noun} · ×{:.2}", morph.id, sample.strength),
+          },
           SOFT,
           10.5,
         )),
@@ -46,6 +56,97 @@ fn morph_row(morph: &review_core::Morph, sample: &review_core::MorphSample) -> D
 }
 
 impl Review {
+  pub(super) fn instance_controls(
+    &self,
+    owner: &Id,
+    layer: &Id,
+    at: Time,
+    cx: &mut Context<Self>,
+  ) -> Option<Div> {
+    let project = self.preview.shown_project(&self.model);
+    let sample = project.layer_controls(owner, layer, at).ok()??;
+    if sample.controls.is_empty() {
+      return None;
+    }
+    let name = crate::model::label_in(project, &sample.scene);
+    let key = format!("control-source-{owner}-{layer}");
+    let action = Action::InspectInput {
+      id: sample.scene,
+      at: sample.scene_at,
+    };
+    let link = clickable(
+      SharedString::from(key.clone()),
+      format!(
+        "Open shared scene {name} at {} with its default motion",
+        seconds(sample.scene_at)
+      ),
+    )
+    .gap_1()
+    .w_full()
+    .min_w_0()
+    .rounded(px(4.))
+    .py(px(3.))
+    .hover(|s| s.bg(rgb(HOVER)))
+    .child(Icon::Link.draw(BLUE, 13.))
+    .child(strong(name, BLUE, 11.))
+    .child(space())
+    .child(mono(seconds(sample.scene_at), SOFT, 10.).flex_none())
+    .child(Icon::Arrow.draw(BLUE, 12.))
+    .on_click(cx.listener(move |v, _, w, c| v.apply_displayed(action.clone(), w, c)));
+    let mut body = column()
+      .flex_none()
+      .bg(rgb(HEADER))
+      .rounded(px(5.))
+      .px_2()
+      .py_1()
+      .gap_1()
+      .child(self.trace_control(key, div().w_full().child(link)))
+      .child(
+        row()
+          .child(txt("Scene controls", SOFT, 10.5))
+          .child(space())
+          .child(txt("Default", DIM, 10.).w(px(49.)).flex_none().text_right())
+          .child(txt("Here", SOFT, 10.).w(px(49.)).flex_none().text_right()),
+      );
+    for control in sample.controls {
+      let override_color = if control.custom.is_some() { MINT } else { SOFT };
+      let detail = match &control.custom {
+        Some(review_core::Scalar::Constant(_)) => "Fixed on this layer".to_owned(),
+        Some(review_core::Scalar::Curve { keys }) => format!(
+          "{} on this layer at {}",
+          count_label(keys.len(), "key"),
+          seconds(sample.local)
+        ),
+        None => "Follows shared motion".to_owned(),
+      };
+      let hint = format!(
+        "{} · {}…{} · {detail} · ×{} = {:+.3}",
+        control.name, control.range.min, control.range.max, control.strength, control.weight
+      );
+      let custom = control.custom.is_some();
+      let keyed = control.custom.is_some_and(|v| !v.keys().is_empty());
+      let value = |num: f64, color| {
+        mono(format!("{num:+.3}"), color, 10.5)
+          .w(px(49.))
+          .flex_none()
+          .text_right()
+      };
+      let line = row()
+        .w_full()
+        .h(px(17.))
+        .gap_1()
+        .when(keyed, |r| r.child(Icon::Curves.draw(MINT, 11.)))
+        .when(custom && !keyed, |r| r.child(Icon::Pin.draw(MINT, 11.)))
+        .child(txt(control.name, TEXT, 11.))
+        .child(space())
+        .child(value(control.authored, DIM))
+        .child(value(control.value, override_color));
+      let id = SharedString::from(format!("control-{owner}-{layer}-{}", control.id));
+      body = body.child(icons::hinted(line, id, hint));
+    }
+    Some(body)
+  }
+
   pub(super) fn related_layer(
     &self,
     id: impl Into<ElementId>,

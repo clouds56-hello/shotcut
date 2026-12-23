@@ -1341,3 +1341,7 @@ The V1 observer kept a compact numeric camera reading and offered more detail on
 From a visible layer, inspect a nested composition and its input, find the other shots that use it and return to the original frame. Check two layers with the same local ID in different scenes, a clip filmed through another shot and a screen overlay. A narrow inspector must still identify the leaf part. Verify the name on each side of a change, the shot number on each placement and the exact source time when available. Navigation must preserve the parked sequence and comparison on return and leave both files untouched.
 
 V1 distinguished a reusable input from the display name of its local use. V2 resolves the name of each step from its owning object in the viewed revision. The route is derived during traversal, with no saved index or duplicated names.
+
+### Direct a reusable scene per placement
+
+Place the same scene directly and through two clips at one scene time. Give one layer a constant and the other an animated public control. Hold the filmed input and check that the local curve still moves its mesh, follower, tracking camera and final picture. Check both overlay owners and the placement keys. Reset one layer and compare the unchanged scene and remaining instances. Reject missing, private, mismatched or excessive controls. Show defaults and local readings in the inspector, open the definition at the matching time and return without changing files. Compare a published revision with its working copy and verify a real material group before moving to further shots.

@@ -236,6 +236,8 @@ The header shows the pinned group in mint. An amber label means the selected par
 
 The scene remains pinned when playback crosses into an unrelated shot. Opening a source or the mixer hides the rows temporarily. Click the close icon beside the scene name to return to the overlay rows. These actions do not change the working file.
 
+Expand a layer that places a scene with shared motion controls. **Default** follows the definition at the current scene time. **Here** shows the value used by this layer. A pin marks a constant override and a curve marks keys. Hover over a value to see its limits, source and effective weight. Open the blue scene name to see the default performance at the matching time. Back restores the placement. This inspection leaves both performances unchanged. If the enclosing composition itself appears in several shots, all of those shots see the same layer values.
+
 From the library, open a scene and click the use count to reach **Used in project**. The arrow opens the assembled shot. The layers icon next to that arrow opens the same point with the scene's inputs pinned. This also works when a shot was saved as a clip and placed inside another scene. Click an inner layer name to inspect the scene at its own time. Use Back to return to the assembled picture. When a saved clip holds a frame, the link keeps the parked position inside the hold.
 
 In a transition, the shot numbers beside repeated names distinguish the two cameras. Click the layer on the other side to inspect its current values without moving the playhead. The eye applies to every preview of that layer.

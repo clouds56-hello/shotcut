@@ -23,6 +23,20 @@ pub enum Edit {
   Remove {
     id: Id,
   },
+  SetMorphControl {
+    id: Id,
+    morph: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    range: Option<crate::ControlRange>,
+  },
+  SetLayerControl {
+    id: Id,
+    layer: Id,
+    scene: Id,
+    control: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    value: Option<crate::Scalar>,
+  },
   SetMorphStrength {
     id: Id,
     morph: Id,
@@ -340,11 +354,7 @@ impl Project {
           .remove(id)
           .ok_or_else(|| Error::Missing(id.clone()))?;
       }
-      Edit::SetMorphStrength {
-        id,
-        morph,
-        strength,
-      } => {
+      Edit::SetMorphStrength { id, morph, .. } | Edit::SetMorphControl { id, morph, .. } => {
         let Some(scene) = self.mutable(id)?.object.stage_mut() else {
           return Err(invalid(id, "a morph requires a scene"));
         };
@@ -354,7 +364,11 @@ impl Project {
           .iter_mut()
           .find(|m| m.id == *morph)
           .ok_or_else(|| invalid(id, format!("unknown morph '{morph}'")))?;
-        control.strength = *strength;
+        match edit {
+          Edit::SetMorphStrength { strength, .. } => control.strength = *strength,
+          Edit::SetMorphControl { range, .. } => control.control = *range,
+          _ => unreachable!(),
+        }
       }
       Edit::SetRig { id, rig } => {
         let Some(scene) = self.mutable(id)?.object.stage_mut() else {
@@ -500,6 +514,7 @@ impl Project {
         slot.clone_from(grade);
       }
       Edit::SetTransform { id, layer, .. }
+      | Edit::SetLayerControl { id, layer, .. }
       | Edit::SetLayerName { id, layer, .. }
       | Edit::SetBlend { id, layer, .. }
       | Edit::SetOpacity { id, layer, .. }
@@ -512,6 +527,14 @@ impl Project {
           .ok_or_else(|| invalid(id, format!("unknown layer '{layer}'")))?;
         match edit {
           Edit::SetTransform { transform, .. } => item.transform = *transform,
+          Edit::SetLayerControl {
+            scene,
+            control,
+            value,
+            ..
+          } => {
+            item.set_control(id, scene, control, value.as_ref())?;
+          }
           Edit::SetLayerName { name, .. } => item.name.clone_from(name),
           Edit::SetBlend {
             blend, blend_space, ..
