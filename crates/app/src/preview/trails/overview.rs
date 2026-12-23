@@ -1,8 +1,8 @@
 //! Carry an evaluated placement into the render queue. Only the render
 //! worker projects its coverage, once per inspection direction.
-use super::{Key, Pane, Subject, at_time};
+use super::{Key, Pane, Reading, SAMPLES, Subject, at_time};
 use crate::model::Model;
-use review_core::{MotionPath, PathRequest, Picture, Time};
+use review_core::{MotionPath, PathRequest, Picture, Project, Time};
 use review_render::{Observer, Overview};
 use std::sync::{Arc, OnceLock};
 
@@ -14,12 +14,12 @@ pub(in crate::preview) struct Framing {
 
 struct Published {
   key: Key,
-  direction: (f64, f64, bool),
   projection: Arc<Projection>,
 }
 
-struct Projection {
-  path: Arc<MotionPath>,
+pub(super) struct Projection {
+  pub(super) path: Arc<MotionPath>,
+  direction: (f64, f64, bool),
   bounds: OnceLock<Overview>,
 }
 
@@ -32,31 +32,32 @@ fn direction(pose: Observer) -> (f64, f64, bool) {
   (pose.yaw, pose.pitch, pose.include_camera)
 }
 
-impl Published {
-  fn new(key: Key, pose: Observer, path: Arc<MotionPath>) -> Self {
-    Self {
-      key,
+impl Projection {
+  fn new(path: Arc<MotionPath>, pose: Observer) -> Arc<Self> {
+    Arc::new(Self {
+      path,
       direction: direction(pose),
-      projection: Arc::new(Projection {
-        path,
-        bounds: OnceLock::new(),
-      }),
-    }
+      bounds: OnceLock::new(),
+    })
   }
+}
 
+impl Published {
   fn project(&mut self, pose: Observer) -> Arc<Projection> {
-    if self.direction != direction(pose) {
-      self.direction = direction(pose);
-      self.projection = Arc::new(Projection {
-        path: self.projection.path.clone(),
-        bounds: OnceLock::new(),
-      });
+    if self.projection.direction != direction(pose) {
+      self.projection = Projection::new(self.projection.path.clone(), pose);
     }
     self.projection.clone()
   }
 }
 
 impl Framing {
+  /// The displayed picture already includes these bounds. No change
+  /// to the framing generation or follow-up render is needed.
+  pub(super) fn adopt(&mut self, reference: bool, key: Key, projection: Arc<Projection>) {
+    self.sides[usize::from(reference)] = Some(Published { key, projection });
+  }
+
   pub(super) fn reuse(&mut self, old: &Arc<super::Project>, want: &super::Choice<'_>) {
     if let Some(side) = &mut self.sides[0] {
       side.key.reuse(old, want);
@@ -81,7 +82,10 @@ impl Framing {
         continue;
       }
       if let Some(key) = &pane.key {
-        *side = Some(Published::new(key.clone(), m.pose(), path.clone()));
+        *side = Some(Published {
+          key: key.clone(),
+          projection: Projection::new(path.clone(), m.pose()),
+        });
         refresh = true;
       }
     }
@@ -94,6 +98,7 @@ impl Framing {
     &mut self,
     m: &Model,
     at: Time,
+    refresh: bool,
   ) -> [Option<Box<Inspection>>; 2] {
     let scene = m.observing();
     if !(scene && m.motion_trails || m.picture_point()) {
@@ -115,8 +120,9 @@ impl Framing {
         .as_mut()
         .filter(|view| want.matches(&view.key))
         .map(|view| view.project(m.pose()));
+      let prepare = refresh && !reference && m.guides && frame.is_none();
       Some(Box::new(Inspection {
-        query: want.request(None),
+        query: want.request(prepare.then_some(SAMPLES)),
         frame,
       }))
     })
@@ -124,9 +130,22 @@ impl Framing {
 }
 
 impl Inspection {
-  pub(in crate::preview) fn frame(&self, picture: &Picture, pose: &mut Observer) {
+  /// On a parked live edit the render worker can evaluate B before it
+  /// draws the new pair. Cancellation is checked between poses. Ordinary
+  /// seeks, orbit and playback never wait for a path to be sampled.
+  pub(in crate::preview) fn observe(
+    &self,
+    project: &Project,
+    picture: &Picture,
+    pose: &mut Observer,
+    current: &dyn Fn() -> bool,
+  ) -> Option<Arc<Reading>> {
+    let prepared = self.query.samples.and_then(|_| {
+      let path = project.motion_path_while(&self.query, current).ok()??;
+      Some(Projection::new(Arc::new(path), *pose))
+    });
     if pose.focus.is_none()
-      && let Some(frame) = &self.frame
+      && let Some(frame) = self.frame.as_ref().or(prepared.as_ref())
     {
       pose.overview = Some(
         *frame
@@ -134,5 +153,6 @@ impl Inspection {
           .get_or_init(|| pose.overview(picture, &frame.path)),
       );
     }
+    Reading::capture(project, picture, &self.query, prepared)
   }
 }

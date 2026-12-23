@@ -397,10 +397,8 @@ impl Request {
     let reading = self.path[usize::from(reference)]
       .as_deref()
       .filter(|_| mode == Mode::Scene)
-      .and_then(|inspection| {
-        inspection.frame(&picture, &mut pose);
-        trails::Reading::capture(project, &picture, &inspection.query)
-      });
+      .and_then(|inspection| inspection.observe(project, &picture, &mut pose, current));
+    anyhow::ensure!(current(), "render superseded");
     let original = reference && self.camera_pair == Some(CameraPair::Original);
     let solo = if original {
       None
@@ -1242,7 +1240,11 @@ impl Preview {
           inspect_outgoing: m.outgoing_choice().cloned(),
           pose: m.pose(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
-          path: self.framing.requests(m, at),
+          path: self.framing.requests(
+            m,
+            at,
+            demand == Demand::Parked && change == FrameChange::Refresh && self.held.is_some(),
+          ),
           framing_generation: self.framing.generation,
           visibility: m.visibility.clone(),
           archived: m.archived_sequence().is_some(),

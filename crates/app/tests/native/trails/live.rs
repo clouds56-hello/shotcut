@@ -171,7 +171,16 @@ fn keep_scene_measurements_until_their_layer_moves_and_drop_a_replaced_input() -
     "a mark, path or layer moved ahead of its surface"
   );
   hold(&app, false)?;
-  let moved = app.wait(|v| settled(v) && v["motion_trails"]["a"]["exact"].is_object())?;
+  let first = app.wait(|v| v["held_token"].is_null())?;
+  assert!(
+    settled(&first),
+    "a new frame arrived before its projected path"
+  );
+  let moved = app.ready()?;
+  assert_eq!(
+    moved["presented"].as_u64(),
+    before["presented"].as_u64().map(|n| n + 1)
+  );
   assert!(moved["held_token"].is_null());
   assert_eq!(moved["motion_trails"]["a"], before["motion_trails"]["a"]);
   let world = |v: &Value| {
@@ -287,5 +296,52 @@ fn keep_a_marked_source_through_a_save_and_a_delayed_resolution_change() -> Resu
     result["shown_motion_point"]["b"]["image"]
   );
   assert_eq!(work.status()?, saved.status);
+  app.quit()
+}
+
+#[test]
+fn carry_the_framed_point_through_a_source_lens_change_and_an_undo() -> Result<()> {
+  let (_dir, project, app) = fixture("live-framed", 860, 580)?;
+  let work = WorkingCopy::open(project.join("take.changes"))?;
+  app.ready()?;
+  app.send(json!({"op":"select_source","id":"wide","at":{"ticks":2,"scale":1}}))?;
+  app.send(json!({"op":"mode","mode":"scene"}))?;
+  super::monitor::mark(&app, "cabin", [0.55, 0.4])?;
+  app.send(json!({"op":"frame_layer","enabled":true}))?;
+  app.wait(settled)?;
+  let before = app.ready()?;
+  assert_eq!(before["frame_layer"], true);
+  assert!(before["motion_trails"]["b"]["exact"].is_object());
+  let original = app.capture("before")?;
+  hold(&app, true)?;
+  let updating = edit(&app, &work, camera(45.))?;
+  same_frame(&updating, &before);
+  assert_eq!(updating["held_token"], before["token"]);
+  hold(&app, false)?;
+  let first = app.wait(|v| v["held_token"].is_null())?;
+  assert!(settled(&first));
+  let next = app.ready()?;
+  assert_eq!(
+    next["presented"].as_u64(),
+    before["presented"].as_u64().map(|n| n + 1)
+  );
+  assert_eq!(next["motion_trails"]["b"]["exact"]["camera"]["y"], 45.);
+  assert_eq!(
+    next["motion_trails"]["b"]["exact"]["camera"],
+    next["shown_optics"]["b"][0]["camera"]
+  );
+  assert_eq!(next["frame_layer"], true);
+  let undo = work.undo(work.status()?.token, Actor::Agent)?;
+  let again = app.wait(|v| v["token"] == json!(undo.status.token) && v["held_token"].is_null())?;
+  assert!(settled(&again));
+  assert_eq!(
+    again["presented"].as_u64(),
+    before["presented"].as_u64().map(|n| n + 2)
+  );
+  assert_eq!(again["motion_trails"], before["motion_trails"]);
+  let restored = app.capture("restored")?;
+  let crop = |v: &image::RgbImage| image::imageops::crop_imm(v, 204, 133, 409, 109).to_image();
+  assert!(crop(&restored) == crop(&original));
+  assert_eq!(undo.status, work.status()?);
   app.quit()
 }

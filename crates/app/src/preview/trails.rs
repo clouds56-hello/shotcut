@@ -11,6 +11,8 @@ use std::sync::{
   atomic::{AtomicBool, Ordering},
 };
 
+const SAMPLES: u16 = 192;
+
 #[derive(Default)]
 pub struct Trails {
   panes: [Pane; 2],
@@ -77,19 +79,24 @@ pub struct Reading {
   scope: PathScope,
   target: Option<Anchor>,
   sample: review_core::PathSample,
+  /// Only a paused replacement can bring a new overview along with
+  /// its exact sample. Normal frame queues carry no path allocation.
+  prepared: Option<Arc<overview::Projection>>,
 }
 
 impl Reading {
-  pub(super) fn capture(
+  fn capture(
     project: &Project,
     picture: &review_core::Picture,
     query: &PathRequest,
+    prepared: Option<Arc<overview::Projection>>,
   ) -> Option<Arc<Self>> {
     let sample = project.picture_motion(query, picture).ok()?;
     Some(Arc::new(Self {
       scope: query.scope.clone(),
       target: query.target.clone(),
       sample,
+      prepared,
     }))
   }
 }
@@ -104,6 +111,14 @@ impl Choice<'_> {
       target: self.target,
       at: Some(self.at),
       samples,
+    }
+  }
+
+  fn key(&self) -> Key {
+    Key {
+      graph: Arc::downgrade(self.graph),
+      scope: self.scope.clone(),
+      target: self.target.clone(),
     }
   }
 
@@ -272,6 +287,23 @@ fn stationary(path: &MotionPath) -> bool {
 }
 
 impl Pane {
+  /// Adopt the path used to frame this very surface. A superseded
+  /// calculation must not overwrite it on the next poll.
+  fn adopt(&mut self, want: &Choice<'_>) -> Option<(Key, Arc<overview::Projection>)> {
+    let projection = want.reading.as_ref()?.prepared.as_ref()?;
+    if self.key.as_ref().is_some_and(|k| want.matches(k))
+      && matches!(&self.data,Some(Ok(path)) if Arc::ptr_eq(path,&projection.path))
+    {
+      return None;
+    }
+    let key = want.key();
+    *self = Self::default();
+    self.key = Some(key.clone());
+    self.fixed = stationary(&projection.path);
+    self.data = Some(Ok(projection.path.clone()));
+    Some((key, projection.clone()))
+  }
+
   fn poll(&mut self, desired: Option<Choice<'_>>, playing: bool, retain: bool) -> bool {
     let mut changed = false;
     if let Some(result) = Job::take(&mut self.resolving)
@@ -311,12 +343,8 @@ impl Pane {
       return changed;
     }
     let graph = want.graph.clone();
-    let query = want.request(Some(192));
-    self.key = Some(Key {
-      scope: query.scope.clone(),
-      target: query.target.clone(),
-      graph: Arc::downgrade(&graph),
-    });
+    self.key = Some(want.key());
+    let query = want.request(Some(SAMPLES));
     self.cancel = Arc::default();
     let cancel = self.cancel.clone();
     self.resolving = Some(Job::start(move || {
@@ -412,6 +440,11 @@ impl Trails {
       } else {
         None
       };
+      if let Some((key, projection)) = desired.as_ref().and_then(|want| pane.adopt(want)) {
+        p.framing.adopt(reference, key, projection);
+        changed = true;
+        continue;
+      }
       let retain = m.motion_trails
         && m.observing()
         && (m.viewpoints() == crate::model::Viewpoints::Film || m.selected_part().is_some())

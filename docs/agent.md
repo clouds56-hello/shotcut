@@ -37,7 +37,7 @@ The example exercises an offline image reference. Frame evaluation returns a ren
 
 ### Distinguish an applied edit from its displayed picture
 
-A native `view` can report the new working `token` before the next picture arrives. For a parked frame wait for the expected `token`, `ready: true`, the requested `shown_at` and no reported error. Check `motion_trails` separately if you need the full paths. The two monitors and their optical readings change together.
+A native `view` can report the new working `token` before the next picture arrives. For a parked frame wait for the expected `token`, `ready: true`, the requested `shown_at` and no reported error. A parked Scene refresh with a visible path prepares the changed path with its picture. Check `motion_trails` separately for the initial calculation, navigation and playback. The two monitors and their optical readings change together.
 
 While a compatible live edit renders, `held_token` is the older working token for the visible picture. It stays the same through successive edits until the new pair arrives. `shown_optics`, `shown_motion_point`, `point_follow` and `point_sampling` describe the displayed image. Use the current working token for writes. A null `held_token` alone does not indicate readiness. Ordinary seeks, resolution changes and switches to unrelated inputs can also be pending.
 
