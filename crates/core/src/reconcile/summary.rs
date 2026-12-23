@@ -139,6 +139,17 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
       ),
       MediaKind::Image { size: s } => format!("Image · {}", size(&s)),
       MediaKind::Audio { duration } => format!("Audio · {}", time(&duration)),
+      MediaKind::Panorama {
+        eye_size,
+        duration,
+        frame_duration,
+        has_audio,
+      } => format!(
+        "Panorama · 2 × {eye_size}² · {} · {:.3} fps · {}",
+        time(&duration),
+        1. / frame_duration.as_seconds(),
+        if has_audio { "Audio" } else { "Silent" }
+      ),
       MediaKind::Video {
         size: s,
         duration,

@@ -17,6 +17,7 @@ pub struct Gpu {
 #[derive(Clone)]
 pub struct Input {
   pub(crate) texture: Texture,
+  pub(crate) eyes: Option<std::sync::Arc<crate::panorama::Eyes>>,
   pub(crate) chroma: Option<crate::video::Chroma>,
   pub(crate) cube: Option<review_core::CubeInfo>,
   pub(crate) straight: bool,
@@ -33,6 +34,7 @@ impl Input {
       * u64::from(self.texture.height())
       * u64::from(self.texture.depth_or_array_layers())
       * bpp
+      * if self.eyes.is_some() { 2 } else { 1 }
   }
 
   /// An imported, single-plane opaque or straight-alpha sRGB texture.
@@ -49,6 +51,7 @@ impl Input {
     );
     Ok(Self {
       texture,
+      eyes: None,
       chroma: None,
       cube: None,
       straight: true,

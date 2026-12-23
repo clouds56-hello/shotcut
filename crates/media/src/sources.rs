@@ -254,6 +254,7 @@ pub fn supported_file(path: &Path) -> bool {
       | "mov"
       | "mp4"
       | "m4v"
+      | "osv"
       | "mp3"
       | "aac"
       | "wav"
@@ -487,7 +488,7 @@ impl Sources {
       MediaKind::Image { .. } | MediaKind::Lut3d { .. } => {
         self.texture(gpu, media, path, stamp, reads)
       }
-      MediaKind::Video { .. } => {
+      MediaKind::Video { .. } | MediaKind::Panorama { .. } => {
         let start = self.cost.as_ref().map(|_| std::time::Instant::now());
         let mut stats = self.cost.map(|c| c.reader);
         let before = self.proxies.counts;
@@ -591,7 +592,16 @@ impl Sources {
           if matching.is_none() {
             verify(path, stamp, media)?;
           }
-          Video::open(path)?
+          let video = Video::open(path)?;
+          if matches!(media.media, MediaKind::Panorama { .. })
+            || matches!(video.kind()?, MediaKind::Panorama { .. })
+          {
+            ensure!(
+              video.kind()? == media.media,
+              "panorama description changed, inspect the source again"
+            );
+          }
+          video
         };
         Cached {
           stamp,

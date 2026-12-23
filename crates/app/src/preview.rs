@@ -146,6 +146,7 @@ struct Request {
   alignment: model::Alignment,
   inspect_outgoing: Option<Id>,
   pose: Observer,
+  look: Option<model::Look>,
   frame_layer: Option<(Id, Id)>,
   path: [Option<Box<trails::overview::Inspection>>; 2],
   framing_generation: u64,
@@ -351,6 +352,23 @@ impl Request {
     current: &dyn Fn() -> bool,
   ) -> Result<Still> {
     let max = self.screen.edge;
+    let mut sample = sample;
+    if !reference
+      && self.mode == Mode::Camera
+      && let Some(look) = &self.look
+    {
+      match &mut sample {
+        ViewSample::Sequence(frame, _) => {
+          look.apply(Some(&frame.placement), &mut frame.picture);
+          if let Some(t) = &mut frame.transition {
+            look.apply(Some(&t.placement), &mut t.picture);
+          }
+        }
+        ViewSample::Picture(picture, placement) => {
+          look.apply(placement.as_ref().map(|p| &p.id), picture)
+        }
+      }
+    }
     let (mut picture, placement) = match sample {
       ViewSample::Sequence(frame, solo) => {
         let rendered = engine.render_while(project, &frame, fit(frame.size, max), current)?;
@@ -494,9 +512,10 @@ impl Request {
     };
     anyhow::ensure!(current(), "render superseded");
     let timing = match (&self.subject, &picture.content) {
-      (Subject::Source(id), review_core::Content::Media { input, .. })
-        if !reference && views == model::Viewpoints::Original =>
-      {
+      (
+        Subject::Source(id),
+        review_core::Content::Media { input, .. } | review_core::Content::Panorama { input },
+      ) if !reference && views == model::Viewpoints::Original => {
         let start = match &project.get(id)?.object {
           review_core::Object::Clip(clip) => clip.span.start,
           _ => Time::ZERO,
@@ -782,6 +801,7 @@ enum Command {
 
 struct Displayed {
   observer: Option<ViewAngle>,
+  look: Option<model::Look>,
   framing_generation: u64,
   prefetched: bool,
   cost: Option<Box<trace::Work>>,
@@ -988,6 +1008,7 @@ fn run(
         original,
         outgoing: job.inspect_outgoing.clone(),
         observer: (job.mode == Mode::Scene).then(|| job.pose.into()),
+        look: job.look,
         cost,
         prefetched: false,
         epoch: job.epoch,
@@ -1265,7 +1286,9 @@ impl Preview {
       // pair arrives. Cancelling here can starve every frame of a drag.
       return;
     }
-    let replace_view = self.orbit.schedule(ViewAngle::requested(m));
+    let replace_view = self
+      .orbit
+      .schedule(ViewAngle::requested(m), m.look.as_ref());
     if replace_view {
       self.scheduled.clear();
       self.future.clear();
@@ -1339,6 +1362,7 @@ impl Preview {
           mode: m.view_mode(),
           inspect_outgoing: m.outgoing_choice().cloned(),
           pose: m.pose(),
+          look: m.look.clone(),
           frame_layer: m.expanded_layer.clone().filter(|_| m.frame_layer),
           path: self.framing.requests(
             m,
@@ -1562,7 +1586,9 @@ impl Preview {
     while let Ok(item) = self.rx.try_recv() {
       match item {
         Ready::Frame(frame) => {
-          let obsolete = frame.epoch != self.epoch || frame.observer != self.orbit.scheduled;
+          let obsolete = frame.epoch != self.epoch
+            || frame.observer != self.orbit.scheduled
+            || frame.look != self.orbit.look;
           self.trace.received(&frame, obsolete);
           if obsolete {
             continue;
@@ -1607,7 +1633,9 @@ impl Preview {
     if scrubbed && self.target != m.current() {
       self.scrub(m);
     } else if turned
-      && (self.at() != Some(self.target) || self.orbit.scheduled != ViewAngle::requested(m))
+      && (self.at() != Some(self.target)
+        || self.orbit.scheduled != ViewAngle::requested(m)
+        || self.orbit.look != m.look)
     {
       self.request(m, FrameChange::Continue, playing);
     }

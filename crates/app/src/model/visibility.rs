@@ -463,7 +463,10 @@ impl<'a> Filter<'a> {
         }
       }
       Content::Filmed { picture, .. } => self.picture(picture),
-      Content::Transparent { .. } | Content::Media { .. } | Content::Chart { .. } => {}
+      Content::Transparent { .. }
+      | Content::Media { .. }
+      | Content::Panorama { .. }
+      | Content::Chart { .. } => {}
     }
   }
 }

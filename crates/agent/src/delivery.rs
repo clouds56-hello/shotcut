@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub(crate) struct SourceOptions {
   pub layer: Option<Id>,
   pub suggested: bool,
+  pub panorama: Option<review_core::Camera>,
   pub gate: Option<review_core::Size>,
   pub preview_edge: Option<u32>,
 }
@@ -180,13 +181,36 @@ impl Session {
     let SourceOptions {
       layer,
       suggested,
+      panorama,
       gate,
       preview_edge,
     } = options;
     let target = self.destination("png")?;
     let version = self.read_version(&from)?;
     let project = &version.project;
-    let picture = if let Some(part) = &layer {
+    let picture = if let Some(camera) = panorama {
+      if layer.is_some() || suggested {
+        return Err(Error::Invalid(
+          "a panorama view cannot use a layer or a camera suggestion",
+        ));
+      }
+      let mut picture = project.source_picture(id, at)?;
+      if !matches!(picture.content, review_core::Content::Panorama { .. }) {
+        return Err(Error::Invalid(
+          "choose a panorama recording, trim or shooting camera",
+        ));
+      }
+      picture.camera = camera.checked_panorama(id)?;
+      if let Some(size) = gate {
+        if !(1..=16384).contains(&size.width) || !(1..=16384).contains(&size.height) {
+          return Err(Error::Invalid(
+            "panorama gate dimensions must be between 1 and 16384",
+          ));
+        }
+        picture.size = size;
+      }
+      picture
+    } else if let Some(part) = &layer {
       if gate.is_some() || suggested {
         return Err(Error::Invalid(
           "a placed model has its own inspection camera",

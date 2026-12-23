@@ -57,7 +57,7 @@ impl SourceType {
     match object {
       Object::Media(m) => match m.media {
         MediaKind::Frames(_) => Self::Frames,
-        MediaKind::Video { .. } => Self::Video,
+        MediaKind::Panorama { .. } | MediaKind::Video { .. } => Self::Video,
         MediaKind::Image { .. } => Self::Image,
         MediaKind::Audio { .. } => Self::Audio,
         MediaKind::Lut3d { .. } => Self::Lut3d,

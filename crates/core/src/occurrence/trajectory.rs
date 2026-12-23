@@ -219,7 +219,7 @@ impl<'a> Plan<'a> {
     };
     let eye = camera.and_then(|c| match c.projection {
       Projection::Perspective { distance } => Some(c.world([0., 0., distance])),
-      Projection::Orthographic => None,
+      Projection::Orthographic | Projection::Panorama(_) => None,
     });
     let point = if let Some((anchor, layer, size)) = self.target {
       let (world, on) = if let Some(p) = plane {

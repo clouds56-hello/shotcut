@@ -12,7 +12,9 @@ pub use observer::{
 };
 mod artwork;
 mod measure;
+mod panorama;
 mod pipeline;
+pub use panorama::{Capture, Fisheye};
 mod pool;
 mod scopes;
 pub use artwork::AlphaBounds;
@@ -36,6 +38,7 @@ pub struct Renderer {
   gpu: Gpu,
   compose: Pipeline,
   transition: transition::Transition,
+  panorama: panorama::Projector,
   blur: blur::Blur,
   grading: color::Grading,
   meter: measure::Meter<ColorReport>,
@@ -66,6 +69,7 @@ impl Renderer {
     let compose = Pipeline::new(&gpu, false);
     let export = Pipeline::new(&gpu, true);
     let transition = transition::Transition::new(&gpu);
+    let panorama = panorama::Projector::new(&gpu);
     let blur = blur::Blur::new(&gpu);
     let grading = color::Grading::new(&gpu)?;
     if let Some(error) = pollster::block_on(errors.pop()) {
@@ -75,6 +79,7 @@ impl Renderer {
       gpu,
       compose,
       transition,
+      panorama,
       blur,
       grading,
       meter: scopes::meter(),
@@ -166,10 +171,14 @@ impl Renderer {
     for (index, pass) in graph.passes.iter().enumerate() {
       let get = |i: usize| &results[i].as_ref().expect("live input").input;
       let output = match pass {
-        Pass::Source { input, table } => {
+        Pass::Source {
+          input,
+          table,
+          spherical,
+        } => {
           let data = source(&self.gpu, input)?;
           anyhow::ensure!(
-            data.cube.is_some() == *table,
+            data.cube.is_some() == *table && data.eyes.is_some() == *spherical,
             "source '{}' has the wrong texture type",
             input.media
           );
@@ -202,6 +211,7 @@ impl Renderer {
           output
         }
         Pass::Composite { size, .. }
+        | Pass::Panorama { size, .. }
         | Pass::Transition { size, .. }
         | Pass::Grade { size, .. }
         | Pass::Post { size, .. }
@@ -234,6 +244,11 @@ impl Renderer {
                 );
                 passes += 1;
               }
+            }
+            Pass::Panorama { input, camera, .. } => {
+              self
+                .panorama
+                .draw(&self.gpu, &mut encoder, texture, get(*input), *camera)?
             }
             Pass::Transition {
               inputs,

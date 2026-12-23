@@ -1,6 +1,7 @@
 mod cinema;
 mod comparison;
 mod depth;
+mod panorama;
 pub(super) use depth::signed_z;
 mod framing;
 mod picking;
@@ -1226,6 +1227,55 @@ impl Review {
                 cx.stop_propagation();
               }),
             );
+          } else if !reference
+            && zoom.scale == Scale::Fit
+            && self.preview.shown_panorama(m).is_some()
+          {
+            let layout = PointerFrame::default();
+            hit = Some(layout.clone());
+            let wheel = layout.clone();
+            surface = surface
+              .cursor_grab()
+              .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
+                  let Some(frame) = layout.get().filter(|f| f.subject(e.position).is_some()) else {
+                    return;
+                  };
+                  let Some(look) = v.preview.requested_panorama(&v.model) else {
+                    return;
+                  };
+                  if e.click_count == 2 {
+                    v.drag = None;
+                    v.apply(Action::LookAround { camera: None }, w, c);
+                  } else {
+                    v.drag = Some(Drag::Look {
+                      start: e.position,
+                      view: Box::new(look),
+                      width: frame.picture.size.width.into(),
+                    });
+                  }
+                  c.stop_propagation();
+                }),
+              )
+              .on_scroll(cx.listener(move |v, e: &gpui::ScrollEvent, w, c| {
+                if wheel.get().and_then(|f| f.subject(e.position)).is_none() {
+                  return;
+                }
+                if let Some(look) = v.preview.requested_panorama(&v.model) {
+                  let delta = f32::from(e.delta.pixel_delta(px(18.)).y);
+                  if delta != 0. {
+                    v.apply(
+                      Action::LookAround {
+                        camera: Some(look.zoomed(delta)),
+                      },
+                      w,
+                      c,
+                    );
+                    c.stop_propagation();
+                  }
+                }
+              }));
           } else if self.can_zoom_monitor() {
             let layout = PointerFrame::default();
             hit = Some(layout.clone());
@@ -1596,7 +1646,9 @@ impl Review {
         }));
     }
     monitor = monitor.child(display);
-    if self.show_paths() {
+    if let Some(look) = self.preview.shown_panorama(m) {
+      monitor = monitor.child(self.panorama_controls(look, width, cx));
+    } else if self.show_paths() {
       monitor = monitor.child(self.trail_legend(width, cx));
     } else if observing {
       let pose = self.displayed_angle();

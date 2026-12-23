@@ -1112,6 +1112,7 @@ impl Review {
     let cam = pic.camera;
     let lens = match cam.projection {
       Projection::Orthographic => "Orthographic",
+      Projection::Panorama(_) => "360° reframe",
       Projection::Perspective { .. } => "Perspective",
     };
     // Speed and output controls compete for space in the final view.
@@ -1136,7 +1137,19 @@ impl Review {
       .gap(px(2.))
       .child(field("Projection", lens))
       .map(|panel| {
-        if matches!(
+        if let Some(view) = cam.panorama() {
+          panel
+            .child(field(
+              "Yaw / Pitch",
+              format!("{:.1}°   {:.1}°", cam.yaw, cam.pitch),
+            ))
+            .child(field(
+              "Horizontal FOV",
+              format!("{:.1}°", view.fov_at(cam.zoom)),
+            ))
+            .child(field("Horizon", format!("{:?}", view.horizon)))
+            .child(field("Stitch", format!("{:?}", view.stitch)))
+        } else if matches!(
           pic.content,
           Content::Scene {
             lighting: Some(_),
@@ -1234,7 +1247,7 @@ impl Review {
     }
     if !layers_first && let Content::Scene { scene, at, .. } = &pic.content {
       body = body.child(self.scene_details(scene, *at, Some(&pic), cx));
-    } else if let Content::Media { input, .. } = &pic.content
+    } else if let Content::Media { input, .. } | Content::Panorama { input } = &pic.content
       && input.media != shot.source
     {
       body = body.child(

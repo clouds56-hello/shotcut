@@ -240,6 +240,8 @@ impl SourceIndex {
           }
           text.push(match shot.camera.projection {
             crate::Projection::Perspective { .. } => "perspective",
+            crate::Projection::Panorama(_) => "panorama 360",
+            crate::Projection::Orthographic if project.is_panorama(&shot.source) => "panorama 360",
             crate::Projection::Orthographic => "orthographic",
           });
           if let Some(follow) = &shot.tracking {
@@ -255,6 +257,9 @@ impl SourceIndex {
       let mut render = None;
       let directory = folder.as_ref().and_then(&label);
       if let Some(media) = original {
+        if matches!(media.media, crate::MediaKind::Panorama { .. }) {
+          text.push("panorama 360 dual fisheye");
+        }
         let relative = if let crate::MediaKind::Frames(frames) = &media.media {
           render = Some(frames::Render::new(frames, directory));
           text.push("png frames image sequence");

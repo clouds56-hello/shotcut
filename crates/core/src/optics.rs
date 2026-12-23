@@ -61,7 +61,7 @@ impl Camera {
     let z = self.local(world)[2];
     let eye_distance = match self.projection {
       Projection::Perspective { distance } => Some(distance - z),
-      Projection::Orthographic => None,
+      Projection::Panorama(_) | Projection::Orthographic => None,
     };
     let focused = eye_distance.filter(|&d| d > 0.).zip(self.lens);
     PointDepth {

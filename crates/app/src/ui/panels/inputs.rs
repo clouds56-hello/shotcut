@@ -386,6 +386,19 @@ impl Review {
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = media.media {
           info = info.child(field("Size", format!("{} × {}", size.width, size.height)));
         }
+        if let MediaKind::Panorama {
+          eye_size,
+          frame_duration,
+          ..
+        } = media.media
+        {
+          info = info
+            .child(field("Dual fisheye", format!("2 × {eye_size}²")))
+            .child(field(
+              "Frame rate",
+              format!("{:.3} fps", 1. / frame_duration.as_seconds()),
+            ));
+        }
         let identity = match &media.identity {
           Some(stamp) if stamp.sha256.is_some() => "Sample + full",
           Some(_) => "Sample",

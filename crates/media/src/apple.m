@@ -164,18 +164,58 @@ static void rv_planar_options(AVAssetTrack *track, RVInfo *info) {
     : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 }
 
+// AVFoundation cannot infer this container from the OSV suffix. Supplying
+// the MIME type retains the original URL and both video tracks, including
+// the front lens which can be disabled for ordinary movie playback.
+static AVURLAsset *rv_movie(NSURL *url, BOOL overrideType, char *message) {
+  NSMutableDictionary *options = [@{ AVURLAssetPreferPreciseDurationAndTimingKey: @YES } mutableCopy];
+  if (overrideType) {
+    if (@available(macOS 14.0, *)) {
+      options[AVURLAssetOverrideMIMETypeKey] = @"video/mp4";
+    } else {
+      fail(message, @"OSV reading requires macOS 14 or newer");
+      return nil;
+    }
+  }
+  return [AVURLAsset URLAssetWithURL:url options:options];
+}
+
+static BOOL rv_lens(AVAssetTrack *track) {
+  if (track.formatDescriptions.count != 1 ||
+      !CGAffineTransformIsIdentity(track.preferredTransform) ||
+      CMTimeCompare(track.timeRange.start, kCMTimeZero) != 0) return NO;
+  CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+  CGSize size = track.naturalSize;
+  return CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC &&
+    size.width > 0 && size.width == size.height;
+}
+
 // All asset and reader calls run on a media worker. Track metadata is
 // fetched once and retained with the source for later seeks.
-void *rv_source_open(const char *path, RVInfo *info, char *message) {
+void *rv_source_open(const char *path, uint32_t panorama, RVInfo *info, void **front, char *message) {
   @autoreleasepool {
     @try {
       RVSource *source = [RVSource new];
-      source.asset = [AVURLAsset URLAssetWithURL:file_url(path) options:@{
-        AVURLAssetPreferPreciseDurationAndTimingKey: @YES
-      }];
+      source.asset = rv_movie(file_url(path), panorama != 0, message);
+      if (!source.asset) return NULL;
+      RVSource *other = nil;
+      NSUInteger videos = 0;
       for (AVAssetTrack *track in source.asset.tracks) {
         if ([track.mediaType isEqualToString:AVMediaTypeAudio]) info->audio = 1;
-        if ([track.mediaType isEqualToString:AVMediaTypeVideo] && !source.track) source.track = track;
+        if (![track.mediaType isEqualToString:AVMediaTypeVideo]) continue;
+        videos++;
+        if (videos == 1) source.track = track;
+        if (panorama && videos == 2) {
+          other = [RVSource new];
+          other.asset = source.asset;
+          other.track = track;
+        }
+      }
+      if (panorama && (videos != 2 || !rv_lens(source.track) || !rv_lens(other.track) ||
+          !CGSizeEqualToSize(source.track.naturalSize, other.track.naturalSize) ||
+          CMTimeCompare(source.track.timeRange.duration, other.track.timeRange.duration) != 0)) {
+        fail(message, @"Expected two simultaneous square HEVC tracks in the OSV recording");
+        return NULL;
       }
       if (!source.track && !info->audio) {
         fail(message, @"No supported video or audio tracks");
@@ -184,7 +224,7 @@ void *rv_source_open(const char *path, RVInfo *info, char *message) {
       if (source.track) {
         info->video = 1;
         @try {
-          rv_planar_options(source.track, info);
+          if (!panorama) rv_planar_options(source.track, info);
         } @catch (NSException *exception) {
           // Optional color metadata must never prevent an ordinary RGB read.
           info->matrix = 0;
@@ -201,7 +241,8 @@ void *rv_source_open(const char *path, RVInfo *info, char *message) {
         info->transform[2] = t.c;
         info->transform[3] = t.d;
       }
-      info->duration = exact_time(source.asset.duration);
+      info->duration = exact_time(panorama ? source.track.timeRange.duration : source.asset.duration);
+      if (other) *front = (__bridge_retained void *)other;
       return (__bridge_retained void *)source;
     } @catch (NSException *exception) {
       fail(message, exception.reason);

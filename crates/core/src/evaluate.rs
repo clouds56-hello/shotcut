@@ -63,6 +63,9 @@ pub enum Content {
     input: Sample,
     space: TableSpace,
   },
+  Panorama {
+    input: Sample,
+  },
   Media {
     input: Sample,
     size: Size,
@@ -138,6 +141,7 @@ pub struct SoundRegion {
 impl Content {
   pub fn size(&self) -> Size {
     match self {
+      Self::Panorama { .. } => Panorama::GATE,
       Self::Chart { .. } => Size {
         width: 960,
         height: 540,
@@ -154,7 +158,9 @@ impl Content {
   fn collect<'a>(&'a self, inputs: &mut Vec<&'a Sample>) {
     match self {
       Self::Transparent { .. } => {}
-      Self::Media { input, .. } | Self::Chart { input, .. } => inputs.push(input),
+      Self::Panorama { input } | Self::Media { input, .. } | Self::Chart { input, .. } => {
+        inputs.push(input)
+      }
       Self::Geometry { texture, .. } => {
         if let Some(t) = texture {
           t.collect(inputs)
@@ -431,6 +437,9 @@ impl Project {
     }
     let content = self.input_content(id, at, pose)?;
     let mut camera = Camera::default();
+    if matches!(content, Content::Panorama { .. }) {
+      camera = camera.for_panorama();
+    }
     if matches!(entry.object, Object::Geometry(_)) {
       camera.pitch = 18.;
       camera.yaw = 28.;
@@ -619,6 +628,10 @@ impl Project {
       &self.get(&input.media)?.object,
       Object::Media(Media {
         media: MediaKind::Audio { .. }
+          | MediaKind::Panorama {
+            has_audio: true,
+            ..
+          }
           | MediaKind::Video {
             has_audio: true,
             ..
@@ -909,6 +922,7 @@ impl<'a> Evaluator<'a> {
             });
           }
           MediaKind::Frames(ref frames) => frames.size,
+          MediaKind::Panorama { .. } => return Ok(Content::Panorama { input }),
           MediaKind::Video { size, .. } => size,
           MediaKind::Image { size } => size,
           MediaKind::Audio { .. } => return Err(invalid(id, "expected picture input")),

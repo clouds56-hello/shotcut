@@ -1,0 +1,53 @@
+//! A manual reframe is scoped to a single use of a picture in the
+//! monitor. A repeated shot or a different side of a blend must keep
+//! its own camera, even if playback was running during the gesture.
+use super::{Content, Id, Picture};
+use review_core::Camera;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct Look {
+  pub placement: Option<Id>,
+  pub shot: Id,
+  pub camera: Camera,
+}
+
+impl Look {
+  pub fn matches(&self, placement: Option<&Id>, shot: &Id) -> bool {
+    self.placement.as_ref() == placement && &self.shot == shot
+  }
+  pub fn apply(&self, placement: Option<&Id>, picture: &mut Picture) {
+    if self.matches(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
+    {
+      picture.camera = self.camera;
+    }
+  }
+}
+
+impl Look {
+  pub fn dragged(&self, dx: f32, dy: f32, width: f32) -> Camera {
+    let mut camera = self.camera;
+    let Some(lens) = camera.panorama() else {
+      return camera;
+    };
+    let scale = lens.fov_at(camera.zoom) / f64::from(width.max(1.));
+    let x = scale * f64::from(dx);
+    let y = scale * f64::from(dy);
+    let (s, c) = camera.roll.to_radians().sin_cos();
+    camera.yaw = (camera.yaw - x * c + y * s + 180.).rem_euclid(360.) - 180.;
+    camera.pitch = (camera.pitch + y * c + x * s).clamp(-90., 90.);
+    camera
+  }
+  pub fn zoomed(&self, delta: f32) -> Camera {
+    let mut camera = self.camera;
+    let Some(lens) = camera.panorama() else {
+      return camera;
+    };
+    let tangent = (lens.horizontal_fov.to_radians() * 0.5).tan();
+    let zoom = camera.zoom * (f64::from(delta) * 0.006).exp();
+    camera.zoom = zoom.clamp(
+      tangent / 75_f64.to_radians().tan(),
+      tangent / 5_f64.to_radians().tan(),
+    );
+    camera
+  }
+}

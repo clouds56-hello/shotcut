@@ -215,6 +215,9 @@ pub enum Action {
   SpreadLayers {
     amount: f32,
   },
+  LookAround {
+    camera: Option<review_core::Camera>,
+  },
   Orbit {
     yaw: f64,
     pitch: f64,

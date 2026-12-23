@@ -1,0 +1,236 @@
+//! Rectilinear views taken directly from the two calibrated sensors.
+//! Only the final gate is rasterized. No intermediate panorama is needed.
+use crate::{Gpu, Input, fullscreen::Fullscreen};
+use anyhow::{Context, Result, ensure};
+use euclid::{
+  Angle,
+  default::{Rotation3D, Vector3D},
+};
+use review_core::{Camera, Horizon, Stitch};
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+
+/// Coordinates are fractions of sensor width/height. The optical rotation
+/// maps the calibration frame to image right, down and lens forward.
+#[derive(Clone, Copy, Debug)]
+pub struct Fisheye {
+  pub focal: [f32; 2],
+  pub center: [f32; 2],
+  pub radial: [f32; 5],
+  pub tangential: [f32; 2],
+  pub rotation: [f32; 4],
+}
+
+/// Both rotations are body to world, scalar first, in forward/right/down axes.
+#[derive(Clone, Copy, Debug)]
+pub struct Capture {
+  pub rear: Fisheye,
+  pub front: Fisheye,
+  pub initial: [f32; 4],
+  pub current: [f32; 4],
+}
+
+pub(crate) struct Eyes {
+  front: wgpu::Texture,
+  capture: Capture,
+}
+
+type R = Rotation3D<f64>;
+type V = Vector3D<f64>;
+
+fn rotation(q: [f32; 4]) -> Result<R> {
+  let [w, x, y, z] = q.map(f64::from);
+  let norm = w * w + x * x + y * y + z * z;
+  ensure!((0.8..1.2).contains(&norm), "invalid panorama orientation");
+  Ok(R::quaternion(x, y, z, w).normalize())
+}
+
+impl Fisheye {
+  pub fn validate(self) -> Result<()> {
+    ensure!(
+      self.focal.into_iter().all(|f| (0.05..=1.).contains(&f))
+        && self.center.into_iter().all(|c| (0.1..=0.9).contains(&c))
+        && self.radial.into_iter().all(|k| k.abs() <= 1.)
+        && self.tangential.into_iter().all(|p| p.abs() <= 0.1),
+      "invalid fisheye calibration"
+    );
+    rotation(self.rotation)?;
+    Ok(())
+  }
+}
+
+impl Input {
+  /// Retain both sampled decoder textures. No copy is required when the
+  /// platform has imported their backing surfaces on this device.
+  pub fn dual_fisheye(mut rear: Self, front: Self, capture: Capture) -> Result<Self> {
+    for eye in [&rear, &front] {
+      ensure!(
+        eye.straight
+          && eye.chroma.is_none()
+          && eye.eyes.is_none()
+          && eye.cube.is_none()
+          && eye.orientation == [1., 0., 0., 1.]
+          && eye.texture.width() == eye.texture.height()
+          && eye.texture.width() == rear.texture.width(),
+        "expected two matching square RGB lenses"
+      );
+    }
+    capture.rear.validate()?;
+    capture.front.validate()?;
+    rotation(capture.initial)?;
+    rotation(capture.current)?;
+    rear.eyes = Some(Arc::new(Eyes {
+      front: front.texture,
+      capture,
+    }));
+    Ok(rear)
+  }
+}
+
+fn heading(q: R) -> Angle<f64> {
+  let f = q.transform_vector3d(V::new(1., 0., 0.));
+  if f.x.hypot(f.y) < 1e-5 {
+    let r = q.transform_vector3d(V::new(0., 1., 0.));
+    Angle::radians((-r.x).atan2(r.y))
+  } else {
+    Angle::radians(f.y.atan2(f.x))
+  }
+}
+
+impl Capture {
+  /// Columns of the gate-to-body transform, with perspective already
+  /// included. The locked view uses the same origin after every seek/trim.
+  fn rays(self, camera: Camera, horizon: Horizon, width: f64, tan: f64) -> Result<[V; 3]> {
+    let angle = |x: f64| Angle::radians(x.to_radians());
+    let mut direction = R::around_x(angle(camera.roll))
+      .then(&R::around_y(angle(camera.pitch)))
+      .then(&R::around_z(angle(camera.yaw)));
+    if horizon != Horizon::Body {
+      let current = rotation(self.current)?;
+      let reference = if horizon == Horizon::Locked {
+        rotation(self.initial)?
+      } else {
+        current
+      };
+      direction = direction
+        .then(&R::around_z(heading(reference)))
+        .then(&current.inverse());
+    }
+    let slope = 2. * tan / width;
+    Ok(
+      [
+        V::new(1., 0., 0.),
+        V::new(0., slope, 0.),
+        V::new(0., 0., slope),
+      ]
+      .map(|v| direction.transform_vector3d(v)),
+    )
+  }
+}
+
+fn lens(data: Fisheye, rays: [V; 3]) -> Result<[[f32; 4]; 6]> {
+  let q = rotation(data.rotation)?;
+  let [axis, right, down] = rays.map(|v| {
+    // Product forward, right, down -> calibration right, forward, up.
+    let d = q.transform_vector3d(V::new(v.y, v.x, -v.z));
+    [d.x as f32, d.y as f32, d.z as f32, 0.]
+  });
+  let [a, b, c, d, e] = data.radial;
+  let [p1, p2] = data.tangential;
+  Ok([
+    axis,
+    right,
+    down,
+    [data.focal[0], data.focal[1], data.center[0], data.center[1]],
+    [a, b, c, d],
+    [e, p2, p1, 0.],
+  ])
+}
+
+pub(super) struct Projector {
+  pass: Fullscreen,
+  sampler: wgpu::Sampler,
+}
+impl Projector {
+  pub fn new(gpu: &Gpu) -> Self {
+    let pass = Fullscreen::new(gpu, "panorama", wgpu::include_wgsl!("panorama.wgsl"));
+    let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+      label: Some("fisheye bilinear"),
+      mag_filter: wgpu::FilterMode::Linear,
+      min_filter: wgpu::FilterMode::Linear,
+      ..Default::default()
+    });
+    Self { pass, sampler }
+  }
+  pub fn draw(
+    &self,
+    gpu: &Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &wgpu::Texture,
+    input: &Input,
+    camera: Camera,
+  ) -> Result<()> {
+    let eyes = input
+      .eyes
+      .as_ref()
+      .context("expected a pair of panorama frames")?;
+    let view = camera.panorama().context("missing panorama camera")?;
+    let w = target.width() as f64;
+    let h = target.height() as f64;
+    let tangent = (view.horizontal_fov.to_radians() * 0.5).tan() / camera.zoom;
+    ensure!(
+      tangent.is_finite() && tangent > 0.,
+      "invalid panorama field of view"
+    );
+    let capture = eyes.capture;
+    let rays = capture.rays(camera, view.horizon, w, tangent)?;
+    // Narrow the crossfade in soft underwater footage. Keep both
+    // mappings fixed over time to avoid a seam that hunts during motion.
+    let (feather, convergence) = match view.stitch {
+      Stitch::Air => (2.5_f32, 0.4_f32),
+      Stitch::Water => (0.45, 0.4),
+    };
+    let mut params = [[0_f32; 4]; 13];
+    params[0] = [
+      w as f32 * 0.5,
+      h as f32 * 0.5,
+      feather.to_radians().sin(),
+      convergence.to_radians(),
+    ];
+    params[1..7].copy_from_slice(&lens(capture.rear, rays)?);
+    params[7..].copy_from_slice(&lens(capture.front, rays)?);
+    let buffer = gpu
+      .device
+      .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("panorama projection"),
+        contents: bytemuck::cast_slice(&params),
+        usage: wgpu::BufferUsages::UNIFORM,
+      });
+    let a = input.texture.create_view(&Default::default());
+    let b = eyes.front.create_view(&Default::default());
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+      label: Some("panorama eyes"),
+      layout: &self.pass.layout(),
+      entries: &[
+        wgpu::BindGroupEntry {
+          binding: 0,
+          resource: wgpu::BindingResource::TextureView(&a),
+        },
+        wgpu::BindGroupEntry {
+          binding: 1,
+          resource: wgpu::BindingResource::TextureView(&b),
+        },
+        wgpu::BindGroupEntry {
+          binding: 2,
+          resource: wgpu::BindingResource::Sampler(&self.sampler),
+        },
+        wgpu::BindGroupEntry {
+          binding: 3,
+          resource: buffer.as_entire_binding(),
+        },
+      ],
+    });
+    self.pass.draw(encoder, target, &group);
+    Ok(())
+  }
+}

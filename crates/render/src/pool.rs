@@ -81,6 +81,7 @@ impl Pool {
         texture,
         cube: None,
         straight: false,
+        eyes: None,
         chroma: None,
         orientation: [1., 0., 0., 1.],
       },

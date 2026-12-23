@@ -193,7 +193,10 @@ impl Project {
     };
     matches!(
       media.media,
-      MediaKind::Video { .. } | MediaKind::Image { .. } | MediaKind::Frames(_)
+      MediaKind::Panorama { .. }
+        | MediaKind::Video { .. }
+        | MediaKind::Image { .. }
+        | MediaKind::Frames(_)
     )
     .then_some(id)
   }

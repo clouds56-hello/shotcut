@@ -58,6 +58,10 @@ pub(in crate::reconcile) fn camera(all: [&Camera; 3], value: &Camera) -> String 
   f.show(
     |c| c.projection,
     |p| match p {
+      Projection::Panorama(view) => format!(
+        "Panorama · {}° · {:?} · {:?}",
+        view.horizontal_fov, view.horizon, view.stitch
+      ),
       Projection::Orthographic => "Orthographic".to_owned(),
       Projection::Perspective { distance } => format!("Perspective · Distance {distance}"),
     },

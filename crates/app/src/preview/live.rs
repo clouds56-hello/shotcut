@@ -202,6 +202,7 @@ impl Preview {
         && self.target == m.current()
         && self.ready(m)
         && self.shown_observer() == ViewAngle::requested(m)
+        && self.latest.as_ref().is_some_and(|f| f.look == m.look)
       {
         // Retire every queued slot from the previous graph, including a
         // frame already in flight beyond the next cut. Keep just this one.

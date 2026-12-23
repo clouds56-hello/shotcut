@@ -108,16 +108,21 @@ const QUIET: Duration = Duration::from_millis(120);
 #[derive(Default)]
 pub(super) struct Orbit {
   pub scheduled: Option<ViewAngle>,
+  pub look: Option<crate::model::Look>,
   pub rendering: bool,
   last_move: Option<Instant>,
 }
 
 impl Orbit {
-  pub fn schedule(&mut self, next: Option<ViewAngle>) -> bool {
+  pub fn schedule(&mut self, next: Option<ViewAngle>, look: Option<&crate::model::Look>) -> bool {
     debug_assert!(!self.rendering);
-    let changed = self.scheduled.is_some() && self.scheduled != next;
+    let reframed = self.look.as_ref() != look;
+    if reframed {
+      self.look = look.cloned();
+    }
+    let changed = reframed || self.scheduled.is_some() && self.scheduled != next;
     self.scheduled = next;
-    self.rendering = changed && next.is_some();
+    self.rendering = reframed || changed && next.is_some();
     if self.rendering {
       self.last_move = Some(Instant::now());
     }
@@ -179,13 +184,13 @@ mod tests {
   fn only_the_next_playback_slot_is_needed_between_turns() {
     let mut orbit = Orbit::default();
     let mut angle = ViewAngle::from(Observer::default());
-    assert!(!orbit.schedule(Some(angle)));
+    assert!(!orbit.schedule(Some(angle), None));
     assert_eq!(orbit.lookahead(10), 10);
     angle.yaw += 12.;
-    assert!(orbit.schedule(Some(angle)));
+    assert!(orbit.schedule(Some(angle), None));
     assert_eq!(orbit.lookahead(10), 0);
     orbit.rendering = false;
-    assert!(!orbit.schedule(Some(angle)));
+    assert!(!orbit.schedule(Some(angle), None));
     assert_eq!(orbit.lookahead(10), 1);
     assert_eq!(orbit.lookahead(0), 0);
     orbit.last_move = Some(Instant::now() - QUIET);

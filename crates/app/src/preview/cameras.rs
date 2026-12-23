@@ -49,7 +49,9 @@ impl Lenses {
     placement: Option<&Id>,
     reference: bool,
   ) -> Self {
-    if p.shot(&picture.shot).is_ok() {
+    if p.shot(&picture.shot).is_ok()
+      || matches!(picture.content, review_core::Content::Panorama { .. })
+    {
       return Self::One(DisplayedCamera::capture(picture, placement));
     }
     if let Subject::Source(id) = &req.subject
@@ -73,6 +75,35 @@ impl Preview {
       Some(Lenses::Pair(values)) => values,
       _ => &[],
     }
+  }
+
+  /// Use the displayed camera, even when a seek or edit is still pending.
+  pub(crate) fn shown_panorama(&self, m: &Model) -> Option<model::Look> {
+    if m.view_mode() != Mode::Camera || m.reference_only() {
+      return None;
+    }
+    let placement = self.inspected_cut(m).map(|c| &c.placement);
+    let visible = self.shown_optics(false);
+    let lens = visible
+      .iter()
+      .find(|l| l.placement.as_ref() == placement)
+      .or_else(|| visible.first().filter(|_| visible.len() == 1))?;
+    lens.camera.panorama()?;
+    Some(model::Look {
+      shot: lens.shot.clone(),
+      placement: lens.placement.clone(),
+      camera: lens.camera,
+    })
+  }
+
+  pub(crate) fn requested_panorama(&self, m: &Model) -> Option<model::Look> {
+    let mut shown = self.shown_panorama(m)?;
+    if let Some(view) = &m.look
+      && view.matches(shown.placement.as_ref(), &shown.shot)
+    {
+      shown.camera = view.camera;
+    }
+    Some(shown)
   }
 
   pub(crate) fn shown_zoom(&self, reference: bool) -> Vec<f64> {
@@ -122,7 +153,10 @@ impl<'a> Pane<'a> {
   /// second evaluation of retiming can change the source clock on A.
   pub(super) fn original(&self, outgoing: Option<&Id>) -> Option<(Self, Box<OriginalSample>)> {
     let (placement, picture) = self.sample.as_ref().ok()?.selected_picture(outgoing)?;
-    let review_core::Content::Media { input, size } = &picture.content else {
+    let size = picture.content.size();
+    let (review_core::Content::Media { input, .. } | review_core::Content::Panorama { input }) =
+      &picture.content
+    else {
       return None;
     };
     let p = self.project;
@@ -142,10 +176,10 @@ impl<'a> Pane<'a> {
       source_at,
       clip: input.clip.clone(),
       clip_at,
-      size: *size,
+      size,
       gate: picture.size,
       camera: picture.camera,
-      outline: picture.camera.source_gate(*size, picture.size),
+      outline: picture.camera.source_gate(size, picture.size),
     });
     let sample = p
       .source_picture(&input.media, source_at.unwrap_or_default())

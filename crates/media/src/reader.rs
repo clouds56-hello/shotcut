@@ -1,5 +1,6 @@
 use crate::{
   native::{Handle, Stamp, failure, path_bytes},
+  panorama::Recording,
   surface::Buffer,
 };
 use anyhow::{Context, Result, ensure};
@@ -11,6 +12,7 @@ use std::{
   ffi::{c_char, c_void},
   path::Path,
   ptr::{self, NonNull},
+  sync::Arc,
 };
 
 /// Time spent in sequential parts of a video request. A held sample may
@@ -57,7 +59,13 @@ unsafe extern "C" {
     message: *mut u8,
   ) -> i32;
   fn rv_source_cursor(handle: *mut c_void) -> *mut c_void;
-  fn rv_source_open(path: *const c_char, info: *mut Info, message: *mut u8) -> *mut c_void;
+  fn rv_source_open(
+    path: *const c_char,
+    panorama: u32,
+    info: *mut Info,
+    front: *mut *mut c_void,
+    message: *mut u8,
+  ) -> *mut c_void;
   fn rv_neighbors(
     handle: *mut c_void,
     at: Stamp,
@@ -98,19 +106,44 @@ pub struct Video {
   next: Option<Decoded>,
   ended: bool,
   last: Option<Time>,
+  pair: Option<Box<Pair>>,
+}
+
+struct Pair {
+  front: Video,
+  recording: Arc<Recording>,
 }
 
 impl Video {
   pub fn open(path: &Path) -> Result<Self> {
-    let path = path_bytes(path)?;
+    let panorama = path
+      .extension()
+      .is_some_and(|ext| ext.eq_ignore_ascii_case("osv"));
+    let name = path_bytes(path)?;
+    let mut front = ptr::null_mut();
     let mut info = Info::default();
     let mut message = [0; 512];
-    // SAFETY: The input is NUL terminated. Both out parameters match the
-    // native ABI and live until return. A success transfers one retain.
-    let raw = unsafe { rv_source_open(path.as_ptr(), &mut info, message.as_mut_ptr()) };
+    // SAFETY: The path and writable output slots live through this call.
+    // A successful open transfers one retained source for each video eye.
+    let raw = unsafe {
+      rv_source_open(
+        name.as_ptr(),
+        panorama as u32,
+        &mut info,
+        &mut front,
+        message.as_mut_ptr(),
+      )
+    };
     let handle = Handle(NonNull::new(raw).ok_or_else(|| failure(&message))?);
-    info.duration.time()?;
-    Ok(Self::empty(handle, info))
+    let front = NonNull::new(front).map(Handle);
+    let duration = info.duration.time()?;
+    let mut video = Self::empty(handle, info);
+    if panorama {
+      let front = Self::empty(front.context("missing OSV front lens")?, info);
+      let recording = Arc::new(Recording::open(path, duration)?);
+      video.pair = Some(Box::new(Pair { front, recording }));
+    }
+    Ok(video)
   }
 
   /// An independent sample cursor on the same verified asset. Reuse
@@ -119,7 +152,14 @@ impl Video {
     // SAFETY: The source is alive on its owning worker. A successful
     // call transfers one newly retained source with no active reader.
     let raw = unsafe { rv_source_cursor(self.handle.0.as_ptr()) };
-    Some(Self::empty(Handle(NonNull::new(raw)?), self.info))
+    let mut copy = Self::empty(Handle(NonNull::new(raw)?), self.info);
+    if let Some(pair) = &self.pair {
+      copy.pair = Some(Box::new(Pair {
+        front: pair.front.sibling()?,
+        recording: pair.recording.clone(),
+      }));
+    }
+    Some(copy)
   }
 
   fn empty(handle: Handle, info: Info) -> Self {
@@ -130,6 +170,7 @@ impl Video {
       next: None,
       ended: false,
       last: None,
+      pair: None,
     }
   }
 
@@ -137,6 +178,14 @@ impl Video {
     let duration = self.info.duration.time()?;
     if self.info.video == 0 {
       return Ok(MediaKind::Audio { duration });
+    }
+    if let Some(pair) = &self.pair {
+      return Ok(MediaKind::Panorama {
+        eye_size: self.info.width,
+        frame_duration: pair.recording.frame_duration(),
+        duration,
+        has_audio: self.info.audio == 1,
+      });
     }
     Ok(MediaKind::Video {
       size: Size {
@@ -231,7 +280,11 @@ impl Video {
 
   pub(crate) fn prime(&mut self, at: Time) -> Result<()> {
     self.check_time(at)?;
-    self.select(at, &mut None)
+    self.select(at, &mut None)?;
+    if let Some(pair) = &mut self.pair {
+      pair.front.select(at, &mut None)?;
+    }
+    Ok(())
   }
 
   pub fn frame(&mut self, gpu: &Gpu, at: Time) -> Result<Input> {
@@ -245,6 +298,20 @@ impl Video {
     stats: &mut Option<ReaderCost>,
   ) -> Result<Input> {
     self.check_time(at)?;
+    let rear = self.single_frame(gpu, at, stats)?;
+    let Some(pair) = &mut self.pair else {
+      return Ok(rear);
+    };
+    let front = pair.front.single_frame(gpu, at, stats)?;
+    let pts = self.current.as_ref().context("missing OSV rear lens")?.at;
+    ensure!(
+      pair.front.selected_time() == Some(pts),
+      "OSV lens timestamps disagree"
+    );
+    Input::dual_fisheye(rear, front, pair.recording.capture(pts)?)
+  }
+
+  fn single_frame(&mut self, gpu: &Gpu, at: Time, stats: &mut Option<ReaderCost>) -> Result<Input> {
     match self.read_frame(gpu, at, stats) {
       Err(_) if self.info.matrix != 0 => {
         // A platform decoder may reject the two-plane format or omit a
@@ -313,6 +380,7 @@ impl Video {
 
   pub(crate) fn selected_bytes(&self) -> u64 {
     self.current.as_ref().map_or(0, |f| f.pixels.bytes())
+      + self.pair.as_ref().map_or(0, |p| p.front.selected_bytes())
   }
 
   pub(crate) fn retained_bytes(&self) -> u64 {
@@ -321,7 +389,8 @@ impl Video {
       .iter()
       .chain(&self.next)
       .map(|f| f.pixels.bytes())
-      .sum()
+      .sum::<u64>()
+      + self.pair.as_ref().map_or(0, |p| p.front.retained_bytes())
   }
 
   pub fn proxy_eligible(&self) -> bool {

@@ -190,6 +190,7 @@ pub enum Request {
     from: Origin,
     #[serde(default)]
     suggested: bool,
+    panorama: Option<review_core::Camera>,
     gate: Option<review_core::Size>,
     preview_edge: Option<u32>,
   },
@@ -665,6 +666,7 @@ impl Session {
         at,
         from,
         suggested,
+        panorama,
         gate,
         preview_edge,
       } => self.render_source(
@@ -674,6 +676,7 @@ impl Session {
         delivery::SourceOptions {
           layer,
           suggested,
+          panorama,
           gate,
           preview_edge,
         },

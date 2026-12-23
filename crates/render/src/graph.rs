@@ -227,6 +227,12 @@ pub(crate) enum Pass {
   Source {
     input: Sample,
     table: bool,
+    spherical: bool,
+  },
+  Panorama {
+    input: usize,
+    size: Size,
+    camera: Camera,
   },
   Grade {
     size: Size,
@@ -261,7 +267,7 @@ pub(crate) enum Pass {
 #[derive(Default)]
 pub(crate) struct Graph {
   pub passes: Vec<Pass>,
-  sources: BTreeMap<(Id, Time, bool), usize>,
+  sources: BTreeMap<(Id, Time, bool, bool), usize>,
   links: Vec<GuideLink>,
   layers: Vec<GuideLayer>,
   lights: Vec<crate::GuideLight>,
@@ -421,6 +427,10 @@ impl Graph {
   }
 
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
+    if let Content::Panorama { input } = &picture.content {
+      let image = self.panorama(input, size, picture.camera);
+      return self.finish(image, picture.size, size, &picture.post);
+    }
     if spatial::is_stage(picture) {
       let input = self.stage(picture, size, None)?;
       return self.finish(input, picture.size, size, &picture.post);
@@ -569,13 +579,27 @@ impl Graph {
   }
 
   fn source(&mut self, input: &Sample, table: bool) -> usize {
-    let key = (input.media.clone(), input.at, table);
+    self.recording(input, table, false)
+  }
+
+  fn panorama(&mut self, input: &Sample, size: Size, camera: Camera) -> usize {
+    let input = self.recording(input, false, true);
+    self.add(Pass::Panorama {
+      input,
+      size,
+      camera,
+    })
+  }
+
+  fn recording(&mut self, input: &Sample, table: bool, spherical: bool) -> usize {
+    let key = (input.media.clone(), input.at, table, spherical);
     if let Some(&index) = self.sources.get(&key) {
       return index;
     }
     let index = self.add(Pass::Source {
       input: input.clone(),
       table,
+      spherical,
     });
     self.sources.insert(key, index);
     index
@@ -585,6 +609,14 @@ impl Graph {
     Ok(match content {
       Content::Transparent { size } => self.composite(*size, Vec::new()),
       Content::Media { input, .. } => self.source(input, false),
+      Content::Panorama { input } => self.panorama(
+        input,
+        content.size(),
+        Camera {
+          projection: review_core::Projection::Panorama(Default::default()),
+          ..Camera::default()
+        },
+      ),
       Content::Chart { input, space } => {
         let table = self.source(input, true);
         let grade = Box::new(review_core::Grade {
@@ -726,7 +758,9 @@ impl Graph {
             last[d.input] = Some(i)
           }
         }
-        Pass::Post { input, .. } | Pass::Blur { input, .. } => last[*input] = Some(i),
+        Pass::Panorama { input, .. } | Pass::Post { input, .. } | Pass::Blur { input, .. } => {
+          last[*input] = Some(i)
+        }
       }
     }
     let mut release = vec![vec![]; self.passes.len()];

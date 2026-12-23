@@ -1380,6 +1380,7 @@ impl Review {
       "shown_shot_cameras":p.shown_cameras(),
       "can_compare_shot_original":m.can_compare_shot_original(),
       "shown_original":p.shown_original(),
+      "panorama_override":m.look,"shown_panorama":p.shown_panorama(m),
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
@@ -1593,6 +1594,7 @@ impl Review {
         | ResetPreview {}
         | InspectTransition { .. }
         | Orbit { .. }
+        | LookAround { .. }
         | SpreadLayers { .. }
         | Seek { .. }
         | StepFocus { .. }
@@ -2253,6 +2255,26 @@ impl Review {
         }
         return Ok(None);
       }
+      LookAround { camera } => {
+        let next = if let Some(camera) = camera {
+          let mut shown = self
+            .preview
+            .shown_panorama(&self.model)
+            .context("Open a panorama in Camera view")?;
+          shown.camera = camera.checked_panorama(&shown.shot)?;
+          Some(shown)
+        } else {
+          None
+        };
+        if next != self.model.look {
+          self.model.look = next;
+          self.error = None;
+          self
+            .preview
+            .request(&self.model, FrameChange::Continue, self.transport.playing());
+        }
+        return Ok(None);
+      }
       Orbit { yaw, pitch, zoom } => {
         ensure!(
           self.model.observing(),
@@ -2502,6 +2524,7 @@ impl Review {
         self.model.inspect_outgoing = None;
         self.model.visibility = Default::default();
         self.model.reset_pose();
+        self.model.look = None;
         reframe = true;
       }
       Compare { revision } => self.compare_version(revision)?,
@@ -3012,6 +3035,7 @@ impl Review {
     }
     let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();
     if new_view {
+      self.model.look = None;
       // Changing views can move the camera and output sections above
       // the selected layer. Refit once when it was still in view.
       if prior_subject == self.model.subject() && self.following_inspected_layer() {

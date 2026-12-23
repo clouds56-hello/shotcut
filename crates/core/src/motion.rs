@@ -338,6 +338,18 @@ impl Project {
       let owner = &self.get(id)?.object;
       let spatial = match owner {
         Object::Scene3D(_) => true,
+        Object::Shot(s) if layer.is_none() && self.is_panorama(&s.source) => {
+          if !matches!(
+            c.property,
+            Property::Pitch | Property::Yaw | Property::Zoom | Property::Roll
+          ) {
+            return Err(invalid(
+              id,
+              "a panorama motion must animate yaw, pitch, roll or zoom",
+            ));
+          }
+          true
+        }
         Object::Shot(s) if layer.is_none() => self.get(&s.source)?.object.lighting().is_some(),
         _ => false,
       };
@@ -352,7 +364,11 @@ impl Project {
   }
 
   pub(crate) fn local_camera(&self, shot: &Shot, at: Time) -> Result<Camera, Error> {
-    let mut camera = shot.camera;
+    let mut camera = if self.is_panorama(&shot.source) {
+      shot.camera.for_panorama()
+    } else {
+      shot.camera
+    };
     if let Some(motion) = &shot.motion {
       let at = if matches!(motion, Motion::Input { .. }) {
         shot.timing(at)?.input

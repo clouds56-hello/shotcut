@@ -427,7 +427,11 @@ impl Trace<'_> {
       Geometry {
         texture: Some(art), ..
       } => self.content(art),
-      Geometry { texture: None, .. } | Chart { .. } | Media { .. } | Transparent { .. } => {}
+      Geometry { texture: None, .. }
+      | Chart { .. }
+      | Panorama { .. }
+      | Media { .. }
+      | Transparent { .. } => {}
     }
   }
 }

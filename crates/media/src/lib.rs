@@ -8,6 +8,7 @@ pub use surface::{MonitorTarget, PreviewSurface};
 mod display;
 pub use display::{Display, MonitorStyle, PresentationCost};
 mod native;
+mod panorama;
 mod reader;
 mod typography;
 pub use reader::{FrameTimes, ReaderCost, Video};

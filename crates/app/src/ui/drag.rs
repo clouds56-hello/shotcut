@@ -11,6 +11,11 @@ pub(crate) enum Drag {
     pitch: f64,
     pick: Option<Box<super::monitor::ScenePick>>,
   },
+  Look {
+    start: Point<Pixels>,
+    view: Box<crate::model::Look>,
+    width: f32,
+  },
   Pan(Pan),
   Scrub {
     left: f32,
@@ -99,7 +104,7 @@ impl Review {
   }
 
   pub(crate) fn cancel_pan(&mut self) {
-    if matches!(self.drag, Some(Drag::Pan(_))) {
+    if matches!(self.drag, Some(Drag::Pan(_) | Drag::Look { .. })) {
       self.drag = None;
     }
   }
@@ -108,6 +113,34 @@ impl Review {
     match self.drag {
       None => {}
       Some(Drag::Scrub { .. }) => self.scrub_to(position.x, w, c),
+      Some(Drag::Look {
+        start,
+        ref view,
+        width,
+      }) => {
+        // Do not steer a new shot if playback cut away before mouse-up.
+        if self
+          .preview
+          .shown_panorama(&self.model)
+          .is_none_or(|shown| !view.matches(shown.placement.as_ref(), &shown.shot))
+        {
+          self.drag = None;
+          return;
+        }
+        let dx = f32::from(position.x - start.x);
+        let dy = f32::from(position.y - start.y);
+        if dx == 0. && dy == 0. && self.model.look.is_none() {
+          return;
+        }
+        let camera = view.dragged(dx, dy, width);
+        self.apply(
+          Action::LookAround {
+            camera: Some(camera),
+          },
+          w,
+          c,
+        );
+      }
       Some(Drag::Pan(pan)) => {
         let release = self.model.point_scale().is_some();
         if release {

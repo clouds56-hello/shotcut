@@ -2,6 +2,8 @@
 //! working copy. A placement ID anchors the playhead across live edits.
 mod comparison;
 mod navigation;
+mod panorama;
+pub(crate) use panorama::Look;
 mod parts;
 mod performance;
 use performance::PerformanceView;
@@ -186,6 +188,7 @@ pub struct Model {
   pub clip_view: ClipView,
   pub inspect_outgoing: Option<Id>,
   pub observer: Observer,
+  pub look: Option<Look>,
   pub navigation: Navigation,
   pub table_space: review_core::TableSpace,
   pub guides: bool,
@@ -261,6 +264,7 @@ impl Model {
       clip_view: ClipView::Original,
       inspect_outgoing: None,
       observer: Observer::default(),
+      look: None,
       navigation: Navigation::default(),
       table_space: Default::default(),
       guides: true,
@@ -724,6 +728,15 @@ impl Model {
       self.cadence = None;
     }
     let switched = subject != self.subject();
+    // A new edit of this camera should immediately become visible.
+    if switched
+      || self
+        .look
+        .as_ref()
+        .is_some_and(|look| affected.contains(&look.shot))
+    {
+      self.look = None;
+    }
     let remapped = switched || at != self.current() || duration != self.duration();
     let audio = if let Some(id) = &self.source {
       source_changed

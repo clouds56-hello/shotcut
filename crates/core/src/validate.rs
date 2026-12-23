@@ -121,7 +121,9 @@ impl Project {
       Object::Media(m) => match m.media {
         MediaKind::Frames(ref frames) => Some(frames.duration()?),
         MediaKind::Image { .. } | MediaKind::Lut3d { .. } => None,
-        MediaKind::Audio { duration } | MediaKind::Video { duration, .. } => Some(duration),
+        MediaKind::Audio { duration }
+        | MediaKind::Panorama { duration, .. }
+        | MediaKind::Video { duration, .. } => Some(duration),
       },
       Object::Clip(c) => Some(c.span.duration),
       Object::Animation(a) => Some(a.duration),
@@ -208,7 +210,9 @@ impl Project {
     let ok = match object {
       Object::Media(m) => match m.media {
         MediaKind::Audio { .. } => audio,
-        MediaKind::Video { has_audio, .. } => !audio || has_audio,
+        MediaKind::Panorama { has_audio, .. } | MediaKind::Video { has_audio, .. } => {
+          !audio || has_audio
+        }
         MediaKind::Image { .. } | MediaKind::Frames(_) => !audio,
         MediaKind::Lut3d { .. } => false,
       },
@@ -285,6 +289,26 @@ impl Project {
             "a color table needs a full file digest",
           )?;
         }
+        if let MediaKind::Panorama {
+          eye_size,
+          frame_duration,
+          duration,
+          ..
+        } = m.media
+        {
+          check_size(
+            id,
+            Size {
+              width: eye_size,
+              height: eye_size,
+            },
+          )?;
+          ensure(
+            id,
+            frame_duration > Time::ZERO && frame_duration <= duration,
+            "invalid panorama frame duration",
+          )?;
+        }
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = m.media {
           check_size(id, size)?
         }
@@ -351,6 +375,8 @@ impl Project {
         }
         s.validate_lens(self, id)?;
         let c = s.camera;
+        let panorama = self.is_panorama(&s.source);
+        c.validate_panorama(id, panorama)?;
         if c.keep_covered {
           ensure(
             id,
@@ -359,17 +385,13 @@ impl Project {
           )?;
           self.flat_size(id, &s.source)?;
         }
+        c.validate_position(id)?;
         ensure(
           id,
-          coordinates(&[c.x, c.y, c.z, c.pitch, c.yaw, c.roll])
-            && (0.0001..=10_000.).contains(&c.zoom),
-          "invalid shot camera",
-        )?;
-        ensure(
-          id,
-          (c.z == 0. && c.pitch == 0. && c.yaw == 0.)
+          panorama
+            || (c.z == 0. && c.pitch == 0. && c.yaw == 0.)
             || self.get(&s.source)?.object.lighting().is_some(),
-          "orbit and camera Z require a 3D scene",
+          "camera Z requires a 3D scene, orbit requires a 3D scene or panorama",
         )?;
         if let Projection::Perspective { distance } = c.projection {
           ensure(
@@ -416,6 +438,17 @@ fn input_range(id: &Id, start: Time, duration: Time, available: Option<Time>) ->
     return Err(invalid(id, format!("input ends at {end} beyond {limit}")));
   }
   Ok(())
+}
+
+impl Camera {
+  pub(crate) fn validate_position(self, id: &Id) -> Result<(), Error> {
+    let c = self;
+    ensure(
+      id,
+      coordinates(&[c.x, c.y, c.z, c.pitch, c.yaw, c.roll]) && (0.0001..=10_000.).contains(&c.zoom),
+      "invalid shot camera",
+    )
+  }
 }
 
 fn coordinates(values: &[f64]) -> bool {

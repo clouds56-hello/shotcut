@@ -74,7 +74,10 @@ impl Subject<'_> {
       }
       Content::Geometry { texture, .. } => texture.as_deref_mut().is_some_and(|t| self.content(t)),
       Content::Filmed { picture, .. } => self.picture(picture),
-      Content::Transparent { .. } | Content::Media { .. } | Content::Chart { .. } => false,
+      Content::Transparent { .. }
+      | Content::Media { .. }
+      | Content::Panorama { .. }
+      | Content::Chart { .. } => false,
     }
   }
 }

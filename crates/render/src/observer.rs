@@ -214,7 +214,9 @@ fn marker_depth(projection: Projection, size: Size) -> f64 {
     Projection::Perspective { distance } => distance,
     // The back of a finite example beam gives a parallel camera
     // a handle. It does not claim a finite projection center.
-    Projection::Orthographic => f64::from(size.width.max(size.height)) * 0.88,
+    Projection::Orthographic | Projection::Panorama(_) => {
+      f64::from(size.width.max(size.height)) * 0.88
+    }
   }
 }
 

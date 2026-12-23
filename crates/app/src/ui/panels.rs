@@ -341,6 +341,7 @@ pub(super) fn kind(obj: &Object) -> (Icon, &'static str) {
       MediaKind::Frames(_) => (Icon::Frames, "PNG frames"),
       MediaKind::Image { .. } => (Icon::Image, "Image"),
       MediaKind::Video { .. } => (Icon::Video, "Video"),
+      MediaKind::Panorama { .. } => (Icon::Video, "360° video"),
       MediaKind::Audio { .. } => (Icon::Music, "Audio"),
     },
     Object::Scene2D(_) => (Icon::Layers, "Scene 2D"),

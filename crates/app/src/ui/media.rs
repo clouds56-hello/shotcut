@@ -15,7 +15,7 @@ fn file_icon(path: &str) -> Icon {
     .to_ascii_lowercase()
     .as_str()
   {
-    "mov" | "mp4" | "m4v" => Icon::Video,
+    "mov" | "mp4" | "m4v" | "osv" => Icon::Video,
     "png" | "jpg" | "jpeg" => Icon::Image,
     "cube" => Icon::Color,
     _ => Icon::Music,
@@ -277,6 +277,7 @@ impl Review {
             MediaKind::Frames(frames) => format!("{} PNG frames", frames.members.len()),
             MediaKind::Image { size } => format!("{} × {}", size.width, size.height),
             MediaKind::Video { duration, .. } => seconds(*duration),
+            MediaKind::Panorama { duration, .. } => format!("360° · {}", seconds(*duration)),
             MediaKind::Lut3d { cube } => format!("3D LUT · {}³", cube.edge),
             MediaKind::Audio { .. } => unreachable!(),
           };

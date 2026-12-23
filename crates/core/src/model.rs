@@ -176,6 +176,14 @@ pub enum MediaKind {
   Lut3d {
     cube: crate::CubeInfo,
   },
+  /// Two simultaneous, calibrated square video tracks.
+  Panorama {
+    eye_size: u32,
+    frame_duration: Time,
+    duration: Time,
+    #[serde(default)]
+    has_audio: bool,
+  },
   Video {
     size: Size,
     duration: Time,
@@ -438,6 +446,7 @@ impl Default for Camera {
 pub enum Projection {
   #[default]
   Orthographic,
+  Panorama(crate::Panorama),
   Perspective {
     distance: f64,
   },

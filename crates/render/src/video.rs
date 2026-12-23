@@ -48,6 +48,7 @@ impl Input {
     };
     Ok(Self {
       texture: luma,
+      eyes: None,
       chroma: Some(Chroma {
         texture: uv,
         params: [
