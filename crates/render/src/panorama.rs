@@ -36,7 +36,7 @@ pub struct Capture {
 
 pub(crate) struct Eyes {
   front: wgpu::Texture,
-  capture: Capture,
+  pub(super) capture: Capture,
 }
 
 type R = Rotation3D<f64>;
@@ -64,6 +64,15 @@ impl Fisheye {
 }
 
 impl Input {
+  /// Absolute bearing of the level camera in locked coordinates, in radians.
+  pub fn level_bearing(&self) -> Result<f64> {
+    let capture = self.eyes.as_ref().context("expected a panorama")?.capture;
+    Ok(
+      level::heading(rotation(capture.current)?) + capture.level_offset as f64
+        - level::heading(rotation(capture.initial)?),
+    )
+  }
+
   /// Retain both sampled decoder textures. No copy is required when the
   /// platform has imported their backing surfaces on this device.
   pub fn dual_fisheye(mut rear: Self, front: Self, capture: Capture) -> Result<Self> {
@@ -93,9 +102,7 @@ impl Input {
 }
 
 impl Capture {
-  /// Columns of the gate-to-body transform, with perspective already
-  /// included. The locked view uses the same origin after every seek/trim.
-  fn rays(self, camera: Camera, horizon: Horizon, width: f64, tan: f64) -> Result<[V; 3]> {
+  fn direction(self, camera: Camera, horizon: Horizon) -> Result<R> {
     let angle = |x: f64| Angle::radians(x.to_radians());
     let mut direction = R::around_x(angle(camera.roll))
       .then(&R::around_y(angle(camera.pitch)))
@@ -111,6 +118,13 @@ impl Capture {
         .then(&R::around_z(Angle::radians(heading)))
         .then(&current.inverse());
     }
+    Ok(direction)
+  }
+
+  /// Columns of the gate-to-body transform, with perspective already
+  /// included. The locked view uses the same origin after every seek/trim.
+  fn rays(self, camera: Camera, horizon: Horizon, width: f64, tan: f64) -> Result<[V; 3]> {
+    let direction = self.direction(camera, horizon)?;
     let slope = 2. * tan / width;
     Ok(
       [
@@ -120,6 +134,62 @@ impl Capture {
       ]
       .map(|v| direction.transform_vector3d(v)),
     )
+  }
+}
+
+/// Map directions from a saved tracking pass back into the exact surface
+/// that the reviewer sees. In particular, body mode includes the pole's
+/// roll. The returned coordinates are normalized to the whole surface,
+/// including any bars around a fitted shot.
+pub struct PanoramaGate {
+  direction: R,
+  focal: [f64; 2],
+  pub half_extent: [f32; 2],
+}
+
+impl PanoramaGate {
+  pub fn project(&self, yaw: f64, pitch: f64) -> Option<[f32; 2]> {
+    let (sy, cy) = yaw.to_radians().sin_cos();
+    let (sp, cp) = pitch.to_radians().sin_cos();
+    let ray = self
+      .direction
+      .transform_vector3d(V::new(cy * cp, sy * cp, -sp));
+    (ray.x > 1e-6).then(|| {
+      [
+        (0.5 + ray.y * self.focal[0] / ray.x) as f32,
+        (0.5 + ray.z * self.focal[1] / ray.x) as f32,
+      ]
+    })
+  }
+}
+
+impl crate::Rendered {
+  pub fn panorama_gate(&self, picture: &review_core::Picture) -> Option<PanoramaGate> {
+    let review_core::Content::Panorama { input, .. } = &picture.content else {
+      return None;
+    };
+    let (_, capture) = self
+      .captures
+      .iter()
+      .find(|(s, _)| s.media == input.media && s.at == input.at)?;
+    let cam = picture.camera;
+    let view = cam.panorama()?;
+    let locked = capture.direction(Camera::default(), Horizon::Locked).ok()?;
+    let lens = capture.direction(cam, view.horizon).ok()?;
+    let gate = crate::fitted_gate(picture.size, self.size).ok()?;
+    let focal =
+      0.5 * f64::from(gate.width) * cam.zoom / (view.horizontal_fov.to_radians() * 0.5).tan();
+    Some(PanoramaGate {
+      direction: locked.then(&lens.inverse()),
+      focal: [
+        focal / f64::from(self.size.width),
+        focal / f64::from(self.size.height),
+      ],
+      half_extent: [
+        0.5 * gate.width as f32 / self.size.width as f32,
+        0.5 * gate.height as f32 / self.size.height as f32,
+      ],
+    })
   }
 }
 

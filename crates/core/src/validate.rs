@@ -292,6 +292,7 @@ impl Project {
         if let MediaKind::Panorama {
           eye_size,
           water,
+          ref tracking,
           frame_duration,
           duration,
           ..
@@ -314,6 +315,9 @@ impl Project {
             water.is_none_or(WaterCalibration::valid),
             "invalid underwater lens fit or margin",
           )?;
+          if let Some(track) = tracking {
+            track.validate(id, duration)?;
+          }
         }
         if let MediaKind::Image { size } | MediaKind::Video { size, .. } = m.media {
           check_size(id, size)?
@@ -383,6 +387,16 @@ impl Project {
         let c = s.camera;
         let panorama = self.is_panorama(&s.source);
         c.validate_panorama(id, panorama)?;
+        if let Some(follow) = c.panorama().and_then(|p| p.follow) {
+          ensure(
+            id,
+            self
+              .panorama_media(&s.source)
+              .and_then(MediaKind::panorama_tracking)
+              .is_some_and(|t| t.supports(follow)),
+            "panorama follow needs a matching track on the original recording",
+          )?;
+        }
         if c.keep_covered {
           ensure(
             id,

@@ -129,11 +129,12 @@ impl FrameDetails {
   pub(super) fn frame(
     p: &Project,
     frame: &Frame,
+    rendered: &review_render::Rendered,
     reference: bool,
     mark: Option<Box<measurement::ShownPoint>>,
   ) -> Self {
     let grades = frame.grade_uses();
-    let lenses = cameras::Lenses::frame(frame);
+    let lenses = cameras::Lenses::frame(frame, rendered);
     let transition = ShownTransition::frame(frame);
     if reference {
       return Self {

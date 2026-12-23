@@ -286,6 +286,7 @@ struct Highlights {
   active: Option<(Id, Id)>,
   trail: Option<crate::preview::Trail>,
   point: Option<Point>,
+  people: Option<crate::preview::PanoramaTargets>,
 }
 
 fn selected_surface(
@@ -310,7 +311,11 @@ fn selected_surface(
       if let Some(event) = paint {
         event.submit();
       }
-      if highlights.point.is_some() || !matches!(&image.overlay, Overlay::None) {
+      let people = highlights
+        .people
+        .filter(|_| layout.subject(window.mouse_position()).is_some());
+      if people.is_some() || highlights.point.is_some() || !matches!(&image.overlay, Overlay::None)
+      {
         window.with_content_mask(Some(gpui::ContentMask { bounds: frame }), |window| {
           draw_overlay(
             window,
@@ -319,6 +324,9 @@ fn selected_surface(
             highlights.active.as_ref(),
             highlights.trail.as_ref(),
           );
+          if let Some(targets) = people {
+            panorama::brackets(window, frame, &targets);
+          }
           if let Some(point) = highlights.point {
             trails::crosshair(window, frame, point);
           }
@@ -1249,7 +1257,18 @@ impl Review {
                     v.drag = None;
                     v.apply(Action::LookAround { camera: None }, w, c);
                   } else {
+                    let pick = v.preview.shown_targets(&v.model).and_then(|targets| {
+                      targets.pick(
+                        frame.subject(e.position)?,
+                        [
+                          frame.picture.size.width.into(),
+                          frame.picture.size.height.into(),
+                        ],
+                      )
+                    });
                     v.drag = Some(Drag::Look {
+                      pick,
+                      turning: false,
                       start: e.position,
                       view: Box::new(look),
                       width: frame.picture.size.width.into(),
@@ -1318,6 +1337,15 @@ impl Review {
             align,
             Highlights {
               active: selected,
+              people: if !reference
+                && zoom.scale == Scale::Fit
+                && !self.transport.playing()
+                && self.drag.is_none()
+              {
+                self.preview.shown_targets(m).cloned()
+              } else {
+                None
+              },
               trail: self.trails.get(m, &self.preview, reference),
               point: self
                 .preview

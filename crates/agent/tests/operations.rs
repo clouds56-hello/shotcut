@@ -45,6 +45,16 @@ fn operation_names_match_the_strict_wire_types() {
       .unwrap()
       .contains(&json!("prepare_proxies"))
   );
+  let live = review_agent::operations::list("", Some(&[]));
+  let analysis = json!("analyze_panorama");
+  assert!(names["agent"].as_array().unwrap().contains(&analysis));
+  assert!(!live["agent"].as_array().unwrap().contains(&analysis));
+  assert!(
+    live["edits"]
+      .as_array()
+      .unwrap()
+      .contains(&json!("set_panorama_tracking"))
+  );
   let sets = session
     .respond(br#"{"prefix":"set_","op":"oper\u0061tions"}"#)
     .data

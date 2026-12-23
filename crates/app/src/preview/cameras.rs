@@ -11,15 +11,22 @@ pub(crate) struct DisplayedCamera {
   pub shot: Id,
   pub at: Time,
   pub camera: review_core::Camera,
+  #[serde(skip)]
+  targets: Option<Box<PanoramaTargets>>,
 }
 
 impl DisplayedCamera {
-  fn capture(picture: &Picture, placement: Option<&Id>) -> Self {
+  fn capture(
+    picture: &Picture,
+    placement: Option<&Id>,
+    rendered: &review_render::Rendered,
+  ) -> Self {
     Self {
       placement: placement.cloned(),
       shot: picture.shot.clone(),
       at: picture.at,
       camera: picture.camera,
+      targets: PanoramaTargets::capture(picture, rendered).map(Box::new),
     }
   }
 }
@@ -31,10 +38,10 @@ pub(super) enum Lenses {
 }
 
 impl Lenses {
-  pub(super) fn frame(frame: &review_core::Frame) -> Self {
+  pub(super) fn frame(frame: &review_core::Frame, rendered: &review_render::Rendered) -> Self {
     let mut cameras = frame
       .pictures()
-      .map(|(id, p)| DisplayedCamera::capture(p, Some(id)));
+      .map(|(id, p)| DisplayedCamera::capture(p, Some(id), rendered));
     match (cameras.next(), cameras.next()) {
       (Some(a), Some(b)) => Self::Pair([a, b]),
       (Some(a), None) => Self::One(a),
@@ -48,21 +55,22 @@ impl Lenses {
     picture: &Picture,
     placement: Option<&Id>,
     reference: bool,
+    rendered: &review_render::Rendered,
   ) -> Self {
     if p.shot(&picture.shot).is_ok()
       || matches!(picture.content, review_core::Content::Panorama { .. })
     {
-      return Self::One(DisplayedCamera::capture(picture, placement));
+      return Self::One(DisplayedCamera::capture(picture, placement, rendered));
     }
     if let Subject::Source(id) = &req.subject
       && id == &picture.shot
       && req.source_view(p, id, reference) == model::ClipView::Framed
     {
-      return Self::One(DisplayedCamera::capture(picture, None));
+      return Self::One(DisplayedCamera::capture(picture, None, rendered));
     }
     // A filmed clip wraps the selected shot in a neutral picture.
     if let review_core::Content::Filmed { picture, .. } = &picture.content {
-      return Self::One(DisplayedCamera::capture(picture, placement));
+      return Self::One(DisplayedCamera::capture(picture, placement, rendered));
     }
     Self::None
   }
@@ -78,7 +86,7 @@ impl Preview {
   }
 
   /// Use the displayed camera, even when a seek or edit is still pending.
-  pub(crate) fn shown_panorama(&self, m: &Model) -> Option<model::Look> {
+  fn panorama_lens(&self, m: &Model) -> Option<&DisplayedCamera> {
     if m.view_mode() != Mode::Camera || m.reference_only() {
       return None;
     }
@@ -89,6 +97,15 @@ impl Preview {
       .find(|l| l.placement.as_ref() == placement)
       .or_else(|| visible.first().filter(|_| visible.len() == 1))?;
     lens.camera.panorama()?;
+    Some(lens)
+  }
+
+  pub(crate) fn shown_targets(&self, m: &Model) -> Option<&PanoramaTargets> {
+    self.panorama_lens(m)?.targets.as_deref()
+  }
+
+  pub(crate) fn shown_panorama(&self, m: &Model) -> Option<model::Look> {
+    let lens = self.panorama_lens(m)?;
     Some(model::Look {
       shot: lens.shot.clone(),
       placement: lens.placement.clone(),
@@ -101,7 +118,14 @@ impl Preview {
     if let Some(view) = &m.look
       && view.matches(shown.placement.as_ref(), &shown.shot)
     {
-      shown.camera = view.camera;
+      // Keep a requested zoom while the next surface is in flight. A
+      // moving target's orientation belongs to the displayed frame.
+      let mut camera = view.camera;
+      if camera.panorama().is_some_and(|p| p.follow.is_some()) {
+        camera.yaw = shown.camera.yaw;
+        camera.pitch = shown.camera.pitch;
+      }
+      shown.camera = camera;
     }
     Some(shown)
   }

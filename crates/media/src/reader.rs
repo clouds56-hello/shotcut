@@ -183,6 +183,7 @@ impl Video {
       return Ok(MediaKind::Panorama {
         eye_size: self.info.width,
         water: None,
+        tracking: None,
         frame_duration: pair.recording.frame_duration(),
         duration,
         has_audio: self.info.audio == 1,

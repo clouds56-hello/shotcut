@@ -339,6 +339,14 @@ impl Project {
       let spatial = match owner {
         Object::Scene3D(_) => true,
         Object::Shot(s) if layer.is_none() && self.is_panorama(&s.source) => {
+          if s.camera.panorama().is_some_and(|p| p.follow.is_some())
+            && matches!(c.property, Property::Pitch | Property::Yaw)
+          {
+            return Err(invalid(
+              id,
+              "panorama follow controls yaw and pitch. Remove those channels or disable follow",
+            ));
+          }
           if !matches!(
             c.property,
             Property::Pitch | Property::Yaw | Property::Zoom | Property::Roll
@@ -402,6 +410,14 @@ impl Project {
           _ => continue,
         }
       }
+    }
+    if camera.panorama().is_some_and(|p| p.follow.is_some()) {
+      let input = self.sample(&shot.source, shot.timing(at)?.input)?;
+      let frame = self
+        .panorama_media(&input.media)
+        .and_then(|m| m.panorama_tracking())
+        .and_then(|track| track.sample(input.at));
+      camera = camera.resolve_follow(frame.as_ref());
     }
     Ok(camera)
   }

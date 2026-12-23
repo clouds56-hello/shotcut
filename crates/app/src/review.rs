@@ -1381,6 +1381,7 @@ impl Review {
       "can_compare_shot_original":m.can_compare_shot_original(),
       "shown_original":p.shown_original(),
       "panorama_override":m.look,"shown_panorama":p.shown_panorama(m),
+      "panorama_targets":p.shown_targets(m),
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
@@ -2262,6 +2263,22 @@ impl Review {
             .shown_panorama(&self.model)
             .context("Open a panorama in Camera view")?;
           shown.camera = camera.checked_panorama(&shown.shot, shown.camera.projection)?;
+          if let Some(follow) = shown.camera.panorama().and_then(|p| p.follow) {
+            let id = self
+              .model
+              .project
+              .shot(&shown.shot)
+              .map_or(&shown.shot, |s| &s.source);
+            let tracking = self
+              .model
+              .project
+              .panorama_media(id)
+              .and_then(|m| m.panorama_tracking());
+            ensure!(
+              tracking.is_some_and(|t| t.supports(follow)),
+              "No matching panorama track for the displayed picture"
+            );
+          }
           Some(shown)
         } else {
           None

@@ -12,6 +12,8 @@ mod panorama;
 mod reader;
 mod typography;
 pub use reader::{FrameTimes, ReaderCost, Video};
+mod follow;
+pub use follow::analyze_panorama;
 mod frames;
 pub use frames::{FrameCost, FrameFailure, FrameRange, FrameRun};
 mod pending;

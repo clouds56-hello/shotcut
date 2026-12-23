@@ -33,7 +33,7 @@ To inspect a direction without a shot, supply a new PNG destination with `--outp
 {"op":"render_source","id":"sphere","from":{"kind":"working","token":"TOKEN"},"at":{"ticks":3,"scale":1},"panorama":{"yaw":-60,"pitch":-8},"gate":{"width":1280,"height":720},"preview_edge":640}
 ```
 
-Omitting the projection in a temporary view inherits the resolved panorama lens. To make a repeatable edit, create a shot with a panorama camera or change one with `set_camera` and `set_motion`. Positive yaw looks right. Positive pitch looks up. Zoom multiplies focal length. Angles are in degrees. A continuous turn through the rear can use 170 to 190 degrees. The camera stays at the center of the sphere.
+A temporary angle without an explicit projection inherits the lens, horizon and stitch settings and turns off automatic follow. To make a repeatable edit, create a shot with a panorama camera or change one with `set_camera` and `set_motion`. Positive yaw looks right. Positive pitch looks up. Zoom multiplies focal length. Angles are in degrees. A continuous turn through the rear can use 170 to 190 degrees. The camera stays at the center of the sphere.
 
 ```json
 {
@@ -67,6 +67,36 @@ Give the direct agent a new MP4 output and the same working file and folder conn
 ```json
 {"op":"export","from":{"kind":"working","token":"TOKEN"},"sequence":"cut"}
 ```
+
+## Follow a person
+
+A tracking pass is optional and belongs to one original. Analyze the untrimmed source with the direct agent. This runs locally on the media host and can take longer than playback. It leaves the project and the open viewer untouched. The full recording is the default. Supply an optional `span` in recording time for a shorter pass.
+
+```json
+{"op":"analyze_panorama","id":"sphere"}
+```
+
+The response's `data` is one `set_panorama_tracking` edit. Put that object in `apply.edits` with the working token from before analysis. Pass large requests on standard input. Review the source before adding a shot. Reanalysis replaces the pass, including its range and local person numbers. Check any explicit person choices before applying a replacement. Use `tracking: null` to remove a pass after releasing dependent shots.
+
+- Within the analyzed range a recording or trim follows the subject ahead by default. Existing shots keep their authored framing. A saved shot must opt into follow.
+- In Camera view, pause and move the pointer over the fitted picture. Brackets indicate selectable people. The active one is green. Click another person to switch while paused or playing. Scroll to zoom while following. Drag to take over manually.
+- The person button returns from a chosen person or free look to automatic framing. Press it again to hold the current angle. Double-click to restore the saved camera and zoom. The inspection changes only B and never writes an edit.
+- `view.panorama_targets` describes the displayed image, with original time, leader, selected number and visible hit regions. `center` and `half_size` are fractions of the complete surface, measured from the upper left. `shown_panorama` carries the resolved yaw, pitch and lens.
+
+For live inspection send a `look_around` camera with a panorama projection and locked horizon. Use `"follow":"ahead"` for automatic selection or `"follow":{"person":3}` for a number from the current tracking pass. A manual yaw and pitch without follow take over the view.
+
+To keep the move in a shot and its exports, use the same projection with `set_camera`. Follow owns yaw and pitch. Remove those animation channels in the same transaction. Roll and zoom can still be animated. This example replaces the whole motion of a shot whose only animation was a turn.
+
+```json
+{"op":"apply","token":"TOKEN","edits":[
+  {"op":"set_motion","id":"turn","motion":null},
+  {"op":"set_camera","id":"turn","camera":{"projection":{"kind":"panorama","horizon":"locked","horizontal_fov":78,"follow":"ahead"}}}
+]}
+```
+
+The analyzer projects overlapping perspective views, detects full bodies with Vision, and links them using direction, velocity, scale and short-lived garment color. It estimates the subject ahead from position, size and persistence. It cannot reliably distinguish a stationary person from someone moving at the same speed as the camera. Distant or obscured people may have no selectable region. Short interruptions are interpolated. After a longer loss the camera eases back to the automatic path. Outside the pass the source returns to a level view.
+
+Saved samples contain source times, local numbers, angular bounds and damped camera directions. Colors and source pixels stay out of the pass. Seeking, trimming, retiming and export sample those directions on the same recording clock. They do not run the detector again.
 
 ## Set a recording-specific underwater fit
 

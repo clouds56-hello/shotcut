@@ -163,3 +163,149 @@ fn extended_lenses_interpolate_both_measured_angles_without_folding() {
       .is_none()
   );
 }
+
+fn tracking() -> PanoramaTracking {
+  let frame = |t, yaw: f64| FollowFrame {
+    at: Time::seconds(t),
+    heading: 170.,
+    yaw,
+    pitch: -12.,
+    leader: Some(3),
+    people: vec![
+      TrackedPerson {
+        id: 3,
+        yaw,
+        pitch: -12.,
+        width: 4.,
+        height: 10.,
+        aim_yaw: yaw,
+        aim_pitch: -12.,
+        visible: true,
+      },
+      TrackedPerson {
+        id: 7,
+        yaw: yaw + 26.,
+        pitch: -8.,
+        width: 5.,
+        height: 9.,
+        aim_yaw: yaw + 24.,
+        aim_pitch: -9.,
+        visible: true,
+      },
+    ],
+  };
+  let mut end = frame(6, 182.);
+  end.people.reverse();
+  PanoramaTracking {
+    span: Span {
+      start: Time::ZERO,
+      duration: Time::seconds(8),
+    },
+    frames: [frame(0, 145.), frame(4, 178.), end].into(),
+  }
+}
+
+fn set_tracking(t: Option<PanoramaTracking>) -> Edit {
+  Edit::SetPanoramaTracking {
+    id: id("pair"),
+    tracking: t,
+  }
+}
+
+#[test]
+fn a_selected_subject_stays_on_recording_time_across_a_retimed_trim_and_seeks() -> Result<(), Error>
+{
+  let p = setup().edit(&[set_tracking(Some(tracking()))])?;
+  for (source, at) in [("pair", 5), ("section", 3)] {
+    let pic = p.source_picture(&id(source), Time::seconds(at))?;
+    assert_eq!(
+      pic.camera.panorama().unwrap().follow,
+      Some(PanoramaFollow::Ahead)
+    );
+    assert_eq!(pic.camera.yaw, 180.);
+    let manual = Camera {
+      yaw: 23.,
+      ..Default::default()
+    }
+    .checked_panorama(&pic.shot, pic.camera.projection)?;
+    assert_eq!(manual.panorama().unwrap().follow, None);
+    assert_eq!(manual.resolve_follow(pic.content.panorama_frame()).yaw, 23.);
+  }
+  // An authored turn does not acquire a subject when its source is analyzed.
+  let cut = id("edit");
+  let middle = Time::seconds(1);
+  let original = p.frame(&cut, middle)?;
+  assert_eq!(original.picture.camera.pitch, 12.);
+  assert_eq!(original.picture.camera.panorama().unwrap().follow, None);
+  let set = |follow| {
+    edits(json!([
+      {"op":"set_motion","id":"look","motion":null},
+      {"op":"set_camera","id":"look","camera":{"zoom":1.4,"roll":4.0,
+        "projection":{"kind":"panorama","horizon":"locked","follow":follow}}}
+    ]))
+  };
+  let follow = set(PanoramaFollow::Person(7));
+  assert!(p.edit(&follow[1..]).is_err());
+  assert!(p.edit(&set(PanoramaFollow::Person(8))).is_err());
+  let tracked = p.edit(&follow)?;
+  let tracked: Project = serde_json::from_slice(&serde_json::to_vec(&tracked).unwrap()).unwrap();
+  let frame = tracked.frame(&cut, middle)?;
+  let camera = frame.picture.camera;
+  assert_eq!(
+    (camera.yaw, camera.pitch, camera.zoom, camera.roll),
+    (204., -9., 1.4, 4.)
+  );
+  assert_eq!(
+    frame.picture.content.panorama_frame().unwrap().at,
+    Time::seconds(5)
+  );
+  assert_eq!(frame.audio, original.audio);
+  let _ = tracked.frame(&cut, Time::ZERO)?;
+  assert_eq!(tracked.frame(&cut, middle)?, frame);
+  assert!(tracked.edit(&[set_tracking(None)]).is_err());
+  assert_eq!(p.edit(&[set_tracking(None)])?, setup());
+  Ok(())
+}
+
+#[test]
+fn tracking_validation_rejects_ambiguous_or_out_of_range_data() {
+  let p = setup();
+  for k in 0..7 {
+    let mut t = tracking();
+    let frames = std::sync::Arc::make_mut(&mut t.frames);
+    match k {
+      0 => frames[1].at = Time::ZERO,
+      1 => frames[0].at = Time::seconds(1),
+      2 => frames[2].people[1].id = 7,
+      3 => frames[1].people[0].visible = false,
+      4 => frames[2].people[0].width = 0.,
+      5 => frames[0].yaw = f64::NAN,
+      _ => t.span.duration = Time::seconds(10),
+    }
+    assert!(p.edit(&[set_tracking(Some(t))]).is_err(), "{k}");
+  }
+  let mut t = tracking();
+  let frames = std::sync::Arc::make_mut(&mut t.frames);
+  frames[2].yaw = -178.;
+  frames[2].people[1].yaw = -178.;
+  let mid = t.sample(Time::seconds(5)).unwrap();
+  assert_eq!(mid.yaw.abs(), 180.);
+  assert_eq!(
+    mid.people.iter().find(|p| p.id == 3).unwrap().yaw.abs(),
+    180.
+  );
+  assert!(t.sample(Time::seconds(8)).is_none());
+  assert!(
+    p.edit(&[Edit::SetPanoramaTracking {
+      id: id("section"),
+      tracking: Some(t)
+    }])
+    .is_err()
+  );
+  assert!(
+    p.edit(&edits(json!([{"op":"set_camera","id":"look","camera":{
+      "projection":{"kind":"panorama","horizon":"level","follow":"ahead"}
+    }}])))
+    .is_err()
+  );
+}

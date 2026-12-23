@@ -428,7 +428,7 @@ impl Graph {
   }
 
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
-    if let Content::Panorama { input, water } = &picture.content {
+    if let Content::Panorama { input, water, .. } = &picture.content {
       let image = self.panorama(input, size, picture.camera, *water);
       return self.finish(image, picture.size, size, &picture.post);
     }
@@ -617,7 +617,7 @@ impl Graph {
     Ok(match content {
       Content::Transparent { size } => self.composite(*size, Vec::new()),
       Content::Media { input, .. } => self.source(input, false),
-      Content::Panorama { input, water } => self.panorama(
+      Content::Panorama { input, water, .. } => self.panorama(
         input,
         content.size(),
         Camera::default().for_panorama(water.is_some()),

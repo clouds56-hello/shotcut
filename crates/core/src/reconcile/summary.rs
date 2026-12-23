@@ -142,11 +142,12 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
       MediaKind::Panorama {
         eye_size,
         water,
+        ref tracking,
         duration,
         frame_duration,
         has_audio,
       } => format!(
-        "Panorama · 2 × {eye_size}² · {} · {:.3} fps · {} · {}",
+        "Panorama · 2 × {eye_size}² · {} · {:.3} fps · {} · {}{}",
         time(&duration),
         1. / frame_duration.as_seconds(),
         if has_audio { "Audio" } else { "Silent" },
@@ -170,7 +171,11 @@ pub(super) fn media(all: [&Media; 3], m: &Media) -> String {
               fit.margin_degrees
             )
           }
-        )
+        ),
+        tracking.as_ref().map_or_else(String::new, |t| format!(
+          " · {} follow samples",
+          t.frames.len()
+        ))
       ),
       MediaKind::Video {
         size: s,

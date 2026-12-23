@@ -2,7 +2,33 @@
 //! their taking cameras. Only the working pane follows the inspection.
 use super::*;
 use crate::model::Look;
-use review_core::{Camera, Horizon, Projection, Stitch};
+use review_core::{Camera, Horizon, PanoramaFollow, Projection, Stitch};
+
+/// Only show handles while inspecting a paused picture. They are painted
+/// after the surface, never into a thumbnail, comparison side or export.
+pub(super) fn brackets(window: &mut Window, rect: Rect, targets: &crate::preview::PanoramaTargets) {
+  let [w, h] = [rect.size.width, rect.size.height].map(|x| f32::from(x).max(1.));
+  for p in &targets.people {
+    let [x, y] = p.center;
+    let [dx, dy] = p.half_size;
+    let mut lines = Vec::with_capacity(8);
+    for sx in [-1., 1.] {
+      for sy in [-1., 1.] {
+        let a = x + sx * (dx + 4. / w);
+        let b = y + sy * (dy + 4. / h);
+        lines.push(([a, b], [a - sx * (6. / w).min(dx + 2. / w), b]));
+        lines.push(([a, b], [a, b - sy * (6. / h).min(dy + 2. / h)]));
+      }
+    }
+    let color = if targets.selected == Some(p.id) {
+      0x65ffccff
+    } else {
+      0xf6f9ffda
+    };
+    path(window, rect, lines.iter().copied(), 0x0c1736b0, 3.);
+    path(window, rect, lines, color, 1.4);
+  }
+}
 
 impl Review {
   pub(super) fn panorama_controls(&self, shown: Look, width: f32, cx: &mut Context<Self>) -> Div {
@@ -51,20 +77,40 @@ impl Review {
       .gap(px(if width > 560. { 7. } else { 3. }))
       .px(px(4.))
       .overflow_hidden();
-    let compact = width < 482.;
-    let indicator = if manual {
-      if self.model.reference.is_some() {
-        "B · Free look"
-      } else {
-        "Free look"
-      }
+    let targets = self.preview.shown_targets(&self.model);
+    let following = view.follow;
+    let prefix = if self.model.reference.is_some() {
+      "B · "
     } else {
-      "360°"
+      ""
     };
-    if !compact {
-      bar = bar.child(strong(indicator, if manual { AMBER } else { MINT }, 11.));
+    let state = match following {
+      Some(PanoramaFollow::Ahead) => {
+        if targets.is_some_and(|t| t.leader.is_some()) {
+          "Auto"
+        } else {
+          "Ahead"
+        }
+      }
+      Some(PanoramaFollow::Person(id)) => {
+        if targets.is_some_and(|t| t.people.iter().any(|p| p.id == id)) {
+          "Following"
+        } else {
+          "Lost · Auto"
+        }
+      }
+      None if manual => "Free look",
+      None => "360°",
+    };
+    if width > 478. || (following.is_some() && width > 320.) {
+      let tint = if manual && following.is_none() || state == "Lost · Auto" {
+        AMBER
+      } else {
+        MINT
+      };
+      bar = bar.child(strong(format!("{prefix}{state}"), tint, 11.));
     }
-    let value = if width > 580. {
+    let value = if width > 660. {
       format!(
         "{:+.0}°  {:+.0}°   {:.0}° FOV",
         cam.yaw,
@@ -74,8 +120,35 @@ impl Review {
     } else {
       format!("{:.0}° FOV", view.fov_at(cam.zoom))
     };
-    if width > 355. {
+    if width > if targets.is_some() { 482. } else { 355. } {
       bar = bar.child(mono(value, TEXT, 11.)).child(rule());
+    }
+    if targets.is_some() {
+      let auto = following == Some(PanoramaFollow::Ahead);
+      let label = if auto {
+        "Stop auto follow    Click a person to follow them. Drag to look around."
+      } else {
+        "Follow the skier ahead    Click another person in the picture to switch"
+      };
+      let next = action(cam.with_follow((!auto).then_some(PanoramaFollow::Ahead)));
+      let id = "view-follow";
+      bar = bar.child(
+        clickable(id, label)
+          .h(px(26.))
+          .px(px(6.))
+          .flex_none()
+          .rounded(px(5.))
+          .when(following.is_some(), |b| b.bg(rgb(SELECTED)))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(
+            self.trace_control(
+              id,
+              row()
+                .child(Icon::FollowPerson.draw(if following.is_some() { MINT } else { TEXT }, 16.)),
+            ),
+          )
+          .on_click(cx.listener(move |v, _, w, c| v.apply(next.clone(), w, c))),
+      );
     }
     for (id, glyph, label, text, active, op) in [
       (
@@ -110,6 +183,7 @@ impl Review {
         view.horizon != Horizon::Body,
         toggle(review_core::Panorama {
           horizon: next,
+          follow: None,
           ..view
         }),
       ),
@@ -135,10 +209,10 @@ impl Review {
     ] {
       let color = if active { MINT } else { TEXT };
       let show = match id {
-        "view-horizon" => width > 258.,
-        "view-water" => width > 495.,
-        "view-seam" => width > 605.,
-        _ => width > 710. && !text.is_empty(),
+        "view-horizon" => width > if targets.is_some() { 410. } else { 258. },
+        "view-water" => width > 575.,
+        "view-seam" => width > 720.,
+        _ => width > 812. && !text.is_empty(),
       };
       let content = row()
         .gap_1()
@@ -156,9 +230,11 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| v.apply(op.clone(), w, c))),
       );
     }
-    if width > 932. {
+    if width > if targets.is_some() { 1020. } else { 932. } {
       let help = if self.image_zoom.scale != Scale::Fit {
         "Fit to turn · Z"
+      } else if targets.is_some() {
+        "Click to follow · Drag to turn"
       } else {
         "Drag to turn · Scroll to zoom"
       };

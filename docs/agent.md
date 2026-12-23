@@ -1473,3 +1473,6 @@ Run `bash tools/check-install.sh` after installation. It requires `jq` and uses 
 The installer reuses the atomic macOS directory exchange from V1. The V2 bundle identity, executable names and workspace are independent. During a production update, preserve the active project's working file and private socket, and resume the matching generation with `--no-activate`. Keep the installed app beside its local data directory.
 
 The installed app owns one reserved socket, `review.sock`, in its private control directory. Restarting after an abnormal exit must reclaim an abandoned listener without disturbing a live process or unrelated file. A competing launch, a non-socket, an owner or permission mismatch, or an ambiguous connection error must leave the existing path alone. Caller-supplied sockets always require an unused name.
+
+
+For [person tracking](panorama.md#follow-a-person), call `analyze_panorama` directly with a source `id`, optional `span` and optional `revision`. Its result is a `set_panorama_tracking` edit ready for a normal transaction. A camera can then use `follow` in a locked panorama projection. Look up selectable local person numbers and visible positions in `view.panorama_targets`.

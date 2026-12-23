@@ -3,6 +3,9 @@
 use crate::{Camera, Error, Id, MediaKind, Object, Project, Projection, Size, invalid};
 use serde::{Deserialize, Serialize};
 
+mod tracking;
+pub use tracking::*;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Horizon {
@@ -158,6 +161,8 @@ pub struct Panorama {
   pub horizontal_fov: f64,
   pub horizon: Horizon,
   pub stitch: Stitch,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub follow: Option<PanoramaFollow>,
 }
 
 impl Default for Panorama {
@@ -166,6 +171,7 @@ impl Default for Panorama {
       horizontal_fov: 96.,
       horizon: Horizon::Level,
       stitch: Stitch::Air,
+      follow: None,
     }
   }
 }
@@ -212,6 +218,7 @@ impl Camera {
   pub fn checked_panorama(mut self, id: &Id, base: Projection) -> Result<Self, Error> {
     if self.projection == Projection::Orthographic && matches!(base, Projection::Panorama(_)) {
       self.projection = base;
+      self = self.with_follow(None);
     }
     self.validate_position(id)?;
     self.validate_panorama(id, true)?;
@@ -245,6 +252,14 @@ impl Camera {
         "use a panorama camera for a spherical recording",
       ));
     };
+    if view.follow.is_some()
+      && (view.horizon != Horizon::Locked || view.follow == Some(PanoramaFollow::Person(0)))
+    {
+      return Err(invalid(
+        id,
+        "panorama follow requires a locked horizon and a valid subject",
+      ));
+    }
     if !(1.0..=170.).contains(&view.horizontal_fov) {
       return Err(invalid(
         id,

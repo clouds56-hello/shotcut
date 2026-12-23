@@ -14,6 +14,8 @@ pub(crate) enum Drag {
   Look {
     start: Point<Pixels>,
     view: Box<crate::model::Look>,
+    pick: Option<u32>,
+    turning: bool,
     width: f32,
   },
   Pan(Pan),
@@ -116,6 +118,8 @@ impl Review {
       Some(Drag::Look {
         start,
         ref view,
+        ref mut pick,
+        ref mut turning,
         width,
       }) => {
         // Do not steer a new shot if playback cut away before mouse-up.
@@ -129,9 +133,11 @@ impl Review {
         }
         let dx = f32::from(position.x - start.x);
         let dy = f32::from(position.y - start.y);
-        if dx == 0. && dy == 0. && self.model.look.is_none() {
+        if !*turning && dx.hypot(dy) < 4. {
           return;
         }
+        *turning = true;
+        *pick = None;
         let camera = view.dragged(dx, dy, width);
         self.apply(
           Action::LookAround {
@@ -221,6 +227,23 @@ impl Review {
     c: &mut Context<Self>,
   ) {
     self.move_drag(e.position, w, c);
+    if let Some(Drag::Look {
+      view,
+      pick: Some(id),
+      ..
+    }) = &self.drag
+    {
+      let camera = view
+        .camera
+        .with_follow(Some(review_core::PanoramaFollow::Person(*id)));
+      self.apply(
+        Action::LookAround {
+          camera: Some(camera),
+        },
+        w,
+        c,
+      );
+    }
     if let Some(Drag::Orbit { pick, .. }) = &mut self.drag
       && let Some(request) = pick.take()
     {

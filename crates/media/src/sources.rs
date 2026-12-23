@@ -594,8 +594,12 @@ impl Sources {
           }
           let video = Video::open(path)?;
           let mut detected = video.kind()?;
-          // An authored underwater fit never changes the track identity.
-          if let MediaKind::Panorama { water, .. } = &mut detected {
+          // Lens calibration and person paths are authored metadata.
+          if let MediaKind::Panorama {
+            water, tracking, ..
+          } = &mut detected
+          {
+            *tracking = media.media.panorama_tracking().cloned();
             *water = media.media.water_calibration();
           }
           if matches!(media.media, MediaKind::Panorama { .. })

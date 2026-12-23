@@ -67,6 +67,8 @@ pub enum Content {
     input: Sample,
     #[serde(skip_serializing_if = "Option::is_none")]
     water: Option<WaterCalibration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracking: Option<Box<FollowFrame>>,
   },
   Media {
     input: Sample,
@@ -441,6 +443,11 @@ impl Project {
     let mut camera = Camera::default();
     if let Content::Panorama { water, .. } = &content {
       camera = camera.for_panorama(water.is_some());
+      if let Some(frame) = content.panorama_frame() {
+        camera = camera
+          .with_follow(Some(PanoramaFollow::Ahead))
+          .resolve_follow(Some(frame));
+      }
     }
     if matches!(entry.object, Object::Geometry(_)) {
       camera.pitch = 18.;
@@ -658,7 +665,7 @@ impl Project {
     }))
   }
 
-  fn sample(&self, id: &Id, at: Time) -> Result<Sample, Error> {
+  pub(crate) fn sample(&self, id: &Id, at: Time) -> Result<Sample, Error> {
     if let Object::Clip(c) = &self.get(id)?.object {
       Ok(Sample {
         media: c.source.clone(),
@@ -924,7 +931,21 @@ impl<'a> Evaluator<'a> {
             });
           }
           MediaKind::Frames(ref frames) => frames.size,
-          MediaKind::Panorama { water, .. } => return Ok(Content::Panorama { input, water }),
+          MediaKind::Panorama {
+            water,
+            ref tracking,
+            ..
+          } => {
+            let tracking = tracking
+              .as_ref()
+              .and_then(|track| track.sample(input.at))
+              .map(Box::new);
+            return Ok(Content::Panorama {
+              input,
+              water,
+              tracking,
+            });
+          }
           MediaKind::Video { size, .. } => size,
           MediaKind::Image { size } => size,
           MediaKind::Audio { .. } => return Err(invalid(id, "expected picture input")),

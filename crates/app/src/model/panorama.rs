@@ -19,14 +19,14 @@ impl Look {
   pub fn apply(&self, placement: Option<&Id>, picture: &mut Picture) {
     if self.matches(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
     {
-      picture.camera = self.camera;
+      picture.camera = self.camera.resolve_follow(picture.content.panorama_frame());
     }
   }
 }
 
 impl Look {
   pub fn dragged(&self, dx: f32, dy: f32, width: f32) -> Camera {
-    let mut camera = self.camera;
+    let mut camera = self.camera.with_follow(None);
     let Some(lens) = camera.panorama() else {
       return camera;
     };

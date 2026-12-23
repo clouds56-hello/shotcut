@@ -1,0 +1,119 @@
+//! Hit regions belong to a displayed surface. The input can be a trim or
+//! a retimed placement. Never project the playhead onto an older surface.
+use review_core::{PanoramaFollow, Picture, Time};
+use review_render::{Point, Rendered};
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct PanoramaTargets {
+  pub source_at: Time,
+  pub leader: Option<u32>,
+  pub selected: Option<u32>,
+  pub people: Vec<BodyRegion>,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub(crate) struct BodyRegion {
+  pub id: u32,
+  pub center: Point,
+  pub half_size: Point,
+}
+
+impl PanoramaTargets {
+  pub fn capture(picture: &Picture, surface: &Rendered) -> Option<Self> {
+    let sample = picture.content.panorama_frame()?;
+    let gate = surface.panorama_gate(picture)?;
+    let mut people = vec![];
+    for p in sample.people.iter().filter(|p| p.visible) {
+      let Some(center) = gate.project(p.yaw, p.pitch) else {
+        continue;
+      };
+      // A box almost tangent to the projection can extend to infinity.
+      if (0..2).any(|k| (center[k] - 0.5).abs() > gate.half_extent[k] + 0.03) {
+        continue;
+      }
+      let mut half_size = [0_f32; 2];
+      for dx in [-0.5, 0.5] {
+        for dy in [-0.5, 0.5] {
+          if let Some(corner) = gate.project(
+            p.yaw + dx * p.width,
+            (p.pitch + dy * p.height).clamp(-90., 90.),
+          ) {
+            for k in 0..2 {
+              half_size[k] = half_size[k].max((corner[k] - center[k]).abs());
+            }
+          }
+        }
+      }
+      let mut left = [0.; 2];
+      let mut right = [0.; 2];
+      for k in 0..2 {
+        left[k] = (center[k] - half_size[k]).max(0.5 - gate.half_extent[k]);
+        right[k] = (center[k] + half_size[k]).min(0.5 + gate.half_extent[k]);
+      }
+      if left[0] >= right[0] || left[1] >= right[1] {
+        continue;
+      }
+      people.push(BodyRegion {
+        id: p.id,
+        center: std::array::from_fn(|i| (left[i] + right[i]) * 0.5),
+        half_size: std::array::from_fn(|i| (right[i] - left[i]) * 0.5),
+      });
+    }
+    let selected = match picture.camera.panorama()?.follow {
+      Some(PanoramaFollow::Person(id)) => Some(id),
+      Some(PanoramaFollow::Ahead) => sample.leader,
+      None => None,
+    };
+    Some(Self {
+      source_at: sample.at,
+      leader: sample.leader,
+      selected,
+      people,
+    })
+  }
+
+  /// Small distant skiers need a little pointer tolerance in logical
+  /// points. Prefer a hit inside a person over a near miss on a neighbor.
+  pub fn pick(&self, uv: Point, size: Point) -> Option<u32> {
+    self
+      .people
+      .iter()
+      .filter_map(|p| {
+        let [dx, dy] = std::array::from_fn(|i| (p.center[i] - uv[i]).abs() * size[i]);
+        let [w, h] = std::array::from_fn(|i| p.half_size[i] * size[i]);
+        let distance = (dx - w).max(0.).hypot((dy - h).max(0.));
+        if distance > 9. {
+          return None;
+        }
+        let score = distance + (dx / w.max(6.)).hypot(dy / h.max(6.));
+        Some((p.id, score))
+      })
+      .min_by(|a, b| a.1.total_cmp(&b.1))
+      .map(|p| p.0)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_click_prefers_the_body_under_the_pointer_and_uses_screen_tolerance() {
+    let p = |id, x| BodyRegion {
+      id,
+      center: [x, 0.5],
+      half_size: [0.005, 0.03],
+    };
+    let targets = PanoramaTargets {
+      source_at: Time::ZERO,
+      leader: Some(1),
+      selected: Some(1),
+      people: vec![p(1, 0.50), p(2, 0.52)],
+    };
+    let gate = [500., 250.];
+    assert_eq!(targets.pick([0.519, 0.48], gate), Some(2));
+    assert_eq!(targets.pick([0.486, 0.5], gate), Some(1));
+    assert_eq!(targets.pick([0.486, 0.5], [2000., 1000.]), None);
+    assert_eq!(targets.pick([0.5, 0.24], gate), None);
+  }
+}

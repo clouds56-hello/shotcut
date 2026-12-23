@@ -87,7 +87,7 @@ impl Session {
     self.root_for(false)
   }
 
-  fn root_for(&self, historical: bool) -> Result<MediaRoot> {
+  pub(crate) fn root_for(&self, historical: bool) -> Result<MediaRoot> {
     let root = self.primary_root()?;
     let id = if !historical && self.working.as_ref().is_some_and(|p| p.is_file()) {
       self.work()?.status()?.project

@@ -43,6 +43,7 @@ fn shot() -> Picture {
     },
     content: Content::Panorama {
       water: None,
+      tracking: None,
       input: Sample {
         media: "pair".parse().unwrap(),
         clip: None,
@@ -228,5 +229,68 @@ fn the_corner_of_a_sensor_only_recovers_real_pixels() -> Result<()> {
   assert_eq!(center(74., 0., fit)?, [255; 4]);
   fit.margin_degrees = 5.;
   assert_eq!(center(yaw, pitch, fit)?, gap);
+  Ok(())
+}
+
+#[test]
+fn a_person_projects_back_through_roll_body_pose_and_fitted_bars() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let square = Size {
+    width: 32,
+    height: 32,
+  };
+  let eye = r.gpu().upload(square, &[200; 32 * 32 * 4])?;
+  let mut picture = shot();
+  let size = Size {
+    width: 320,
+    height: 320,
+  };
+  let mut pose = capture();
+  pose.current = [H, 0., 0., H];
+  let mut point = |view: Horizon,
+                   yaw: f64,
+                   pitch: f64,
+                   roll: f64,
+                   subject: [f64; 2]|
+   -> Result<Option<[f32; 2]>> {
+    picture.camera.projection = Projection::Panorama(Panorama {
+      horizontal_fov: 90.,
+      horizon: view,
+      ..Default::default()
+    });
+    picture.camera.yaw = yaw;
+    picture.camera.pitch = pitch;
+    picture.camera.roll = roll;
+    let data = Input::dual_fisheye(eye.clone(), eye.clone(), pose)?;
+    let rendered = r.render(&picture, size, &mut |_, _| Ok(data.clone()))?;
+    let gate = rendered.panorama_gate(&picture).unwrap();
+    assert_eq!(gate.half_extent[0], 0.5);
+    assert!(gate.half_extent[1] < 0.3);
+    Ok(gate.project(subject[0], subject[1]))
+  };
+  let check = |p: Option<[f32; 2]>, expected: [f32; 2]| {
+    let p = p.unwrap();
+    assert!(
+      p.into_iter()
+        .zip(expected)
+        .all(|(a, b)| (a - b).abs() < 0.001),
+      "{p:?} != {expected:?}"
+    );
+  };
+  check(
+    point(Horizon::Locked, 12., -13., 0., [12., -13.])?,
+    [0.5, 0.5],
+  );
+  check(point(Horizon::Body, 0., 0., 0., [90., 0.])?, [0.5, 0.5]);
+  check(point(Horizon::Locked, 0., 0., 0., [45., 0.])?, [1., 0.5]);
+  check(
+    point(Horizon::Locked, 0., 0., 90., [20., 0.])?,
+    [0.5, 0.5 - 0.5 * 20_f32.to_radians().tan()],
+  );
+  check(
+    point(Horizon::Locked, 179., 0., 0., [-179., 0.])?,
+    [0.5 + 0.5 * 2_f32.to_radians().tan(), 0.5],
+  );
+  assert!(point(Horizon::Locked, 0., 0., 0., [180., 0.])?.is_none());
   Ok(())
 }

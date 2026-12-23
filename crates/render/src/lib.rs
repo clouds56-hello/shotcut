@@ -14,7 +14,7 @@ mod artwork;
 mod measure;
 mod panorama;
 mod pipeline;
-pub use panorama::{Capture, Fisheye, HeadingFilter};
+pub use panorama::{Capture, Fisheye, HeadingFilter, PanoramaGate};
 mod pool;
 mod scopes;
 pub use artwork::AlphaBounds;
@@ -51,6 +51,8 @@ pub struct Renderer {
 
 pub struct Rendered {
   color: Image,
+  // Keep angular calibration with the surface, never decoder textures.
+  captures: Vec<(Sample, Capture)>,
   pub size: Size,
   pub passes: usize,
 }
@@ -168,6 +170,7 @@ impl Renderer {
     let mut results: Vec<Option<Image>> = Vec::with_capacity(graph.passes.len());
     let releases = graph.releases();
     let mut passes = 0;
+    let mut captures = vec![];
     for (index, pass) in graph.passes.iter().enumerate() {
       let get = |i: usize| &results[i].as_ref().expect("live input").input;
       let output = match pass {
@@ -182,6 +185,9 @@ impl Renderer {
             "source '{}' has the wrong texture type",
             input.media
           );
+          if let Some(eyes) = &data.eyes {
+            captures.push((input.clone(), eyes.capture));
+          }
           Image::external(data)
         }
         Pass::Spatial(scene) => {
@@ -320,6 +326,7 @@ impl Renderer {
       .expect("graph has a final composite");
     Ok(Rendered {
       color,
+      captures,
       size,
       passes,
     })

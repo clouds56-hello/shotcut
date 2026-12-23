@@ -1147,6 +1147,15 @@ impl Review {
               "Horizontal FOV",
               format!("{:.1}°", view.fov_at(cam.zoom)),
             ))
+            .when_some(view.follow, |panel, follow| {
+              panel.child(field(
+                "Follow",
+                match follow {
+                  review_core::PanoramaFollow::Ahead => "Ahead".to_owned(),
+                  review_core::PanoramaFollow::Person(id) => format!("Person {id}"),
+                },
+              ))
+            })
             .child(field("Horizon", format!("{:?}", view.horizon)))
             .child(field("Stitch", format!("{:?}", view.stitch)))
             .map(|panel| match &pic.content {

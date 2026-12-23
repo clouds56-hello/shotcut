@@ -102,6 +102,11 @@ pub enum Edit {
     #[serde(default)]
     replace: bool,
   },
+  SetPanoramaTracking {
+    id: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    tracking: Option<crate::PanoramaTracking>,
+  },
   SetPanoramaCalibration {
     id: Id,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -477,6 +482,21 @@ impl Project {
           return Err(invalid(id, "expected a shot"));
         };
         shot.motion = Some(motion);
+      }
+      Edit::SetPanoramaTracking { id, tracking } => {
+        let Object::Media(crate::Media {
+          media: crate::MediaKind::Panorama {
+            tracking: current, ..
+          },
+          ..
+        }) = &mut self.mutable(id)?.object
+        else {
+          return Err(invalid(
+            id,
+            "panorama tracking belongs to the original recording",
+          ));
+        };
+        current.clone_from(tracking);
       }
       Edit::SetPanoramaCalibration { id, water } => {
         let Object::Media(crate::Media {

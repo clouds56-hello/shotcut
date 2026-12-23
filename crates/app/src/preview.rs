@@ -93,6 +93,8 @@ pub struct Still {
 }
 
 mod cameras;
+mod follow;
+pub(crate) use follow::PanoramaTargets;
 mod inputs;
 mod transitions;
 pub(crate) use cameras::DisplayedCamera;
@@ -385,6 +387,7 @@ impl Request {
           details: Some(Arc::new(inputs::FrameDetails::frame(
             project,
             &frame,
+            &rendered,
             reference,
             self.frame_point(project, &frame, reference, rendered.size),
           ))),
@@ -455,13 +458,7 @@ impl Request {
       Overlay::None
     };
     // The taking lens is independent of the Canvas fit and Scene orbit.
-    let lenses = cameras::Lenses::picture(
-      project,
-      self,
-      &picture,
-      placement.as_ref().map(|p| &p.id),
-      reference,
-    );
+    let taking_camera = picture.camera;
     // Preserve the unexpanded taking camera when measuring focus.
     let ratio = if mode == Mode::Canvas && pose.include_camera {
       (0.72 / picture.camera.zoom.max(1.)).max(0.05)
@@ -511,6 +508,15 @@ impl Request {
       }
     };
     anyhow::ensure!(current(), "render superseded");
+    picture.camera = taking_camera;
+    let lenses = cameras::Lenses::picture(
+      project,
+      self,
+      &picture,
+      placement.as_ref().map(|p| &p.id),
+      reference,
+      &frame,
+    );
     let timing = match (&self.subject, &picture.content) {
       (
         Subject::Source(id),

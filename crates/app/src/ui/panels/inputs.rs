@@ -423,6 +423,14 @@ impl Review {
               "Frame rate",
               format!("{:.3} fps", 1. / frame_duration.as_seconds()),
             ));
+          if let Some(pass) = media.media.panorama_tracking() {
+            info = info
+              .child(field(
+                "Person tracking",
+                format!("{:.1} s", pass.span.duration.as_seconds()),
+              ))
+              .child(detail("Click a person to follow · Drag to look around"));
+          }
           if let Some(fit) = media.media.water_calibration() {
             info = water_fields(info, Some(fit));
           }
