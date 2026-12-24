@@ -1,6 +1,10 @@
 //! A panorama is one recording. Its two lens images have a common clock.
 //! The physical calibration and attitude stay with the original media.
 use crate::{Camera, Error, Id, MediaKind, Object, Project, Projection, Size, invalid};
+use euclid::{
+  Angle,
+  default::{Rotation3D, Vector3D},
+};
 use serde::{Deserialize, Serialize};
 
 mod tracking;
@@ -193,6 +197,34 @@ impl MediaKind {
   }
 }
 
+/// Automatic framing of a followed person. Height is a fraction of
+/// the taking gate. Both limits are horizontal angles in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PanoramaZoom {
+  pub target_height: f64,
+  pub min_fov: f64,
+  pub max_fov: f64,
+}
+
+impl Default for PanoramaZoom {
+  fn default() -> Self {
+    Self {
+      target_height: 0.225,
+      min_fov: 42.,
+      max_fov: 148.,
+    }
+  }
+}
+
+impl PanoramaZoom {
+  pub fn valid(self) -> bool {
+    (0.05..=0.9).contains(&self.target_height)
+      && (1.0..=170.).contains(&self.min_fov)
+      && (self.min_fov..=170.).contains(&self.max_fov)
+  }
+}
+
 /// The virtual lens of a perspective view inside a spherical recording.
 /// Yaw turns right. Positive pitch looks up. All angles are in degrees.
 /// Zoom multiplies focal length. Continuous yaw values may cross 180.
@@ -204,6 +236,8 @@ pub struct Panorama {
   pub stitch: Stitch,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub follow: Option<PanoramaFollow>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub auto_zoom: Option<PanoramaZoom>,
 }
 
 impl Default for Panorama {
@@ -213,6 +247,7 @@ impl Default for Panorama {
       horizon: Horizon::Level,
       stitch: Stitch::Air,
       follow: None,
+      auto_zoom: None,
     }
   }
 }
@@ -223,6 +258,24 @@ impl Panorama {
     width: 1920,
     height: 1080,
   };
+
+  /// Local lens axes in forward, right, down coordinates. Sampling the
+  /// body, projecting hit regions and rendering use the same rotation.
+  pub fn rotation(yaw: f64, pitch: f64, roll: f64) -> Rotation3D<f64> {
+    let angle = |x: f64| Angle::radians(x.to_radians());
+    Rotation3D::around_x(angle(roll))
+      .then(&Rotation3D::around_y(angle(pitch)))
+      .then(&Rotation3D::around_z(angle(yaw)))
+  }
+
+  /// Project a locked bearing into a unit focal plane. A direction on
+  /// or beyond the tangent plane has no finite image in front of us.
+  pub fn project(view: Rotation3D<f64>, yaw: f64, pitch: f64) -> Option<[f64; 2]> {
+    let (sy, cy) = yaw.to_radians().sin_cos();
+    let (sp, cp) = pitch.to_radians().sin_cos();
+    let ray = view.transform_vector3d(Vector3D::new(cy * cp, sy * cp, -sp));
+    (ray.x > 1e-6).then(|| [ray.y / ray.x, ray.z / ray.x])
+  }
 
   pub fn fov_at(self, zoom: f64) -> f64 {
     2. * ((self.horizontal_fov.to_radians() * 0.5).tan() / zoom)
@@ -309,6 +362,17 @@ impl Camera {
         id,
         "panorama follow requires a locked horizon and a valid subject",
       ));
+    }
+    if let Some(config) = view.auto_zoom {
+      if view.follow.is_none() {
+        return Err(invalid(id, "panorama auto zoom requires a follow target"));
+      }
+      if !config.valid() {
+        return Err(invalid(
+          id,
+          "panorama auto zoom needs a target height from 0.05 to 0.9 and ordered FOV limits from 1 to 170 degrees",
+        ));
+      }
     }
     if !(1.0..=170.).contains(&view.horizontal_fov) {
       return Err(invalid(

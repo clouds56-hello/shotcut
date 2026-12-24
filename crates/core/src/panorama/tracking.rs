@@ -2,8 +2,10 @@
 //! of reference. Bounds are for picking. Aim includes camera damping and
 //! can differ from the center of the bounds, especially in a turn.
 mod aim;
+mod zoom;
 use crate::{
-  Camera, Content, Easing, Error, Horizon, Id, MediaKind, Projection, Span, Time, invalid,
+  Camera, Content, Easing, Error, Horizon, Id, MediaKind, Panorama, PanoramaZoom, Projection, Size,
+  Span, Time, invalid,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -266,6 +268,20 @@ impl Camera {
       lens.follow = follow;
       if follow.is_some() {
         lens.horizon = Horizon::Locked;
+      } else {
+        lens.auto_zoom = None;
+      }
+    }
+    self
+  }
+
+  /// Enabling the driver starts from the declared field of view.
+  /// Turning it off on a resolved camera freezes the displayed zoom.
+  pub fn with_auto_zoom(mut self, config: Option<PanoramaZoom>) -> Self {
+    if let Projection::Panorama(ref mut lens) = self.projection {
+      lens.auto_zoom = config;
+      if config.is_some() {
+        self.zoom = 1.;
       }
     }
     self
@@ -276,10 +292,20 @@ impl PanoramaTracking {
   /// Evaluate a saved or temporary lock on the original recording clock.
   /// A seek must find the same bearing as continuous playback.
   pub fn camera_at(&self, camera: Camera, at: Time) -> Option<Camera> {
-    self.resolve(camera, at, self.sample(at).as_ref())
+    self.camera_in(camera, at, Panorama::GATE)
   }
 
-  fn resolve(&self, mut camera: Camera, at: Time, frame: Option<&FollowFrame>) -> Option<Camera> {
+  pub fn camera_in(&self, camera: Camera, at: Time, gate: Size) -> Option<Camera> {
+    self.resolve(camera, at, self.sample(at).as_ref(), gate)
+  }
+
+  fn resolve(
+    &self,
+    mut camera: Camera,
+    at: Time,
+    frame: Option<&FollowFrame>,
+    gate: Size,
+  ) -> Option<Camera> {
     match camera.panorama().and_then(|v| v.follow) {
       None => (),
       Some(PanoramaFollow::Ahead) => {
@@ -288,6 +314,9 @@ impl PanoramaTracking {
         } else if let Projection::Panorama(ref mut lens) = camera.projection {
           lens.horizon = Horizon::Level;
           lens.follow = None;
+          if lens.auto_zoom.take().is_some() {
+            camera.zoom = 1.;
+          }
           camera.yaw = 0.;
           camera.pitch = 0.;
         }
@@ -317,6 +346,19 @@ impl PanoramaTracking {
         })?;
       }
     }
+    if let Some(view) = camera.panorama()
+      && let Some(config) = view.auto_zoom
+    {
+      camera.zoom = zoom::sample(
+        self,
+        at,
+        view.follow?,
+        view.horizontal_fov,
+        camera.roll,
+        gate,
+        config,
+      )?;
+    }
     Some(camera)
   }
 }
@@ -325,6 +367,16 @@ impl crate::Project {
   /// A monitor override and a one-off render resolve against the exact
   /// sampled picture, including its clip offset and any shot retiming.
   pub fn panorama_view(&self, camera: Camera, content: &Content) -> Result<Camera, Error> {
+    self.panorama_view_in(camera, content, Panorama::GATE)
+  }
+
+  /// Use the taking gate before any preview reduction or letterboxing.
+  pub fn panorama_view_in(
+    &self,
+    camera: Camera,
+    content: &Content,
+    gate: Size,
+  ) -> Result<Camera, Error> {
     if camera.panorama().and_then(|v| v.follow).is_none() {
       return Ok(camera);
     }
@@ -337,7 +389,7 @@ impl crate::Project {
     self
       .panorama_media(&input.media)
       .and_then(MediaKind::panorama_tracking)
-      .and_then(|pass| pass.resolve(camera, input.at, tracking.as_deref()))
+      .and_then(|pass| pass.resolve(camera, input.at, tracking.as_deref(), gate))
       .ok_or_else(|| invalid(&input.media, "no matching panorama track"))
   }
 }

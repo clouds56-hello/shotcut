@@ -52,10 +52,10 @@ fn curve(points: [Option<Aim>; 4], at: Time, easing: Easing) -> (f64, f64) {
 }
 
 #[derive(Clone, Copy)]
-struct Sighting {
-  index: usize,
-  at: Time,
-  body: TrackedPerson,
+pub(super) struct Sighting {
+  pub(super) index: usize,
+  pub(super) at: Time,
+  pub(super) body: TrackedPerson,
 }
 
 fn turn_limit(seconds: f64) -> f64 {
@@ -140,7 +140,7 @@ impl Sighting {
     }
   }
 
-  fn connects(self, next: Self, track: &PanoramaTracking) -> bool {
+  pub(super) fn connects(self, next: Self, track: &PanoramaTracking) -> bool {
     if next.index == self.index + 1 {
       return true;
     }

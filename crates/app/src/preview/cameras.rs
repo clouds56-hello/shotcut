@@ -31,22 +31,17 @@ impl DisplayedCamera {
   }
 }
 
-pub(super) enum Lenses {
-  None,
-  One(DisplayedCamera),
-  Pair([DisplayedCamera; 2]),
-}
+/// A displayed surface carries zero, one or two taking cameras.
+pub(super) struct Lenses(Box<[DisplayedCamera]>);
 
 impl Lenses {
   pub(super) fn frame(frame: &review_core::Frame, rendered: &review_render::Rendered) -> Self {
-    let mut cameras = frame
-      .pictures()
-      .map(|(id, p)| DisplayedCamera::capture(p, Some(id), rendered));
-    match (cameras.next(), cameras.next()) {
-      (Some(a), Some(b)) => Self::Pair([a, b]),
-      (Some(a), None) => Self::One(a),
-      _ => Self::None,
-    }
+    Self(
+      frame
+        .pictures()
+        .map(|(id, p)| DisplayedCamera::capture(p, Some(id), rendered))
+        .collect(),
+    )
   }
 
   pub(super) fn picture(
@@ -57,32 +52,33 @@ impl Lenses {
     reference: bool,
     rendered: &review_render::Rendered,
   ) -> Self {
+    let one = |picture: &Picture, placement: Option<&Id>| {
+      Self(Box::new([DisplayedCamera::capture(
+        picture, placement, rendered,
+      )]))
+    };
     if p.shot(&picture.shot).is_ok()
       || matches!(picture.content, review_core::Content::Panorama { .. })
     {
-      return Self::One(DisplayedCamera::capture(picture, placement, rendered));
+      return one(picture, placement);
     }
     if let Subject::Source(id) = &req.subject
       && id == &picture.shot
       && req.source_view(p, id, reference) == model::ClipView::Framed
     {
-      return Self::One(DisplayedCamera::capture(picture, None, rendered));
+      return one(picture, None);
     }
     // A filmed clip wraps the selected shot in a neutral picture.
     if let review_core::Content::Filmed { picture, .. } = &picture.content {
-      return Self::One(DisplayedCamera::capture(picture, placement, rendered));
+      return one(picture, placement);
     }
-    Self::None
+    Self(Box::default())
   }
 }
 
 impl Preview {
   pub(crate) fn shown_optics(&self, reference: bool) -> &[DisplayedCamera] {
-    match self.details(reference).map(|d| &d.lenses) {
-      Some(Lenses::One(value)) => std::slice::from_ref(value),
-      Some(Lenses::Pair(values)) => values,
-      _ => &[],
-    }
+    self.details(reference).map_or(&[], |d| &d.lenses.0)
   }
 
   /// Use the displayed camera, even when a seek or edit is still pending.
@@ -124,6 +120,11 @@ impl Preview {
       if camera.panorama().is_some_and(|p| p.follow.is_some()) {
         camera.yaw = shown.camera.yaw;
         camera.pitch = shown.camera.pitch;
+      }
+      // An automatic request holds a policy. Dragging or scrolling must
+      // start from the fitted focal length on screen, including in a gap.
+      if camera.panorama().is_some_and(|p| p.auto_zoom.is_some()) {
+        camera.zoom = shown.camera.zoom;
       }
       shown.camera = camera;
     }

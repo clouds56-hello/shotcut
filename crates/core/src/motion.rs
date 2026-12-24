@@ -339,6 +339,14 @@ impl Project {
       let spatial = match owner {
         Object::Scene3D(_) => true,
         Object::Shot(s) if layer.is_none() && self.is_panorama(&s.source) => {
+          if s.camera.panorama().is_some_and(|p| p.auto_zoom.is_some())
+            && c.property == Property::Zoom
+          {
+            return Err(invalid(
+              id,
+              "panorama auto zoom controls zoom. Remove the zoom channel or disable auto zoom",
+            ));
+          }
           if s.camera.panorama().is_some_and(|p| p.follow.is_some())
             && matches!(c.property, Property::Pitch | Property::Yaw)
           {
@@ -416,7 +424,7 @@ impl Project {
       camera = self
         .panorama_media(&input.media)
         .and_then(|m| m.panorama_tracking())
-        .and_then(|pass| pass.camera_at(camera, input.at))
+        .and_then(|pass| pass.camera_in(camera, input.at, shot.size))
         .ok_or_else(|| invalid(&input.media, "no matching panorama track"))?;
     }
     Ok(camera)

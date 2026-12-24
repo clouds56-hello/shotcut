@@ -393,6 +393,13 @@ impl Project {
         let c = s.camera;
         let panorama = self.is_panorama(&s.source);
         c.validate_panorama(id, panorama)?;
+        if c.panorama().is_some_and(|p| p.auto_zoom.is_some()) {
+          ensure(
+            id,
+            c.zoom == 1.,
+            "panorama auto zoom replaces the fixed zoom. Omit zoom or disable auto zoom",
+          )?;
+        }
         if let Some(follow) = c.panorama().and_then(|p| p.follow) {
           ensure(
             id,

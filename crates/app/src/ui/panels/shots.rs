@@ -1160,6 +1160,17 @@ impl Review {
                 },
               ))
             })
+            .when_some(view.auto_zoom, |panel, zoom| {
+              panel
+                .child(field(
+                  "Auto zoom",
+                  format!("{:.1}% height", zoom.target_height * 100.),
+                ))
+                .child(field(
+                  "FOV range",
+                  format!("{:.0}° – {:.0}°", zoom.min_fov, zoom.max_fov),
+                ))
+            })
             .child(field("Horizon", format!("{:?}", view.horizon)))
             .child(field("Stitch", format!("{:?}", view.stitch)))
             .map(|panel| match &pic.content {

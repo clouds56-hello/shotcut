@@ -28,6 +28,7 @@ pub(super) enum Icon {
   PanelRight,
   Camera,
   FollowPerson,
+  AutoZoom,
   LookFront,
   LookRear,
   Seam,
@@ -186,6 +187,9 @@ impl Icon {
       Self::FollowPerson => glyph!(
         "M2 7V3h4m8 0h4v4m0 6v4h-4m-8 0H2v-4M7.5 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M5.5 15q.5-3 4.5-3t4.5 3"
       ),
+      Self::AutoZoom => {
+        glyph!("M2 7V3h5m6 0h5v4m0 6v4h-5m-6 0H2v-4M10 5v10M7 8l3-3 3 3M7 12l3 3 3-3")
+      }
       Self::LookFront => glyph!("M4 17V3h12v14z M7 10l3-3 3 3 M10 7v7"),
       Self::LookRear => glyph!("M4 17V3h12v14z M7 10l3 3 3-3 M10 13V6"),
       Self::Seam => glyph!("M7 3H2v14h5 M13 3h5v14h-5 M7 3q3 7 0 14 M13 3q-3 7 0 14"),

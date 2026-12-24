@@ -1,0 +1,336 @@
+//! Plan the focal length on the recording clock. The output is an
+//! ordinary monotone curve in log zoom. No playback state is involved.
+use super::{FollowFrame, PanoramaFollow, PanoramaTracking, TrackedPerson, aim::Sighting};
+use crate::{Easing, Key, Panorama, PanoramaZoom, Size, Time};
+use std::{
+  cell::RefCell,
+  sync::{Arc, Weak},
+};
+
+// Work in log focal length so a push and the corresponding pull have
+// the same speed. Time constants are in source seconds, independent of
+// the sampling cadence and playback direction.
+const RATE: f64 = 0.20;
+const BAND: f64 = 0.12;
+const MEDIAN_RADIUS: f64 = 0.62;
+const SIGMA: f64 = 0.76;
+const EDGE: f64 = 0.72;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Lens {
+  follow: PanoramaFollow,
+  roll: f64,
+  aspect: f64,
+  base: f64,
+  config: PanoramaZoom,
+}
+
+#[derive(Clone, Copy)]
+struct Point {
+  at: Time,
+  // A long loss of a personal lock consumes no camera motion time.
+  time: f64,
+  target: f64,
+  ceiling: f64,
+}
+
+fn tangent(fov: f64) -> f64 {
+  (0.5 * fov.to_radians()).tan()
+}
+
+/// A single implausibly large box would survive the target median via
+/// the edge constraint. Check scale against the same person's adjacent
+/// sightings. Keep the measured center, identity and pick region intact.
+fn scale_for_lens(track: &PanoramaTracking, index: usize, body: TrackedPerson) -> TrackedPerson {
+  let [left, here, right] = [index.checked_sub(1), Some(index), Some(index + 1)]
+    .map(|i| i.and_then(|i| track.frames.get(i)));
+  let (Some(left), Some(here), Some(right)) = (left, here, right) else {
+    return body;
+  };
+  if right.at.interval_seconds(left.at) > 0.65 {
+    return body;
+  }
+  let id = track.subject(body.id);
+  let same = |f: &FollowFrame| {
+    f.people
+      .iter()
+      .copied()
+      .find(|p| p.visible && track.subject(p.id) == id)
+  };
+  let (Some(a), Some(b)) = (same(left), same(right)) else {
+    return body;
+  };
+  let t = here.at.fraction(left.at, right.at);
+  let size = |raw: f64, first: f64, last: f64| {
+    if raw > 2. * first.max(last) || raw < 0.5 * first.min(last) {
+      first + t * (last - first)
+    } else {
+      raw
+    }
+  };
+  TrackedPerson {
+    width: size(body.width, a.width, b.width),
+    height: size(body.height, a.height, b.height),
+    ..body
+  }
+}
+
+impl Lens {
+  /// Measure the body in the actual perspective view. The director's
+  /// aim may be well ahead of the detection when changing subjects.
+  fn measure(self, p: &TrackedPerson, yaw: f64, pitch: f64) -> (f64, f64) {
+    let view = Panorama::rotation(yaw, pitch, self.roll).inverse();
+    let mut top = f64::INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    let mut reach = 0_f64;
+    for dx in [-0.5, 0., 0.5] {
+      for dy in [-0.5, 0.5] {
+        let Some([x, y]) = Panorama::project(
+          view,
+          p.yaw + dx * p.width,
+          (p.pitch + dy * p.height).clamp(-90., 90.),
+        ) else {
+          let wide = tangent(self.config.max_fov);
+          return (wide, wide);
+        };
+        let y = y * self.aspect;
+        top = top.min(y);
+        bottom = bottom.max(y);
+        reach = reach.max(x.abs()).max(y.abs());
+      }
+    }
+    // The plane coordinates are in half-widths at unit focal length.
+    let height = 0.5 * (bottom - top);
+    (height / self.config.target_height, reach / EDGE)
+  }
+
+  fn goals(self, track: &PanoramaTracking) -> Vec<Point> {
+    let mut points = Vec::with_capacity(track.frames.len());
+    let mut last: Option<Sighting> = None;
+    let mut time = 0.;
+    let tight = tangent(self.config.min_fov);
+    let wide = tangent(self.config.max_fov);
+    let log_zoom = |tan: f64| (self.base / tan.clamp(tight, wide)).ln();
+    let mut blank = 0;
+    for (index, f) in track.frames.iter().enumerate() {
+      let measure =
+        |body, yaw, pitch| self.measure(&scale_for_lens(track, index, body), yaw, pitch);
+      let measured = match self.follow {
+        PanoramaFollow::Person(id) => {
+          let Some(&body) = f
+            .people
+            .iter()
+            .find(|p| p.visible && track.subject(p.id) == id)
+          else {
+            continue;
+          };
+          let sighting = Sighting {
+            index,
+            at: f.at,
+            body,
+          };
+          if let Some(prev) = last
+            && prev.connects(sighting, track)
+          {
+            time += f.at.interval_seconds(prev.at);
+          }
+          last = Some(sighting);
+          Some(measure(body, body.aim_yaw, body.aim_pitch))
+        }
+        PanoramaFollow::Ahead => {
+          time = f.at.interval_seconds(track.span.start);
+          f.leader
+            .and_then(|id| f.people.iter().find(|p| p.visible && p.id == id))
+            .map(|p| measure(*p, f.yaw, f.pitch))
+        }
+      };
+      let (target, ceiling) = measured.unwrap_or((self.base, tight));
+      let point = Point {
+        at: f.at,
+        time,
+        target: log_zoom(target),
+        ceiling: log_zoom(ceiling),
+      };
+      if measured.is_some() && blank > 0 {
+        // Ignore a short interruption. In a sustained empty run the
+        // automatic view can ease back to the original field of view.
+        let start = points.len() - blank;
+        if start > 0 {
+          fill_gap(&mut points[start - 1..], point);
+        }
+        blank = 0;
+      } else if measured.is_none() {
+        blank += 1;
+      }
+      points.push(point);
+    }
+    points
+  }
+}
+
+fn fill_gap(points: &mut [Point], end: Point) {
+  let Some((&mut first, rest)) = points.split_first_mut() else {
+    return;
+  };
+  let duration = end.time - first.time;
+  if duration > 1.8 || duration <= 0. {
+    return;
+  }
+  for p in rest {
+    let t = (p.time - first.time) / duration;
+    p.target = first.target + t * (end.target - first.target);
+  }
+}
+
+// A crouch or a fleeting foreground detection should not pull the lens
+// away from its setting. Use elapsed time, including on sparse passes.
+fn median(points: &[Point]) -> Vec<f64> {
+  let mut window = Vec::new();
+  points
+    .iter()
+    .map(|p| {
+      let start = points.partition_point(|q| q.time < p.time - MEDIAN_RADIUS);
+      let end = points.partition_point(|q| q.time <= p.time + MEDIAN_RADIUS);
+      window.clear();
+      window.extend(points[start..end].iter().map(|q| q.target));
+      window.sort_unstable_by(f64::total_cmp);
+      (window[(window.len() - 1) / 2] + window[window.len() / 2]) * 0.5
+    })
+    .collect()
+}
+
+// The largest speed-limited curve below all the supplied values.
+// Forward and reverse passes let us widen before an approaching edge.
+fn below(points: &[Point], values: &mut [f64]) {
+  for i in 1..values.len() {
+    values[i] = values[i].min(values[i - 1] + RATE * (points[i].time - points[i - 1].time));
+  }
+  for i in (1..values.len()).rev() {
+    values[i - 1] = values[i - 1].min(values[i] + RATE * (points[i].time - points[i - 1].time));
+  }
+}
+
+fn hold(values: impl Iterator<Item = f64>) -> Vec<f64> {
+  let mut held: Option<f64> = None;
+  values
+    .map(|v| {
+      let z = held.unwrap_or(v).clamp(v - BAND, v + BAND);
+      held = Some(z);
+      z
+    })
+    .collect()
+}
+
+fn plan(points: &[Point]) -> Vec<Key> {
+  if points.is_empty() {
+    return vec![];
+  }
+  let mut wide = median(points);
+  let mut tight: Vec<_> = wide.iter().map(|v| -v).collect();
+  below(points, &mut wide);
+  below(points, &mut tight);
+  // Balance anticipation and lag. Framing safety takes precedence over
+  // the ideal size, even at a crossing between two different leaders.
+  for ((w, t), p) in wide.iter_mut().zip(tight).zip(points) {
+    *w = ((*w - t) * 0.5).min(p.ceiling);
+  }
+  below(points, &mut wide);
+  let mut curve = hold(wide.iter().copied());
+  let backward = hold(wide.iter().rev().copied());
+  for ((z, b), p) in curve.iter_mut().zip(backward.into_iter().rev()).zip(points) {
+    *z = ((*z + b) * 0.5).min(p.ceiling);
+  }
+  below(points, &mut curve);
+  rounded(points, &curve)
+}
+
+/// Smooth a linearly interpolated curve on a uniform clock. Fixed taps
+/// prevent dense clusters of observations from biasing the result.
+fn rounded(points: &[Point], curve: &[f64]) -> Vec<Key> {
+  let sample = |t: f64| {
+    let i = points.partition_point(|p| p.time <= t);
+    if i == 0 || i == points.len() {
+      return curve[i.saturating_sub(1)];
+    }
+    let a = points[i - 1].time;
+    let w = (t - a) / (points[i].time - a);
+    curve[i - 1] + w * (curve[i] - curve[i - 1])
+  };
+  let taps: [_; 25] = std::array::from_fn(|i| {
+    let x = (i as f64 - 12.) * 0.25;
+    (x * SIGMA, (-0.5 * x * x).exp())
+  });
+  let sum: f64 = taps.iter().map(|(_, w)| w).sum();
+  points
+    .iter()
+    .map(|p| {
+      let value = taps
+        .iter()
+        .map(|(dt, w)| w * sample(p.time + dt))
+        .sum::<f64>()
+        / sum;
+      Key {
+        at: p.at,
+        value,
+        easing: Easing::Monotone,
+      }
+    })
+    .collect()
+}
+
+/// A few simultaneous views cover the taking camera, an override and a
+/// comparison. Keep only weak references to each immutable observation
+/// buffer. Editing it with Arc::make_mut also invalidates the weak key.
+struct Path {
+  frames: Weak<[FollowFrame]>,
+  subjects: Vec<Vec<u32>>,
+  lens: Lens,
+  keys: Vec<Key>,
+}
+
+thread_local! {
+  static PATHS: RefCell<Vec<Path>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn sample(
+  track: &PanoramaTracking,
+  at: Time,
+  follow: PanoramaFollow,
+  fov: f64,
+  roll: f64,
+  gate: Size,
+  config: PanoramaZoom,
+) -> Option<f64> {
+  if !config.valid() || gate.width == 0 || gate.height == 0 {
+    return None;
+  }
+  let lens = Lens {
+    follow,
+    roll,
+    aspect: f64::from(gate.width) / f64::from(gate.height),
+    base: tangent(fov),
+    config,
+  };
+  PATHS.with_borrow_mut(|paths| {
+    let frames = Arc::downgrade(&track.frames);
+    paths.retain(|path| path.frames.strong_count() > 0);
+    let position = paths
+      .iter()
+      .position(|p| p.frames.ptr_eq(&frames) && p.lens == lens && p.subjects == track.subjects);
+    let path = match position {
+      Some(i) => paths.remove(i),
+      None => Path {
+        frames,
+        subjects: track.subjects.clone(),
+        lens,
+        keys: plan(&lens.goals(track)),
+      },
+    };
+    let result = Key::sample(&path.keys, at).map(f64::exp);
+    if paths.len() == 6 {
+      paths.remove(0);
+    }
+    paths.push(path);
+    result
+  })
+}

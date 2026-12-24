@@ -58,10 +58,29 @@ pub(in crate::reconcile) fn camera(all: [&Camera; 3], value: &Camera) -> String 
   f.show(
     |c| c.projection,
     |p| match p {
-      Projection::Panorama(view) => format!(
-        "Panorama · {}° · {:?} · {:?}",
-        view.horizontal_fov, view.horizon, view.stitch
-      ),
+      Projection::Panorama(view) => {
+        let mut label = format!(
+          "Panorama · {}° · {:?} · {:?}",
+          view.horizontal_fov, view.horizon, view.stitch
+        );
+        if let Some(follow) = view.follow {
+          label.push_str(&match follow {
+            PanoramaFollow::Ahead => " · Follow ahead".to_owned(),
+            PanoramaFollow::Person(n) => format!(" · Follow #{n}"),
+          });
+          if let Some(z) = view.auto_zoom {
+            label.push_str(&format!(
+              " · Auto zoom {:.1}% · {}°–{}°",
+              z.target_height * 100.,
+              z.min_fov,
+              z.max_fov
+            ));
+          } else {
+            label.push_str(" · Manual zoom");
+          }
+        }
+        label
+      }
       Projection::Orthographic => "Orthographic".to_owned(),
       Projection::Perspective { distance } => format!("Perspective · Distance {distance}"),
     },

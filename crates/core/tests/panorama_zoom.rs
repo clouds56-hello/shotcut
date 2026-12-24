@@ -1,0 +1,259 @@
+use review_core::*;
+use std::sync::Arc;
+
+fn tracked(count: usize, mut edit: impl FnMut(usize, &mut TrackedPerson)) -> PanoramaTracking {
+  let frames = (0..count)
+    .map(|i| {
+      // The observation and its framing straddle the rear seam.
+      let mut body = TrackedPerson {
+        id: 1,
+        yaw: -180.,
+        pitch: 0.,
+        width: 4.,
+        height: 10.,
+        aim_yaw: 180.,
+        aim_pitch: 0.,
+        visible: true,
+      };
+      edit(i, &mut body);
+      FollowFrame {
+        at: Time::millis(i as u64 * 200),
+        heading: 0.,
+        travel_yaw: None,
+        yaw: 180.,
+        pitch: 0.,
+        leader: body.visible.then_some(body.id),
+        people: vec![body],
+      }
+    })
+    .collect();
+  PanoramaTracking {
+    span: Span {
+      start: Time::ZERO,
+      duration: Time::millis(count as u64 * 200),
+    },
+    frames,
+    subjects: vec![],
+    easing: Easing::Monotone,
+  }
+}
+
+fn camera(follow: PanoramaFollow) -> Camera {
+  Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(follow))
+    .with_auto_zoom(Some(PanoramaZoom::default()))
+}
+fn zoom(pass: &PanoramaTracking, cam: Camera, ms: u64) -> f64 {
+  pass.camera_at(cam, Time::millis(ms)).unwrap().zoom
+}
+
+fn near(a: f64, b: f64) {
+  assert!((a - b).abs() < 1e-8, "{a} != {b}");
+}
+
+#[test]
+fn projected_height_drives_the_actual_gate_across_the_seam() {
+  let pass = tracked(10, |_, p| p.height = 20.);
+  let cfg = PanoramaZoom {
+    target_height: 0.25,
+    min_fov: 10.,
+    max_fov: 140.,
+  };
+  let cam = camera(PanoramaFollow::Person(1)).with_auto_zoom(Some(cfg));
+  let focal = (48_f64.to_radians()).tan();
+  for (width, height) in [(1920, 1080), (320, 180), (1080, 1920), (720, 720)] {
+    let gate = Size { width, height };
+    let picture = pass.camera_in(cam, Time::millis(400), gate).unwrap();
+    let h = 10_f64.to_radians().tan() / 2_f64.to_radians().cos();
+    let fraction = picture.zoom / focal * h * f64::from(width) / f64::from(height);
+    near(fraction, 0.25);
+    assert_eq!(picture.yaw, 180.);
+    assert_eq!(
+      pass.camera_in(picture, Time::millis(400), gate),
+      Some(picture)
+    );
+  }
+  let rolled = Camera { roll: 90., ..cam };
+  let fitted = pass.camera_at(rolled, Time::ZERO).unwrap();
+  assert!(fitted.zoom > zoom(&pass, cam, 0));
+  near(fitted.roll, 90.);
+}
+
+#[test]
+fn a_crouch_and_oscillating_bounds_do_not_make_the_lens_breathe() {
+  let pass = tracked(70, |i, p| {
+    p.height = match i {
+      18..=19 => 4.,
+      27 => 21.,
+      i if i % 2 == 0 => 9.8,
+      _ => 10.2,
+    };
+  });
+  for follow in [PanoramaFollow::Ahead, PanoramaFollow::Person(1)] {
+    let cam = camera(follow);
+    let first = zoom(&pass, cam, 0);
+    assert!(first > 1.);
+    for ms in (0..13800).step_by(33) {
+      near(zoom(&pass, cam, ms), first);
+    }
+  }
+}
+
+#[test]
+fn a_single_bad_scale_estimate_cannot_drive_a_long_push_and_pull() {
+  let pass = tracked(66, |i, p| {
+    if i == 32 {
+      p.height = 100.;
+      p.width = 78.;
+    }
+  });
+  let cam = camera(PanoramaFollow::Person(1));
+  let baseline = zoom(&pass, cam, 0);
+  assert!(baseline > 1.5);
+  assert_eq!(
+    pass.sample(Time::millis(6400)).unwrap().people[0].height,
+    100.
+  );
+  for ms in (0..13000).step_by(50) {
+    near(zoom(&pass, cam, ms), baseline);
+  }
+}
+
+#[test]
+fn sustained_distance_changes_ease_both_ways_without_jumps() {
+  let pass = tracked(151, |i, p| {
+    p.height = match i {
+      0..=20 | 131.. => 25.,
+      21..=55 => 25. - (i as f64 - 20.) * 0.6,
+      56..=95 => 4.,
+      _ => 4. + (i as f64 - 95.) * 0.6,
+    }
+  });
+  let cam = camera(PanoramaFollow::Ahead);
+  let z: Vec<_> = (0..=900)
+    .map(|i| pass.camera_at(cam, Time::new(i, 30).unwrap()).unwrap().zoom)
+    .collect();
+  assert!(z[450] > z[0] * 2.4);
+  near(z[0], z[900]);
+  assert!(z[..450].windows(2).all(|w| w[0] <= w[1] + 1e-8));
+  assert!(z[450..].windows(2).all(|w| w[0] + 1e-8 >= w[1]));
+  for i in (0..z.len()).rev() {
+    let p = pass
+      .camera_at(cam, Time::new(i as u64, 30).unwrap())
+      .unwrap();
+    near(z[i], p.zoom);
+    let fov = p.panorama().unwrap().fov_at(z[i]);
+    assert!((41.9999..148.0001).contains(&fov));
+    if i > 0 {
+      assert!((z[i] / z[i - 1]).ln().abs() < 0.0075);
+    }
+  }
+}
+
+#[test]
+fn a_long_loss_holds_the_lens_and_does_not_follow_a_foreground_rider() {
+  let mut pass = tracked(90, |i, p| {
+    p.visible = !(28..=55).contains(&i);
+    if i >= 56 {
+      p.height = 28.;
+    }
+  });
+  for f in &mut Arc::make_mut(&mut pass.frames)[28..=55] {
+    let near = TrackedPerson {
+      id: 2,
+      height: 37.,
+      visible: true,
+      ..f.people[0]
+    };
+    f.leader = Some(2);
+    f.people.push(near);
+  }
+  let lock = camera(PanoramaFollow::Person(1));
+  let held = zoom(&pass, lock, 5400);
+  for ms in (5400..11200).rev().step_by(63) {
+    near(zoom(&pass, lock, ms), held);
+  }
+  assert!(zoom(&pass, camera(PanoramaFollow::Ahead), 8000) < held);
+  assert!(zoom(&pass, lock, 17000) < held);
+  // The last observation is at 17.8 s. The lens still eases until then.
+  near(zoom(&pass, lock, 17800), zoom(&pass, lock, 32000));
+  assert!(
+    pass
+      .camera_at(lock, Time::seconds(32))
+      .unwrap()
+      .panorama()
+      .unwrap()
+      .auto_zoom
+      .is_some()
+  );
+  let outside = pass
+    .camera_at(camera(PanoramaFollow::Ahead), Time::seconds(32))
+    .unwrap();
+  assert_eq!(outside.zoom, 1.);
+  assert_eq!(outside.panorama().unwrap().auto_zoom, None);
+}
+
+#[test]
+fn a_changed_pass_or_reviewed_group_replaces_only_its_own_zoom_curve() {
+  let mut pass = tracked(100, |i, p| {
+    if i >= 50 {
+      p.id = 9;
+      p.height = 26.;
+    }
+  });
+  let cam = camera(PanoramaFollow::Person(1));
+  let older = pass.clone();
+  let before = zoom(&pass, cam, 19000);
+  pass.subjects = vec![vec![1, 9]];
+  let joined = zoom(&pass, cam, 19000);
+  assert!(joined < before * 0.55);
+  near(
+    zoom(&pass, camera(PanoramaFollow::Person(9)), 19000),
+    joined,
+  );
+  near(zoom(&older, cam, 19000), before);
+  for f in Arc::make_mut(&mut pass.frames) {
+    f.people[0].height = 6.;
+  }
+  assert!(zoom(&pass, cam, 19000) > before);
+  near(zoom(&older, cam, 19000), before);
+  let narrow = PanoramaZoom {
+    min_fov: 72.,
+    ..Default::default()
+  };
+  let lens = cam.with_auto_zoom(Some(narrow));
+  near(
+    lens.panorama().unwrap().fov_at(zoom(&pass, lens, 19000)),
+    72.,
+  );
+}
+
+#[test]
+fn lead_changes_widen_in_advance_and_a_short_loss_does_not_zoom_out() {
+  let mut pass = tracked(100, |i, p| {
+    if (39..=52).contains(&i) {
+      p.id = 2;
+      p.yaw = 218.;
+    }
+  });
+  let ahead = camera(PanoramaFollow::Ahead);
+  assert!(zoom(&pass, ahead, 7000) < zoom(&pass, ahead, 0));
+  let z = zoom(&pass, ahead, 7800);
+  let right = 40_f64.to_radians().tan() * z / 48_f64.to_radians().tan();
+  assert!(right < 0.94, "{right}");
+  for f in Arc::make_mut(&mut pass.frames) {
+    f.people[0].id = 1;
+    f.people[0].yaw = 180.;
+    f.leader = Some(1);
+  }
+  for f in &mut Arc::make_mut(&mut pass.frames)[12..=16] {
+    f.leader = None;
+    f.people.clear();
+  }
+  near(zoom(&pass, ahead, 0), zoom(&pass, ahead, 2800));
+  for f in Arc::make_mut(&mut pass.frames) {
+    f.leader = None;
+  }
+  near(zoom(&pass, ahead, 9000), 1.);
+}

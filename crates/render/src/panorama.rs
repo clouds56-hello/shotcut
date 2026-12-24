@@ -10,7 +10,7 @@ use euclid::{
 };
 pub use level::HeadingFilter;
 pub use readout::RowOrientations;
-use review_core::{Camera, Horizon, Stitch, WaterCalibration, WaterLens};
+use review_core::{Camera, Horizon, Panorama, Stitch, WaterCalibration, WaterLens};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -116,10 +116,7 @@ impl Input {
 
 impl Capture {
   fn direction(self, camera: Camera, horizon: Horizon) -> Result<R> {
-    let angle = |x: f64| Angle::radians(x.to_radians());
-    let mut direction = R::around_x(angle(camera.roll))
-      .then(&R::around_y(angle(camera.pitch)))
-      .then(&R::around_z(angle(camera.yaw)));
+    let mut direction = Panorama::rotation(camera.yaw, camera.pitch, camera.roll);
     if horizon != Horizon::Body {
       let current = rotation(self.current)?;
       let heading = if horizon == Horizon::Locked {
@@ -162,17 +159,10 @@ pub struct PanoramaGate {
 
 impl PanoramaGate {
   pub fn project(&self, yaw: f64, pitch: f64) -> Option<[f32; 2]> {
-    let (sy, cy) = yaw.to_radians().sin_cos();
-    let (sp, cp) = pitch.to_radians().sin_cos();
-    let ray = self
-      .direction
-      .transform_vector3d(V::new(cy * cp, sy * cp, -sp));
-    (ray.x > 1e-6).then(|| {
-      [
-        (0.5 + ray.y * self.focal[0] / ray.x) as f32,
-        (0.5 + ray.z * self.focal[1] / ray.x) as f32,
-      ]
-    })
+    let plane = Panorama::project(self.direction, yaw, pitch)?;
+    Some(std::array::from_fn(|k| {
+      (0.5 + plane[k] * self.focal[k]) as f32
+    }))
   }
 }
 

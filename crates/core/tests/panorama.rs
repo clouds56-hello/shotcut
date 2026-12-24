@@ -164,6 +164,125 @@ fn extended_lenses_interpolate_both_measured_angles_without_folding() {
   );
 }
 
+// Camera integration exercises the recording, its trim and a retimed
+// placement using the same on-disk shot operations as the direct agent.
+#[test]
+fn automatic_zoom_is_optional_on_shots_and_uses_the_recording_clock() -> Result<(), Error> {
+  let mut pass = tracking();
+  let frames = std::sync::Arc::make_mut(&mut pass.frames);
+  frames[0].people[0].height = 24.;
+  frames[1].people[0].height = 14.;
+  frames[2].people[0].height = 6.;
+  let project = setup().edit(&[set_tracking(Some(pass))])?;
+  let lens = json!({"kind":"panorama","horizon":"locked","follow":"ahead","auto_zoom":{}});
+  let camera = json!({"projection":lens});
+  let fixed = project.frame(&id("edit"), Time::seconds(1))?;
+  assert_eq!(fixed.picture.camera.zoom, 2.);
+  let with_zoom = project.edit(&edits(json!([
+    {"op":"set_motion","id":"look","motion":null},
+    {"op":"set_camera","id":"look","camera":camera}
+  ])))?;
+  let saved: Project = serde_json::from_slice(&serde_json::to_vec(&with_zoom).unwrap()).unwrap();
+  let shot = saved.shot(&id("look"))?;
+  assert_eq!(shot.camera.zoom, 1.);
+  assert!(saved.camera_keys(&id("look"))?.is_empty());
+  let mut values = vec![];
+  for ms in [1000, 0, 1920, 1000] {
+    let at = Time::millis(ms);
+    let original_at = Time::millis(3000 + ms * 2);
+    let frame = saved.frame(&id("edit"), at)?;
+    let recording = saved.source_picture(&id("pair"), original_at)?;
+    let trim = saved.source_picture(&id("section"), Time::millis(1000 + ms * 2))?;
+    assert_eq!(frame.picture.camera, recording.camera);
+    assert_eq!(trim.camera, recording.camera);
+    assert_eq!(frame.picture.camera.zoom, saved.camera_zoom_at(shot, at)?);
+    assert_eq!(
+      frame.picture.camera.panorama().unwrap().auto_zoom,
+      Some(PanoramaZoom::default())
+    );
+    let repeated = saved.panorama_view(frame.picture.camera, &trim.content)?;
+    assert_eq!(repeated, frame.picture.camera);
+    values.push(repeated.zoom);
+  }
+  assert!(values[2] > values[0] && values[0] > values[1]);
+  assert_eq!(values[0], values[3]);
+  assert_eq!(
+    saved.frame(&id("edit"), Time::seconds(1))?.audio,
+    fixed.audio
+  );
+  let manual = shot.camera.with_auto_zoom(None);
+  let fixed = saved.edit(&[Edit::SetCamera {
+    id: id("look"),
+    camera: Camera {
+      zoom: 1.25,
+      ..manual
+    },
+  }])?;
+  assert_eq!(
+    fixed
+      .frame(&id("edit"), Time::seconds(1))?
+      .picture
+      .camera
+      .zoom,
+    1.25
+  );
+  Ok(())
+}
+
+#[test]
+fn invalid_auto_zoom_or_competing_focal_drivers_are_rejected_together() -> Result<(), Error> {
+  let p = setup().edit(&[set_tracking(Some(tracking()))])?;
+  let base = json!({"kind":"panorama","horizon":"locked","follow":{"person":3},"auto_zoom":{}});
+  let save = |camera: Value, motion: Value| {
+    p.edit(&edits(json!([
+      {"op":"set_camera","id":"look","camera":camera},
+      {"op":"set_motion","id":"look","motion":motion}
+    ])))
+  };
+  let manual = json!({"kind":"inline","animation":{"duration":Time::seconds(2),"channels":[
+    {"property":"zoom","keys":[{"at":Time::ZERO,"value":1.4}]}
+  ]}});
+  for bad in [
+    json!({"target_height":0}),
+    json!({"target_height":1}),
+    json!({"min_fov":0}),
+    json!({"max_fov":171}),
+    json!({"min_fov":100,"max_fov":90}),
+  ] {
+    let mut view = base.clone();
+    view["auto_zoom"] = bad;
+    assert!(save(json!({"projection":view}), Value::Null).is_err());
+    let invalid: Camera = serde_json::from_value(json!({"projection":view})).unwrap();
+    assert!(
+      invalid
+        .checked_panorama(&id("pair"), Projection::Orthographic)
+        .is_err()
+    );
+  }
+  let mut missing = base.clone();
+  missing["follow"] = Value::Null;
+  assert!(save(json!({"projection":missing}), Value::Null).is_err());
+  assert!(save(json!({"projection":base,"zoom":1.2}), Value::Null).is_err());
+  assert!(save(json!({"projection":base}), manual.clone()).is_err());
+  let mut fixed = base.clone();
+  fixed["auto_zoom"] = Value::Null;
+  let previous = save(json!({"projection":fixed}), manual)?;
+  let z = previous
+    .frame(&id("edit"), Time::seconds(1))?
+    .picture
+    .camera
+    .zoom;
+  assert_eq!(z, 1.4);
+  let roll = json!({"kind":"inline","animation":{"duration":Time::seconds(2),"channels":[
+    {"property":"roll","keys":[{"at":Time::ZERO,"value":9.0}]}
+  ]}});
+  let ok = save(json!({"projection":base}), roll)?;
+  let camera = ok.frame(&id("edit"), Time::ZERO)?.picture.camera;
+  assert_eq!(camera.roll, 9.);
+  assert!(camera.zoom > 1.);
+  Ok(())
+}
+
 fn tracking() -> PanoramaTracking {
   let frame = |t, yaw: f64| FollowFrame {
     at: Time::seconds(t),

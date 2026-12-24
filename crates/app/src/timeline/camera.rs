@@ -46,15 +46,44 @@ impl CameraCurve {
     let mut points = Vec::new();
     let mut stops = keys.to_vec();
     stops.extend([Time::ZERO, shot.duration]);
-    if matches!(shot.motion, Some(Motion::Input { .. })) {
+    let auto_zoom = shot
+      .camera
+      .panorama()
+      .is_some_and(|p| p.auto_zoom.is_some());
+    if auto_zoom {
+      // The lens can change without a single authored key. Sample about
+      // five times per input second, bounded even for a long recording.
+      // Keep these drawing stops out of the editable key list.
+      let extent = shot.time_map.extent(shot.duration);
+      let sections = (extent.as_seconds() / 2.4).ceil().clamp(1., 80.) as u32;
+      for i in 1..sections {
+        if let Ok(t) = extent.portion(u64::from(i), sections)
+          && let Ok(Some(at)) = shot.time_map.first_at(t)
+        {
+          stops.push(at);
+        }
+      }
+    }
+    if auto_zoom || matches!(shot.motion, Some(Motion::Input { .. })) {
       // A hold can end between two camera keys.
       stops.extend(shot.time_map.0.iter().map(|k| k.at));
     }
     stops.sort_unstable();
     stops.dedup();
+    let sample = |at: Time| {
+      // The recording can end exactly here. Do not draw a jump back to
+      // the untracked camera on the excluded boundary.
+      let sample_at = if auto_zoom && at == shot.duration {
+        at.sample_since(Time::new(1, 1_000_000_000).ok()?)
+          .unwrap_or(Time::ZERO)
+      } else {
+        at
+      };
+      sample(sample_at)
+    };
     for (i, &at) in stops.iter().enumerate() {
-      if i > 0 && shot.motion.is_some() {
-        sample_interval(&mut points, stops[i - 1], at, &sample);
+      if i > 0 && (shot.motion.is_some() || auto_zoom) {
+        sample_interval(&mut points, stops[i - 1], at, sample);
       }
       if let Some(value) = sample(at) {
         points.push(CurvePoint { at, value });

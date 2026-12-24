@@ -100,7 +100,7 @@ impl Look {
   ) -> anyhow::Result<()> {
     if self.matches(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
     {
-      picture.camera = project.panorama_view(self.camera, &picture.content)?;
+      picture.camera = project.panorama_view_in(self.camera, &picture.content, picture.size)?;
     }
     Ok(())
   }
@@ -121,7 +121,7 @@ impl Look {
     camera
   }
   pub fn zoomed(&self, delta: f32) -> Camera {
-    let mut camera = self.camera;
+    let mut camera = self.camera.with_auto_zoom(None);
     let Some(lens) = camera.panorama() else {
       return camera;
     };

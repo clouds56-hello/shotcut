@@ -65,6 +65,100 @@ fn look(source: Option<&str>, follow: Option<PanoramaFollow>) -> Look {
 }
 
 #[test]
+fn manual_zoom_uses_the_displayed_scale_and_keeps_the_selected_person() -> anyhow::Result<()> {
+  let m = initial()?;
+  let before = m.status.clone();
+  let mut view = look(None, Some(PanoramaFollow::Person(2)));
+  view.camera = view.camera.with_auto_zoom(Some(Default::default()));
+  let mut frame = m.project.frame(&id("film"), Time::ZERO)?;
+  let saved = frame.picture.camera;
+  view.apply(&m.project, Some(&id("first")), &mut frame.picture)?;
+  let shown = Look {
+    camera: frame.picture.camera,
+    ..view.clone()
+  };
+  assert!(shown.camera.zoom > 1.3);
+  assert_eq!(view.camera.zoom, 1.);
+  let wheel = shown.zoomed(5.);
+  assert!((wheel.zoom - shown.camera.zoom * 0.03_f64.exp()).abs() < 1e-9);
+  assert_eq!(
+    wheel.panorama().unwrap().follow,
+    Some(PanoramaFollow::Person(2))
+  );
+  assert!(wheel.panorama().unwrap().auto_zoom.is_none());
+  let drag = shown.dragged(56., 15., 640.);
+  assert!(drag.panorama().unwrap().follow.is_none());
+  assert!(drag.panorama().unwrap().auto_zoom.is_none());
+  assert_eq!(drag.zoom, shown.camera.zoom);
+  assert_eq!(m.status.token, before.token);
+  assert_eq!(
+    m.project.frame(&id("film"), Time::ZERO)?.picture.camera,
+    saved
+  );
+  Ok(())
+}
+
+#[test]
+fn the_zoom_lane_draws_automatic_motion_without_inventing_keys() -> anyhow::Result<()> {
+  let mut m = initial()?;
+  let mut pass = m
+    .project
+    .panorama_media(&id("pair"))
+    .unwrap()
+    .panorama_tracking()
+    .unwrap()
+    .clone();
+  let first = pass.frames[0].clone();
+  pass.frames = (0..20)
+    .map(|i| {
+      let mut f = first.clone();
+      f.at = Time::millis(i * 200);
+      f.people[0].height = 20. - i as f64 * 0.76;
+      f
+    })
+    .collect();
+  let camera = m
+    .project
+    .shot(&id("turn"))?
+    .camera
+    .with_auto_zoom(Some(Default::default()));
+  let saved = update(
+    &mut m,
+    &[
+      Edit::SetPanoramaTracking {
+        id: id("pair"),
+        tracking: Some(pass),
+      },
+      Edit::SetCamera {
+        id: id("turn"),
+        camera,
+      },
+    ],
+  )?;
+  assert!(saved.picture && !saved.waveform && !saved.clock);
+  assert!(m.camera_track.visible());
+  assert_eq!(m.camera_track.zoom.count, 0);
+  let curve = &m.camera_track.zoom.strips[0].curve;
+  assert!(curve.points.len() > 12);
+  let last = curve.points.last().unwrap();
+  let before = m
+    .project
+    .frame(&id("film"), Time::millis(3999))?
+    .picture
+    .camera
+    .zoom;
+  assert!(last.value > curve.points[0].value * 1.3);
+  assert!((last.value - before).abs() < 1e-8);
+  for p in &curve.points[..curve.points.len() - 1] {
+    assert_eq!(
+      m.project.frame(&id("film"), p.at)?.picture.camera.zoom,
+      p.value
+    );
+  }
+  Ok(())
+}
+
+#[test]
 fn an_updated_scan_or_aim_keeps_inspection_and_the_sound_clock() -> anyhow::Result<()> {
   for source in [None, Some("pair"), Some("trim"), Some("turn")] {
     for follow in [

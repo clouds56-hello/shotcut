@@ -1373,6 +1373,14 @@ Check the direction of movement against a fixed view of the ground. Include an o
 
 Compare a sustained skier with a larger rider crossing the run. Confirm that a single low height measurement, brief obstruction or change of local track within one reviewed group does not make the automatic view chase someone new. Check the end of the pass and a temporary loss of ground motion. Include a short crossing in a fast turn where separately smoothed endpoints would exaggerate the jump. Verify that a wide turn remains separated. Observe a live update that adds earlier sightings while a person is selected. Preserve the selection when all prior bounds still agree, including an unchanged box hidden during a bounded crossing. Release a pick if an endpoint disappears. A direction update must keep precise authored angles, the selected easing and the raw individual camera paths. Verify the result on a recording, an existing trim and an encoded cut.
 
+#### Keep a followed person at a comfortable size
+
+A skier can shrink to a speck and then pass close to the camera. Let a reviewer try automatic zoom in the original, a trim and either follow mode in a playing shot. Let the agent save a chosen framing in the shot for delivery. Show the current focal multiplier and a way back to manual zoom. Inspection must leave the other comparison pane, sound, document and history alone.
+
+Measure the projected body in the taking gate. Compare the spread of heights with fixed framing. A crouch, a noisy detection, a closer foreground crossing or a short absence must not drive a zoom reversal. Check a sustained approach and retreat, competing people, no subject, a prolonged loss, the rear seam, a turn close to a frame edge and a tight shot. Limit both magnification and change per second. A controlled wider shot is preferable to clipping the person.
+
+Seek in both directions and compare identical original times in a retimed cut, repeated frames, a direct render and a delivered movie. Check a vertical gate and a fitted monitor. Exercise picking, stopping follow, adjusting zoom by hand, resetting and reopening. Watch for double application of the measured zoom and stale paths after a tracking edit. Shots without this option must retain their exact authored curves.
+
 #### Follow a reviewed subject across separated detections
 
 During a reviewed interruption a skier can turn across the rear seam and slow down. Use adjacent sightings of the same tracks to guide the search through the turn. Keep the search inside the endpoints and verify the result against the image. Test a nearby skier, an unavailable neighbor, an empty search and a constant rate. Verify the temporary selection after the new observation is published and seek across the turn in both directions.

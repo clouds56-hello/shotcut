@@ -86,7 +86,7 @@ The response's `data` is one `set_panorama_tracking` edit. Put that object in `a
 
 For live inspection send a `look_around` camera with a panorama projection and locked horizon. Use `"follow":"ahead"` for automatic selection or `"follow":{"person":3}` for a number from the current tracking pass. A manual yaw and pitch without follow take over the view.
 
-To keep the move in a shot and its exports, use the same projection with `set_camera`. Follow owns yaw and pitch. Remove those animation channels in the same transaction. Roll and zoom can still be animated. This example replaces the whole motion of a shot whose only animation was a turn.
+To keep the move in a shot and its exports, use the same projection with `set_camera`. Follow owns yaw and pitch. Remove those animation channels in the same transaction. Roll can still be animated. Zoom keys remain available with manual zoom. This example replaces the whole motion of a shot whose only animation was a turn.
 
 ```json
 {"op":"apply","token":"TOKEN","edits":[
@@ -126,6 +126,31 @@ New passes and recovered connections aim higher on a nearby subject to leave roo
 New passes set `tracking.easing` to `monotone`. The virtual lens changes speed continuously between observations, including across the rear meridian. The pick regions still follow the observed bounds. The field uses the same outgoing curves as animation keys. A pass without the field keeps linear interpolation.
 
 Changing sensor timing or the camera path on the same recording updates the picture without restarting sound. Adding sightings can extend a temporary selection. All earlier source times and bounds must still match. A box hidden during a short crossing can keep its previous coordinates while the camera bridges the gap. Editing the authored camera, removing the pass or assigning a different set of bounds to the selected number releases the corresponding override.
+
+## Keep a person at a steady size
+
+An analyzed original and its trims use auto zoom while following. In the monitor the vertical arrows in a frame sit next to the person button. The multiplier is the current focal length relative to the base lens. A lit button means the lens can move. Click it to hold the displayed zoom. Click again to resume. On a free look the same button starts automatic framing. Scroll over the picture to take control of zoom while keeping the selected person. Dragging releases both controls. Double-click to restore the source or taking camera. These actions affect only the working view in a comparison.
+
+Use the same option in a live inspection, a single frame or an authored camera. This live request follows a selected person.
+
+```json
+{"op":"look_around","camera":{"projection":{"kind":"panorama","horizon":"locked","follow":{"person":3},"auto_zoom":{"target_height":0.225,"min_fov":42,"max_fov":148}}}}
+```
+
+A saved shot opts in explicitly. This example replaces a zoom-only animation with adaptive framing. Keep any desired roll channels when editing a shot with other motion.
+
+```json
+{"op":"apply","token":"TOKEN","edits":[
+  {"op":"set_motion","id":"turn","motion":null},
+  {"op":"set_camera","id":"turn","camera":{"projection":{"kind":"panorama","horizon":"locked","follow":"ahead","auto_zoom":{}}}}
+]}
+```
+
+- `auto_zoom: {}` uses the defaults shown above. Omit it or send `null` for fixed or animated manual zoom. A saved automatic camera requires follow, a unit base multiplier and no zoom channel. Its horizontal field of view still defines 1×. Roll can be animated.
+- `target_height` is a fraction of the taking frame, from 0.05 to 0.9. A smaller target leaves more room for the run. Both limits are horizontal fields of view in degrees from 1 to 170. The minimum bounds how far the camera can push in. The maximum bounds how far it can pull back. Keep the minimum at or below the maximum.
+- Read the actual zoom in `shown_panorama.camera.zoom` or the evaluated `picture.camera.zoom`. The Camera row draws the saved move even without authored keys. The Inspector retains the saved shot settings while the monitor shows a temporary inspection. A preview reduction or letterbox keeps the taking aspect ratio.
+- Framing uses the visible person's projected bounds and the damped camera direction. Lead changes share one path. A locked subject uses only its own observations, including reviewed links. A long personal loss holds the zoom. An extended run without a leader lets the automatic view open up.
+- A time median suppresses short size changes. A tolerance band holds the lens during small fluctuations. Planning on both sides of a turn limits the speed in log focal length and allows an early pullback near the frame edges. A soft change of speed matters more than an exact percentage. Very distant people can remain small. Close or partly detected bodies can still extend beyond the gate. Enlarging a small detection cannot supply missing detail.
 
 ## Correct rolling shutter
 

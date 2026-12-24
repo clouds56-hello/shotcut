@@ -108,7 +108,7 @@ impl Review {
       None if manual => "Free look",
       None => "360°",
     };
-    if width > 478. || (following.is_some() && width > 320.) {
+    if width > 478. || (following.is_some() && width > 342.) {
       let tint = if manual && following.is_none() || targets.is_some_and(|t| t.holding) {
         AMBER
       } else {
@@ -120,7 +120,7 @@ impl Review {
       };
       bar = bar.child(strong(label, tint, 11.));
     }
-    let value = if width > 660. {
+    let value = if width > 707. {
       format!(
         "{:+.0}°  {:+.0}°   {:.0}° FOV",
         super::super::panorama_yaw(cam),
@@ -130,7 +130,7 @@ impl Review {
     } else {
       format!("{:.0}° FOV", view.fov_at(cam.zoom))
     };
-    if width > if targets.is_some() { 482. } else { 355. } {
+    if width > if targets.is_some() { 528. } else { 355. } {
       bar = bar.child(mono(value, TEXT, 11.)).child(rule());
     }
     if targets.is_some() {
@@ -158,6 +158,63 @@ impl Review {
             ),
           )
           .on_click(cx.listener(move |v, _, w, c| v.apply(next.clone(), w, c))),
+      );
+
+      let on = view.auto_zoom.is_some();
+      let config = view
+        .auto_zoom
+        .or_else(|| {
+          self
+            .model
+            .project
+            .shot(&shown.shot)
+            .ok()?
+            .camera
+            .panorama()?
+            .auto_zoom
+        })
+        .unwrap_or_default();
+      let label = if on {
+        format!(
+          "Hold current zoom    Following at {:.1}% target height. Scroll to adjust zoom manually and keep following.",
+          config.target_height * 100.
+        )
+      } else {
+        let action = if following.is_some() {
+          "Enable auto zoom"
+        } else {
+          "Follow ahead with auto zoom"
+        };
+        format!(
+          "{action}    Aim for {:.1}% of the frame height. Scroll to take over.",
+          config.target_height * 100.
+        )
+      };
+      let next = if on {
+        cam.with_auto_zoom(None)
+      } else {
+        cam
+          .with_follow(following.or(Some(PanoramaFollow::Ahead)))
+          .with_auto_zoom(Some(config))
+      };
+      let id = "view-auto-zoom";
+      let color = if on { MINT } else { TEXT };
+      let content = row()
+        .gap(px(4.))
+        .child(Icon::AutoZoom.draw(color, 16.))
+        .when(width > 460., |row| {
+          row.child(mono(super::super::camera::zoom_label(cam.zoom), color, 11.))
+        });
+      bar = bar.child(
+        clickable(id, label)
+          .h(px(26.))
+          .px(px(6.))
+          .flex_none()
+          .rounded(px(5.))
+          .when(on, |b| b.bg(rgb(SELECTED)))
+          .hover(|s| s.bg(rgb(HOVER)))
+          .child(self.trace_control(id, content))
+          .on_click(cx.listener(move |v, _, w, c| v.apply(action(next), w, c))),
       );
     }
     for (id, glyph, label, text, active, op) in [
@@ -194,6 +251,7 @@ impl Review {
         toggle(review_core::Panorama {
           horizon: next,
           follow: None,
+          auto_zoom: None,
           ..view
         }),
       ),
@@ -219,10 +277,10 @@ impl Review {
     ] {
       let color = if active { MINT } else { TEXT };
       let show = match id {
-        "view-horizon" => width > if targets.is_some() { 410. } else { 258. },
-        "view-water" => width > 575.,
-        "view-seam" => width > 720.,
-        _ => width > 812. && !text.is_empty(),
+        "view-horizon" => width > if targets.is_some() { 485. } else { 258. },
+        "view-water" => width > 614.,
+        "view-seam" => width > 766.,
+        _ => width > 872. && !text.is_empty(),
       };
       let content = row()
         .gap_1()
@@ -240,7 +298,7 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| v.apply(op.clone(), w, c))),
       );
     }
-    if width > if targets.is_some() { 1020. } else { 932. } {
+    if width > if targets.is_some() { 1088. } else { 932. } {
       let help = if self.image_zoom.scale != Scale::Fit {
         "Fit to turn · Z"
       } else if targets.is_some() {

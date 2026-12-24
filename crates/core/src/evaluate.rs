@@ -445,9 +445,11 @@ impl Project {
     let mut camera = Camera::default();
     if let Content::Panorama { water, .. } = &content {
       camera = camera.for_panorama(water.is_some());
-      if let Some(frame) = content.panorama_frame() {
-        camera = camera.with_follow(Some(PanoramaFollow::Ahead));
-        (camera.yaw, camera.pitch) = (frame.yaw, frame.pitch);
+      if content.panorama_frame().is_some() {
+        camera = camera
+          .with_follow(Some(PanoramaFollow::Ahead))
+          .with_auto_zoom(Some(PanoramaZoom::default()));
+        camera = self.panorama_view(camera, &content)?;
       }
     }
     if matches!(entry.object, Object::Geometry(_)) {

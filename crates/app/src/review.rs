@@ -2263,6 +2263,9 @@ impl Review {
             .shown_panorama(&self.model)
             .context("Open a panorama in Camera view")?;
           shown.camera = camera.checked_panorama(&shown.shot, shown.camera.projection)?;
+          if let Some(config) = shown.camera.panorama().and_then(|p| p.auto_zoom) {
+            shown.camera = shown.camera.with_auto_zoom(Some(config));
+          }
           if let Some(follow) = shown.camera.panorama().and_then(|p| p.follow) {
             let id = self
               .model
