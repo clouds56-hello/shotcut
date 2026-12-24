@@ -129,7 +129,9 @@ Changing sensor timing or the camera path on the same recording updates the pict
 
 ## Keep a person at a steady size
 
-An analyzed original and its trims use auto zoom while following. In the monitor the vertical arrows in a frame sit next to the person button. The multiplier is the current focal length relative to the base lens. A lit button means the lens can move. Click it to hold the displayed zoom. Click again to resume. On a free look the same button starts automatic framing. Scroll over the picture to take control of zoom while keeping the selected person. Dragging releases both controls. Double-click to restore the source or taking camera. These actions affect only the working view in a comparison.
+An analyzed original and its trims use auto zoom while following. In the monitor the vertical arrows in a frame sit next to the person button. The multiplier is the current focal length relative to the base lens. A lit button means the lens can move. Click it to hold the displayed zoom. Click again to resume with the same target height and limits, including a temporary choice from the agent. On a free look the same button starts automatic framing. Scroll over the picture to take control of zoom while keeping the selected person. Dragging releases both controls. Double-click to restore the source or taking camera. These actions affect only the working view in a comparison.
+
+During a manual hold, `view.panorama_override.held_auto_zoom` reports the settings to resume on this placement. A wheel gesture starts at the displayed zoom even beyond the normal wheel range. Resetting the view discards the temporary choice. The saved camera is unchanged.
 
 Use the same option in a live inspection, a single frame or an authored camera. This live request follows a selected person.
 

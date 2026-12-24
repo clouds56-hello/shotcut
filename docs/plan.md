@@ -1381,7 +1381,7 @@ Measure the projected body in the taking gate. Compare fixed and adaptive framin
 
 Drop observations at the start, middle and end of a steady shot. A crouch, a noisy detection, a closer foreground crossing or a short absence must not drive a zoom reversal. On a long empty slope the lens can widen once and prepare for the next rider. Check a sustained approach and retreat, competing people, no subject, a prolonged loss, the rear seam, a turn close to a frame edge and a tight shot. Limit both magnification and change per second. A controlled wider shot is preferable to clipping the person.
 
-Seek in both directions and compare identical original times in a retimed cut, repeated frames, a direct render and a delivered movie. Check a vertical gate and a fitted monitor. Exercise picking, stopping follow, adjusting zoom by hand, resetting and reopening. Watch for double application of the measured zoom and stale paths after a tracking edit. Shots without this option must retain their exact authored curves.
+Seek in both directions and compare identical original times in a retimed cut, repeated frames, a direct render and a delivered movie. Check a vertical gate and a fitted monitor. Exercise picking, stopping follow, adjusting zoom by hand, resetting and reopening. Hold and resume an agent-selected target with custom limits. Check small wheel steps beyond the usual stops in both directions, a second gesture before presentation, an application update while held and a different use of the same shot. Watch for double application of the measured zoom and stale paths after a tracking edit. Shots without this option must retain their exact authored curves.
 
 #### Follow a reviewed subject across separated detections
 

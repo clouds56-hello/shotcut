@@ -106,6 +106,7 @@ impl Preview {
       shot: lens.shot.clone(),
       placement: lens.placement.clone(),
       camera: lens.camera,
+      held_auto_zoom: None,
     })
   }
 
@@ -127,6 +128,7 @@ impl Preview {
         camera.zoom = shown.camera.zoom;
       }
       shown.camera = camera;
+      shown.held_auto_zoom = view.held_auto_zoom;
     }
     Some(shown)
   }

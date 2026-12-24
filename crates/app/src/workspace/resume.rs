@@ -230,6 +230,7 @@ impl Resume {
     // their own compatibility check in Model::refresh.
     m.look = self.look.filter(|look| {
       look.camera.panorama().is_some()
+        && look.held_auto_zoom.is_none_or(|config| config.valid())
         && look
           .camera
           .checked_panorama(&look.shot, look.camera.projection)

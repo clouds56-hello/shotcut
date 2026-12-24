@@ -36,11 +36,12 @@ impl Review {
     let Some(view) = cam.panorama() else {
       return div();
     };
-    let manual = self
+    let inspection = self
       .model
       .look
       .as_ref()
-      .is_some_and(|v| v.matches(shown.placement.as_ref(), &shown.shot));
+      .filter(|v| v.matches(shown.placement.as_ref(), &shown.shot));
+    let manual = inspection.is_some();
     let action = |camera| Action::LookAround {
       camera: Some(camera),
     };
@@ -163,6 +164,7 @@ impl Review {
       let on = view.auto_zoom.is_some();
       let config = view
         .auto_zoom
+        .or_else(|| inspection.and_then(Look::zoom_settings))
         .or_else(|| {
           self
             .model

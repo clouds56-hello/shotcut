@@ -54,6 +54,7 @@ fn look(source: Option<&str>, follow: Option<PanoramaFollow>) -> Look {
   Look {
     placement: source.is_none().then(|| id("first")),
     shot: id(source.unwrap_or("turn")),
+    held_auto_zoom: None,
     camera: Camera {
       yaw: 27.,
       zoom: 1.25,
@@ -95,6 +96,68 @@ fn manual_zoom_uses_the_displayed_scale_and_keeps_the_selected_person() -> anyho
     m.project.frame(&id("film"), Time::ZERO)?.picture.camera,
     saved
   );
+  Ok(())
+}
+
+#[test]
+fn a_custom_zoom_survives_manual_takeover_only_on_its_own_placement() -> anyhow::Result<()> {
+  let person = Some(PanoramaFollow::Person(2));
+  let mut shown = look(None, person);
+  let settings = PanoramaZoom {
+    target_height: 0.28,
+    min_fov: 20.,
+    max_fov: 130.,
+  };
+  let mut requested = shown.clone();
+  requested.request_camera(shown.camera.with_auto_zoom(Some(settings)), None)?;
+  assert_eq!(requested.camera.zoom, 1.);
+  assert_eq!(requested.held_auto_zoom, None);
+
+  // The wheel can arrive while the current surface still shows a
+  // different lens. Keep the most recent settings through a handoff.
+  let fixed = shown.zoomed(2.);
+  shown.request_camera(fixed, Some(&requested))?;
+  assert_eq!(shown.camera, fixed);
+  assert_eq!(shown.camera.panorama().unwrap().auto_zoom, None);
+  let held: Look = serde_json::from_slice(&serde_json::to_vec(&shown)?)?;
+  assert_eq!(held.zoom_settings(), Some(settings));
+
+  let mut next = look(None, person);
+  next.placement = Some(id("second"));
+  next.request_camera(fixed, Some(&held))?;
+  assert_eq!(next.zoom_settings(), None);
+
+  let resume = held.camera.with_auto_zoom(held.zoom_settings());
+  shown.request_camera(resume, Some(&held))?;
+  assert_eq!(shown.camera.panorama().unwrap().auto_zoom, Some(settings));
+  assert_eq!(shown.held_auto_zoom, None);
+  Ok(())
+}
+
+#[test]
+fn the_wheel_starts_at_the_displayed_zoom_even_beyond_the_usual_stops() -> anyhow::Result<()> {
+  let settings = PanoramaZoom {
+    min_fov: 5.,
+    max_fov: 165.,
+    ..Default::default()
+  };
+  for (field, delta) in [(8_f64, -2_f32), (156., 2.)] {
+    let mut shown = look(None, Some(PanoramaFollow::Ahead));
+    shown.camera = shown.camera.with_auto_zoom(Some(settings));
+    let initial = 48_f64.to_radians().tan() / (field.to_radians() / 2.).tan();
+    shown.camera.zoom = initial;
+    let adjusted = shown.zoomed(delta);
+    assert!((adjusted.zoom / initial - (f64::from(delta) * 0.006).exp()).abs() < 1e-9);
+    shown.request_camera(adjusted, None)?;
+    assert_eq!(shown.zoom_settings(), Some(settings));
+    let back = shown.zoomed(-delta);
+    assert!((back.zoom - initial).abs() < 1e-9);
+    assert!(back.panorama().unwrap().auto_zoom.is_none());
+    let mut manual = look(None, None);
+    manual.camera.zoom = initial;
+    assert_eq!(manual.zoomed(-delta).zoom, initial);
+    assert!((manual.zoomed(delta).zoom - adjusted.zoom).abs() < 1e-9);
+  }
   Ok(())
 }
 

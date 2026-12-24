@@ -2,7 +2,7 @@
 //! monitor. A repeated shot or a different side of a blend must keep
 //! its own camera, even if playback was running during the gesture.
 use super::{Content, Id, Picture};
-use review_core::{Camera, PanoramaFollow, Project};
+use review_core::{Camera, PanoramaFollow, PanoramaZoom, Project};
 
 #[cfg(test)]
 mod tests;
@@ -13,6 +13,10 @@ pub(crate) struct Look {
   pub placement: Option<Id>,
   pub shot: Id,
   pub camera: Camera,
+  /// Only a manual monitor override can remember a suspended driver.
+  /// The rendered camera and the saved shot never receive this field.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub held_auto_zoom: Option<PanoramaZoom>,
 }
 
 /// A longer analysis can add observations. A reviewer can also hide a
@@ -70,6 +74,31 @@ impl Look {
   pub fn matches(&self, placement: Option<&Id>, shot: &Id) -> bool {
     self.placement.as_ref() == placement && &self.shot == shot
   }
+  pub fn zoom_settings(&self) -> Option<PanoramaZoom> {
+    self.camera.panorama()?.auto_zoom.or(self.held_auto_zoom)
+  }
+
+  /// Resolve an inspection against the displayed lens. A second gesture
+  /// can arrive before the first manual frame reaches the monitor.
+  pub fn request_camera(
+    &mut self,
+    requested: Camera,
+    previous: Option<&Self>,
+  ) -> Result<(), review_core::Error> {
+    let camera = requested.checked_panorama(&self.shot, self.camera.projection)?;
+    if let Some(config) = camera.panorama().and_then(|p| p.auto_zoom) {
+      self.camera = camera.with_auto_zoom(Some(config));
+      self.held_auto_zoom = None;
+    } else {
+      self.held_auto_zoom = previous
+        .filter(|v| v.matches(self.placement.as_ref(), &self.shot))
+        .and_then(Self::zoom_settings)
+        .or_else(|| self.zoom_settings());
+      self.camera = camera;
+    }
+    Ok(())
+  }
+
   /// Only called after checking that the authored shot and time mapping
   /// still match. A local tracking number alone is not an identity.
   pub(super) fn compatible(&self, old: &Project, next: &Project) -> bool {
@@ -127,10 +156,13 @@ impl Look {
     };
     let tangent = (lens.horizontal_fov.to_radians() * 0.5).tan();
     let zoom = camera.zoom * (f64::from(delta) * 0.006).exp();
-    camera.zoom = zoom.clamp(
-      tangent / 75_f64.to_radians().tan(),
-      tangent / 5_f64.to_radians().tan(),
-    );
+    // Extend the ordinary wheel range for a custom driver. A manual lens
+    // outside both ranges can still return gradually on the first tick.
+    let (near, far) = self
+      .zoom_settings()
+      .map_or((10., 150.), |c| (c.min_fov.min(10.), c.max_fov.max(150.)));
+    let at = |fov: f64| tangent / (0.5 * fov.to_radians()).tan();
+    camera.zoom = zoom.clamp(at(far).min(camera.zoom), at(near).max(camera.zoom));
     camera
   }
 }
