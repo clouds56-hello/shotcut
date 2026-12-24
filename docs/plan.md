@@ -1373,6 +1373,12 @@ Check the direction of movement against a fixed view of the ground. Include an o
 
 Compare a sustained skier with a larger rider crossing the run. Confirm that a single low height measurement, brief obstruction or change of local track within one reviewed group does not make the automatic view chase someone new. Check the end of the pass and a temporary loss of ground motion. Include a short crossing in a fast turn where separately smoothed endpoints would exaggerate the jump. Verify that a wide turn remains separated. Observe a live update that adds earlier sightings while a person is selected. Preserve the selection when all prior bounds still agree, including an unchanged box hidden during a bounded crossing. Release a pick if an endpoint disappears. A direction update must keep precise authored angles, the selected easing and the raw individual camera paths. Verify the result on a recording, an existing trim and an encoded cut.
 
+#### Compose from selected observations
+
+Plan an angle from a recorded person at the right third. Anticipate one turn, lag another, then hold while the person exits. Verify the solved screen positions, apparent heights, field of view and roll against the taking projection. Repeat on horizontal and portrait gates, a retimed trim with a hold, linked tracks and both sides of a wrap. Check an off-center subject whose projected size can increase again in a wide lens. Reject an absent person and an impossible bearing. Let a manual angle continue through a tracking gap.
+
+Inspect the plan without a media connection and with an open window. Neither read can write a change. Apply the returned edits in a single transaction. Confirm the camera keys, composition in the monitor, live publication, export, removal of tracking, history and undo. Keep all other shots and the original audio clock intact.
+
 #### Inspect a person across changes of angle
 
 Cut a continuous take into an approach, a side pass, a glance away and a reverse angle. Let the person leave the saved picture. Pick them on the side pass and follow through the empty shot. Seek back through a retimed trim, change zoom, release the inspection and check that the empty shot returns. Hold a free angle on one placement only. Cover a repeated shot, a one-frame skip, different recordings with the same person number, a change of stitch mode, a blend, a live reorder and a camera edit. Verify a handoff, unchanged files, unaffected sound, independent A and B views and an export without the inspection.

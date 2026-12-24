@@ -84,25 +84,12 @@ impl Lens {
   /// aim may be well ahead of the detection when changing subjects.
   fn measure(self, p: &TrackedPerson, yaw: f64, pitch: f64) -> (f64, f64) {
     let view = Panorama::rotation(yaw, pitch, self.roll).inverse();
-    let mut top = f64::INFINITY;
-    let mut bottom = f64::NEG_INFINITY;
-    let mut reach = 0_f64;
-    for dx in [-0.5, 0., 0.5] {
-      for dy in [-0.5, 0.5] {
-        let Some([x, y]) = Panorama::project(
-          view,
-          p.yaw + dx * p.width,
-          (p.pitch + dy * p.height).clamp(-90., 90.),
-        ) else {
-          let wide = tangent(self.config.max_fov);
-          return (wide, wide);
-        };
-        let y = y * self.aspect;
-        top = top.min(y);
-        bottom = bottom.max(y);
-        reach = reach.max(x.abs()).max(y.abs());
-      }
-    }
+    let Some(bounds) = p.projected_bounds(view, self.aspect) else {
+      let wide = tangent(self.config.max_fov);
+      return (wide, wide);
+    };
+    let [_, top, _, bottom] = bounds;
+    let reach = bounds.into_iter().map(f64::abs).fold(0., f64::max);
     // The plane coordinates are in half-widths at unit focal length.
     let height = 0.5 * (bottom - top);
     (height / self.config.target_height, reach / EDGE)

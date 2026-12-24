@@ -84,6 +84,35 @@ Give the direct agent a new MP4 output and the same working file and folder conn
 {"op":"export","from":{"kind":"working","token":"TOKEN"},"sequence":"cut"}
 ```
 
+## Plan an editable panorama camera
+
+Use `plan_panorama` on a shot of a panorama or its trim. This read works offline and on the live connection, including an optional revision UUID. It converts a few framing choices into ordinary camera and motion edits. There is no need to open the media or follow the person during playback.
+
+Suppose the four-second shot below has a person numbered 3 in the recording's analysis. Start with room on their left. Anticipate the turn by 200 ms, let them go through the left edge, and then look down the run.
+
+```json
+{
+  "op":"plan_panorama","id":"pass-by",
+  "keys":[
+    {"at":{"ticks":0,"scale":1},"aim":{"kind":"person","person":3,"anchor":[0.68,0.45],"target_height":0.28}},
+    {"at":{"ticks":1,"scale":1},"aim":{"kind":"person","person":3,"sample_at":{"ticks":6,"scale":5},"anchor":[0.48,0.47],"horizontal_fov":62}},
+    {"at":{"ticks":5,"scale":2},"aim":{"kind":"hold"}},
+    {"at":{"ticks":4,"scale":1},"aim":{"kind":"angle","yaw":90,"pitch":-6,"horizontal_fov":84}}
+  ]
+}
+```
+
+Times are relative to the shot. Each key needs a strictly later `at` than its predecessor. The first and last poses extend to the shot boundaries. A key may sit on the end boundary. Observations must be inside the shot, so a terminal person key needs an earlier `sample_at`. The planner resolves both times through the speed map, shot offset and clip trim.
+
+- **Person** uses the center bearing of the measured box, independent of the smoothed preview direction. The two normalized `anchor` coordinates start at the top left and default to the image center. Choose either a horizontal field of view in degrees from 1 to 170 or a `target_height` above zero and at most one. Height is the projected vertical span of the angular box divided by the taking height. Wide views can give two solutions near a corner. The planner looks for the narrower one first. Clipping the box at the frame edge would change the reading, so the returned bounds can extend outside the frame.
+- Set `sample_at` later than the key to anticipate motion, earlier to lag. The desired placement applies to the sampled bearing. The person in the current picture can be elsewhere. A missing or hidden person returns an error. Use an angle or hold during a loss.
+- **Angle** sets a locked `yaw`, `pitch` from −90 to 90 and `horizontal_fov`. Both angle and person allow `roll` in degrees, defaulting to zero. Yaw and roll take the shorter route through a wrap. Add intermediate keys for a longer turn.
+- **Hold** repeats the entire preceding angle and lens at this time. A key's optional `easing` controls the interval that follows. The default is `monotone`. The separate `"easing":"hold"` keeps the outgoing value until an abrupt change at the next key.
+
+Inspect `data.keys`, including `source_at`, the calculated angles and the optional `subject`. Its `observed_at` is on the recording clock. Connected tracks resolve to their first number. The positions describe the measured box at that time. They cannot account for occlusion by another person or artwork. The lens stays independent of later tracking edits.
+
+Check `releases_follow` and `replaces_motion`. Applying the proposal replaces the shot's framing with a locked lens, keeps the stitch mode and base field of view, and detaches any previous camera animation. A shared animation remains available to other shots. A fixed angle needs no motion. Copy the returned `edits` array into one `apply` request using the working token from before planning. An unchanged plan has an empty array. For a historical query, review differences against the live shot and plan again on the intended working copy before applying. Inspect `camera_keys` and `frame` or [compare the new angle with a temporary lock](#compare-a-temporary-angle-with-the-cut).
+
 ## Follow a person
 
 A tracking pass is optional and belongs to one original. Analyze the untrimmed source with the direct agent. This runs locally on the media host and can take longer than playback. It leaves the project and the open viewer untouched. The full recording is the default. Supply an optional `span` in recording time for a shorter pass.

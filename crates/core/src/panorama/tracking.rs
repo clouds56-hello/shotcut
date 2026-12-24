@@ -82,6 +82,35 @@ pub struct TrackedPerson {
   pub visible: bool,
 }
 
+impl TrackedPerson {
+  /// Horizontal and vertical extent in the unit focal plane, with the
+  /// taking gate's aspect applied to the vertical coordinate.
+  pub(crate) fn projected_bounds(
+    &self,
+    view: euclid::default::Rotation3D<f64>,
+    aspect: f64,
+  ) -> Option<[f64; 4]> {
+    let mut left = f64::INFINITY;
+    let mut top = f64::INFINITY;
+    let mut right = f64::NEG_INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    for dx in [-0.5, 0., 0.5] {
+      for dy in [-0.5, 0.5] {
+        let [x, y] = Panorama::project(
+          view,
+          self.yaw + dx * self.width,
+          (self.pitch + dy * self.height).clamp(-90., 90.),
+        )?;
+        left = left.min(x);
+        right = right.max(x);
+        top = top.min(y * aspect);
+        bottom = bottom.max(y * aspect);
+      }
+    }
+    Some([left, top, right, bottom])
+  }
+}
+
 impl MediaKind {
   pub fn panorama_tracking(&self) -> Option<&PanoramaTracking> {
     match self {

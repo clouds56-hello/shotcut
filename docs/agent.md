@@ -71,6 +71,7 @@ Each group is sorted. Discovery only reads the compiled protocol. Operations tha
 | `occurrences` | `id` | All sequence placements, occupied time ranges, layer paths and source offsets for the object |
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
 | `camera_keys` | shot `id`, optional `revision` | Shot-local camera times, authored times and grouped properties, including terminal keys |
+| `plan_panorama` | shot `id`, `keys`, optional `revision` | [Prepare editable panorama camera keys](panorama.md#plan-an-editable-panorama-camera) from subject positions, angles and holds |
 | `framing_ranges` | `id`, optional `first_frame`, `frames` and `revision` | Find intervals where a recorded guide extends past the authored frame |
 | `shot_framing_at` | `id`, `at` and optional `revision` | Compare the authored and suggested lenses on the same retimed shot input |
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
@@ -94,7 +95,7 @@ Search terms are case insensitive and Unicode normalized. Each word must occur i
 
 Search lists direct name and ID matches before metadata, time notes and scene references. A scene can match the ID or display name of a layer input. All words which require a layer must resolve to one layer. Inspect the optional `matched` field for a light or layer. In Blue hour, `3d gable` returns the mesh and then the lodge. Open the latter at the indicated scene time with `{"op":"select_source","id":"house","layer":"gable","at":{"ticks":0,"scale":1}}`. The layer opens in the inspector while the sequence remains parked.
 
-Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `describe_shots`, `pose`, `layer_controls`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
+Add a `revision` UUID to `state`, `object`, `uses`, `occurrences`, `input_timing`, `plan_panorama`, `shot_framing_at`, `framing_ranges`, `locate_source`, `cuts`, `describe_shots`, `pose`, `layer_controls`, `motion_path`, `frame`, `color_at` or `picture` for a read-only historical query. Choose the project with `--project` and the working file with `--working`. Detached editing requires only the working file. Checkout and publication require both. See [file semantics](history.md).
 
 Each `occurrences` row includes an `input_window` on the requested source clock. The window has `start`, `end` and `includes_end`. Ordinary intervals exclude their end. A final hold can include it, and a freeze can reduce the whole use to one instant. Untimed inputs and routes outside the playable input clock have a null window. Disabled routes retain this information. The original `span` stays on the sequence clock.
 

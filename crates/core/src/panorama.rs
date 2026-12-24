@@ -7,7 +7,9 @@ use euclid::{
 };
 use serde::{Deserialize, Serialize};
 
+mod composition;
 mod tracking;
+pub use composition::*;
 pub use tracking::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
