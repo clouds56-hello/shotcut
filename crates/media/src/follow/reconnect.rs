@@ -124,24 +124,34 @@ pub fn reconnect_panorama(
 // and abrupt changes of position separate independent camera moves.
 fn refit(frames: &mut [FollowFrame], numbers: &[u32]) {
   let mut hits = Vec::new();
+  let mut previous: Option<(usize, TrackedPerson)> = None;
   for (i, f) in frames.iter().enumerate() {
     if let Some(j) = f
       .people
       .iter()
       .position(|p| p.visible && numbers.contains(&p.id))
     {
-      hits.push((i, j, f.at.as_seconds(), f.people[j]));
+      let body = f.people[j];
+      let connected = previous.is_some_and(|(start, prev)| {
+        i == start + 1
+          || prev.can_fit_gap(
+            &body,
+            i - start - 1,
+            f.at.as_seconds() - frames[start].at.as_seconds(),
+          )
+          || prev.can_cross_behind(&body, &frames[start..=i])
+      });
+      hits.push((i, j, connected, body));
+      previous = Some((i, body));
     }
   }
-  for run in
-    hits.chunk_by(|&(i, _, t, a), &(j, _, u, b)| j == i + 1 || a.can_fit_gap(&b, j - i - 1, u - t))
-  {
+  for run in hits.chunk_by(|_, &(_, _, connected, _)| connected) {
     if run.len() < 2 {
       continue;
     }
     let first = run[0].0;
     let last = run[run.len() - 1].0;
-    let step = frames[first + 1].at.as_seconds() - run[0].2;
+    let step = frames[first + 1].at.as_seconds() - frames[first].at.as_seconds();
     if !(0.001..=1.).contains(&step)
       || frames[first..=last]
         .windows(2)
@@ -252,6 +262,32 @@ mod tests {
       let step = pair[1].people[1].aim_yaw - pair[0].people[1].aim_yaw;
       assert!(step > 0. && step < 1.2);
     }
+  }
+
+  #[test]
+  fn a_measured_obstruction_joins_both_camera_fits_and_preserves_the_missing_boxes() {
+    let mut frames = tracking().frames.to_vec();
+    for (i, f) in frames.iter_mut().enumerate() {
+      let a = 174. + i as f64;
+      let p = &mut f.people[1];
+      p.yaw = a;
+      p.aim_yaw = a;
+      let cover = &mut f.people[0];
+      cover.yaw = a;
+      cover.height = 20.;
+      if (3..=5).contains(&i) {
+        f.people.pop();
+      }
+    }
+    let mid = frames[3..=5].to_vec();
+    let mut open = frames.clone();
+    open[4].people[0].yaw = -115.;
+    refit(&mut frames, &[7, 22]);
+    refit(&mut open, &[7, 22]);
+    assert_eq!(frames[3..=5], mid);
+    let turn = |f: &[FollowFrame]| f[6].people[1].aim_yaw - f[2].people[1].aim_yaw;
+    assert!((turn(&frames) - 4.).abs() < 0.2);
+    assert!(turn(&open) > turn(&frames) + 0.8);
   }
 
   #[test]

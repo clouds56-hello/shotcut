@@ -4,6 +4,10 @@
 use super::{FollowFrame, PanoramaTracking, TrackedPerson};
 use crate::{Easing, Key, Time};
 
+// Limit all searches, including the keys used for adjacent tangents.
+const MAX_COVERED: usize = 4;
+const SIGHTING_DISTANCE: usize = MAX_COVERED + 1;
+
 #[derive(Clone, Copy)]
 struct Aim {
   at: Time,
@@ -70,6 +74,54 @@ impl TrackedPerson {
       && turn(self.yaw, next.yaw).hypot(next.pitch - self.pitch) <= turn_limit(seconds)
   }
 
+  /// Three or four missed observations require a single larger person
+  /// covering the expected position at every missing time. The frames
+  /// include both sightings. A missing box never becomes selectable.
+  pub fn can_cross_behind(&self, next: &Self, frames: &[FollowFrame]) -> bool {
+    let [left, middle @ .., right] = frames else {
+      return false;
+    };
+    let seconds = right.at.interval_seconds(left.at);
+    if !(3..=MAX_COVERED).contains(&middle.len())
+      || !self.visible
+      || !next.visible
+      || seconds <= 0.
+      || seconds > 1.05
+    {
+      return false;
+    }
+    let angle = turn(self.yaw, next.yaw);
+    let limit = (15. * seconds).min(12.);
+    if angle.hypot(next.pitch - self.pitch) > limit
+      || turn(self.aim_yaw, next.aim_yaw).hypot(next.aim_pitch - self.aim_pitch) > limit
+    {
+      return false;
+    }
+    let mut covering = None;
+    for f in middle {
+      let t = f.at.interval_seconds(left.at) / seconds;
+      let yaw = self.yaw + t * angle;
+      let pitch = self.pitch + t * (next.pitch - self.pitch);
+      let height = self.height + t * (next.height - self.height);
+      let mut candidates = f.people.iter().filter(|p| {
+        p.visible
+          && p.id != self.id
+          && p.id != next.id
+          && p.height >= height * 1.15
+          && turn(p.yaw, yaw).abs() <= p.width * 0.5
+          && (p.pitch - pitch).abs() <= p.height * 0.5
+      });
+      let Some(person) = candidates.next() else {
+        return false;
+      };
+      if candidates.next().is_some() || covering.is_some_and(|id| id != person.id) {
+        return false;
+      }
+      covering = Some(person.id);
+    }
+    true
+  }
+
   /// Playback must also check the actual camera directions. An authored
   /// or independently fitted pair of endpoints could contain a jump.
   pub fn can_bridge_gap(&self, next: &Self, missed: usize, seconds: f64) -> bool {
@@ -88,7 +140,7 @@ impl Sighting {
     }
   }
 
-  fn connects(self, next: Self) -> bool {
+  fn connects(self, next: Self, track: &PanoramaTracking) -> bool {
     if next.index == self.index + 1 {
       return true;
     }
@@ -96,7 +148,9 @@ impl Sighting {
       &next.body,
       next.index - self.index - 1,
       next.at.interval_seconds(self.at),
-    )
+    ) || self
+      .body
+      .can_cross_behind(&next.body, &track.frames[self.index..=next.index])
   }
 }
 
@@ -114,11 +168,14 @@ fn follow(track: &PanoramaTracking, next: usize, pose: &mut FollowFrame, a: Sigh
       body,
     })
   };
-  // At most two absent samples, even on a denser observation grid.
-  let before = |i: usize| (i.saturating_sub(3)..i).rev().find_map(sighting);
-  let after = |i: usize| (i..i + 3).find_map(sighting);
+  let before = |i: usize| {
+    (i.saturating_sub(SIGHTING_DISTANCE)..i)
+      .rev()
+      .find_map(sighting)
+  };
+  let after = |i: usize| (i..i + SIGHTING_DISTANCE).find_map(sighting);
   let Some(b) = after(a.index + 1) else { return };
-  if b.index < next || !a.connects(b) {
+  if b.index < next || !a.connects(b, track) {
     return;
   }
   let gap = a.index + 1 < b.index;
@@ -126,11 +183,13 @@ fn follow(track: &PanoramaTracking, next: usize, pose: &mut FollowFrame, a: Sigh
     return;
   }
   let points = [
-    before(a.index).filter(|p| p.connects(a)).map(Sighting::aim),
+    before(a.index)
+      .filter(|p| p.connects(a, track))
+      .map(Sighting::aim),
     Some(a.aim()),
     Some(b.aim()),
     after(b.index + 1)
-      .filter(|p| b.connects(*p))
+      .filter(|p| b.connects(*p, track))
       .map(Sighting::aim),
   ];
   let (yaw, pitch) = curve(points, pose.at, track.easing);
@@ -172,7 +231,7 @@ pub(super) fn interpolate(track: &PanoramaTracking, next: usize, pose: &mut Foll
   }
   // Only identities observed on the left can span this instant. A stored
   // release or another skier behind the same part of the image cannot.
-  for index in next.saturating_sub(3)..next {
+  for index in next.saturating_sub(SIGHTING_DISTANCE)..next {
     let frame = &track.frames[index];
     if frame.at == pose.at {
       continue;

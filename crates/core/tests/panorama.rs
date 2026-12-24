@@ -565,6 +565,108 @@ fn a_crossing_moves_the_lock_through_the_seam_without_a_target_under_the_pointer
   Ok(())
 }
 
+fn behind_one_skier(missing: usize) -> PanoramaTracking {
+  let mut pass = crossing();
+  let template = pass.frames[0].clone();
+  let end = missing + 1;
+  let mut frames = vec![];
+  for i in 0..=end {
+    let yaw = 178. + 4. * i as f64 / end as f64;
+    let mut f = template.clone();
+    f.at = Time::millis(i as u64 * 200);
+    let back = f.people.pop().unwrap();
+    let front = &mut f.people[0];
+    front.width = 5.;
+    front.height = 12.;
+    front.yaw = yaw - 360.;
+    front.pitch = back.pitch;
+    if i == 0 || i == end {
+      let x = if i == 0 { yaw } else { yaw - 360. };
+      f.people.push(TrackedPerson {
+        id: if i == 0 { 7 } else { 23 },
+        yaw: x,
+        aim_yaw: x,
+        height: 6.,
+        width: 2.,
+        ..back
+      });
+    }
+    frames.push(f);
+  }
+  pass.frames = frames.into();
+  pass
+}
+
+#[test]
+fn a_continuous_foreground_crossing_extends_the_move_without_a_pick() -> Result<(), Error> {
+  let lock = Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(PanoramaFollow::Person(23)));
+  for missed in [3, 4] {
+    let pass = behind_one_skier(missed);
+    let project = setup().edit(&[set_tracking(Some(pass.clone()))])?;
+    let end = (missed as u64 + 1) * 200;
+    let mut last = 178.;
+    for ms in (0..=end).step_by(20) {
+      let at = Time::millis(ms);
+      let picture = project.source_picture(&id("pair"), at)?;
+      let sample = picture.content.panorama_frame().unwrap();
+      let lens = project.panorama_view(lock, &picture.content)?;
+      let yaw = lens.yaw.rem_euclid(360.);
+      assert!(yaw >= last && yaw - last < 0.2);
+      last = yaw;
+      if (100..end - 100).contains(&ms) {
+        let visible: Vec<_> = sample
+          .people
+          .iter()
+          .filter(|p| p.visible)
+          .map(|p| p.id)
+          .collect();
+        assert_eq!(visible, [3]);
+        assert!(sample.people.iter().any(|p| p.id == 7 && !p.visible));
+        assert_eq!(sample.leader, Some(3));
+      }
+    }
+    assert_eq!(last, 182.);
+    for t in [end - 50, 1, end / 2] {
+      let at = Time::millis(t);
+      let picture = project.source_picture(&id("pair"), at)?;
+      assert_eq!(
+        Some(project.panorama_view(lock, &picture.content)?),
+        pass.camera_at(lock, at)
+      );
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn a_long_or_ambiguous_crossing_must_hold_the_last_verified_aim() {
+  let lock = Camera::default()
+    .for_panorama(false)
+    .with_follow(Some(PanoramaFollow::Person(7)));
+  for case in 0..10 {
+    let mut pass = behind_one_skier(if case == 0 { 5 } else { 3 });
+    let f = std::sync::Arc::make_mut(&mut pass.frames);
+    let p = f[2].people[0];
+    match case {
+      0 => (),
+      1 => f[2].people[0].visible = false,
+      2 => f[2].people[0].id = 18,
+      3 => f[2].people[0].height = 4.,
+      4 => f[2].people[0].yaw += 9.,
+      5 => f[2].people[0].pitch -= 15.,
+      6 => f[2].people.push(TrackedPerson { id: 12, ..p }),
+      7 => f[4].people[1].aim_yaw += 30.,
+      8 => f[4].at = Time::millis(1300),
+      _ => f[4].people[1].yaw += 30.,
+    }
+    let at = Time::millis(400);
+    assert_eq!(pass.camera_at(lock, at).unwrap().yaw, 178., "case {case}");
+    assert!(!pass.sample(at).unwrap().people.iter().any(|p| p.id == 7));
+  }
+}
+
 #[test]
 fn disconnected_or_unreliable_sightings_hold_the_lock() {
   let lock = Camera::default()
