@@ -1385,6 +1385,7 @@ impl Review {
       "can_compare_panorama":p.can_compare_panorama(m),
       "panorama_reference":m.panorama_pair().then(|| p.shown_optics(true)),
       "panorama_targets":p.shown_targets(m),
+      "panorama_framing":p.shown_panorama_framing(m),
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),

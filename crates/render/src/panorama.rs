@@ -151,13 +151,24 @@ impl Capture {
 /// that the reviewer sees. In particular, body mode includes the pole's
 /// roll. The returned coordinates are normalized to the whole surface,
 /// including any bars around a fitted shot.
+#[derive(Clone, Copy, Debug)]
 pub struct PanoramaGate {
   direction: R,
+  gate: review_core::Size,
+  fov: f64,
   focal: [f64; 2],
   pub half_extent: [f32; 2],
 }
 
 impl PanoramaGate {
+  /// Report size in the fitted picture even on a letterboxed surface.
+  pub fn framing(
+    &self,
+    person: Option<&review_core::TrackedPerson>,
+  ) -> review_core::SubjectFraming {
+    review_core::SubjectFraming::measure(person, self.direction, self.gate, self.fov)
+  }
+
   pub fn project(&self, yaw: f64, pitch: f64) -> Option<[f32; 2]> {
     let plane = Panorama::project(self.direction, yaw, pitch)?;
     Some(std::array::from_fn(|k| {
@@ -184,6 +195,8 @@ impl crate::Rendered {
       0.5 * f64::from(gate.width) * cam.zoom / (view.horizontal_fov.to_radians() * 0.5).tan();
     Some(PanoramaGate {
       direction: locked.then(&lens.inverse()),
+      gate,
+      fov: view.fov_at(cam.zoom),
       focal: [
         focal / f64::from(self.size.width),
         focal / f64::from(self.size.height),

@@ -78,11 +78,24 @@ fn prepare_a_panorama_move_without_opening_the_recording_or_changing_the_cut() -
   assert_eq!(files()?, before);
 
   let frame = |at| ask(&session, json!({"op":"frame","sequence":"run","at":at}));
+  let measurement = json!({"op":"panorama_framing","id":"pan","person":8,"times":[t(0),t(1)]});
+  let saved = ask(&session, measurement.clone())?;
   let previous = frame(t(1))?;
   let changed = ask(
     &session,
     json!({"op":"apply","token":published["token"],"edits":proposal["edits"]}),
   )?;
+  let files_before_read = files()?;
+  let now = ask(&session, measurement.clone())?;
+  assert_eq!(now["source"], "hill");
+  assert_eq!(now["samples"][0]["source_at"], json!(t(1)));
+  assert_eq!(now["samples"][0]["framing"]["state"], "inside");
+  assert!((now["samples"][0]["framing"]["height"].as_f64().unwrap() - 0.24).abs() < 1e-7);
+  assert_ne!(saved, now);
+  let mut historical = measurement;
+  historical["revision"] = published["base"].clone();
+  assert_eq!(ask(&session, historical)?, saved);
+  assert_eq!(files()?, files_before_read);
   let applied = frame(t(1))?;
   assert_ne!(previous["picture"]["camera"], applied["picture"]["camera"]);
   assert_eq!(

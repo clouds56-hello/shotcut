@@ -292,6 +292,12 @@ pub enum Request {
     frames: Option<u16>,
     revision: Option<Uuid>,
   },
+  PanoramaFraming {
+    id: Id,
+    person: u32,
+    times: Vec<Time>,
+    revision: Option<Uuid>,
+  },
   PlanPanorama {
     id: Id,
     keys: Vec<review_core::PanoramaKey>,
@@ -819,6 +825,16 @@ impl Session {
         first_frame,
         frames.unwrap_or(4096),
       )?),
+      PanoramaFraming {
+        id,
+        person,
+        times,
+        revision,
+      } => value(
+        self
+          .snapshot(revision)?
+          .panorama_framing(&id, person, &times)?,
+      ),
       PlanPanorama { id, keys, revision } => {
         value(self.snapshot(revision)?.plan_panorama(&id, &keys)?)
       }

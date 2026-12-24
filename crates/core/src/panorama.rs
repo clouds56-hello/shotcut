@@ -8,8 +8,10 @@ use euclid::{
 use serde::{Deserialize, Serialize};
 
 mod composition;
+mod measure;
 mod tracking;
 pub use composition::*;
+pub use measure::*;
 pub use tracking::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,10 +275,14 @@ impl Panorama {
   /// Project a locked bearing into a unit focal plane. A direction on
   /// or beyond the tangent plane has no finite image in front of us.
   pub fn project(view: Rotation3D<f64>, yaw: f64, pitch: f64) -> Option<[f64; 2]> {
+    let ray = Self::ray(view, yaw, pitch);
+    (ray.x > 1e-6).then(|| [ray.y / ray.x, ray.z / ray.x])
+  }
+
+  fn ray(view: Rotation3D<f64>, yaw: f64, pitch: f64) -> Vector3D<f64> {
     let (sy, cy) = yaw.to_radians().sin_cos();
     let (sp, cp) = pitch.to_radians().sin_cos();
-    let ray = view.transform_vector3d(Vector3D::new(cy * cp, sy * cp, -sp));
-    (ray.x > 1e-6).then(|| [ray.y / ray.x, ray.z / ray.x])
+    view.transform_vector3d(Vector3D::new(cy * cp, sy * cp, -sp))
   }
 
   pub fn fov_at(self, zoom: f64) -> f64 {

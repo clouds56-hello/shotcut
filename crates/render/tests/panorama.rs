@@ -267,6 +267,37 @@ fn a_person_projects_back_through_roll_body_pose_and_fitted_bars() -> Result<()>
     let gate = rendered.panorama_gate(&picture).unwrap();
     assert_eq!(gate.half_extent[0], 0.5);
     assert!(gate.half_extent[1] < 0.3);
+    let person = TrackedPerson {
+      id: 1,
+      yaw: subject[0],
+      pitch: subject[1],
+      width: 5.,
+      height: 8.,
+      aim_yaw: 0.,
+      aim_pitch: 0.,
+      visible: true,
+    };
+    let projection = gate.framing(Some(&person));
+    if subject == [180., 0.] {
+      assert_eq!(projection, SubjectFraming::Outside)
+    } else if subject == [45., 0.] {
+      assert!(matches!(projection, SubjectFraming::Clipped { .. }))
+    } else {
+      let SubjectFraming::Inside { height, .. } = projection else {
+        panic!("expected a complete box at {subject:?}")
+      };
+      let mut top = f32::INFINITY;
+      let mut bottom = f32::NEG_INFINITY;
+      for dx in [-2.5, 0., 2.5] {
+        for dy in [-4., 4.] {
+          let y = gate.project(person.yaw + dx, person.pitch + dy).unwrap()[1];
+          top = top.min(y);
+          bottom = bottom.max(y);
+        }
+      }
+      let visible_height = (bottom - top) / (2. * gate.half_extent[1]);
+      assert!((height - f64::from(visible_height)).abs() < 1e-6);
+    }
     Ok(gate.project(subject[0], subject[1]))
   };
   let check = |p: Option<[f32; 2]>, expected: [f32; 2]| {
@@ -283,6 +314,7 @@ fn a_person_projects_back_through_roll_body_pose_and_fitted_bars() -> Result<()>
     [0.5, 0.5],
   );
   check(point(Horizon::Body, 0., 0., 0., [90., 0.])?, [0.5, 0.5]);
+  check(point(Horizon::Level, 0., 0., 0., [90., 0.])?, [0.5, 0.5]);
   check(point(Horizon::Locked, 0., 0., 0., [45., 0.])?, [1., 0.5]);
   check(
     point(Horizon::Locked, 0., 0., 90., [20., 0.])?,

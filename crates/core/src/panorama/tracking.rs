@@ -83,6 +83,17 @@ pub struct TrackedPerson {
 }
 
 impl TrackedPerson {
+  pub(super) fn contour(&self) -> impl Iterator<Item = [f64; 2]> {
+    [-0.5, 0., 0.5].into_iter().flat_map(move |dx| {
+      [-0.5, 0.5].map(|dy| {
+        [
+          self.yaw + dx * self.width,
+          (self.pitch + dy * self.height).clamp(-90., 90.),
+        ]
+      })
+    })
+  }
+
   /// Horizontal and vertical extent in the unit focal plane, with the
   /// taking gate's aspect applied to the vertical coordinate.
   pub(crate) fn projected_bounds(
@@ -94,18 +105,12 @@ impl TrackedPerson {
     let mut top = f64::INFINITY;
     let mut right = f64::NEG_INFINITY;
     let mut bottom = f64::NEG_INFINITY;
-    for dx in [-0.5, 0., 0.5] {
-      for dy in [-0.5, 0.5] {
-        let [x, y] = Panorama::project(
-          view,
-          self.yaw + dx * self.width,
-          (self.pitch + dy * self.height).clamp(-90., 90.),
-        )?;
-        left = left.min(x);
-        right = right.max(x);
-        top = top.min(y * aspect);
-        bottom = bottom.max(y * aspect);
-      }
+    for [yaw, pitch] in self.contour() {
+      let [x, y] = Panorama::project(view, yaw, pitch)?;
+      left = left.min(x);
+      right = right.max(x);
+      top = top.min(y * aspect);
+      bottom = bottom.max(y * aspect);
     }
     Some([left, top, right, bottom])
   }

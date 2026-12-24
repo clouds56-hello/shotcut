@@ -110,6 +110,20 @@ impl Preview {
       .then_some(lens)
   }
 
+  pub(crate) fn shown_panorama_framing(&self, m: &Model) -> Option<super::follow::FramingPair> {
+    if !m.panorama_pair() {
+      return None;
+    }
+    let b = self.shown_inspection(m)?;
+    let a = self.shown_optics(true).iter().find(|a| {
+      a.placement == b.placement
+        && a.shot == b.shot
+        && a.at == b.at
+        && a.camera.panorama().is_some()
+    })?;
+    b.targets.as_deref()?.compare(a.targets.as_deref())
+  }
+
   pub(crate) fn can_compare_panorama(&self, m: &Model) -> bool {
     m.reference.is_none()
       && self.shown_inspection(m).is_some_and(|lens| {

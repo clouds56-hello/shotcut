@@ -684,6 +684,38 @@ fn a_crossing_moves_the_lock_through_the_seam_without_a_target_under_the_pointer
   Ok(())
 }
 
+#[test]
+fn a_gap_a_lost_subject_and_an_unanalyzed_instant_are_distinct() -> Result<(), Error> {
+  let mut pass = crossing();
+  let mut frames = pass.frames.to_vec();
+  for frame in &mut frames {
+    frame.at = frame.at.sample_plus(Time::seconds(3))?;
+  }
+  let mut lost = frames[2].clone();
+  lost.at = Time::millis(4200);
+  lost.people.retain(|p| p.id == 3);
+  frames.push(lost);
+  pass.frames = frames.into();
+  pass.span = Span {
+    start: Time::seconds(3),
+    duration: Time::millis(1500),
+  };
+  let project = setup().edit(&[set_tracking(Some(pass))])?;
+  let times = [100, 600, 750, 0].map(Time::millis);
+  let check = project.panorama_framing(&id("look"), 23, &times)?;
+  assert_eq!(check.source, id("pair"));
+  assert_eq!(check.person, 7);
+  assert_eq!(check.samples[0].source_at, Time::millis(3200));
+  assert_eq!(check.samples[0].framing, SubjectFraming::Gap);
+  assert_eq!(check.samples[1].framing, SubjectFraming::Lost);
+  assert_eq!(check.samples[2].framing, SubjectFraming::Untracked);
+  assert!(!matches!(
+    check.samples[3].framing,
+    SubjectFraming::Lost | SubjectFraming::Gap | SubjectFraming::Untracked
+  ));
+  Ok(())
+}
+
 fn behind_one_skier(missing: usize) -> PanoramaTracking {
   let mut pass = crossing();
   let template = pass.frames[0].clone();

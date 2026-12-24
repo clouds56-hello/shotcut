@@ -113,6 +113,14 @@ fn compose_measured_bearings_and_apparent_size_in_the_taking_gate() {
           (l.min(y), r.max(y))
         });
       close(max - min, 0.33);
+      let report = applied.panorama_framing(&id("pan"), 9, &[at]).unwrap();
+      let SubjectFraming::Inside { height, bounds } = report.samples[0].framing else {
+        panic!("expected the requested composition")
+      };
+      close(height, subject.height);
+      for (a, b) in bounds.into_iter().zip(subject.bounds) {
+        close(a, b)
+      }
       assert_eq!(p.picture(&id("pan"), at).unwrap().camera, before.camera);
     }
   }
@@ -179,6 +187,105 @@ fn anticipate_a_turn_across_the_seam_then_release_the_subject() {
       .motion
       .is_none()
   );
+}
+
+#[test]
+fn inspection_uses_the_real_sample_even_when_the_camera_is_anticipating_a_turn() {
+  let base = setup(1920, 1080);
+  let t = Time::seconds;
+  let keys = json!([
+    {"at":t(0),"aim":{"kind":"person","person":4,"sample_at":t(3),"target_height":0.35}},
+    {"at":t(4),"aim":{"kind":"hold"}}
+  ]);
+  let planned = plan(&base, keys);
+  let p = base.edit(&planned.edits).unwrap();
+  let shot = id("pan");
+  let result = p
+    .panorama_framing(&shot, 9, &[t(3), t(0), t(2), t(1), t(3)])
+    .unwrap();
+  assert_eq!(result.person, 4);
+  assert_eq!(result.source, id("sphere"));
+  let samples = &result.samples;
+  assert_eq!(samples[0].at, t(3));
+  assert_eq!(samples[0].source_at, Time::millis(6500));
+  let SubjectFraming::Inside { height, .. } = samples[0].framing else {
+    panic!("full subject at observation time")
+  };
+  close(height, 0.35);
+  assert_eq!(samples[1].source_at, t(3));
+  assert_ne!(samples[1].framing, samples[0].framing);
+  assert_eq!(samples[0].framing, samples[4].framing);
+  assert_eq!(samples[2].source_at, t(5));
+  assert_eq!(samples[2].framing, samples[3].framing);
+
+  for (person, times) in [
+    (4, vec![]),
+    (4, vec![t(4)]),
+    (1, vec![t(0)]),
+    (4, vec![t(0); 4097]),
+  ] {
+    assert!(p.panorama_framing(&shot, person, &times).is_err());
+  }
+  assert!(p.panorama_framing(&id("film"), 4, &[t(1)]).is_err());
+  for horizon in [Horizon::Body, Horizon::Level] {
+    let mut camera = p.shot(&shot).unwrap().camera;
+    let Projection::Panorama(ref mut lens) = camera.projection else {
+      unreachable!()
+    };
+    lens.horizon = horizon;
+    let q = p
+      .edit(&[Edit::SetCamera {
+        id: shot.clone(),
+        camera,
+      }])
+      .unwrap();
+    assert!(q.panorama_framing(&shot, 4, &[t(1)]).is_err());
+  }
+}
+
+#[test]
+fn a_clipped_or_hidden_body_cannot_report_a_smaller_apparent_height() {
+  let body = TrackedPerson {
+    id: 1,
+    yaw: 0.,
+    pitch: 0.,
+    aim_yaw: 0.,
+    aim_pitch: 0.,
+    width: 12.,
+    height: 14.,
+    visible: true,
+  };
+  let measure = |yaw, visible, fov| {
+    SubjectFraming::measure(
+      Some(&TrackedPerson {
+        yaw,
+        visible,
+        ..body
+      }),
+      Panorama::rotation(0., 0., 0.),
+      Panorama::GATE,
+      fov,
+    )
+  };
+  assert!(matches!(
+    measure(0., true, 90.),
+    SubjectFraming::Inside { .. }
+  ));
+  for sign in [-1., 1.] {
+    assert!(matches!(
+      measure(sign * 42., true, 90.),
+      SubjectFraming::Clipped { bounds: Some(_) }
+    ));
+    assert_eq!(measure(sign * 55., true, 90.), SubjectFraming::Outside);
+    assert_eq!(measure(sign * 90., true, 90.), SubjectFraming::Outside);
+    assert!(matches!(
+      measure(sign * 88., true, 170.),
+      SubjectFraming::Clipped { bounds: None }
+    ));
+    assert_eq!(measure(sign * 177., true, 90.), SubjectFraming::Outside);
+  }
+  assert_eq!(measure(0., false, 90.), SubjectFraming::Gap);
+  assert_eq!(measure(180., false, 90.), SubjectFraming::Gap);
 }
 
 #[test]

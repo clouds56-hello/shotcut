@@ -23,6 +23,19 @@ Pick a person or drag the picture, then click the split-screen icon next to Rese
 
 Click the icon again to keep inspecting in one pane. Double-click the picture on B or press Reset to leave the inspection and see the saved camera in one pane. The Inspector's **Compare original** uses the source camera on A. Finish an existing comparison before starting another.
 
+With a person selected on B, both captions measure that same person. The percentage beside the person icon estimates the full tracked box's height in the picture. The camera icon reads lens zoom. Display magnification and bars around a fitted picture do not affect the percentage. These are framing estimates. A box may include space around a skier or pass behind someone else.
+
+| Caption | Reading |
+| --- | --- |
+| 23% | The whole box is in frame and occupies about 23% of the picture height |
+| Edge | Part of the box crosses the picture boundary |
+| Out | The tracked person is outside this angle |
+| Gap | The preview is bridging a short interval between sightings |
+| Lost | There is no reliable observation of this person and a personal lock holds its last direction |
+| N/A | This instant is outside the analyzed recording interval |
+
+The labels describe the displayed pair, including when a seek is still pending. In `view.panorama_framing`, read `source`, `source_at`, `person` and the two measurements `a` and `b`. Without a selected subject on a matching inspection pair this field is null. A free look, reset or another comparison clears the reading. The [same measurement](#measure-a-move) is available for an authored shot without opening a viewer.
+
 Over the live connection, start with a temporary angle and wait for `view.can_compare_panorama`. Then send `compare_panorama`. The reference kind is `panorama_preview`. Read the displayed lenses in `panorama_reference` on A and `shown_panorama` on B. The A array can contain both contributors to a transition. Outside the inspected take, `panorama_inspecting` is false and B uses the same camera as A. Sending `compare` with a null revision keeps the angle. Sending `look_around` with a null camera also clears this comparison. Neither action writes a change.
 
 ```json
@@ -112,6 +125,18 @@ Times are relative to the shot. Each key needs a strictly later `at` than its pr
 Inspect `data.keys`, including `source_at`, the calculated angles and the optional `subject`. Its `observed_at` is on the recording clock. Connected tracks resolve to their first number. The positions describe the measured box at that time. They cannot account for occlusion by another person or artwork. The lens stays independent of later tracking edits.
 
 Check `releases_follow` and `replaces_motion`. Applying the proposal replaces the shot's framing with a locked lens, keeps the stitch mode and base field of view, and detaches any previous camera animation. A shared animation remains available to other shots. A fixed angle needs no motion. Copy the returned `edits` array into one `apply` request using the working token from before planning. An unchanged plan has an empty array. For a historical query, review differences against the live shot and plan again on the intended working copy before applying. Inspect `camera_keys` and `frame` or [compare the new angle with a temporary lock](#compare-a-temporary-angle-with-the-cut).
+
+## Measure a move
+
+After applying the proposal, use `panorama_framing` to check the actual composition between keys. For instance, inspect the subject just before, at and after an anticipated turn.
+
+```json
+{"op":"panorama_framing","id":"pass-by","person":3,"times":[{"ticks":9,"scale":10},{"ticks":1,"scale":1},{"ticks":6,"scale":5}]}
+```
+
+This read takes a shot ID, a person number from its recording and 1 to 4096 times within the half-open shot. It works on a working copy or an optional `revision`. The result includes the original `source`, the linked `person` number and `samples` in request order. Each sample gives the local `at`, original `source_at` after retiming and `framing` at the displayed instant, even if a planning key used a different `sample_at`. Only a locked horizon provides an absolute direction without opening media. For body and level angles use the displayed pair in Review.
+
+An `inside` reading has `height` as a fraction and `bounds` in left, top, right, bottom order, normalized to the picture. A `clipped` reading keeps the unclamped bounds when finite. The other states are `outside`, `gap`, `lost` and `untracked`. Only `inside` reports a height. Use these readings to find moments worth reviewing. A deliberate exit can be part of the shot.
 
 ## Follow a person
 

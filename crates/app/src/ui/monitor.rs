@@ -975,6 +975,14 @@ impl Review {
         (_, false) if m.status.dirty => self.alternatives.active_name(),
         (_, false) => m.revision_name(m.status.base),
       };
+      let subject = self.preview.shown_panorama_framing(m).filter(|_| !updating);
+      let body = subject.as_ref().map(|pair| {
+        comparison::BodyLabel::new(
+          pair.person,
+          if reference { pair.a } else { pair.b },
+          reference,
+        )
+      });
       let compact = width < 650.;
       let tag = (compact && !updating)
         .then(|| comparison::revision_tag(m, &other.source, reference))
@@ -1010,7 +1018,15 @@ impl Review {
         None => name.to_owned(),
       };
       let choice = label(&choice);
-      let title = tag.as_deref().map(label).unwrap_or_else(|| choice.clone());
+      let mut title = tag.as_deref().map(label).unwrap_or_else(|| choice.clone());
+      if let Some(pair) = &subject {
+        let narrow = pair_width.is_some_and(|w| w < 230.);
+        if reference && !narrow {
+          title = format!("{title} · #{}", pair.person);
+        } else if !reference && narrow {
+          title = format!("#{}", pair.person);
+        }
+      }
       let notice = self.solo_notice(reference).filter(|_| !updating);
       let title = if let Some(reason) = notice {
         if width < 585. {
@@ -1053,11 +1069,19 @@ impl Review {
         help.push_str("    ");
         help.push_str(&reading.help);
       }
+      if let Some(reading) = &body {
+        help.push_str("    ");
+        help.push_str(&reading.help);
+      }
       let badge = comparison::badge(&other.source, reference, compact);
+      let body = body.filter(|_| pair_width.is_some_and(|w| w >= 183.));
       let visible = lens.as_ref().filter(|value| {
+        // Use the same layout on both sides of a subject comparison.
+        // Keep the clock still as the body moves across an edge.
         !scene_caption
+          && (body.is_none() || pair_width.is_some_and(|w| w >= 312.))
           && value.fits(
-            pair_width.unwrap_or_default(),
+            pair_width.unwrap_or_default() - if body.is_some() { 54. } else { 0. },
             m.audio_pair(),
             proxy.is_some(),
             compact,
@@ -1102,6 +1126,14 @@ impl Review {
             help,
           ))
           .when_some(proxy, |row, label| row.child(label))
+          .when_some(body, |row, value| {
+            let key = if reference {
+              "monitor-subject-a"
+            } else {
+              "monitor-subject-b"
+            };
+            row.child(self.trace_control(key, value.draw(reference)))
+          })
           .when_some(visible, |row, value| row.child(reading(value)))
           .when_some(clock, |row, label| {
             let time = mono(label, SOFT, 10.5).flex_none();

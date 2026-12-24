@@ -1,7 +1,16 @@
 //! Hit regions belong to a displayed surface. The input can be a trim or
 //! a retimed placement. Never project the playhead onto an older surface.
-use review_core::{PanoramaFollow, Picture, Time};
-use review_render::{Point, Rendered};
+use review_core::{Content, Id, PanoramaFollow, Picture, SubjectFraming, Time, TrackedPerson};
+use review_render::{PanoramaGate, Point, Rendered};
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct FramingPair {
+  pub source: Id,
+  pub source_at: Time,
+  pub person: u32,
+  pub a: SubjectFraming,
+  pub b: SubjectFraming,
+}
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct PanoramaTargets {
@@ -14,6 +23,12 @@ pub(crate) struct PanoramaTargets {
   /// The lock moves between two sightings, without a selectable region.
   pub bridging_gap: bool,
   pub people: Vec<BodyRegion>,
+  #[serde(skip)]
+  source: Id,
+  #[serde(skip)]
+  gate: Option<PanoramaGate>,
+  #[serde(skip)]
+  selected_body: Option<TrackedPerson>,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -26,14 +41,21 @@ pub(crate) struct BodyRegion {
 impl PanoramaTargets {
   pub fn capture(picture: &Picture, surface: &Rendered) -> Option<Self> {
     let follow = picture.camera.panorama()?.follow;
-    let Some(sample) = picture.content.panorama_frame() else {
-      let (Some(PanoramaFollow::Person(id)), review_core::Content::Panorama { input, .. }) =
-        (follow, &picture.content)
-      else {
+    let Content::Panorama {
+      input, tracking, ..
+    } = &picture.content
+    else {
+      return None;
+    };
+    let Some(sample) = tracking.as_deref() else {
+      let Some(PanoramaFollow::Person(id)) = follow else {
         return None;
       };
       return Some(Self {
+        source: input.media.clone(),
         source_at: input.at,
+        gate: None,
+        selected_body: None,
         travel_yaw: None,
         leader: None,
         selected: Some(id),
@@ -88,13 +110,39 @@ impl PanoramaTargets {
     let personal = matches!(follow, Some(PanoramaFollow::Person(_)));
     let target = sample.people.iter().find(|p| Some(p.id) == selected);
     Some(Self {
+      source: input.media.clone(),
       source_at: sample.at,
+      gate: Some(gate),
+      selected_body: target.copied(),
       travel_yaw: sample.travel_yaw,
       leader: sample.leader,
       selected,
       holding: personal && target.is_none(),
       bridging_gap: personal && target.is_some_and(|p| !p.visible),
       people,
+    })
+  }
+
+  /// Take the observation from B even when A's own follow uses another
+  /// person. Projecting the visible hit regions would understate the
+  /// height at an edge and confuse an exit with a tracking loss.
+  pub(super) fn compare(&self, saved: Option<&Self>) -> Option<FramingPair> {
+    let person = self.selected?;
+    if saved.is_some_and(|a| a.source != self.source || a.source_at != self.source_at) {
+      return None;
+    }
+    let (a, b) = if let Some(gate) = self.gate {
+      let target = self.selected_body.as_ref();
+      (saved?.gate?.framing(target), gate.framing(target))
+    } else {
+      (SubjectFraming::Untracked, SubjectFraming::Untracked)
+    };
+    Some(FramingPair {
+      source: self.source.clone(),
+      source_at: self.source_at,
+      person,
+      a,
+      b,
     })
   }
 
@@ -131,6 +179,9 @@ mod tests {
       half_size: [0.005, 0.03],
     };
     let targets = PanoramaTargets {
+      source: "take".parse().unwrap(),
+      gate: None,
+      selected_body: None,
       source_at: Time::ZERO,
       travel_yaw: None,
       leader: Some(1),

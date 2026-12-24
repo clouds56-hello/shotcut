@@ -1397,6 +1397,10 @@ Drop observations at the start, middle and end of a steady shot. A crouch, a noi
 
 Seek in both directions and compare identical original times in a retimed cut, repeated frames, a direct render and a delivered movie. Check a vertical gate and a fitted monitor. Exercise picking, stopping follow, adjusting zoom by hand, resetting and reopening. Hold and resume an agent-selected target with custom limits. Check small wheel steps beyond the usual stops in both directions, a second gesture before presentation, an application update while held and a different use of the same shot. Watch for double application of the measured zoom and stale paths after a tracking edit. Shots without this option must retain their exact authored curves.
 
+#### Check the size and exit of a subject
+
+Compare a passing person in two native panes. Measure the same subject in the saved shot and a temporary personal lock. Check the readings against the [headless shot measurement](panorama.md#measure-a-move) throughout a turn, including a retimed hold and an anticipated pose. Check portrait and landscape, roll, a fitted gate and a rear seam. Seek backwards, switch people and cross a cut. A clipped box, a person out of frame, an interpolated aim, a lost observation and time outside the analysis should be distinguishable. Preserve readable timecodes and stable label positions in narrow windows. Check that a free look or reset clears the reading without modifying either document.
+
 #### Follow a reviewed subject across separated detections
 
 During a reviewed interruption a skier can turn across the rear seam and slow down. Use adjacent sightings of the same tracks to guide the search through the turn. Keep the search inside the endpoints and verify the result against the image. Test a nearby skier, an unavailable neighbor, an empty search and a constant rate. Verify the temporary selection after the new observation is published and seek across the turn in both directions.

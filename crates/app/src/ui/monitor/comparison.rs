@@ -118,6 +118,85 @@ impl LensLabel {
   }
 }
 
+/// Keep subject size and lens zoom distinct. At small widths the role
+/// tooltip still carries both readings, including the selected number.
+pub(super) struct BodyLabel {
+  value: String,
+  pub help: String,
+  tint: u32,
+}
+
+impl BodyLabel {
+  pub(super) fn new(person: u32, framing: review_core::SubjectFraming, reference: bool) -> Self {
+    use review_core::SubjectFraming::*;
+    let accent = if reference { BLUE } else { MINT };
+    let (value, detail, tint) = match framing {
+      Inside { height, .. } => {
+        let value = if height < 0.01 {
+          "<1%".to_owned()
+        } else {
+          format!("{:.0}%", 100. * height)
+        };
+        (
+          value,
+          format!("Estimated height · {:.1}% of the picture", 100. * height),
+          accent,
+        )
+      }
+      Clipped { .. } => (
+        "Edge".to_owned(),
+        "The tracked box crosses the edge of the picture".to_owned(),
+        AMBER,
+      ),
+      Outside => (
+        "Out".to_owned(),
+        "Tracked outside the picture".to_owned(),
+        SOFT,
+      ),
+      Gap => (
+        "Gap".to_owned(),
+        "Between sightings · no measured height".to_owned(),
+        AMBER,
+      ),
+      Untracked => (
+        "N/A".to_owned(),
+        "Outside the analyzed recording range".to_owned(),
+        SOFT,
+      ),
+      Lost => (
+        "Lost".to_owned(),
+        "No observation · the preview holds its direction".to_owned(),
+        AMBER,
+      ),
+    };
+    Self {
+      value,
+      help: format!("Person #{person} · {detail}"),
+      tint,
+    }
+  }
+
+  pub(super) fn draw(&self, reference: bool) -> Div {
+    let id = if reference {
+      "subject-height-a"
+    } else {
+      "subject-height-b"
+    };
+    div().flex_none().child(
+      icons::hinted(
+        row()
+          .w(px(43.))
+          .gap(px(3.))
+          .child(Icon::FollowPerson.draw(self.tint, 13.))
+          .child(mono(self.value.clone(), self.tint, 10.5)),
+        id,
+        self.help.clone(),
+      )
+      .aria_label(self.help.clone()),
+    )
+  }
+}
+
 struct InputChange {
   heading: &'static str,
   caption: String,
@@ -360,6 +439,39 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn subject_percentages_are_distinct_from_zoom_and_unmeasured_states() {
+    use review_core::SubjectFraming::*;
+    for (state, label) in [
+      (
+        Inside {
+          height: 0.226,
+          bounds: [0.35, 0.1, 0.5, 0.326],
+        },
+        "23%",
+      ),
+      (
+        Inside {
+          height: 0.004,
+          bounds: [0.3, 0.5, 0.301, 0.504],
+        },
+        "<1%",
+      ),
+      (Clipped { bounds: None }, "Edge"),
+      (Outside, "Out"),
+      (Gap, "Gap"),
+      (Lost, "Lost"),
+      (Untracked, "N/A"),
+    ] {
+      for reference in [true, false] {
+        let display = BodyLabel::new(42, state, reference);
+        assert_eq!(display.value, label);
+        assert!(display.help.contains("#42"));
+        assert!(!display.value.contains('×'));
+      }
+    }
+  }
 
   #[test]
   fn a_film_clock_and_published_number_fit_before_optional_zoom() {
