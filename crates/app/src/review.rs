@@ -2279,7 +2279,11 @@ impl Review {
               "No matching panorama track for the displayed picture"
             );
           }
-          Some(shown)
+          Some(
+            shown
+              .bind(&self.model)
+              .context("The displayed shot is no longer in this cut")?,
+          )
         } else {
           None
         };

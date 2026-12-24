@@ -1,0 +1,208 @@
+use super::*;
+use review_core::{Object, Transition};
+
+/// The middle angle starts one second into the recording and covers
+/// 1.5 seconds of input in 2 seconds of shot time, including a hold.
+fn through_angles() -> anyhow::Result<Model> {
+  let mut m = initial()?;
+  let size = m.project.shot(&id("turn"))?.size;
+  let camera = json!({"yaw":64,"projection":{"kind":"panorama","horizon":"locked"}});
+  let s = Time::seconds;
+  let ms = Time::millis;
+  let changes: Vec<Edit> = serde_json::from_value(json!([
+    {"op":"replace","id":"turn","object":{"kind":"shot","source":"trim","size":size,"duration":s(1),"camera":camera}},
+    {"op":"create","id":"tail","name":"Second trim","object":{"kind":"clip","source":"pair",
+      "span":{"start":ms(750),"duration":s(3)}}},
+    {"op":"create","id":"side","name":"To the side","object":{"kind":"shot","source":"tail","size":size,
+      "offset":ms(250),"duration":s(2),"camera":camera,
+      "time_map":[{"at":s(0),"input":s(0)},{"at":s(1),"input":ms(1500)},{"at":s(2),"input":ms(1500)}]}},
+    {"op":"create","id":"away","name":"Look ahead","object":{"kind":"shot","source":"pair","size":size,
+      "offset":ms(2500),"duration":ms(500),"camera":camera}},
+    {"op":"replace","id":"film","object":{"kind":"sequence","size":size,"frame_duration":Time::new(1,30)?,
+      "shots":[{"id":"first","shot":"turn"},{"id":"second","shot":"side"},
+               {"id":"third","shot":"away"},{"id":"repeat","shot":"turn"}]}}
+  ]))?;
+  update(&mut m, &changes)?;
+  Ok(m)
+}
+
+fn middle(follow: Option<PanoramaFollow>) -> Look {
+  let mut view = look(None, follow);
+  view.shot = id("side");
+  view.placement = Some(id("second"));
+  view
+}
+
+#[test]
+fn only_a_monitor_follow_crosses_adjacent_angles_and_a_retimed_trim() -> anyhow::Result<()> {
+  let m = through_angles()?;
+  let initial = m.status.token;
+  for follow in [
+    None,
+    Some(PanoramaFollow::Ahead),
+    Some(PanoramaFollow::Person(2)),
+  ] {
+    let view = middle(follow).bind(&m).unwrap();
+    let restored: Look = serde_json::from_slice(&serde_json::to_vec(&view)?)?;
+    assert_eq!(restored.bind(&m).unwrap(), view);
+    for n in [3100, 0, 1450, 3210, 2700, 3650] {
+      let at = Time::millis(n);
+      let mut frame = m.project.frame(&id("film"), at)?;
+      let saved = frame.picture.camera;
+      let local = frame.placement == id("second");
+      let active = local || (follow.is_some() && frame.placement != id("repeat"));
+      assert_eq!(
+        view.matches(Some(&frame.placement), &frame.picture.shot),
+        local
+      );
+      assert_eq!(
+        view.covers(Some(&frame.placement), &frame.picture.shot),
+        active
+      );
+      view.apply(&m.project, Some(&frame.placement), &mut frame.picture)?;
+      assert_eq!(frame.picture.camera != saved, active);
+      assert_eq!(m.project.frame(&id("film"), at)?.picture.camera, saved);
+    }
+  }
+  assert_eq!(m.status.token, initial);
+  Ok(())
+}
+
+#[test]
+fn picking_in_a_composed_shot_starts_fresh_but_respects_a_held_or_saved_lens() {
+  let person = PanoramaFollow::Person(2);
+  let mut cut = middle(None);
+  cut.camera.zoom = 3.5;
+  let follow = cut.follow_preview(person, None);
+  assert_eq!(follow.zoom, 1.);
+  assert_eq!(
+    follow.panorama().unwrap().auto_zoom,
+    Some(PanoramaZoom::default())
+  );
+  assert_eq!(follow.panorama().unwrap().follow, Some(person));
+  assert_eq!(cut.camera.zoom, 3.5);
+  let held = cut.follow_preview(person, Some(&cut));
+  assert_eq!(held.zoom, 3.5);
+  assert!(held.panorama().unwrap().auto_zoom.is_none());
+  let saved = middle(Some(PanoramaFollow::Ahead));
+  let next = saved.follow_preview(person, None);
+  assert_eq!(next.zoom, saved.camera.zoom);
+  assert!(next.panorama().unwrap().auto_zoom.is_none());
+}
+
+#[test]
+fn a_lens_handoff_keeps_the_preview_zoom_until_reset_or_a_free_angle() -> anyhow::Result<()> {
+  let m = through_angles()?;
+  let person = Some(PanoramaFollow::Person(2));
+  let config = PanoramaZoom {
+    target_height: 0.27,
+    ..Default::default()
+  };
+  let mut view = middle(person);
+  view.camera = view.camera.with_auto_zoom(Some(config));
+  let view = view.bind(&m).unwrap();
+  let mut next = look(None, person);
+  let wheel = next.zoomed(2.);
+  next.request_camera(wheel, Some(&view))?;
+  let held = next.bind(&m).unwrap();
+  assert_eq!(held.zoom_settings(), Some(config));
+  assert!(held.covers(Some(&id("third")), &id("away")));
+  assert!(!held.covers(Some(&id("repeat")), &id("turn")));
+  let mut free = middle(None);
+  free.request_camera(held.dragged(10., -6., 640.), Some(&held))?;
+  let free = free.bind(&m).unwrap();
+  assert_eq!(free.zoom_settings(), Some(config));
+  assert!(!free.covers(Some(&id("first")), &id("turn")));
+  Ok(())
+}
+
+#[test]
+fn a_follow_cannot_cross_a_time_skip_a_source_change_or_a_blend() -> anyhow::Result<()> {
+  let lock = || middle(Some(PanoramaFollow::Person(2)));
+  for case in ["skip", "other", "optics", "blend"] {
+    let mut m = through_angles()?;
+    let mut away = m.project.shot(&id("away"))?.clone();
+    let mut edits = Vec::new();
+    match case {
+      "skip" => away.offset = Time::millis(2501),
+      "other" => {
+        let Object::Media(mut other) = m.project.get(&id("pair"))?.object.clone() else {
+          unreachable!()
+        };
+        other.path = "other.osv".into();
+        edits.push(Edit::Create {
+          id: id("other"),
+          name: "Another run".into(),
+          object: Object::Media(other),
+        });
+        away.source = id("other");
+      }
+      "optics" => {
+        if let review_core::Projection::Panorama(ref mut p) = away.camera.projection {
+          p.stitch = review_core::Stitch::Water;
+        }
+      }
+      _ => edits.push(Edit::SetTransition {
+        id: id("film"),
+        placement: id("third"),
+        transition: Some(Transition {
+          from: id("second"),
+          duration: Time::millis(160),
+          blend: Default::default(),
+          easing: Default::default(),
+        }),
+      }),
+    }
+    edits.push(Edit::Replace {
+      id: id("away"),
+      object: Object::Shot(Box::new(away)),
+    });
+    update(&mut m, &edits)?;
+    let view = lock().bind(&m).unwrap();
+    assert!(view.covers(Some(&id("first")), &id("turn")));
+    assert!(!view.covers(Some(&id("third")), &id("away")), "{case}");
+    assert!(!view.covers(None, &id("side")));
+  }
+  Ok(())
+}
+
+#[test]
+fn a_recognized_cut_is_rebound_after_reorder_and_released_on_camera_edit() -> anyhow::Result<()> {
+  let mut m = through_angles()?;
+  let person = Some(PanoramaFollow::Person(2));
+  m.look = middle(person).bind(&m);
+  update(
+    &mut m,
+    &[Edit::Reorder {
+      id: id("film"),
+      order: ["first", "repeat", "second", "third"].map(id).to_vec(),
+    }],
+  )?;
+  let view = m.look.as_ref().unwrap();
+  assert!(!view.covers(Some(&id("first")), &id("turn")));
+  assert!(view.covers(Some(&id("repeat")), &id("turn")));
+  assert!(view.covers(Some(&id("third")), &id("away")));
+  let mut camera = m.project.shot(&id("away"))?.camera;
+  camera.yaw = -70.;
+  update(
+    &mut m,
+    &[Edit::SetCamera {
+      id: id("away"),
+      camera,
+    }],
+  )?;
+  assert!(m.look.is_none());
+
+  m.look = middle(person).bind(&m);
+  let mut seq = m.project.sequence(&id("film"))?.clone();
+  seq.shots.retain(|p| p.id != id("second"));
+  update(
+    &mut m,
+    &[Edit::Replace {
+      id: id("film"),
+      object: Object::Sequence(seq),
+    }],
+  )?;
+  assert!(m.look.is_none());
+  Ok(())
+}

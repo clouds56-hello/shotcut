@@ -1,3 +1,4 @@
+mod continuity;
 use super::*;
 use crate::model::Model;
 use review_core::{Edit, PanoramaReadout, Time};
@@ -54,6 +55,7 @@ fn look(source: Option<&str>, follow: Option<PanoramaFollow>) -> Look {
   Look {
     placement: source.is_none().then(|| id("first")),
     shot: id(source.unwrap_or("turn")),
+    through: None,
     held_auto_zoom: None,
     camera: Camera {
       yaw: 27.,

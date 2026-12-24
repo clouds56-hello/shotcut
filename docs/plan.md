@@ -1373,6 +1373,10 @@ Check the direction of movement against a fixed view of the ground. Include an o
 
 Compare a sustained skier with a larger rider crossing the run. Confirm that a single low height measurement, brief obstruction or change of local track within one reviewed group does not make the automatic view chase someone new. Check the end of the pass and a temporary loss of ground motion. Include a short crossing in a fast turn where separately smoothed endpoints would exaggerate the jump. Verify that a wide turn remains separated. Observe a live update that adds earlier sightings while a person is selected. Preserve the selection when all prior bounds still agree, including an unchanged box hidden during a bounded crossing. Release a pick if an endpoint disappears. A direction update must keep precise authored angles, the selected easing and the raw individual camera paths. Verify the result on a recording, an existing trim and an encoded cut.
 
+#### Inspect a person across changes of angle
+
+Cut a continuous take into an approach, a side pass, a glance away and a reverse angle. Let the person leave the saved picture. Pick them on the side pass and follow through the empty shot. Seek back through a retimed trim, change zoom, release the inspection and check that the empty shot returns. Hold a free angle on one placement only. Cover a repeated shot, a one-frame skip, different recordings with the same person number, a change of stitch mode, a blend, a live reorder and a camera edit. Verify a handoff, unchanged files, unaffected sound, independent A and B views and an export without the inspection.
+
 #### Keep a followed person at a comfortable size
 
 A skier can shrink to a speck and then pass close to the camera. Let a reviewer try automatic zoom in the original, a trim and either follow mode in a playing shot. Let the agent save a chosen framing in the shot for delivery. Show the current focal multiplier and a way back to manual zoom. Inspection must leave the other comparison pane, sound, document and history alone.

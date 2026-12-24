@@ -727,11 +727,13 @@ impl Model {
     // the author replaces the camera or the subject number is reused.
     if switched
       || self.look.as_ref().is_some_and(|look| {
-        affected.contains(&look.shot)
+        look.affected(&affected)
           || (!panorama_edits.is_empty() && !look.compatible(&old, &self.project))
       })
     {
       self.look = None;
+    } else if old_cut.map(|s| &s.shots) != new_cut.map(|s| &s.shots) {
+      self.look = self.look.take().and_then(|look| look.bind(self));
     }
     affected.extend(self.project.affected_by(panorama_edits));
     let visuals_changed = moved

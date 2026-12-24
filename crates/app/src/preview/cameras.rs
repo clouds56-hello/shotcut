@@ -105,6 +105,7 @@ impl Preview {
     Some(model::Look {
       shot: lens.shot.clone(),
       placement: lens.placement.clone(),
+      through: None,
       camera: lens.camera,
       held_auto_zoom: None,
     })
@@ -113,7 +114,7 @@ impl Preview {
   pub(crate) fn requested_panorama(&self, m: &Model) -> Option<model::Look> {
     let mut shown = self.shown_panorama(m)?;
     if let Some(view) = &m.look
-      && view.matches(shown.placement.as_ref(), &shown.shot)
+      && view.covers(shown.placement.as_ref(), &shown.shot)
     {
       // Keep a requested zoom while the next surface is in flight. A
       // moving target's orientation belongs to the displayed frame.

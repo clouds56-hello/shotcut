@@ -40,7 +40,7 @@ impl Review {
       .model
       .look
       .as_ref()
-      .filter(|v| v.matches(shown.placement.as_ref(), &shown.shot));
+      .filter(|v| v.covers(shown.placement.as_ref(), &shown.shot));
     let manual = inspection.is_some();
     let action = |camera| Action::LookAround {
       camera: Some(camera),
@@ -107,6 +107,8 @@ impl Review {
         }
       }
       None if manual => "Free look",
+      None if shown.placement.is_some() => "Cut",
+      None if self.model.project.shot(&shown.shot).is_ok() => "Shot",
       None => "360°",
     };
     if width > 478. || (following.is_some() && width > 342.) {
@@ -139,9 +141,13 @@ impl Review {
       let label = if auto {
         "Stop auto follow    Click a person to follow them. Drag to look around."
       } else {
-        "Resume auto follow    Click a person to lock on. A lost lock holds its last angle."
+        "Follow ahead    Click a person to follow them through continuous shots. Double-click for the saved camera."
       };
-      let next = action(cam.with_follow((!auto).then_some(PanoramaFollow::Ahead)));
+      let next = action(if auto {
+        cam.with_follow(None)
+      } else {
+        shown.follow_preview(PanoramaFollow::Ahead, inspection)
+      });
       let id = "view-follow";
       bar = bar.child(
         clickable(id, label)
@@ -271,7 +277,7 @@ impl Review {
       (
         "view-return",
         Icon::Reset,
-        "Return to the saved view    Double-click the picture",
+        "Return to the saved camera    Double-click the picture to leave the preview angle or follow",
         "",
         manual,
         Action::LookAround { camera: None },

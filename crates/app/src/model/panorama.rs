@@ -1,8 +1,9 @@
-//! A manual reframe is scoped to a single use of a picture in the
-//! monitor. A repeated shot or a different side of a blend must keep
-//! its own camera, even if playback was running during the gesture.
-use super::{Content, Id, Picture};
+//! Free angles and pointer gestures belong to one placement. A follow
+//! request can accompany one continuous take across changes of angle.
+mod continuity;
+use super::{Content, Id, Model, Picture};
 use review_core::{Camera, PanoramaFollow, PanoramaZoom, Project};
+use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,10 @@ pub(crate) struct Look {
   pub placement: Option<Id>,
   pub shot: Id,
   pub camera: Camera,
+  /// The anchor above stays fixed while the current shot changes.
+  /// Rebuild membership from the project on refresh and handoff.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub through: Option<Arc<BTreeMap<Id, Id>>>,
   /// Only a manual monitor override can remember a suspended driver.
   /// The rendered camera and the saved shot never receive this field.
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,6 +76,7 @@ fn retains_pick(
 }
 
 impl Look {
+  /// Pointer capture must never steer a different shot after a cut.
   pub fn matches(&self, placement: Option<&Id>, shot: &Id) -> bool {
     self.placement.as_ref() == placement && &self.shot == shot
   }
@@ -91,7 +97,7 @@ impl Look {
       self.held_auto_zoom = None;
     } else {
       self.held_auto_zoom = previous
-        .filter(|v| v.matches(self.placement.as_ref(), &self.shot))
+        .filter(|v| v.covers(self.placement.as_ref(), &self.shot))
         .and_then(Self::zoom_settings)
         .or_else(|| self.zoom_settings());
       self.camera = camera;
@@ -127,7 +133,7 @@ impl Look {
     placement: Option<&Id>,
     picture: &mut Picture,
   ) -> anyhow::Result<()> {
-    if self.matches(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
+    if self.covers(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
     {
       picture.camera = project.panorama_view_in(self.camera, &picture.content, picture.size)?;
     }
@@ -136,6 +142,19 @@ impl Look {
 }
 
 impl Look {
+  /// A wide establishing shot or a tight detail has no bearing on the
+  /// framing the reviewer wants when first picking a person. Respect a
+  /// saved follow lens and any zoom already chosen in the monitor.
+  pub fn follow_preview(&self, follow: PanoramaFollow, previous: Option<&Self>) -> Camera {
+    let camera = self.camera.with_follow(Some(follow));
+    let inspecting = previous.is_some_and(|v| v.covers(self.placement.as_ref(), &self.shot));
+    if !inspecting && self.camera.panorama().is_some_and(|p| p.follow.is_none()) {
+      camera.with_auto_zoom(Some(PanoramaZoom::default()))
+    } else {
+      camera
+    }
+  }
+
   pub fn dragged(&self, dx: f32, dy: f32, width: f32) -> Camera {
     let mut camera = self.camera.with_follow(None);
     let Some(lens) = camera.panorama() else {

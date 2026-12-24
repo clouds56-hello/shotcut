@@ -228,7 +228,7 @@ impl Resume {
     // This inspection belongs only to the checked handoff. A normal
     // workspace open uses the saved taking lens. Live changes have
     // their own compatibility check in Model::refresh.
-    m.look = self.look.filter(|look| {
+    m.look = self.look.and_then(|look| look.bind(m)).filter(|look| {
       look.camera.panorama().is_some()
         && look.held_auto_zoom.is_none_or(|config| config.valid())
         && look
