@@ -897,6 +897,10 @@ impl Review {
       let updating = !reference && self.preview.held_token().is_some();
       let choice = match (&other.source, reference) {
         (_, false) if updating => "Updating…".into(),
+        (ReferenceSource::PanoramaPreview {}, true) => self.saved_angle_label().into(),
+        (ReferenceSource::PanoramaPreview {}, false) => self
+          .inspection_label()
+          .unwrap_or_else(|| "Same as A".into()),
         (ReferenceSource::ShotCameras { .. }, side) => self.shot_camera_label(side),
         (ReferenceSource::ShotOriginal { .. }, side) => self.original_label(side),
         (ReferenceSource::ClipFraming { .. }, true) => if m.clip_view == ClipView::Framed {

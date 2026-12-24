@@ -167,6 +167,41 @@ fn a_follow_cannot_cross_a_time_skip_a_source_change_or_a_blend() -> anyhow::Res
 }
 
 #[test]
+fn camera_comparison_tracks_the_edit_and_closes_when_the_inspection_ends() -> anyhow::Result<()> {
+  use crate::model::{Reference, ReferenceSource};
+  let mut m = through_angles()?;
+  m.look = middle(Some(PanoramaFollow::Person(2))).bind(&m);
+  m.reference = Some(Reference {
+    source: ReferenceSource::PanoramaPreview {},
+    project: m.project.clone(),
+  });
+  update(
+    &mut m,
+    &[Edit::Rename {
+      id: id("away"),
+      name: "Finish".into(),
+    }],
+  )?;
+  assert!(m.panorama_pair() && m.preview_pair());
+  assert!(std::sync::Arc::ptr_eq(
+    &m.project,
+    &m.reference.as_ref().unwrap().project
+  ));
+  let mut camera = m.project.shot(&id("away"))?.camera;
+  camera.yaw += 12.;
+  let refresh = update(
+    &mut m,
+    &[Edit::SetCamera {
+      id: id("away"),
+      camera,
+    }],
+  )?;
+  assert!(refresh.picture);
+  assert!(m.look.is_none() && m.reference.is_none());
+  Ok(())
+}
+
+#[test]
 fn a_recognized_cut_is_rebound_after_reorder_and_released_on_camera_edit() -> anyhow::Result<()> {
   let mut m = through_angles()?;
   let person = Some(PanoramaFollow::Person(2));

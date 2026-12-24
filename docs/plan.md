@@ -1377,6 +1377,8 @@ Compare a sustained skier with a larger rider crossing the run. Confirm that a s
 
 Cut a continuous take into an approach, a side pass, a glance away and a reverse angle. Let the person leave the saved picture. Pick them on the side pass and follow through the empty shot. Seek back through a retimed trim, change zoom, release the inspection and check that the empty shot returns. Hold a free angle on one placement only. Cover a repeated shot, a one-frame skip, different recordings with the same person number, a change of stitch mode, a blend, a live reorder and a camera edit. Verify a handoff, unchanged files, unaffected sound, independent A and B views and an export without the inspection.
 
+In a split view, check the exact saved lens on A against the frame evaluator and the inspected lens on B against its recorded target. Seek both ways and play across each angle. Confirm the source comparison keeps its own A. Check that ending only the comparison keeps B, that reset restores the edit, and that another comparison cannot be displaced. Verify legible labels on narrow windows and a handoff with a different active placement from the original pick.
+
 #### Keep a followed person at a comfortable size
 
 A skier can shrink to a speck and then pass close to the camera. Let a reviewer try automatic zoom in the original, a trim and either follow mode in a playing shot. Let the agent save a chosen framing in the shot for delivery. Show the current focal multiplier and a way back to manual zoom. Inspection must leave the other comparison pane, sound, document and history alone.

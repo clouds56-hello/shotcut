@@ -42,6 +42,9 @@ impl Review {
       .as_ref()
       .filter(|v| v.covers(shown.placement.as_ref(), &shown.shot));
     let manual = inspection.is_some();
+    let comparing = self.model.panorama_pair();
+    let compare = comparing || self.preview.can_compare_panorama(&self.model);
+    let width = if compare { width - 34. } else { width };
     let action = |camera| Action::LookAround {
       camera: Some(camera),
     };
@@ -275,6 +278,22 @@ impl Review {
         }),
       ),
       (
+        "view-compare",
+        Icon::Compare,
+        if comparing {
+          "End angle comparison    Keep the preview angle"
+        } else {
+          "Compare angles    A shows the saved camera and B shows your preview"
+        },
+        "",
+        comparing,
+        if comparing {
+          Action::Compare { revision: None }
+        } else {
+          Action::ComparePanorama {}
+        },
+      ),
+      (
         "view-return",
         Icon::Reset,
         "Return to the saved camera    Double-click the picture to leave the preview angle or follow",
@@ -283,6 +302,9 @@ impl Review {
         Action::LookAround { camera: None },
       ),
     ] {
+      if id == "view-compare" && !compare {
+        continue;
+      }
       let color = if active { MINT } else { TEXT };
       let show = match id {
         "view-horizon" => width > if targets.is_some() { 485. } else { 258. },

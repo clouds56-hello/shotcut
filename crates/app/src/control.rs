@@ -97,6 +97,7 @@ pub enum Action {
   CompareFraming {},
   CompareShotCameras {},
   CompareShotOriginal {},
+  ComparePanorama {},
   VisitFramingPeak {
     sequence: Id,
     placement: Id,

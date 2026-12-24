@@ -821,6 +821,66 @@ fn handoff_keeps_inactive_tabs_and_a_route_through_all_four_collections() -> Res
 }
 
 #[test]
+fn handoff_restores_the_angle_comparison_at_the_displayed_cut() -> Result<()> {
+  use review_core::{Camera, PanoramaFollow, PanoramaZoom};
+  use serde_json::json;
+  let temp = tempfile::tempdir()?;
+  let dir = temp.path().canonicalize()?;
+  let h = History::create(dir.join("film.review"))?;
+  let w = h.checkout(h.head(&id("main"))?, dir.join("take.changes"))?;
+  let step = Time::new(1, 30)?;
+  let size = json!({"width":640,"height":360});
+  let duration = Time::seconds(2);
+  let s = Time::seconds(1);
+  let edits: Vec<Edit> = serde_json::from_value(json!([
+    {"op":"create","id":"sphere","name":"Slope","object":{"kind":"media","path":"slope.osv",
+      "media":{"kind":"panorama","eye_size":1920,"duration":duration,"frame_duration":step,"has_audio":false,
+        "tracking":{"span":{"start":Time::ZERO,"duration":duration},"frames":[
+          {"at":Time::ZERO,"heading":0,"yaw":37,"pitch":-2,"people":[]}]}}}},
+    {"op":"create","id":"side","name":"Passing","object":{"kind":"shot","source":"sphere","size":size,
+      "duration":s,"camera":{"yaw":30,"projection":{"kind":"panorama","horizon":"locked"}}}},
+    {"op":"create","id":"back","name":"Reverse","object":{"kind":"shot","source":"sphere","size":size,
+      "duration":s,"offset":s,"camera":{"yaw":150,"projection":{"kind":"panorama","horizon":"locked"}}}},
+    {"op":"create","id":"film","name":"Descent","object":{"kind":"sequence","size":size,"frame_duration":step,
+      "shots":[{"id":"first","shot":"side"},{"id":"second","shot":"back"}]}}
+  ]))?;
+  w.apply(w.status()?.token, Actor::Agent, &edits)?;
+  let mut view = viewer(&dir)?;
+  let m = &mut view.model;
+  m.select_sequence(id("film"))?;
+  let look = crate::model::Look {
+    shot: id("side"),
+    placement: Some(id("first")),
+    through: None,
+    held_auto_zoom: Some(PanoramaZoom::default()),
+    camera: Camera::default()
+      .for_panorama(false)
+      .with_follow(Some(PanoramaFollow::Ahead)),
+  }
+  .bind(m)
+  .unwrap();
+  m.look = Some(look.clone());
+  m.reference = Some(Reference {
+    source: ReferenceSource::PanoramaPreview {},
+    project: m.project.clone(),
+  });
+  m.seek(Time::millis(1300));
+  let docs = || ["film.review", "take.changes"].map(|file| fs::read(dir.join(file)).unwrap());
+  let before = docs();
+  let path = dir.join("take.workspace");
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
+  let loaded = read(&path)?.0.model;
+  assert!(loaded.panorama_pair() && loaded.preview_pair());
+  assert!(loaded.reference.as_ref().unwrap().revision().is_none());
+  assert_eq!(loaded.current(), Time::millis(1300));
+  let actual = loaded.look.unwrap();
+  assert_eq!(actual, look);
+  assert!(actual.covers(Some(&id("second")), &id("back")));
+  assert_eq!(before, docs());
+  Ok(())
+}
+
+#[test]
 fn handoff_keeps_the_camera_pair_overlay_independent_of_scene_visibility() -> Result<()> {
   let temp = tempfile::tempdir()?;
   let dir = temp.path().canonicalize()?.join("movie");

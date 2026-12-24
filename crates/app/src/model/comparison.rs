@@ -218,6 +218,31 @@ impl Model {
           .is_some_and(|r| !r.source.is_preview()))
   }
 
+  pub fn panorama_pair(&self) -> bool {
+    matches!(
+      self.reference.as_ref().map(|r| &r.source),
+      Some(ReferenceSource::PanoramaPreview {})
+    )
+  }
+
+  /// The reference shows the authored frame from the current edit.
+  /// Dropping the inspection leaves no separate angle to compare.
+  pub(super) fn refresh_panorama_pair(&mut self) -> bool {
+    let Some(Reference {
+      source: ReferenceSource::PanoramaPreview {},
+      project,
+    }) = &mut self.reference
+    else {
+      return false;
+    };
+    if self.look.is_none() {
+      self.reference = None;
+      return true;
+    }
+    *project = self.project.clone();
+    false
+  }
+
   pub fn shot_camera_pair(&self) -> bool {
     self.camera_pair() == Some(CameraPair::Suggestion)
   }

@@ -61,6 +61,8 @@ pub enum ClipView {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReferenceSource {
+  /// Compare two lenses on the very same live cut.
+  PanoramaPreview {},
   ShotOriginal {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     guides: bool,
@@ -124,6 +126,7 @@ impl ReferenceSource {
     matches!(
       self,
       Self::Candidate { .. }
+        | Self::PanoramaPreview {}
         | Self::BeforeGrade { .. }
         | Self::ClipFraming { .. }
         | Self::ShotCameras { .. }
@@ -759,8 +762,10 @@ impl Model {
     } else {
       sound_changed
     };
+    let preview_closed = self.refresh_panorama_pair();
     Ok(Refresh {
       picture: performance_changed
+        || preview_closed
         || candidate_closed
         || cameras_changed
         || proposal_changed

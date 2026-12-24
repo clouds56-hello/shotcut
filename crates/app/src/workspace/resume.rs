@@ -236,6 +236,10 @@ impl Resume {
           .checked_panorama(&look.shot, look.camera.projection)
           .is_ok()
     });
+    ensure!(
+      !m.panorama_pair() || m.look.is_some(),
+      "Missing panorama inspection"
+    );
     m.visibility = self.visibility;
     m.visibility.reconcile(&m.project);
     m.clip_view = self.clip_view;
@@ -342,6 +346,7 @@ fn open_reference(doc: &Document, source: ReferenceSource) -> Result<Reference> 
       );
       return crate::alternatives::open_snapshot(active, name.clone(), status.clone());
     }
+    ReferenceSource::PanoramaPreview {} => m.project.clone(),
     ReferenceSource::ShotOriginal { .. } => {
       ensure!(m.can_compare_shot_original(), "Missing shot original");
       m.project.clone()

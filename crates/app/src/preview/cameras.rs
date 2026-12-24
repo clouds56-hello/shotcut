@@ -100,6 +100,25 @@ impl Preview {
     self.panorama_lens(m)?.targets.as_deref()
   }
 
+  /// A gesture may already be queued while the prior angle is still
+  /// visible. Label only an override that contributed to this surface.
+  pub(crate) fn shown_inspection(&self, m: &Model) -> Option<&DisplayedCamera> {
+    let lens = self.panorama_lens(m)?;
+    let look = self.latest.as_ref()?.look.as_ref()?;
+    look
+      .covers(lens.placement.as_ref(), &lens.shot)
+      .then_some(lens)
+  }
+
+  pub(crate) fn can_compare_panorama(&self, m: &Model) -> bool {
+    m.reference.is_none()
+      && self.shown_inspection(m).is_some_and(|lens| {
+        m.look
+          .as_ref()
+          .is_some_and(|look| look.covers(lens.placement.as_ref(), &lens.shot))
+      })
+  }
+
   pub(crate) fn shown_panorama(&self, m: &Model) -> Option<model::Look> {
     let lens = self.panorama_lens(m)?;
     Some(model::Look {

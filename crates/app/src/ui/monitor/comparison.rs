@@ -166,8 +166,29 @@ impl Review {
     Some(value)
   }
 
+  pub(super) fn saved_angle_label(&self) -> &'static str {
+    match &self.model.source {
+      Some(id) if self.model.project.shot(id).is_ok() => "Shot",
+      Some(_) => "Source",
+      None => "Cut",
+    }
+  }
+
+  pub(super) fn inspection_label(&self) -> Option<String> {
+    use review_core::PanoramaFollow;
+    let lens = self.preview.shown_inspection(&self.model)?;
+    Some(match lens.camera.panorama()?.follow {
+      Some(PanoramaFollow::Person(id)) => format!("Preview · #{id}"),
+      Some(PanoramaFollow::Ahead) => "Preview · Auto".into(),
+      None => "Free look".into(),
+    })
+  }
+
   pub(super) fn original_label(&self, reference: bool) -> String {
     if !reference {
+      if let Some(label) = self.inspection_label() {
+        return label;
+      }
       return if self.model.source.is_some() {
         "Shot"
       } else {

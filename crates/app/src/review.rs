@@ -1381,6 +1381,9 @@ impl Review {
       "can_compare_shot_original":m.can_compare_shot_original(),
       "shown_original":p.shown_original(),
       "panorama_override":m.look,"shown_panorama":p.shown_panorama(m),
+      "panorama_inspecting":p.shown_inspection(m).is_some(),
+      "can_compare_panorama":p.can_compare_panorama(m),
+      "panorama_reference":m.panorama_pair().then(|| p.shown_optics(true)),
       "panorama_targets":p.shown_targets(m),
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
@@ -2193,6 +2196,18 @@ impl Review {
         self.seek_guide_peak(outside.peak.peak_at, Some(placement))?;
         reposition = true;
       }
+      ComparePanorama {} => {
+        ensure!(
+          self.model.reference.is_none(),
+          "Finish the current comparison first"
+        );
+        ensure!(!self.versions.busy(), "Wait for History to finish");
+        ensure!(
+          self.preview.can_compare_panorama(&self.model),
+          "Follow a person or turn the panorama first"
+        );
+        self.open_camera_pair(model::ReferenceSource::PanoramaPreview {});
+      }
       CompareShotCameras {} | CompareShotOriginal {} => {
         let original = matches!(action, CompareShotOriginal {});
         ensure!(
@@ -2289,6 +2304,9 @@ impl Review {
         };
         if next != self.model.look {
           self.model.look = next;
+          if self.model.look.is_none() && self.model.panorama_pair() {
+            self.compare_version(None)?;
+          }
           self.error = None;
           self
             .preview
@@ -2536,6 +2554,7 @@ impl Review {
         if self.model.framing_pair()
           || self.model.shot_camera_pair()
           || self.model.shot_original_pair()
+          || self.model.panorama_pair()
         {
           self.compare_version(None)?;
         }
@@ -3057,6 +3076,9 @@ impl Review {
     let new_view = prior_subject != self.model.subject() || prior_mode != self.model.view_mode();
     if new_view {
       self.model.look = None;
+      if self.model.panorama_pair() {
+        self.compare_version(None)?;
+      }
       // Changing views can move the camera and output sections above
       // the selected layer. Refit once when it was still in view.
       if prior_subject == self.model.subject() && self.following_inspected_layer() {

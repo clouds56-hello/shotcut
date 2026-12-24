@@ -17,6 +17,22 @@ These controls leave the working file, source and export untouched. The live age
 {"op":"look_around","camera":null}
 ```
 
+## Compare a temporary angle with the cut
+
+Pick a person or drag the picture, then click the split-screen icon next to Reset below the picture. A shows the current edit and B shows the temporary angle on the same frame. In a sequence the labels read **Cut** and **Preview** with the tracked number, **Preview · Auto** or **Free look**. In a standalone shot or recording A shows the shot or source camera. Play or seek while comparing. A keeps the saved move even when the person goes out of frame. The timeline and shot inspector continue to describe the edit.
+
+Click the icon again to keep inspecting in one pane. Double-click the picture on B or press Reset to leave the inspection and see the saved camera in one pane. The Inspector's **Compare original** uses the source camera on A. Finish an existing comparison before starting another.
+
+Over the live connection, start with a temporary angle and wait for `view.can_compare_panorama`. Then send `compare_panorama`. The reference kind is `panorama_preview`. Read the displayed lenses in `panorama_reference` on A and `shown_panorama` on B. The A array can contain both contributors to a transition. Outside the inspected take, `panorama_inspecting` is false and B uses the same camera as A. Sending `compare` with a null revision keeps the angle. Sending `look_around` with a null camera also clears this comparison. Neither action writes a change.
+
+```json
+{"op":"look_around","camera":{"projection":{"kind":"panorama","horizon":"locked","follow":{"person":3},"auto_zoom":{}}}}
+{"op":"compare_panorama"}
+{"op":"view"}
+{"op":"compare","revision":null}
+{"op":"look_around","camera":null}
+```
+
 ## Author a turn
 
 Use the ordinary [source operations](agent.md#sources-and-delivery). On macOS 14 or later, `inspect_media` recognizes a pair of square HEVC tracks with matching timing, calibration and a constant-rate DJI attitude track. Unsupported layouts fail explicitly. The decoder reads both tracks from the OSV, including a disabled second eye. It never substitutes a cover picture or a camera sidecar. Keep the recording available during review and export. Flat proxy generation does not handle this source.
