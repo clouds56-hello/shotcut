@@ -11,8 +11,12 @@ use std::{
 // the same speed. Time constants are in source seconds, independent of
 // the sampling cadence and playback direction.
 const RATE: f64 = 0.20;
-const BAND: f64 = 0.12;
+// Around 22.5% of the frame, allow roughly 20–25% before moving.
+const BAND: f64 = 0.11;
 const MEDIAN_RADIUS: f64 = 0.62;
+const PUSH_LOOKAHEAD: f64 = 1.2;
+const GAP_HOLD: f64 = 1.;
+const GAP_FADE: f64 = 5.;
 const SIGMA: f64 = 0.76;
 const EDGE: f64 = 0.72;
 
@@ -104,13 +108,15 @@ impl Lens {
     (height / self.config.target_height, reach / EDGE)
   }
 
-  fn goals(self, track: &PanoramaTracking) -> Vec<Point> {
+  fn path(self, track: &PanoramaTracking) -> Vec<Key> {
     let mut points = Vec::with_capacity(track.frames.len());
     let mut last: Option<Sighting> = None;
     let mut time = 0.;
-    let tight = tangent(self.config.min_fov);
-    let wide = tangent(self.config.max_fov);
-    let log_zoom = |tan: f64| (self.base / tan.clamp(tight, wide)).ln();
+    let tight = (self.base / tangent(self.config.min_fov)).ln();
+    let wide = (self.base / tangent(self.config.max_fov)).ln();
+    // Leave the hold filter one band to work with at the stops. Clipping
+    // its input at the stop would keep a receding person needlessly small.
+    let demand = |tan: f64| (self.base / tan).ln().clamp(wide - BAND, tight + BAND);
     let mut blank = 0;
     for (index, f) in track.frames.iter().enumerate() {
       let measure =
@@ -144,41 +150,51 @@ impl Lens {
             .map(|p| measure(*p, f.yaw, f.pitch))
         }
       };
-      let (target, ceiling) = measured.unwrap_or((self.base, tight));
+      let (target, ceiling) = measured
+        .map_or((0_f64.clamp(wide, tight), tight + BAND), |(size, edge)| {
+          (demand(size), demand(edge).max(wide))
+        });
       let point = Point {
         at: f.at,
         time,
-        target: log_zoom(target),
-        ceiling: log_zoom(ceiling),
+        target,
+        ceiling,
       };
-      if measured.is_some() && blank > 0 {
-        // Ignore a short interruption. In a sustained empty run the
-        // automatic view can ease back to the original field of view.
-        let start = points.len() - blank;
-        if start > 0 {
-          fill_gap(&mut points[start - 1..], point);
-        }
-        blank = 0;
-      } else if measured.is_none() {
+      if measured.is_none() {
         blank += 1;
+      } else if blank > 0 {
+        fill_gap(&mut points, blank, Some(point));
+        blank = 0;
       }
       points.push(point);
     }
-    points
+    if blank > 0 {
+      fill_gap(&mut points, blank, None);
+    }
+    plan(&points, wide, tight)
   }
 }
 
-fn fill_gap(points: &mut [Point], end: Point) {
-  let Some((&mut first, rest)) = points.split_first_mut() else {
-    return;
-  };
-  let duration = end.time - first.time;
-  if duration > 1.8 || duration <= 0. {
-    return;
-  }
-  for p in rest {
-    let t = (p.time - first.time) / duration;
-    p.target = first.target + t * (end.target - first.target);
+// Let each reliable framing fade towards the normal field of view
+// across empty terrain. This also prepares for a distant new leader
+// before their first observation. A personal lock never takes this path.
+fn fill_gap(points: &mut [Point], count: usize, next: Option<Point>) {
+  let (prefix, gap) = points.split_at_mut(points.len() - count);
+  let prev = prefix.last().copied();
+  for p in gap {
+    let extend = |q: Point| {
+      let distance = (p.time - q.time).abs();
+      let fade = ((distance - GAP_HOLD) / GAP_FADE).clamp(0., 1.);
+      q.target + fade * (p.target - q.target)
+    };
+    p.target = match (prev, next) {
+      (Some(a), Some(b)) => {
+        let t = p.at.fraction(a.at, b.at);
+        (1. - t) * extend(a) + t * extend(b)
+      }
+      (Some(q), None) | (None, Some(q)) => extend(q),
+      (None, None) => p.target,
+    };
   }
 }
 
@@ -221,12 +237,29 @@ fn hold(values: impl Iterator<Item = f64>) -> Vec<f64> {
     .collect()
 }
 
-fn plan(points: &[Point]) -> Vec<Key> {
+// A distant next leader can make the symmetric fit push in while the
+// current rider is still approaching. Wait if that would exceed the
+// height tolerance. Only delay a push, never force a zoom reversal.
+fn defer_push(points: &[Point], target: &[f64], curve: &mut [f64]) {
+  let mut end = 1;
+  for i in 1..points.len() {
+    while end < points.len() && points[end].at.interval_seconds(points[i].at) <= PUSH_LOOKAHEAD {
+      end += 1;
+    }
+    let limit = target[i..end].iter().copied().fold(f64::INFINITY, f64::min) + BAND;
+    let last = curve[i - 1];
+    let step = RATE * (points[i].time - points[i - 1].time);
+    curve[i] = curve[i].min(limit.clamp(last, last + step));
+  }
+}
+
+fn plan(points: &[Point], lower: f64, upper: f64) -> Vec<Key> {
   if points.is_empty() {
     return vec![];
   }
-  let mut wide = median(points);
-  let mut tight: Vec<_> = wide.iter().map(|v| -v).collect();
+  let target = median(points);
+  let mut wide = target.clone();
+  let mut tight: Vec<_> = target.iter().map(|v| -v).collect();
   below(points, &mut wide);
   below(points, &mut tight);
   // Balance anticipation and lag. Framing safety takes precedence over
@@ -238,9 +271,10 @@ fn plan(points: &[Point]) -> Vec<Key> {
   let mut curve = hold(wide.iter().copied());
   let backward = hold(wide.iter().rev().copied());
   for ((z, b), p) in curve.iter_mut().zip(backward.into_iter().rev()).zip(points) {
-    *z = ((*z + b) * 0.5).min(p.ceiling);
+    *z = ((*z + b) * 0.5).min(p.ceiling).clamp(lower, upper);
   }
   below(points, &mut curve);
+  defer_push(points, &target, &mut curve);
   rounded(points, &curve)
 }
 
@@ -323,7 +357,7 @@ pub(super) fn sample(
         frames,
         subjects: track.subjects.clone(),
         lens,
-        keys: plan(&lens.goals(track)),
+        keys: lens.path(track),
       },
     };
     let result = Key::sample(&path.keys, at).map(f64::exp);

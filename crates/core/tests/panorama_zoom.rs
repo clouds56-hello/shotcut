@@ -80,6 +80,29 @@ fn projected_height_drives_the_actual_gate_across_the_seam() {
   near(fitted.roll, 90.);
 }
 
+fn screen_height(cam: Camera, body: TrackedPerson) -> f64 {
+  let (w, h) = (body.width.to_radians() / 2., body.height.to_radians() / 2.);
+  let field = cam.panorama().unwrap().fov_at(cam.zoom).to_radians();
+  h.tan() / w.cos() * (16. / 9.) / (field / 2.).tan()
+}
+
+#[test]
+fn the_default_lens_reaches_a_distant_skier_and_keeps_the_turn_in_view() {
+  let pass = tracked(140, |i, p| {
+    p.height = 9. - 0.14 * (i as f64 - 20.).clamp(0., 35.);
+    p.width = 0.4 * p.height;
+  });
+  for follow in [PanoramaFollow::Ahead, PanoramaFollow::Person(1)] {
+    let cam = camera(follow);
+    for frame in &pass.frames[75..] {
+      let picture = pass.camera_at(cam, frame.at).unwrap();
+      let height = screen_height(picture, frame.people[0]);
+      assert!((0.20..=0.25).contains(&height), "{height}");
+      assert!(picture.panorama().unwrap().fov_at(picture.zoom) >= 34.99);
+    }
+  }
+}
+
 #[test]
 fn a_crouch_and_oscillating_bounds_do_not_make_the_lens_breathe() {
   let pass = tracked(70, |i, p| {
@@ -131,6 +154,7 @@ fn sustained_distance_changes_ease_both_ways_without_jumps() {
     }
   });
   let cam = camera(PanoramaFollow::Ahead);
+  let limits = cam.panorama().unwrap().auto_zoom.unwrap();
   let z: Vec<_> = (0..=900)
     .map(|i| pass.camera_at(cam, Time::new(i, 30).unwrap()).unwrap().zoom)
     .collect();
@@ -144,11 +168,44 @@ fn sustained_distance_changes_ease_both_ways_without_jumps() {
       .unwrap();
     near(z[i], p.zoom);
     let fov = p.panorama().unwrap().fov_at(z[i]);
-    assert!((41.9999..148.0001).contains(&fov));
+    assert!((limits.min_fov - 1e-7..=limits.max_fov + 1e-7).contains(&fov));
     if i > 0 {
       assert!((z[i] / z[i - 1]).ln().abs() < 0.0075);
     }
   }
+}
+
+#[test]
+fn missed_leaders_do_not_cause_an_unnecessary_pullback() {
+  let pass = tracked(140, |i, p| {
+    p.height = 5.;
+    p.visible = !matches!(i, 0..=4 | 48..=60 | 135..);
+  });
+  let cam = camera(PanoramaFollow::Ahead);
+  let baseline = zoom(&pass, cam, 5000);
+  assert!(baseline > 3.);
+  for ms in (0..28000).step_by(33) {
+    near(zoom(&pass, cam, ms), baseline);
+  }
+}
+
+#[test]
+fn a_long_empty_run_widens_then_prepares_for_the_next_skier() {
+  let pass = tracked(220, |i, p| {
+    p.height = 5.;
+    p.visible = !(50..=159).contains(&i);
+  });
+  let cam = camera(PanoramaFollow::Ahead);
+  let baseline = zoom(&pass, cam, 8000);
+  let open = zoom(&pass, cam, 21000);
+  assert!((1.0..1.15).contains(&open), "{open}");
+  assert!(zoom(&pass, cam, 32000) > 0.9 * baseline);
+  let sampled: Vec<_> = (0..44000)
+    .step_by(50)
+    .map(|t| zoom(&pass, cam, t))
+    .collect();
+  assert!(sampled[..=420].windows(2).all(|p| p[1] < p[0] + 1e-8));
+  assert!(sampled[420..].windows(2).all(|p| p[1] > p[0] - 1e-8));
 }
 
 #[test]
@@ -227,6 +284,32 @@ fn a_changed_pass_or_reviewed_group_replaces_only_its_own_zoom_curve() {
     lens.panorama().unwrap().fov_at(zoom(&pass, lens, 19000)),
     72.,
   );
+}
+
+#[test]
+fn a_distant_next_leader_does_not_pull_in_on_an_approaching_skier() {
+  let pass = tracked(100, |i, p| match i {
+    0..=29 => p.height = 14.,
+    30..=44 => p.height = 9. + (i - 30) as f64 * 3. / 14.,
+    _ => {
+      p.id = 2;
+      p.height = 4.;
+    }
+  });
+  let cam = camera(PanoramaFollow::Ahead);
+  for frame in &pass.frames[34..=42] {
+    let picture = pass.camera_at(cam, frame.at).unwrap();
+    let height = screen_height(picture, frame.people[0]);
+    assert!((0.18..=0.28).contains(&height), "{height}");
+  }
+  // The push should still happen once, smoothly, for the next leader.
+  let mut last = zoom(&pass, cam, 8600);
+  for t in (8633..19000).step_by(33) {
+    let z = zoom(&pass, cam, t);
+    assert!(z >= last - 1e-8 && (z / last).ln() < 0.0075);
+    last = z;
+  }
+  assert!(last > 3.4);
 }
 
 #[test]

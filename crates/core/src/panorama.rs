@@ -211,7 +211,7 @@ impl Default for PanoramaZoom {
   fn default() -> Self {
     Self {
       target_height: 0.225,
-      min_fov: 42.,
+      min_fov: 35.,
       max_fov: 148.,
     }
   }
