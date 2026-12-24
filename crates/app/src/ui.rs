@@ -170,8 +170,7 @@ fn timecode(time: Time, step: Time) -> String {
 // Count all starts inside the edit, including a shortened final frame.
 // The current playhead between two frames still uses the floor.
 fn sequence_frames(end: Time, step: Time) -> u64 {
-  let n = end.index_of(step).unwrap_or_default();
-  n.saturating_add(u64::from(step.times(n).is_ok_and(|t| t < end)))
+  end.index_ceil(step).unwrap_or_default()
 }
 
 fn frame_stamp(n: u64, step: Time) -> String {

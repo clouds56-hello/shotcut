@@ -216,6 +216,16 @@ impl Time {
       .map_err(|_| TimeError::Overflow)
   }
 
+  /// Index of the first sample at or after this instant. Use on both
+  /// ends of a half-open span, including grids such as 1001/30000 s.
+  pub fn index_ceil(self, step: Self) -> Result<u64, TimeError> {
+    let (a, b, _) = self.common(step);
+    if b == 0 {
+      return Err(TimeError::ZeroStep);
+    }
+    a.div_ceil(b).try_into().map_err(|_| TimeError::Overflow)
+  }
+
   /// Pick a central sample on this frame grid inside [start, end).
   /// A subframe interval may have no grid point. Fall back to an
   /// interior sample without rounding into the next placement.
@@ -246,8 +256,7 @@ impl Time {
 
   /// First sample at or after this instant. Use on both ends of half-open spans.
   pub fn units_ceil(self, units_per_second: u32) -> Result<u64, TimeError> {
-    let (a, b, _) = self.common(Self::new(1, units_per_second)?);
-    a.div_ceil(b).try_into().map_err(|_| TimeError::Overflow)
+    self.index_ceil(Self::new(1, units_per_second)?)
   }
 }
 

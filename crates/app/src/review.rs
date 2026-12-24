@@ -24,6 +24,7 @@ use std::{
 };
 
 mod color;
+pub(crate) mod crossings;
 pub mod discussion;
 mod exports;
 mod framing;
@@ -31,6 +32,7 @@ pub(crate) mod handoff;
 mod mix;
 mod open;
 mod proxies;
+mod scan;
 mod sources;
 pub use exports::MovieSearch;
 pub use proxies::Proxies;
@@ -70,6 +72,7 @@ pub struct Review {
   pub preview: Preview,
   pub trails: crate::preview::Trails,
   pub framing: framing::FramingReview,
+  pub crossings: crossings::Crossings,
   pub proxies: Proxies,
   pub transport: Transport,
   pub waveform: Waveform,
@@ -235,6 +238,7 @@ impl Review {
       preview,
       trails: Default::default(),
       framing: Default::default(),
+      crossings: Default::default(),
       proxies,
       transport,
       waveform,
@@ -1092,6 +1096,7 @@ impl Review {
       .trails
       .poll(&self.model, &mut self.preview, self.transport.playing());
     changed |= self.framing.poll(&self.model);
+    changed |= self.crossings.poll(&self.model);
     changed |= self.model.poll_lens_curves();
     changed |= self.waveform.poll();
     changed |= self.source_wave.poll();
@@ -1391,6 +1396,7 @@ impl Review {
       "panorama_framing":p.shown_panorama_framing(m),
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),
+      "panorama_crossings":self.crossings.status(m),
       "guides":m.visible_guides(),"observing":m.observing(),"observer":crate::preview::ViewAngle::from(m.pose()),"shown_observer":p.shown_observer(),
       "shown_stack_slots":{"a":p.stack_slots(true),"b":p.stack_slots(false)},
       "shown_layer_depth":{"a":p.layer_depth(m,true),"b":p.layer_depth(m,false)},

@@ -1,4 +1,5 @@
 mod comments;
+mod crossings;
 mod frames;
 mod navigation;
 mod overlays;
@@ -648,6 +649,7 @@ impl Review {
           .child(icon.draw(color, 15.))
           .child(body)
       };
+    let person = m.compared_person().filter(|_| !self.mixing());
     let show_camera = self.show_camera_lane();
     let zoom = show_camera.then(|| m.camera_zoom()).flatten();
     let show_lens = show_camera && m.lens_open();
@@ -725,7 +727,8 @@ impl Review {
     let labels = column()
       .flex_none()
       .w(px(label))
-      .pt(px(23.))
+      // Match the ruler and the first gap in the track column.
+      .pt(px(23. + gap))
       .gap(px(gap))
       .when(pair, |col| {
         col.child(self.order_track(ShotSide::A, "A · Shots", shot_h, cx))
@@ -736,6 +739,9 @@ impl Review {
         shot_h,
         cx,
       ))
+      .when_some(person, |col, id| {
+        col.child(self.crossing_label(id, sizes.crossings(), cx))
+      })
       .when(show_camera, |col| {
         let label = if m.reference_only() {
           "A · Cam"
@@ -929,6 +935,9 @@ impl Review {
       ))
       .when(pair, |col| col.child(self.shot_strip(true)))
       .child(self.shot_strip(false))
+      .when_some(person, |col, id| {
+        col.child(self.crossing_track(id, sizes.crossings(), cx))
+      })
       .when(show_camera || speed_total > 0., |col| {
         let lanes = column()
           .w_full()

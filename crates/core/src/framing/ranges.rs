@@ -134,10 +134,7 @@ impl Project {
       Object::Shot(s) => (s.duration, Time::new(1, 30)?, false),
       _ => return Err(invalid(id, "expected a shot or sequence")),
     };
-    let whole = duration.index_of(step)?;
-    let total_frames = whole
-      .checked_add(u64::from(step.times(whole)? < duration))
-      .ok_or(crate::TimeError::Overflow)?;
+    let total_frames = duration.index_ceil(step)?;
     if first_frame > total_frames {
       return Err(invalid(id, "first frame is past the end"));
     }

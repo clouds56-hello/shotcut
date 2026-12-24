@@ -128,12 +128,8 @@ impl Project {
     let step = self.sequence(&route.sequence)?.frame_duration;
     let start = route.span.start;
     let end = route.span.end()?;
-    let ceil = |t: Time| -> Result<u64, Error> {
-      let i = t.index_of(step)?;
-      Ok(i.saturating_add(u64::from(step.times(i)? < t)))
-    };
-    let first = ceil(start)?;
-    let count = ceil(end)?.saturating_sub(first);
+    let first = start.index_ceil(step)?;
+    let count = end.index_ceil(step)?.saturating_sub(first);
     // Charge for every ancestor. Keep one complex item or a very long
     // source from consuming the entire navigation budget.
     let cost = path.steps.len().max(1);

@@ -10,6 +10,16 @@ fn exact_fractional_frames_and_audio_across_a_long_cut() {
   assert_eq!(end.index_of(step).unwrap(), 360_000);
   let before = end.minus(Time::new(1, 48_000).unwrap()).unwrap();
   assert_eq!(before.index_of(step).unwrap(), 359_999);
+  assert_eq!(before.index_ceil(step), Ok(360_000));
+  assert_eq!(end.index_ceil(step), Ok(360_000));
+  let after = end.plus(Time::new(1, 48000).unwrap()).unwrap();
+  assert_eq!(after.index_ceil(step), Ok(360_001));
+  assert_eq!(Time::ZERO.index_ceil(step), Ok(0));
+  assert_eq!(end.index_ceil(Time::ZERO), Err(TimeError::ZeroStep));
+  assert_eq!(
+    Time::seconds(u64::MAX).index_ceil(step),
+    Err(TimeError::Overflow)
+  );
   assert_eq!(before.plus(Time::new(1, 48_000).unwrap()).unwrap(), end);
 }
 

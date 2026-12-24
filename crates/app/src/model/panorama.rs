@@ -75,6 +75,21 @@ fn retains_pick(
   matched
 }
 
+impl Model {
+  /// Only a personal comparison has a single subject across angles.
+  pub(crate) fn compared_person(&self) -> Option<u32> {
+    if !self.panorama_pair() || self.source.is_some() {
+      return None;
+    }
+    let look = self.look.as_ref()?;
+    look.placement.as_ref()?;
+    match look.camera.panorama()?.follow? {
+      PanoramaFollow::Person(id) => Some(id),
+      PanoramaFollow::Ahead => None,
+    }
+  }
+}
+
 impl Look {
   /// Pointer capture must never steer a different shot after a cut.
   pub fn matches(&self, placement: Option<&Id>, shot: &Id) -> bool {

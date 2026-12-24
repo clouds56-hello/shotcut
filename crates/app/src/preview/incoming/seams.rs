@@ -10,15 +10,10 @@ pub(super) struct Seams {
   times: Vec<Time>,
 }
 
-fn ceil(time: Time, step: Time) -> Option<u64> {
-  let i = time.index_of(step).ok()?;
-  i.checked_add(u64::from(step.times(i).ok()? < time))
-}
-
 fn edge(route: &Occurrence, step: Time, boundary: Time, strict: bool) -> Option<Time> {
   let end = route.span.end().ok()?;
-  let mut lo = ceil(route.span.start, step)?;
-  let mut hi = ceil(end, step)?;
+  let mut lo = route.span.start.index_ceil(step).ok()?;
+  let mut hi = end.index_ceil(step).ok()?;
   while lo < hi {
     let m = lo + (hi - lo) / 2;
     let input = route.input_time(step.times(m).ok()?).ok()??;
@@ -51,7 +46,9 @@ impl Seams {
           continue;
         };
         let end = route.span.end().unwrap_or(route.span.start);
-        let last = ceil(end, step)
+        let last = end
+          .index_ceil(step)
+          .ok()
           .and_then(|i| i.checked_sub(1))
           .and_then(|n| step.times(n).ok())
           .and_then(|at| route.input_time(at).ok().flatten());

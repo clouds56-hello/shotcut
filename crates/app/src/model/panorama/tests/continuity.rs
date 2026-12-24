@@ -198,6 +198,21 @@ fn a_follow_cannot_cross_a_time_skip_a_source_change_or_a_blend() -> anyhow::Res
     assert!(view.covers(Some(&id("first")), &id("turn")));
     assert!(!view.covers(Some(&id("third")), &id("away")), "{case}");
     assert!(!view.covers(None, &id("side")));
+    let visibility =
+      crate::review::crossings::Report::measure(&m.project, &id("film"), &view, 2, || false)?;
+    assert!(visibility.state(Time::millis(2750)).is_some());
+    assert!(visibility.state(Time::millis(3060)).is_none());
+    if case == "blend" {
+      assert!(visibility.state(Time::millis(2900)).is_none());
+      let mut other = lock();
+      other.placement = Some(id("third"));
+      other.shot = id("away");
+      let view = other.bind(&m).unwrap();
+      let incoming =
+        crate::review::crossings::Report::measure(&m.project, &id("film"), &view, 2, || false)?;
+      assert!(incoming.state(Time::millis(2900)).is_none());
+      assert!(incoming.state(Time::seconds(3)).is_some());
+    }
   }
   Ok(())
 }
@@ -275,5 +290,113 @@ fn a_recognized_cut_is_rebound_after_reorder_and_released_on_camera_edit() -> an
     }],
   )?;
   assert!(m.look.is_none());
+  Ok(())
+}
+
+#[test]
+fn entries_use_the_delivery_grid_across_a_hold_and_stop_at_a_repeat() -> anyhow::Result<()> {
+  use crate::model::{Reference, ReferenceSource};
+  use crate::review::crossings::{Crossing, Report, State};
+  let mut m = through_angles()?;
+  let mut seq = m.project.sequence(&id("film"))?.clone();
+  let step = Time::new(1001, 30000)?;
+  seq.frame_duration = step;
+  let mut edits = vec![Edit::Replace {
+    id: id("film"),
+    object: Object::Sequence(seq),
+  }];
+  for (s, yaw) in [("turn", 4.), ("side", 170.), ("away", 4.)] {
+    let mut camera = m.project.shot(&id(s))?.camera;
+    camera.yaw = yaw;
+    edits.push(Edit::SetCamera { id: id(s), camera });
+  }
+  update(&mut m, &edits)?;
+  m.look = middle(Some(PanoramaFollow::Person(2))).bind(&m);
+  assert!(m.compared_person().is_none());
+  m.reference = Some(Reference {
+    source: ReferenceSource::PanoramaPreview {},
+    project: m.project.clone(),
+  });
+  assert_eq!(m.compared_person(), Some(2));
+  let token = m.status.token;
+  let read = |m: &Model| {
+    Report::measure(&m.project, &id("film"), m.look.as_ref().unwrap(), 2, || {
+      false
+    })
+  };
+  let r = read(&m)?;
+  assert_eq!(
+    r.crossings,
+    [
+      Crossing {
+        at: step.times(30)?,
+        entering: false
+      },
+      Crossing {
+        at: step.times(90)?,
+        entering: true
+      },
+    ]
+  );
+  assert_eq!(r.state(step.times(29)?), Some(State::In));
+  assert_eq!(r.state(step.times(30)?), Some(State::Out));
+  assert_eq!(r.state(step.times(89)?), Some(State::Out));
+  assert_eq!(r.state(step.times(90)?), Some(State::In));
+  assert_eq!(r.state(step.times(105)?), None);
+  let r = Report::measure(&m.project, &id("film"), m.look.as_ref().unwrap(), 2, || {
+    true
+  })?;
+  assert!(r.runs.is_empty());
+  assert_eq!(m.status.token, token);
+  m.look = middle(Some(PanoramaFollow::Ahead)).bind(&m);
+  assert!(m.compared_person().is_none());
+  Ok(())
+}
+
+#[test]
+fn scans_are_discarded_on_retarget_or_refresh_and_ignore_monitor_zoom() -> anyhow::Result<()> {
+  use crate::model::{Reference, ReferenceSource};
+  use crate::review::crossings::Crossings;
+  use std::time::{Duration, Instant};
+  let mut m = through_angles()?;
+  m.look = middle(Some(PanoramaFollow::Person(2))).bind(&m);
+  m.reference = Some(Reference {
+    source: ReferenceSource::PanoramaPreview {},
+    project: m.project.clone(),
+  });
+  let mut scan = Crossings::default();
+  let start = Instant::now();
+  let wait = |scan: &mut Crossings, m: &Model| {
+    while !scan.poll(m) {
+      assert!(start.elapsed() < Duration::from_secs(20));
+      std::thread::yield_now();
+    }
+    assert_eq!(scan.status(m)["state"], "ready");
+  };
+  scan.poll(&m);
+  m.look = middle(Some(PanoramaFollow::Ahead)).bind(&m);
+  assert!(!scan.poll(&m));
+  assert!(scan.status(&m).is_null());
+  m.look = middle(Some(PanoramaFollow::Person(2))).bind(&m);
+  wait(&mut scan, &m);
+  let token = m.status.token;
+  let report = scan.status(&m);
+  m.look.as_mut().unwrap().camera.zoom = 1.4;
+  m.seek(Time::millis(1500));
+  assert!(!scan.poll(&m));
+  assert_eq!(scan.status(&m)["count"], report["count"]);
+  assert_eq!(scan.status(&m)["state"], "ready");
+  assert_eq!(m.status.token, token);
+  update(
+    &mut m,
+    &[Edit::Rename {
+      id: id("turn"),
+      name: "Renamed".into(),
+    }],
+  )?;
+  assert_eq!(scan.status(&m)["state"], "scanning");
+  wait(&mut scan, &m);
+  m.reference = None;
+  assert!(scan.status(&m).is_null());
   Ok(())
 }

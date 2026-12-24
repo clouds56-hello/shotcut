@@ -1,32 +1,14 @@
 //! One cancellable scan per monitor. Keep the native view small even
 //! when the timeline contains many short, disjoint guides.
+use super::scan::Scan;
 use crate::{job::Job, model::Model};
-use review_core::{FramingRange, FramingRanges, Id, Project, Time};
+use review_core::{FramingRange, FramingRanges, Id, Time};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::{
-  Arc, Weak,
-  atomic::{AtomicBool, Ordering},
-};
-
-struct Target {
-  project: Weak<Project>,
-  id: Id,
-  cancel: Arc<AtomicBool>,
-}
-
-impl Drop for Target {
-  fn drop(&mut self) {
-    self.cancel.store(true, Ordering::Release);
-  }
-}
+use std::sync::atomic::Ordering;
 
 #[derive(Default)]
-pub struct FramingReview {
-  target: Option<Target>,
-  worker: Option<Job<Report>>,
-  result: Option<Result<Report, String>>,
-}
+pub struct FramingReview(Scan<Id, Report>);
 
 pub struct Report {
   pub data: FramingRanges,
@@ -129,50 +111,19 @@ impl FramingReview {
     m.source.as_ref().or(m.sequence.as_ref())
   }
 
-  fn selected(&self, m: &Model) -> bool {
-    self.target.as_ref().is_some_and(|t| {
-      Some(&t.id) == Self::owner(m) && t.project.as_ptr() == Arc::as_ptr(&m.project)
-    })
-  }
-
   pub fn poll(&mut self, m: &Model) -> bool {
-    if self.target.is_some() && !self.selected(m) {
-      self.target = None;
-      self.result = None;
-    }
-    if let Some(out) = Job::take(&mut self.worker)
-      && self.target.is_some()
-    {
-      self.result = Some(out.map_err(|e| e.to_string()));
-      return true;
-    }
-    // Wait for a cancelled job to relinquish its snapshot before
-    // starting another. Rapid tab changes never fan out scans.
-    if self.worker.is_none()
-      && self.target.is_none()
-      && let Some(id) = Self::owner(m)
-    {
-      let project = m.project.clone();
-      let cancel = Arc::new(AtomicBool::new(false));
-      self.target = Some(Target {
-        project: Arc::downgrade(&project),
-        id: id.clone(),
-        cancel: cancel.clone(),
-      });
-      let id = id.clone();
-      self.worker = Some(Job::start(move || {
-        let data = project.framing_ranges_while(&id, 0, |_| !cancel.load(Ordering::Acquire))?;
-        Ok(Report::new(data))
-      }));
-    }
-    false
+    self
+      .0
+      .poll(m, Self::owner(m).cloned(), |id, project, cancel| {
+        let id = id.clone();
+        Job::start(move || {
+          let data = project.framing_ranges_while(&id, 0, |_| !cancel.load(Ordering::Acquire))?;
+          Ok(Report::new(data))
+        })
+      })
   }
-
   pub fn reading(&self, m: &Model) -> Option<Result<&Report, &str>> {
-    if !self.selected(m) {
-      return None;
-    }
-    Some(self.result.as_ref()?.as_ref().map_err(String::as_str))
+    self.0.reading(m, Self::owner(m))
   }
 
   pub fn report(&self, m: &Model) -> Option<&Report> {

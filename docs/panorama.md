@@ -46,6 +46,16 @@ Over the live connection, start with a temporary angle and wait for `view.can_co
 {"op":"look_around","camera":null}
 ```
 
+## Find an entrance or exit
+
+In a sequence, pick one person and split the monitor. The **A #** row under the shots follows that person in the saved cut, even when B keeps them centered. Blue means the complete tracked box is inside. Amber means it crosses an edge. Gray marks time fully outside. Hover over a short interval for the first and last output frame.
+
+Click a dot or the arrows beside the number. An exit lands on the first fully outside frame. An entrance lands on the first frame with any part of the box back inside. Step back once to check the separation. The arrows visit each event even where a zoomed-out ruler can show just one dot. The monitor stops on the target and the shot stays unchanged.
+
+The row covers the uninterrupted take around the pick. A blend, a missing observation or an interval without analysis cannot establish a crossing. A shot with a body-relative or level horizon displays N/A because measuring that angle requires recording attitude at render time. Auto, free look, individual sources and ordinary playback have no row.
+
+On the live connection, wait for `view.panorama_crossings.state` to become `ready` for the selected `person`. Read `count`, `previous` and `next`. Send a neighbor's exact sequence `at` to `seek`. Its `entering` flag distinguishes an entrance from an exit. The `framing` field describes the output grid at the requested playhead (`in`, `edge`, `out`, `gap`, `lost`, `untracked`, `unknown` or null outside the measured take). While seeking, use `panorama_framing` for the pictures actually on screen. The scan is a view operation and creates no marks or edits.
+
 ## Author a turn
 
 Use the ordinary [source operations](agent.md#sources-and-delivery). On macOS 14 or later, `inspect_media` recognizes a pair of square HEVC tracks with matching timing, calibration and a constant-rate DJI attitude track. Unsupported layouts fail explicitly. The decoder reads both tracks from the OSV, including a disabled second eye. It never substitutes a cover picture or a camera sidecar. Keep the recording available during review and export. Flat proxy generation does not handle this source.

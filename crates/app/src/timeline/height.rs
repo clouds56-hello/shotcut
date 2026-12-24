@@ -72,6 +72,10 @@ impl Heights {
 
   pub const READING: f32 = 21.;
 
+  pub fn crossings(self) -> f32 {
+    if self.short { 16. } else { 19. }
+  }
+
   pub fn toolbar(self) -> f32 {
     if self.short { 37. } else { 45. }
   }
@@ -125,6 +129,7 @@ impl Heights {
       height,
       m.shared_timeline(),
       m.reference.is_some(),
+      m.compared_person().is_some(),
       cameras,
       m.speed_track.rows.len(),
       art,
@@ -137,6 +142,7 @@ impl Heights {
     height: f32,
     pair: bool,
     comparison: bool,
+    crossings: bool,
     cameras: usize,
     rates: usize,
     art: bool,
@@ -160,6 +166,7 @@ impl Heights {
       // Project header, monitor controls, timeline header, ruler and border.
       let fixed = 50. + monitor_bars + captions + h.header() + 23. + h.bottom + 1.;
       let lanes = shots * (h.shot + h.gap)
+        + if crossings { h.crossings() + h.gap } else { 0. }
         + cameras as f32 * (h.camera + h.gap)
         + if rates > 0 {
           h.speed_height(rates) + h.gap
@@ -201,16 +208,16 @@ mod tests {
 
   #[test]
   fn a_short_window_can_still_compare_two_scene_layers_with_room_to_spare() {
-    let room = Heights::fit(608., false, false, 1, 0, true);
+    let room = Heights::fit(608., false, false, false, 1, 0, true);
     assert_eq!(room.layers, 2);
-    let full = Heights::fit(560., true, true, 3, 0, true);
+    let full = Heights::fit(560., true, true, false, 3, 0, true);
     assert_eq!(full.layers, 1);
   }
 
   #[test]
   fn two_retimed_shots_and_a_pinned_scene_keep_room_for_both_monitors() {
     for height in 560..1000 {
-      let h = Heights::fit(height as f32, true, true, 3, 2, true);
+      let h = Heights::fit(height as f32, true, true, false, 3, 2, true);
       let bars = if h.short {
         189.
       } else if h.compact {
@@ -230,7 +237,7 @@ mod tests {
       assert!(h.picture() >= 17. && h.layers > 0);
     }
     assert_eq!(
-      Heights::fit(900., false, false, 1, 0, true),
+      Heights::fit(900., false, false, false, 1, 0, true),
       Heights::regular(false)
     );
   }
