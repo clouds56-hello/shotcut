@@ -22,13 +22,21 @@ pub(crate) struct PanoramaTargets {
   pub holding: bool,
   /// The lock moves between two sightings, without a selectable region.
   pub bridging_gap: bool,
+  /// Pointer hit regions on the fitted picture only.
   pub people: Vec<BodyRegion>,
-  #[serde(skip)]
-  source: Id,
+  pub source: Id,
+  /// Measured people across the whole sphere at this recording time.
+  pub subjects: Vec<Observed>,
   #[serde(skip)]
   gate: Option<PanoramaGate>,
   #[serde(skip)]
   selected_body: Option<TrackedPerson>,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub(crate) struct Observed {
+  pub id: u32,
+  pub framing: SubjectFraming,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -62,11 +70,17 @@ impl PanoramaTargets {
         holding: true,
         bridging_gap: false,
         people: vec![],
+        subjects: vec![],
       });
     };
     let gate = surface.panorama_gate(picture)?;
     let mut people = vec![];
+    let mut subjects = vec![];
     for p in sample.people.iter().filter(|p| p.visible) {
+      subjects.push(Observed {
+        id: p.id,
+        framing: gate.framing(Some(p)),
+      });
       let Some(center) = gate.project(p.yaw, p.pitch) else {
         continue;
       };
@@ -102,6 +116,7 @@ impl PanoramaTargets {
         half_size: std::array::from_fn(|i| (right[i] - left[i]) * 0.5),
       });
     }
+    subjects.sort_unstable_by_key(|p| p.id);
     let selected = match follow {
       Some(PanoramaFollow::Person(id)) => Some(id),
       Some(PanoramaFollow::Ahead) => sample.leader,
@@ -119,6 +134,7 @@ impl PanoramaTargets {
       selected,
       holding: personal && target.is_none(),
       bridging_gap: personal && target.is_some_and(|p| !p.visible),
+      subjects,
       people,
     })
   }
@@ -167,9 +183,139 @@ impl PanoramaTargets {
   }
 }
 
+/// Center the card on the measurement. A follow camera might lead or
+/// lag that position. Leave some space around the projected contour.
+fn portrait(body: &TrackedPerson, stitch: review_core::Stitch) -> review_core::Camera {
+  use review_core::{Camera, Horizon, Panorama, Projection};
+  let view = Panorama::rotation(body.yaw, body.pitch, 0.).inverse();
+  let fov = body.projected_bounds(view, 1.).map_or(150., |bounds| {
+    let extent = bounds.into_iter().map(f64::abs).fold(0., f64::max);
+    (2. * (extent / 0.76).atan().to_degrees()).clamp(3., 150.)
+  });
+  Camera {
+    yaw: body.yaw,
+    pitch: body.pitch,
+    projection: Projection::Panorama(Panorama {
+      horizontal_fov: fov,
+      horizon: Horizon::Locked,
+      stitch,
+      ..Default::default()
+    }),
+    ..Default::default()
+  }
+}
+
+pub(super) fn person_picture(
+  project: &review_core::Project,
+  source: &Id,
+  at: Time,
+  number: u32,
+  stitch: review_core::Stitch,
+) -> anyhow::Result<Picture> {
+  use anyhow::Context;
+  let mut picture = project.source_picture(source, at)?;
+  let person = picture
+    .content
+    .panorama_frame()
+    .filter(|f| f.at == at)
+    .and_then(|f| f.people.iter().find(|p| p.id == number && p.visible))
+    .context("No observation at this instant")?;
+  picture.camera = portrait(person, stitch);
+  picture.size = review_core::Size {
+    width: 224,
+    height: 224,
+  };
+  Ok(picture)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_card_centers_the_measured_box_across_the_seam_and_near_the_poles() {
+    use review_core::{Horizon, Panorama, Size, Stitch};
+    for (yaw, pitch, width, height) in [
+      (179.5, 1., 25., 45.),
+      (543., -78., 32., 19.),
+      (-185., 65., 3., 5.),
+    ] {
+      let body = TrackedPerson {
+        id: 1,
+        yaw,
+        pitch,
+        width,
+        height,
+        aim_yaw: 23.,
+        aim_pitch: -12.,
+        visible: true,
+      };
+      for stitch in [Stitch::Air, Stitch::Water] {
+        let camera = portrait(&body, stitch);
+        assert_eq!((camera.yaw, camera.pitch), (yaw, pitch));
+        let lens = camera.panorama().unwrap();
+        assert_eq!(lens.horizon, Horizon::Locked);
+        assert_eq!(lens.stitch, stitch);
+        assert!(lens.follow.is_none() && lens.auto_zoom.is_none());
+        let view = Panorama::rotation(camera.yaw, camera.pitch, camera.roll).inverse();
+        let gate = Size {
+          width: 224,
+          height: 224,
+        };
+        let SubjectFraming::Inside { bounds, .. } =
+          SubjectFraming::measure(Some(&body), view, gate, lens.horizontal_fov)
+        else {
+          panic!("card cuts off its own subject")
+        };
+        let edge = bounds
+          .map(|v| (v - 0.5).abs())
+          .into_iter()
+          .fold(0., f64::max);
+        assert!((edge - 0.38).abs() < 1e-8);
+      }
+    }
+  }
+
+  #[test]
+  fn a_card_uses_the_linked_number_and_drops_an_unobserved_person() -> anyhow::Result<()> {
+    use review_core::{Edit, Project, Stitch};
+    use serde_json::json;
+    let at = Time::millis;
+    let frames: Vec<_> = (0..=8)
+      .map(|i| {
+        let people = if i == 3 {
+          vec![]
+        } else {
+          vec![json!({
+            "id":if i<3 {8} else {9}, "yaw":175+i*2, "pitch":-5, "width":5, "height":15,
+            "aim_yaw":170+i*2, "aim_pitch":-7, "visible":true
+          })]
+        };
+        json!({"at":at(i*200),"heading":0,"yaw":0,"pitch":0,"people":people})
+      })
+      .collect();
+    let edits: Vec<Edit> = serde_json::from_value(json!([{
+      "op":"create","id":"take","name":"Slope","object":{"kind":"media","path":"take.osv",
+        "media":{"kind":"panorama","eye_size":1920,"frame_duration":Time::new(1,30)?,"duration":at(2000),
+          "has_audio":false,"tracking":{"span":{"start":at(0),"duration":at(1800)},"frames":frames,
+          "subjects":[[8,9]]}}}
+    }]))?;
+    let project = Project::default().edit(&edits)?;
+    let source = "take".parse().unwrap();
+    let card = |ms, number| person_picture(&project, &source, at(ms), number, Stitch::Air);
+    let before = project.source_picture(&source, at(1000))?;
+    let after = card(1000, 8)?;
+    assert_eq!(before.content, after.content);
+    assert_eq!(after.at, at(1000));
+    assert_eq!(after.camera.yaw, 185.);
+    assert_eq!(after.size.width, after.size.height);
+    assert_eq!(card(200, 8)?.camera.yaw, 177.);
+    assert!(card(1000, 9).is_err());
+    assert!(card(600, 8).is_err());
+    assert!(card(1900, 8).is_err());
+    assert_eq!(before, project.source_picture(&source, at(1000))?);
+    Ok(())
+  }
 
   #[test]
   fn a_click_prefers_the_body_under_the_pointer_and_uses_screen_tolerance() {
@@ -188,6 +334,7 @@ mod tests {
       selected: Some(1),
       holding: false,
       bridging_gap: false,
+      subjects: vec![],
       people: vec![p(1, 0.50), p(2, 0.52)],
     };
     let gate = [500., 250.];

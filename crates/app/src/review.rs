@@ -111,6 +111,7 @@ pub struct Review {
   pub sequence_menu: bool,
   pub tab_strip: crate::ui::TabStrip,
   pub quality_menu: bool,
+  pub people_menu: Option<crate::ui::PeopleMenu>,
   pub image_zoom: crate::magnify::Zoom,
 }
 
@@ -277,6 +278,7 @@ impl Review {
       sequence_menu: false,
       tab_strip: Default::default(),
       quality_menu: false,
+      people_menu: None,
       image_zoom: Default::default(),
     };
     if let Some((settings, proposal)) = resumed {
@@ -604,12 +606,12 @@ impl Review {
   }
 
   pub fn thumbnails(&mut self, invalid: Option<&std::collections::BTreeSet<review_core::Id>>) {
-    if self.cinema || self.resume_tiles {
-      self.preview.park_thumbnails(&self.model, invalid);
-      return;
-    }
     let mut samples = vec![];
     self.inspector_thumbnails.schedule(&mut samples);
+    if self.cinema || self.resume_tiles {
+      self.preview.park_thumbnails(&self.model, invalid, samples);
+      return;
+    }
     samples.extend(self.layout.tiles(&self.model));
     self.overlay_thumbnails.schedule(&mut samples);
     // Shots are already sampled at their displayed times. Only request
@@ -1054,9 +1056,9 @@ impl Review {
     let restore = !self.cinema && std::mem::take(&mut self.resume_tiles);
     if layout != self.layout
       || restore
+      || self.inspector_thumbnails.changed()
       || (!self.cinema
-        && (self.inspector_thumbnails.changed()
-          || self.overlay_thumbnails.changed()
+        && (self.overlay_thumbnails.changed()
           || (self.show_library
             && !self.files.open
             && self.library.page == BrowserPage::Collections
@@ -1385,6 +1387,7 @@ impl Review {
       "can_compare_panorama":p.can_compare_panorama(m),
       "panorama_reference":m.panorama_pair().then(|| p.shown_optics(true)),
       "panorama_targets":p.shown_targets(m),
+      "people_menu":self.people_menu.is_some() && self.people_menu==self.people_at_frame(),
       "panorama_framing":p.shown_panorama_framing(m),
       "shown_guide":p.guide_status(m),
       "framing_review":self.framing.status(m),

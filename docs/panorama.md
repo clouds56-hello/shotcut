@@ -19,7 +19,7 @@ These controls leave the working file, source and export untouched. The live age
 
 ## Compare a temporary angle with the cut
 
-Pick a person or drag the picture, then click the split-screen icon next to Reset below the picture. A shows the current edit and B shows the temporary angle on the same frame. In a sequence the labels read **Cut** and **Preview** with the tracked number, **Preview · Auto** or **Free look**. In a standalone shot or recording A shows the shot or source camera. Play or seek while comparing. A keeps the saved move even when the person goes out of frame. The timeline and shot inspector continue to describe the edit.
+Pick a person or drag the picture, then click the split-screen icon next to Reset below the picture. If the shot looks away, pause and use the [people button](#pick-someone-outside-the-current-angle) to find a skier elsewhere in the recording. A shows the current edit and B shows the temporary angle on the same frame. In a sequence the labels read **Cut** and **Preview** with the tracked number, **Preview · Auto** or **Free look**. In a standalone shot or recording A shows the shot or source camera. Play or seek while comparing. A keeps the saved move even when the person goes out of frame. The timeline and shot inspector continue to describe the edit.
 
 Click the icon again to keep inspecting in one pane. Double-click the picture on B or press Reset to leave the inspection and see the saved camera in one pane. The Inspector's **Compare original** uses the source camera on A. Finish an existing comparison before starting another.
 
@@ -179,6 +179,17 @@ To update only automatic framing using an existing analysis, keep the original i
 ```json
 {"op":"analyze_panorama","id":"sphere","reuse_people":true}
 ```
+
+### Pick someone outside the current angle
+
+Pause in Camera view and click the two-person icon next to the follow button. Each card shows a different track in the full 360° recording at the same source time. The number is local to the recording. A distant subject can look soft when enlarged. Use the pictures to check a track before trusting its number across a crossing.
+
+- **In view**, **Edge** and **Out** describe the current camera, or B in a comparison. A person who has left the shot can still be observed on the other side of the sphere.
+- Click a card to follow that person without moving the playhead. Open the split comparison to see the saved angle alongside the lock. Click another card to switch on B. Double-click the preview to return to the edit.
+- Scroll to see more cards. Press Esc or click outside to dismiss the picker. It closes when the displayed frame or document changes. During playback you can still click someone in the picture.
+- A gap, lost track or time outside the analysis supplies no card for that person. The camera can keep an existing lock during the interruption.
+
+In `view.panorama_targets`, `source` and `source_at` identify the displayed recording and instant. Use `subjects` for all current observations across the sphere, including those outside the picture. Each element has an `id` and [`framing`](#measure-a-move). The `people` list contains only pointer regions on the displayed image. Pass the selected number to `look_around` with `"follow":{"person":3}` and `"auto_zoom":{"response":"quick"}` for a fresh personal inspection. The picker and its pictures stay out of the project and exports.
 
 ### Reconnect a known person
 

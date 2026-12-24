@@ -45,7 +45,8 @@ impl Review {
     let manual = inspection.is_some();
     let comparing = self.model.panorama_pair();
     let compare = comparing || self.preview.can_compare_panorama(&self.model);
-    let width = if compare { width - 34. } else { width };
+    let targets = self.preview.shown_targets(&self.model);
+    let width = width - if compare { 34. } else { 0. } - if targets.is_some() { 34. } else { 0. };
     let action = |camera| Action::LookAround {
       camera: Some(camera),
     };
@@ -82,7 +83,6 @@ impl Review {
       .gap(px(if width > 560. { 7. } else { 3. }))
       .px(px(4.))
       .overflow_hidden();
-    let targets = self.preview.shown_targets(&self.model);
     let following = view.follow;
     let prefix = if self.model.reference.is_some() {
       "B · "
@@ -115,7 +115,7 @@ impl Review {
       None if self.model.project.shot(&shown.shot).is_ok() => "Shot",
       None => "360°",
     };
-    if width > 478. || (following.is_some() && width > 342.) {
+    if width > 342. {
       let tint = if manual && following.is_none() || targets.is_some_and(|t| t.holding) {
         AMBER
       } else {
@@ -141,6 +141,7 @@ impl Review {
       bar = bar.child(mono(value, TEXT, 11.)).child(rule());
     }
     if targets.is_some() {
+      bar = bar.child(self.people_button(cx));
       let auto = following == Some(PanoramaFollow::Ahead);
       let label = if auto {
         "Stop auto follow    Click a person to follow them. Drag to look around."

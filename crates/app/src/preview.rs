@@ -598,14 +598,25 @@ impl TileLayer {
   }
 }
 
+/// Select one rendering of the sample. A subject number identifies a
+/// person on this recording only, even if a different shot uses it.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum TileView {
+  Picture,
+  Layer(TileLayer),
+  Person {
+    number: u32,
+    stitch: review_core::Stitch,
+  },
+}
+
 /// A timeline tile carries an exact shot time. Library tiles request the
 /// midpoint. A short overlap at the end of a long shot must stay visible.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Tile {
   pub reference: bool,
   pub id: Id,
-  /// Key by the scene that owns the material and rig, not by its asset.
-  pub layer: Option<TileLayer>,
+  pub view: TileView,
   pub time: Option<Time>,
 }
 
@@ -614,13 +625,13 @@ impl Tile {
     Self {
       reference: false,
       id: scene.clone(),
-      layer: Some(TileLayer::new(layer, true)),
+      view: TileView::Layer(TileLayer::new(layer, true)),
       time: Some(at),
     }
   }
 
   pub fn follow_pose(&mut self, m: &Model, p: &Project, input: Time) {
-    if let Some(layer) = &mut self.layer
+    if let TileView::Layer(layer) = &mut self.view
       && let Some(link) = m.driving_layer()
       && let Some(at) = self.time
       && !self.reference
@@ -635,32 +646,50 @@ impl Tile {
   fn affected_by(&self, changed: &std::collections::BTreeSet<Id>) -> bool {
     changed.contains(&self.id)
       || self
-        .layer
-        .as_ref()
+        .layer()
         .and_then(|l| l.driving.as_deref())
         .is_some_and(|(link, _)| changed.contains(&link.owner))
   }
 
-  // The exact cache key includes both clocks. For a moving preview
-  // keep an earlier sample only if it came from this same placed pose.
-  fn subject(&self) -> Option<(&Id, bool, Option<&review_core::PerformanceLink>)> {
-    let layer = self.layer.as_ref()?;
-    Some((
-      &layer.id,
-      layer.branch,
-      layer.driving.as_deref().map(|(link, _)| link),
-    ))
+  pub fn layer(&self) -> Option<&TileLayer> {
+    match &self.view {
+      TileView::Layer(layer) => Some(layer),
+      _ => None,
+    }
   }
 
+  pub fn person(source: &Id, at: Time, number: u32, stitch: review_core::Stitch) -> Self {
+    Self {
+      reference: false,
+      id: source.clone(),
+      view: TileView::Person { number, stitch },
+      time: Some(at),
+    }
+  }
+
+  // The exact cache key includes both clocks. For a moving preview
+  // keep an earlier sample only if it came from this same placed pose.
+  // A person card always requires the observed instant.
   fn same_subject(&self, other: &Self) -> bool {
-    self.reference == other.reference && self.id == other.id && self.subject() == other.subject()
+    fn pose(layer: &TileLayer) -> Option<&review_core::PerformanceLink> {
+      layer.driving.as_deref().map(|(link, _)| link)
+    }
+    self.reference == other.reference
+      && self.id == other.id
+      && match (&self.view, &other.view) {
+        (TileView::Layer(a), TileView::Layer(b)) => {
+          a.id == b.id && a.branch == b.branch && pose(a) == pose(b)
+        }
+        (TileView::Person { .. }, _) => self == other,
+        _ => self.view == other.view,
+      }
   }
 
   pub fn live(id: Id, time: Option<Time>) -> Self {
     Self {
       reference: false,
       id,
-      layer: None,
+      view: TileView::Picture,
       time,
     }
   }
@@ -704,7 +733,7 @@ impl<'a> ModelTile<'a> {
     Tile {
       reference,
       id: self.scene.clone(),
-      layer: Some(TileLayer::new(&self.layer.id, false)),
+      view: TileView::Layer(TileLayer::new(&self.layer.id, false)),
       time: Some(if self.animated {
         scene_at
       } else {
@@ -732,9 +761,7 @@ struct Thumbs {
 fn thumbnail(
   engine: &mut Engine,
   p: &Project,
-  Tile {
-    id, layer, time, ..
-  }: &Tile,
+  Tile { id, view, time, .. }: &Tile,
   artwork: bool,
 ) -> Result<Thumbnail> {
   let t = p.duration(id)?.unwrap_or_default();
@@ -756,9 +783,10 @@ fn thumbnail(
       },
     });
   }
-  let picture = match layer {
-    Some(layer) => layer.picture(p, id, at)?,
-    None => p.source_picture(id, at)?,
+  let picture = match view {
+    TileView::Layer(layer) => layer.picture(p, id, at)?,
+    TileView::Picture => p.source_picture(id, at)?,
+    TileView::Person { number, stitch } => follow::person_picture(p, id, at, *number, *stitch)?,
   };
   let size = fit(picture.size, 224);
   let rendered = engine.picture(p, &picture, size)?;
@@ -1436,26 +1464,36 @@ impl Preview {
     self.strip_reference = Default::default();
   }
 
-  /// Do no background strip work for an expanded monitor. Preserve
-  /// finished samples, while continuing to invalidate live dependencies.
-  pub fn park_thumbnails(&mut self, m: &Model, invalid: Option<&std::collections::BTreeSet<Id>>) {
+  /// Keep the hidden library and timeline warm in cinema. Only the
+  /// visible cards of a paused person picker can request new pictures.
+  pub fn park_thumbnails(
+    &mut self,
+    m: &Model,
+    invalid: Option<&std::collections::BTreeSet<Id>>,
+    samples: Vec<Tile>,
+  ) {
     if let Some(ids) = invalid {
       self.thumbs.retain(|id, _| !ids.contains(id));
       self
         .strip
         .retain(|tile, _| tile.reference || !tile.affected_by(ids));
     }
-    self.wants.clear();
-    if self.pending > 0 {
-      self.batch += 1;
-      self.pending = 0;
-      let _ = self.tx.send(Command::Thumbnails(Thumbs {
-        epoch: self.batch,
-        project: m.project.clone(),
-        reference: None,
-        todo: VecDeque::new(),
-      }));
+    let wanted: Vec<_> = samples
+      .into_iter()
+      .filter(|t| matches!(t.view, TileView::Person { .. }))
+      .map(|tile| ThumbnailRequest {
+        tile,
+        artwork: false,
+      })
+      .collect();
+    if self.wants == wanted && invalid.is_none() {
+      return;
     }
+    self.strip.retain(|tile, _| {
+      !matches!(tile.view, TileView::Person { .. }) || wanted.iter().any(|item| &item.tile == tile)
+    });
+    self.wants = wanted;
+    self.send_thumbnails(m, None);
   }
 
   pub fn thumbnails(
@@ -1492,7 +1530,6 @@ impl Preview {
       return;
     }
     self.wants = wanted;
-    self.batch += 1;
     let valid = |id: &Id| invalid.is_none_or(|set| !set.contains(id));
     self
       .thumbs
@@ -1505,6 +1542,11 @@ impl Preview {
           invalid.is_none_or(|ids| !tile.affected_by(ids))
         }
     });
+    self.send_thumbnails(m, reference);
+  }
+
+  fn send_thumbnails(&mut self, m: &Model, reference: Option<Arc<Project>>) {
+    self.batch += 1;
     let todo: VecDeque<_> = self
       .wants
       .iter()
@@ -1797,6 +1839,28 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_person_card_is_distinct_from_a_poster_or_another_observation() {
+    use review_core::Stitch;
+    let id = "source".parse().unwrap();
+    let at = Time::seconds(2);
+    let card = Tile::person(&id, at, 1, Stitch::Air);
+    assert!(card.same_subject(&card));
+    for other in [
+      Tile::live(id.clone(), None),
+      Tile::live(id.clone(), Some(at)),
+      Tile::person(&id, at, 2, Stitch::Air),
+      Tile::person(&id, at, 1, Stitch::Water),
+      Tile::person(&id, Time::millis(2001), 1, Stitch::Air),
+      Tile::person(&"other".parse().unwrap(), at, 1, Stitch::Air),
+    ] {
+      assert_ne!(card, other);
+      assert!(!other.same_subject(&card));
+      assert!(!card.same_subject(&other));
+    }
+    assert!(card.affected_by(&std::collections::BTreeSet::from([id])));
+  }
+
+  #[test]
   fn a_moving_thumbnail_may_reuse_an_earlier_sample_from_only_the_same_performance() {
     let stage: Id = "actor".parse().unwrap();
     let part: Id = "hand".parse().unwrap();
@@ -1811,7 +1875,10 @@ mod tests {
         opened: None,
         local: Time::millis(opened),
       };
-      tile.layer.as_mut().unwrap().driving = Some(Box::new((link, t)));
+      let TileView::Layer(layer) = &mut tile.view else {
+        unreachable!()
+      };
+      layer.driving = Some(Box::new((link, t)));
       tile
     };
     let first = tile("left", 250, 500);

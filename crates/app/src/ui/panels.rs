@@ -245,7 +245,17 @@ impl VisibleThumbnails {
       .count();
     let samples = visible
       .keys()
-      .map(|tile| serde_json::json!({"id":tile.id, "layer":tile.layer.as_ref().map(|layer|&layer.id), "branch":tile.layer.as_ref().is_some_and(|layer|layer.branch), "time":tile.time, "reference":tile.reference}))
+      .map(|tile| {
+        let mut info = serde_json::json!({
+          "id":tile.id, "layer":tile.layer().map(|layer|&layer.id),
+          "branch":tile.layer().is_some_and(|layer|layer.branch),
+          "time":tile.time, "reference":tile.reference
+        });
+        if let crate::preview::TileView::Person { number, .. } = tile.view {
+          info["person"] = number.into();
+        }
+        info
+      })
       .collect::<Vec<_>>();
     let artwork = visible
       .iter()
@@ -372,9 +382,7 @@ impl Review {
     // A pause requests the exact time without disturbing frame lookahead.
     let tile = Tile {
       reference,
-      id: id.clone(),
-      layer: None,
-      time: Some(at),
+      ..Tile::live(id.clone(), Some(at))
     };
     self.detail_tile(tile, width, height)
   }
@@ -408,7 +416,7 @@ impl Review {
         tile = key.clone();
         Some(image)
       } else {
-        match &tile.layer {
+        match tile.layer() {
           Some(layer) if layer.tracks_pose() => {
             if let Some(queued) = self.preview.queued_sample(&tile) {
               tile = queued.clone();
@@ -443,12 +451,14 @@ impl Review {
     let content = match still {
       Some(Ok(sample)) => base.child(monitor::still(sample.image.clone())),
       Some(Err(_)) => base.child(Icon::Hidden.draw(AMBER, 13.)),
-      None if moving && !tile.reference && tile.layer.is_none() => {
+      None
+        if moving && !tile.reference && matches!(tile.view, crate::preview::TileView::Picture) =>
+      {
         self.thumbnail(&tile.id, width, height)
       }
       None => base.child(space()),
     };
-    if moving && tile.layer.is_none() {
+    if moving && matches!(tile.view, crate::preview::TileView::Picture) {
       content
     } else {
       self.inspector_thumbnails.observe(tile, content)
@@ -458,7 +468,7 @@ impl Review {
     self.source_tile(&Tile::live(id.clone(), None), width, height)
   }
 
-  fn source_tile(&self, tile: &Tile, width: f32, height: f32) -> Div {
+  pub(super) fn source_tile(&self, tile: &Tile, width: f32, height: f32) -> Div {
     let id = &tile.id;
     let base = row()
       .flex_none()
@@ -473,6 +483,9 @@ impl Review {
         Ok(sample) => base.child(monitor::still(sample.image.clone())),
         Err(_) => base.child(Icon::Hidden.draw(AMBER, 16.)),
       };
+    }
+    if matches!(tile.view, crate::preview::TileView::Person { .. }) {
+      return base.child(Icon::Clock.draw(DIM, 14.));
     }
     let Ok(entry) = self.model.project.get(id) else {
       return base;

@@ -97,9 +97,7 @@ impl Review {
         }
         Some(Tile {
           reference,
-          id: input.clone(),
-          layer: None,
-          time: Some(timing_at(at)?.input),
+          ..Tile::live(input.clone(), Some(timing_at(at)?.input))
         })
       };
       let (glyph, label, still) = match &entry.object {
@@ -179,9 +177,7 @@ impl Review {
           } else {
             Tile {
               reference,
-              id: input.clone(),
-              layer: None,
-              time: reference.then_some(Time::ZERO),
+              ..Tile::live(input.clone(), reference.then_some(Time::ZERO))
             }
           };
           cell = cell.child(self.overlay_sample(tile, 0., w, height, visible));

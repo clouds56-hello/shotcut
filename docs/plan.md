@@ -1405,6 +1405,12 @@ Seek in both directions and compare identical original times in a retimed cut, r
 
 Compare a passing person in two native panes. Measure the same subject in the saved shot and a temporary personal lock. Check the readings against the [headless shot measurement](panorama.md#measure-a-move) throughout a turn, including a retimed hold and an anticipated pose. Check portrait and landscape, roll, a fitted gate and a rear seam. Seek backwards, switch people and cross a cut. A clipped box, a person out of frame, an interpolated aim, a lost observation and time outside the analysis should be distinguishable. Preserve readable timecodes and stable label positions in narrow windows. Check that a free look or reset clears the reading without modifying either document.
 
+#### Select a person outside the shot
+
+Pause on the empty angle after someone exits. Open the people picker and compare its source clock and cards against the measured people on the sphere. Switch to an off-screen person, compare both angles at the same time, switch subjects on B and return. Try a clipped body, the rear seam, a missing sample, a recovered link, a different source with a reused number, a trim and a vertical retimed hold. A missing observation must have no selectable picture.
+
+Check small windows, Cinema, outside click, Escape and resuming playback. Scroll a long list to its last observation and check that only visible pictures stay scheduled. Replace the tracking pass while a picker is open. Ignore stale clicks. The recording, saved camera and working files must remain unchanged by inspection.
+
 #### Follow a reviewed subject across separated detections
 
 During a reviewed interruption a skier can turn across the rear seam and slow down. Use adjacent sightings of the same tracks to guide the search through the turn. Keep the search inside the endpoints and verify the result against the image. Test a nearby skier, an unavailable neighbor, an empty search and a constant rate. Verify the temporary selection after the new observation is published and seek across the turn in both directions.

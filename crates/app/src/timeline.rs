@@ -305,17 +305,19 @@ impl Layout {
         for (start, step, at) in film.samples {
           let incoming = Tile {
             reference,
-            id: cut.shot.clone(),
-            layer: None,
-            time: Some(offset.sample_plus(at).unwrap_or(offset)),
+            ..Tile::live(
+              cut.shot.clone(),
+              Some(offset.sample_plus(at).unwrap_or(offset)),
+            )
           };
           let outgoing = previous.map(|prior| {
             let tail = prior.span.duration.minus(duration).unwrap_or_default();
             Tile {
               reference,
-              id: prior.shot.clone(),
-              layer: None,
-              time: Some(tail.sample_plus(at).unwrap_or(tail)),
+              ..Tile::live(
+                prior.shot.clone(),
+                Some(tail.sample_plus(at).unwrap_or(tail)),
+              )
             }
           });
           tiles.push(CellTile {

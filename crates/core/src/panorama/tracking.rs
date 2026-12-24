@@ -96,7 +96,7 @@ impl TrackedPerson {
 
   /// Horizontal and vertical extent in the unit focal plane, with the
   /// taking gate's aspect applied to the vertical coordinate.
-  pub(crate) fn projected_bounds(
+  pub fn projected_bounds(
     &self,
     view: euclid::default::Rotation3D<f64>,
     aspect: f64,

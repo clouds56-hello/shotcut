@@ -11,6 +11,8 @@ mod media;
 mod mix;
 mod monitor;
 mod panels;
+mod people;
+pub(crate) use people::PeopleMenu;
 mod plots;
 mod proxies;
 mod resolution;
@@ -333,6 +335,12 @@ impl Review {
     let shift_only = event.keystroke.modifiers.shift
       && !event.keystroke.modifiers.alt
       && !event.keystroke.modifiers.control;
+    if self.people_menu.take().is_some() {
+      cx.notify();
+      if key == "escape" {
+        return;
+      }
+    }
     if self.proxies.open {
       self.proxies.close();
       cx.notify();
@@ -629,6 +637,9 @@ impl Render for Review {
       self.image_zoom = Default::default();
       self.cancel_pan();
     }
+    if self.people_menu.is_some() && self.people_menu != self.people_at_frame() {
+      self.people_menu = None;
+    }
     if self.quality_menu && !self.can_choose_quality() {
       self.quality_menu = false;
     }
@@ -687,6 +698,9 @@ impl Render for Review {
         )
       })
       .when(!self.cinema, |parent| parent.child(self.timeline(cx)))
+      .when_some(self.people_menu.as_ref(), |el, menu| {
+        el.child(self.people_choices(menu, left, w - left - right, h, cx))
+      })
       .when(self.sequence_menu, |el| el.child(self.sequences(cx)))
       .when(self.proxies.open, |el| {
         el.child(self.proxy_choices(right, cx))
