@@ -2,7 +2,7 @@
 //! request can accompany one continuous take across changes of angle.
 mod continuity;
 use super::{Content, Id, Model, Picture};
-use review_core::{Camera, PanoramaFollow, PanoramaZoom, Project};
+use review_core::{Camera, PanoramaFollow, PanoramaZoom, Project, ZoomResponse};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]
@@ -145,14 +145,30 @@ impl Look {
   /// A wide establishing shot or a tight detail has no bearing on the
   /// framing the reviewer wants when first picking a person. Respect a
   /// saved follow lens and any zoom already chosen in the monitor.
-  pub fn follow_preview(&self, follow: PanoramaFollow, previous: Option<&Self>) -> Camera {
+  pub fn follow_preview(&self, follow: PanoramaFollow, model: &Model) -> Camera {
     let camera = self.camera.with_follow(Some(follow));
-    let inspecting = previous.is_some_and(|v| v.covers(self.placement.as_ref(), &self.shot));
-    if !inspecting && self.camera.panorama().is_some_and(|p| p.follow.is_none()) {
-      camera.with_auto_zoom(Some(PanoramaZoom::default()))
-    } else {
-      camera
+    if model
+      .look
+      .as_ref()
+      .is_some_and(|v| v.covers(self.placement.as_ref(), &self.shot))
+    {
+      return camera;
     }
+    // An original or a trim starts in automatic inspection. A shot
+    // with an authored follow has its own lens to preserve.
+    if self.camera.panorama().is_some_and(|p| p.follow.is_some())
+      && model.project.shot(&self.shot).is_ok()
+    {
+      return camera;
+    }
+    let response = match follow {
+      PanoramaFollow::Person(_) => ZoomResponse::Quick,
+      PanoramaFollow::Ahead => ZoomResponse::Smooth,
+    };
+    camera.with_auto_zoom(Some(PanoramaZoom {
+      response,
+      ..Default::default()
+    }))
   }
 
   pub fn dragged(&self, dx: f32, dy: f32, width: f32) -> Camera {

@@ -1,7 +1,7 @@
 //! Plan the focal length on the recording clock. The output is an
 //! ordinary monotone curve in log zoom. No playback state is involved.
 use super::{FollowFrame, PanoramaFollow, PanoramaTracking, TrackedPerson, aim::Sighting};
-use crate::{Easing, Key, Panorama, PanoramaZoom, Size, Time};
+use crate::{Easing, Key, Panorama, PanoramaZoom, Size, Time, ZoomResponse};
 use std::{
   cell::RefCell,
   sync::{Arc, Weak},
@@ -10,14 +10,12 @@ use std::{
 // Work in log focal length so a push and the corresponding pull have
 // the same speed. Time constants are in source seconds, independent of
 // the sampling cadence and playback direction.
-const RATE: f64 = 0.20;
 // Around 22.5% of the frame, allow roughly 20–25% before moving.
 const BAND: f64 = 0.11;
 const MEDIAN_RADIUS: f64 = 0.62;
 const PUSH_LOOKAHEAD: f64 = 1.2;
 const GAP_HOLD: f64 = 1.;
 const GAP_FADE: f64 = 5.;
-const SIGMA: f64 = 0.76;
 const EDGE: f64 = 0.72;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -158,7 +156,7 @@ impl Lens {
     if blank > 0 {
       fill_gap(&mut points, blank, None);
     }
-    plan(&points, wide, tight)
+    plan(&points, wide, tight, self.config.response)
   }
 }
 
@@ -204,12 +202,12 @@ fn median(points: &[Point]) -> Vec<f64> {
 
 // The largest speed-limited curve below all the supplied values.
 // Forward and reverse passes let us widen before an approaching edge.
-fn below(points: &[Point], values: &mut [f64]) {
+fn below(points: &[Point], values: &mut [f64], rate: f64) {
   for i in 1..values.len() {
-    values[i] = values[i].min(values[i - 1] + RATE * (points[i].time - points[i - 1].time));
+    values[i] = values[i].min(values[i - 1] + rate * (points[i].time - points[i - 1].time));
   }
   for i in (1..values.len()).rev() {
-    values[i - 1] = values[i - 1].min(values[i] + RATE * (points[i].time - points[i - 1].time));
+    values[i - 1] = values[i - 1].min(values[i] + rate * (points[i].time - points[i - 1].time));
   }
 }
 
@@ -227,7 +225,7 @@ fn hold(values: impl Iterator<Item = f64>) -> Vec<f64> {
 // A distant next leader can make the symmetric fit push in while the
 // current rider is still approaching. Wait if that would exceed the
 // height tolerance. Only delay a push, never force a zoom reversal.
-fn defer_push(points: &[Point], target: &[f64], curve: &mut [f64]) {
+fn defer_push(points: &[Point], target: &[f64], curve: &mut [f64], rate: f64) {
   let mut end = 1;
   for i in 1..points.len() {
     while end < points.len() && points[end].at.interval_seconds(points[i].at) <= PUSH_LOOKAHEAD {
@@ -235,39 +233,82 @@ fn defer_push(points: &[Point], target: &[f64], curve: &mut [f64]) {
     }
     let limit = target[i..end].iter().copied().fold(f64::INFINITY, f64::min) + BAND;
     let last = curve[i - 1];
-    let step = RATE * (points[i].time - points[i - 1].time);
+    let step = rate * (points[i].time - points[i - 1].time);
     curve[i] = curve[i].min(limit.clamp(last, last + step));
   }
 }
 
-fn plan(points: &[Point], lower: f64, upper: f64) -> Vec<Key> {
+// A faster response can chase small fluctuations on a close subject.
+// Confirm a reversal only after crossing the full size tolerance. On
+// each leg remove the extra pushes by widening towards a running
+// minimum. This preserves the edge constraints and never steepens a step.
+fn quiet_reversals(curve: &mut [f64]) {
+  fn settle(leg: &mut [f64], rising: bool) {
+    if rising {
+      for i in (1..leg.len()).rev() {
+        leg[i - 1] = leg[i - 1].min(leg[i]);
+      }
+    } else {
+      for i in 1..leg.len() {
+        leg[i] = leg[i].min(leg[i - 1]);
+      }
+    }
+  }
+  let (mut start, mut extreme) = (0, 0);
+  let mut rising = false;
+  for i in 1..curve.len() {
+    let change = curve[i] - curve[extreme];
+    let advance = if rising { change } else { -change };
+    if advance >= 0. {
+      extreme = i;
+    } else if advance <= -2. * BAND {
+      settle(&mut curve[start..=extreme], rising);
+      rising = !rising;
+      start = extreme;
+      extreme = i;
+    }
+  }
+  settle(&mut curve[start..=extreme], rising);
+  settle(&mut curve[extreme..], !rising);
+}
+
+fn plan(points: &[Point], lower: f64, upper: f64, response: ZoomResponse) -> Vec<Key> {
   if points.is_empty() {
     return vec![];
   }
+  // A close pass can change apparent height several times over in a
+  // few seconds. Use the same median and size tolerance for both lenses.
+  let (rate, sigma) = match response {
+    ZoomResponse::Smooth => (0.20, 0.76),
+    ZoomResponse::Quick => (0.40, 0.48),
+  };
   let target = median(points);
   let mut wide = target.clone();
   let mut tight: Vec<_> = target.iter().map(|v| -v).collect();
-  below(points, &mut wide);
-  below(points, &mut tight);
+  below(points, &mut wide, rate);
+  below(points, &mut tight, rate);
   // Balance anticipation and lag. Framing safety takes precedence over
   // the ideal size, even at a crossing between two different leaders.
   for ((w, t), p) in wide.iter_mut().zip(tight).zip(points) {
     *w = ((*w - t) * 0.5).min(p.ceiling);
   }
-  below(points, &mut wide);
+  below(points, &mut wide, rate);
   let mut curve = hold(wide.iter().copied());
   let backward = hold(wide.iter().rev().copied());
   for ((z, b), p) in curve.iter_mut().zip(backward.into_iter().rev()).zip(points) {
     *z = ((*z + b) * 0.5).min(p.ceiling).clamp(lower, upper);
   }
-  below(points, &mut curve);
-  defer_push(points, &target, &mut curve);
-  rounded(points, &curve)
+  below(points, &mut curve, rate);
+  defer_push(points, &target, &mut curve, rate);
+  if response == ZoomResponse::Quick {
+    quiet_reversals(&mut curve);
+  }
+  rounded(points, &curve, sigma)
 }
 
 /// Smooth a linearly interpolated curve on a uniform clock. Fixed taps
 /// prevent dense clusters of observations from biasing the result.
-fn rounded(points: &[Point], curve: &[f64]) -> Vec<Key> {
+fn rounded(points: &[Point], curve: &[f64], sigma: f64) -> Vec<Key> {
   let sample = |t: f64| {
     let i = points.partition_point(|p| p.time <= t);
     if i == 0 || i == points.len() {
@@ -279,7 +320,7 @@ fn rounded(points: &[Point], curve: &[f64]) -> Vec<Key> {
   };
   let taps: [_; 25] = std::array::from_fn(|i| {
     let x = (i as f64 - 12.) * 0.25;
-    (x * SIGMA, (-0.5 * x * x).exp())
+    (x * sigma, (-0.5 * x * x).exp())
   });
   let sum: f64 = taps.iter().map(|(_, w)| w).sum();
   points

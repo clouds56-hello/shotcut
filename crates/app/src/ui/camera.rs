@@ -43,6 +43,13 @@ pub(super) fn lens_hint(open: bool) -> &'static str {
   }
 }
 
+pub(super) fn zoom_response(response: review_core::ZoomResponse) -> &'static str {
+  match response {
+    review_core::ZoomResponse::Smooth => "Smooth",
+    review_core::ZoomResponse::Quick => "Quick",
+  }
+}
+
 pub(super) fn zoom_label(zoom: f64) -> String {
   if zoom < 0.01 {
     format!("{zoom:.4}×")

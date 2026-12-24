@@ -1164,7 +1164,11 @@ impl Review {
               panel
                 .child(field(
                   "Auto zoom",
-                  format!("{:.1}% height", zoom.target_height * 100.),
+                  format!(
+                    "{:.1}% · {}",
+                    zoom.target_height * 100.,
+                    super::super::camera::zoom_response(zoom.response)
+                  ),
                 ))
                 .child(field(
                   "FOV range",

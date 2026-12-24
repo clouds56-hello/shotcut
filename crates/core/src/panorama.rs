@@ -201,6 +201,21 @@ impl MediaKind {
   }
 }
 
+/// How quickly an automatic lens responds to a sustained size change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoomResponse {
+  #[default]
+  Smooth,
+  Quick,
+}
+
+impl ZoomResponse {
+  fn is_smooth(&self) -> bool {
+    *self == Self::Smooth
+  }
+}
+
 /// Automatic framing of a followed person. Height is a fraction of
 /// the taking gate. Both limits are horizontal angles in degrees.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -209,6 +224,8 @@ pub struct PanoramaZoom {
   pub target_height: f64,
   pub min_fov: f64,
   pub max_fov: f64,
+  #[serde(skip_serializing_if = "ZoomResponse::is_smooth")]
+  pub response: ZoomResponse,
 }
 
 impl Default for PanoramaZoom {
@@ -217,6 +234,7 @@ impl Default for PanoramaZoom {
       target_height: 0.225,
       min_fov: 35.,
       max_fov: 148.,
+      response: ZoomResponse::Smooth,
     }
   }
 }

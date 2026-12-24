@@ -1,8 +1,9 @@
 //! Monitor-only controls. The A side and the shot in the project retain
 //! their taking cameras. Only the working pane follows the inspection.
+use super::super::camera::zoom_response;
 use super::*;
 use crate::model::Look;
-use review_core::{Camera, Horizon, PanoramaFollow, Projection, Stitch};
+use review_core::{Camera, Horizon, PanoramaFollow, Projection, Stitch, ZoomResponse};
 
 /// Only show handles while inspecting a paused picture. They are painted
 /// after the surface, never into a thumbnail, comparison side or export.
@@ -149,7 +150,7 @@ impl Review {
       let next = action(if auto {
         cam.with_follow(None)
       } else {
-        shown.follow_preview(PanoramaFollow::Ahead, inspection)
+        shown.follow_preview(PanoramaFollow::Ahead, &self.model)
       });
       let id = "view-follow";
       bar = bar.child(
@@ -185,9 +186,15 @@ impl Review {
             .auto_zoom
         })
         .unwrap_or_default();
+      let switch = match config.response {
+        ZoomResponse::Smooth => ZoomResponse::Quick,
+        ZoomResponse::Quick => ZoomResponse::Smooth,
+      };
+      let response = zoom_response(config.response);
+      let alternate = zoom_response(switch);
       let label = if on {
         format!(
-          "Hold current zoom    Following at {:.1}% target height. Scroll to adjust zoom manually and keep following.",
+          "Hold current zoom    {response} · {:.1}% target height. Option-click for {alternate}. Scroll to set zoom manually.",
           config.target_height * 100.
         )
       } else {
@@ -197,7 +204,7 @@ impl Review {
           "Follow ahead with auto zoom"
         };
         format!(
-          "{action}    Aim for {:.1}% of the frame height. Scroll to take over.",
+          "{action}    {response} · {:.1}% target height. Scroll to take over.",
           config.target_height * 100.
         )
       };
@@ -213,6 +220,9 @@ impl Review {
       let content = row()
         .gap(px(4.))
         .child(Icon::AutoZoom.draw(color, 16.))
+        .when(on && width > 650., |row| {
+          row.child(txt(response, color, 11.))
+        })
         .when(width > 460., |row| {
           row.child(mono(super::super::camera::zoom_label(cam.zoom), color, 11.))
         });
@@ -225,7 +235,17 @@ impl Review {
           .when(on, |b| b.bg(rgb(SELECTED)))
           .hover(|s| s.bg(rgb(HOVER)))
           .child(self.trace_control(id, content))
-          .on_click(cx.listener(move |v, _, w, c| v.apply(action(next), w, c))),
+          .on_click(cx.listener(move |v, e: &gpui::ClickEvent, w, c| {
+            let next = if on && e.modifiers().alt {
+              cam.with_auto_zoom(Some(review_core::PanoramaZoom {
+                response: switch,
+                ..config
+              }))
+            } else {
+              next
+            };
+            v.apply(action(next), w, c)
+          })),
       );
     }
     for (id, glyph, label, text, active, op) in [

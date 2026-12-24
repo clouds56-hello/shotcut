@@ -52,6 +52,113 @@ fn near(a: f64, b: f64) {
   assert!((a - b).abs() < 1e-8, "{a} != {b}");
 }
 
+fn quicker(cam: Camera) -> Camera {
+  let config = cam.panorama().unwrap().auto_zoom.unwrap();
+  cam.with_auto_zoom(Some(PanoramaZoom {
+    response: ZoomResponse::Quick,
+    ..config
+  }))
+}
+
+#[test]
+fn a_quick_response_requires_an_explicit_lens_choice() {
+  use serde_json::{from_value, json, to_value};
+  let defaults = PanoramaZoom::default();
+  assert_eq!(defaults.response, ZoomResponse::Smooth);
+  for request in [json!({}), json!({"response":"smooth"})] {
+    assert_eq!(from_value::<PanoramaZoom>(request).unwrap(), defaults);
+  }
+  assert_eq!(
+    to_value(defaults).unwrap(),
+    json!({"target_height":0.225, "min_fov":35., "max_fov":148.})
+  );
+  let requested = from_value::<PanoramaZoom>(json!({"response":"quick"})).unwrap();
+  assert_eq!(requested.response, ZoomResponse::Quick);
+  assert_eq!(to_value(requested).unwrap()["response"], "quick");
+  assert!(from_value::<PanoramaZoom>(json!({"response":"instant"})).is_err());
+}
+
+#[test]
+fn a_quick_lens_follows_a_close_pass_with_one_pull_and_one_push() {
+  let pass = tracked(91, |i, body| {
+    let u = (1. - (i as f64 - 45.).abs() / 20.).max(0.);
+    body.height = 7. * (1.28 * u).exp();
+    body.width = 0.4 * body.height;
+  });
+  let smooth = camera(PanoramaFollow::Person(1));
+  let quick = quicker(smooth);
+  let errors = |cam| {
+    let mut in_band = 0;
+    let mut error = 0.;
+    for f in &pass.frames[21..=69] {
+      let lens = pass.camera_at(cam, f.at).unwrap();
+      let height = screen_height(lens, f.people[0]);
+      in_band += usize::from((0.2..=0.25).contains(&height));
+      error += (height - 0.225).abs();
+    }
+    (in_band, error)
+  };
+  let original = errors(smooth);
+  let fit = errors(quick);
+  assert!(
+    fit.0 > original.0 + 15 && fit.1 < original.1 * 0.65,
+    "{fit:?} {original:?}"
+  );
+  assert_eq!(original, errors(smooth));
+  let z: Vec<_> = (0..=540)
+    .map(|i| {
+      let at = Time::new(i, 30).unwrap();
+      let a = pass.camera_at(smooth, at).unwrap();
+      let b = pass.camera_at(quick, at).unwrap();
+      assert_eq!((a.yaw, a.pitch, a.roll), (b.yaw, b.pitch, b.roll));
+      let fov = b.panorama().unwrap().fov_at(b.zoom);
+      assert!((34.99..148.01).contains(&fov));
+      b.zoom
+    })
+    .collect();
+  let turn = z
+    .iter()
+    .enumerate()
+    .min_by(|a, b| a.1.total_cmp(b.1))
+    .unwrap()
+    .0;
+  assert!((252..=288).contains(&turn), "{turn}");
+  assert!(z[..=turn].windows(2).all(|a| a[0] >= a[1] - 1e-8));
+  assert!(z[turn..].windows(2).all(|a| a[0] <= a[1] + 1e-8));
+  assert!(z.windows(2).all(|a| (a[1] / a[0]).ln().abs() < 0.015));
+  for i in (0..z.len()).rev() {
+    near(
+      z[i],
+      pass
+        .camera_at(quick, Time::new(i as u64, 30).unwrap())
+        .unwrap()
+        .zoom,
+    );
+  }
+}
+
+#[test]
+fn a_quick_lens_does_not_chase_a_smaller_box_mid_approach() {
+  let pass = tracked(131, |i, p| {
+    p.height = match i {
+      0..=19 => 12.,
+      20..=44 => 29.,
+      45..=57 => 21.,
+      58..=95 => 48.,
+      _ => 14.,
+    };
+  });
+  let cam = quicker(camera(PanoramaFollow::Person(1)));
+  let path: Vec<_> = (0..=26000)
+    .step_by(40)
+    .map(|ms| zoom(&pass, cam, ms))
+    .collect();
+  assert!(path[0] > path[400] * 3.);
+  assert!(path[650] > path[400] * 2.);
+  assert!(path[..=400].windows(2).all(|w| w[0] + 1e-8 >= w[1]));
+  assert!(path[400..].windows(2).all(|w| w[0] <= w[1] + 1e-8));
+}
+
 #[test]
 fn projected_height_drives_the_actual_gate_across_the_seam() {
   let pass = tracked(10, |_, p| p.height = 20.);
@@ -59,6 +166,7 @@ fn projected_height_drives_the_actual_gate_across_the_seam() {
     target_height: 0.25,
     min_fov: 10.,
     max_fov: 140.,
+    ..Default::default()
   };
   let cam = camera(PanoramaFollow::Person(1)).with_auto_zoom(Some(cfg));
   let focal = (48_f64.to_radians()).tan();
@@ -115,10 +223,12 @@ fn a_crouch_and_oscillating_bounds_do_not_make_the_lens_breathe() {
   });
   for follow in [PanoramaFollow::Ahead, PanoramaFollow::Person(1)] {
     let cam = camera(follow);
-    let first = zoom(&pass, cam, 0);
-    assert!(first > 1.);
-    for ms in (0..13800).step_by(33) {
-      near(zoom(&pass, cam, ms), first);
+    for lens in [cam, quicker(cam)] {
+      let first = zoom(&pass, lens, 0);
+      assert!(first > 1.);
+      for ms in (0..13800).step_by(33) {
+        near(zoom(&pass, lens, ms), first);
+      }
     }
   }
 }
@@ -227,12 +337,14 @@ fn a_long_loss_holds_the_lens_and_does_not_follow_a_foreground_rider() {
     f.people.push(near);
   }
   let lock = camera(PanoramaFollow::Person(1));
-  let held = zoom(&pass, lock, 5400);
-  for ms in (5400..11200).rev().step_by(63) {
-    near(zoom(&pass, lock, ms), held);
+  for lens in [lock, quicker(lock)] {
+    let held = zoom(&pass, lens, 5400);
+    for ms in (5400..11200).rev().step_by(63) {
+      near(zoom(&pass, lens, ms), held);
+    }
+    assert!(zoom(&pass, camera(PanoramaFollow::Ahead), 8000) < held);
+    assert!(zoom(&pass, lens, 17000) < held);
   }
-  assert!(zoom(&pass, camera(PanoramaFollow::Ahead), 8000) < held);
-  assert!(zoom(&pass, lock, 17000) < held);
   // The last observation is at 17.8 s. The lens still eases until then.
   near(zoom(&pass, lock, 17800), zoom(&pass, lock, 32000));
   assert!(

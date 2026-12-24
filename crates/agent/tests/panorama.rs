@@ -116,7 +116,35 @@ fn prepare_a_panorama_move_without_opening_the_recording_or_changing_the_cut() -
   earlier["revision"] = published["base"].clone();
   assert_eq!(ask(&session, earlier)?, proposal);
   assert_eq!(ask(&session, request)?["edits"], json!([]));
-  ask(&session, json!({"op":"undo","token":changed["token"]}))?;
+  let restored = ask(&session, json!({"op":"undo","token":changed["token"]}))?;
+  assert_eq!(previous, frame(t(1))?);
+
+  // A saved response belongs to one camera. The original recording,
+  // measurement on the earlier revision and restored frame stay intact.
+  let quick = ask(
+    &session,
+    json!({"op":"apply","token":restored["token"],"edits":[
+      {"op":"set_camera","id":"pan","camera":{"projection":{
+        "kind":"panorama","horizon":"locked","follow":{"person":8},"auto_zoom":{"response":"quick"}
+      }}}
+    ]}),
+  )?;
+  let selected = frame(t(1))?;
+  assert_eq!(
+    selected["picture"]["camera"]["projection"]["auto_zoom"]["response"],
+    "quick"
+  );
+  assert_eq!(
+    selected["picture"]["content"],
+    previous["picture"]["content"]
+  );
+  assert_eq!(selected["audio"], previous["audio"]);
+  let old = ask(
+    &session,
+    json!({"op":"frame","sequence":"run","at":t(1),"revision":published["base"]}),
+  )?;
+  assert_eq!(old, previous);
+  ask(&session, json!({"op":"undo","token":quick["token"]}))?;
   assert_eq!(previous, frame(t(1))?);
   Ok(())
 }

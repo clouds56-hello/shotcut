@@ -202,7 +202,11 @@ Changing sensor timing or the camera path on the same recording updates the pict
 
 ## Keep a person at a steady size
 
-An analyzed original and its trims use auto zoom while following. In the monitor the vertical arrows in a frame sit next to the person button. The multiplier is the current focal length relative to the base lens. A lit button means the lens can move. Click it to hold the displayed zoom. Click again to resume with the same target height and limits, including a temporary choice from the agent. On a free look the same button starts automatic framing. Scroll over the picture to take control of zoom while keeping the selected person. Dragging releases both controls. Double-click to restore the source or taking camera. These actions affect only the working view in a comparison.
+An analyzed original and its trims use auto zoom while following. In the monitor the vertical arrows in a frame sit next to the person button. The multiplier is the current focal length relative to the base lens. A lit button means the lens can move. Click it to hold the displayed zoom. Click again to resume with the same target height, limits and response, including a temporary choice from the agent. On a free look the same button starts automatic framing. Scroll over the picture to take control of zoom while keeping the selected person. Dragging releases both controls. Double-click to restore the source or taking camera. These actions affect only the working view in a comparison.
+
+When you first pick someone in an original, a trim or a manually composed shot, **Quick** follows sustained changes of distance during a close pass. It can move the lens faster, so the background changes size faster too. **Smooth** favors a slower move. The automatic view along the run starts in Smooth. Picking a person keeps an existing monitor lens or a shot's saved follow settings.
+
+**Option-click** the lit auto zoom button to switch between Quick and Smooth in the monitor. Look for the name beside the multiplier in a wide window or hover over the button in a narrow one. The choice applies to the inspection across consecutive angles. The Inspector still shows the saved lens.
 
 During a manual hold, `view.panorama_override.held_auto_zoom` reports the settings to resume within this inspection. A wheel gesture starts at the displayed zoom even beyond the normal wheel range. Resetting the view discards the temporary choice. The saved camera is unchanged.
 
@@ -221,12 +225,13 @@ A saved shot opts in explicitly. This example replaces a zoom-only animation wit
 ]}
 ```
 
+- `auto_zoom: {"response":"quick"}` selects Quick in a preview or an authored shot. The omitted response and `"smooth"` both select Smooth. A camera with Smooth omits the response field on readback.
 - `auto_zoom: {}` uses the defaults shown above. Omit it or send `null` for fixed or animated manual zoom. A saved automatic camera requires follow, a unit base multiplier and no zoom channel. Its horizontal field of view still defines 1×. Roll can be animated.
 - The default aims for 22.5% of the picture height. It allows small changes around 20–25% so a turn or a crouch need not move the lens. The 35° horizontal stop leaves room to see the route on a distant approach.
 - `target_height` is a fraction of the taking frame, from 0.05 to 0.9. A smaller target leaves more room for the run. Both limits are horizontal fields of view in degrees from 1 to 170. The minimum bounds how far the camera can push in. The maximum bounds how far it can pull back. Keep the minimum at or below the maximum.
 - Read the actual zoom in `shown_panorama.camera.zoom` or the evaluated `picture.camera.zoom`. The Camera row draws the saved move even without authored keys. The Inspector retains the saved shot settings while the monitor shows a temporary inspection. A preview reduction or letterbox keeps the taking aspect ratio.
 - Framing uses the visible person's projected bounds and the damped camera direction. Lead changes share one path. When the current subject is coming closer, the lens can wait before pushing in on a distant successor. A locked subject uses only its own observations, including reviewed links. A long personal loss holds the zoom. A brief gap between leaders holds similar framing. Across a longer empty run the lens opens up and prepares for the next person before they appear.
-- A time median suppresses short size changes. A tolerance band holds the lens during small fluctuations. Planning on both sides of a turn limits the speed in log focal length and allows an early pullback near the frame edges. A soft change of speed matters more than an exact percentage. Very distant people can remain small. Close or partly detected bodies can still extend beyond the gate. Enlarging a small detection cannot supply missing detail.
+- A time median suppresses short size changes. A tolerance band holds the lens during small fluctuations. Planning on both sides of a turn limits the speed in log focal length and allows an early pullback near the frame edges. Quick also suppresses small reversals within the size tolerance. A soft change of speed matters more than an exact percentage. Very distant people can remain small. Close or partly detected bodies can still extend beyond the gate. Enlarging a small detection cannot supply missing detail.
 
 ## Correct rolling shutter
 

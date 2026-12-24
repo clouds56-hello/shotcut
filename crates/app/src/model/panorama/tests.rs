@@ -109,6 +109,7 @@ fn a_custom_zoom_survives_manual_takeover_only_on_its_own_placement() -> anyhow:
     target_height: 0.28,
     min_fov: 20.,
     max_fov: 130.,
+    response: review_core::ZoomResponse::Quick,
   };
   let mut requested = shown.clone();
   requested.request_camera(shown.camera.with_auto_zoom(Some(settings)), None)?;

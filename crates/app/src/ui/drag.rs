@@ -233,10 +233,7 @@ impl Review {
       ..
     }) = &self.drag
     {
-      let camera = view.follow_preview(
-        review_core::PanoramaFollow::Person(*id),
-        self.model.look.as_ref(),
-      );
+      let camera = view.follow_preview(review_core::PanoramaFollow::Person(*id), &self.model);
       self.apply(
         Action::LookAround {
           camera: Some(camera),

@@ -69,25 +69,61 @@ fn only_a_monitor_follow_crosses_adjacent_angles_and_a_retimed_trim() -> anyhow:
 }
 
 #[test]
-fn picking_in_a_composed_shot_starts_fresh_but_respects_a_held_or_saved_lens() {
+fn picking_in_a_composed_shot_starts_fresh_but_respects_a_held_or_saved_lens() -> anyhow::Result<()>
+{
+  let mut m = through_angles()?;
   let person = PanoramaFollow::Person(2);
   let mut cut = middle(None);
   cut.camera.zoom = 3.5;
-  let follow = cut.follow_preview(person, None);
+  let follow = cut.follow_preview(person, &m);
   assert_eq!(follow.zoom, 1.);
   assert_eq!(
     follow.panorama().unwrap().auto_zoom,
-    Some(PanoramaZoom::default())
+    Some(PanoramaZoom {
+      response: review_core::ZoomResponse::Quick,
+      ..Default::default()
+    })
   );
   assert_eq!(follow.panorama().unwrap().follow, Some(person));
   assert_eq!(cut.camera.zoom, 3.5);
-  let held = cut.follow_preview(person, Some(&cut));
+  m.look = Some(cut.clone());
+  let held = cut.follow_preview(person, &m);
   assert_eq!(held.zoom, 3.5);
   assert!(held.panorama().unwrap().auto_zoom.is_none());
-  let saved = middle(Some(PanoramaFollow::Ahead));
-  let next = saved.follow_preview(person, None);
+  m.look = None;
+  let mut saved = middle(Some(PanoramaFollow::Ahead));
+  let next = saved.follow_preview(person, &m);
   assert_eq!(next.zoom, saved.camera.zoom);
   assert!(next.panorama().unwrap().auto_zoom.is_none());
+  let cfg = PanoramaZoom {
+    target_height: 0.34,
+    ..Default::default()
+  };
+  saved.camera = saved.camera.with_auto_zoom(Some(cfg));
+  assert_eq!(
+    saved
+      .follow_preview(person, &m)
+      .panorama()
+      .unwrap()
+      .auto_zoom,
+    Some(cfg)
+  );
+  for source in ["pair", "trim"] {
+    let mut original = look(None, Some(PanoramaFollow::Ahead));
+    original.shot = id(source);
+    original.camera = original.camera.with_auto_zoom(Some(Default::default()));
+    let picked = original.follow_preview(person, &m);
+    assert_eq!(
+      picked.panorama().unwrap().auto_zoom,
+      follow.panorama().unwrap().auto_zoom
+    );
+    let ahead = original.follow_preview(PanoramaFollow::Ahead, &m);
+    assert_eq!(
+      ahead.panorama().unwrap().auto_zoom,
+      Some(PanoramaZoom::default())
+    );
+  }
+  Ok(())
 }
 
 #[test]
