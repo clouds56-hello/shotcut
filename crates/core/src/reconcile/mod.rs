@@ -59,8 +59,19 @@ pub enum Part {
   SoundInput,
   Gain,
   Balance,
+  LowCut,
   Envelope,
   FrameDuration,
+}
+
+impl Part {
+  /// Addresses a single sound placement by its local ID.
+  pub fn is_sound_placement(self) -> bool {
+    matches!(
+      self,
+      Self::Sound | Self::SoundInput | Self::Gain | Self::Balance | Self::LowCut | Self::Envelope
+    )
+  }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

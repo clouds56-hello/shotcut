@@ -55,6 +55,7 @@ impl Part {
       Self::SoundInput => "Sound source & trim",
       Self::Gain => "Volume",
       Self::Balance => "Stereo balance",
+      Self::LowCut => "Low cut",
       Self::Envelope => "Volume curve",
       Self::FrameDuration => "Frame rate",
     }

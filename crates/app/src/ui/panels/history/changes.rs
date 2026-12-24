@@ -18,12 +18,7 @@ fn item_label(at: &Address) -> String {
 fn change_icon(part: Part) -> Icon {
   match part {
     Part::Camera | Part::SuggestedCamera | Part::Lens | Part::Tracking => Icon::Camera,
-    Part::Sound
-    | Part::SoundInput
-    | Part::AudioOrder
-    | Part::Gain
-    | Part::Balance
-    | Part::Envelope => Icon::Music,
+    p if p.is_sound_placement() || p == Part::AudioOrder => Icon::Music,
     Part::Animation
     | Part::Rig
     | Part::LayerControls

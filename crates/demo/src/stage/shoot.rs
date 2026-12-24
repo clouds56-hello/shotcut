@@ -85,6 +85,7 @@ pub(super) fn edits() -> Vec<Edit> {
         ],
         vec![Sound {
           balance: 0.,
+          low_cut_hz: 0,
           envelope: Default::default(),
           id: id("music"),
           source: id("bells"),

@@ -131,7 +131,7 @@ fn distinguish_two_uses_of_one_shot_from_their_shared_sound() -> Result<()> {
     json!({"op":"publish","token":create["token"],"branch":"main","message":"Reuse the opening"}),
   )?;
   let edited=app.send(json!({"op":"apply","token":saved["token"],"edits":[
-    {"op":"set_mix","id":"twice","placement":"bed","gain":0.7},
+    {"op":"set_mix","id":"twice","placement":"bed","low_cut_hz":175},
     {"op":"set_transition","id":"twice","placement":"right","transition":{"from":"left","duration":t(800)}}
  ]}))?;
   app.wait(|v| v["token"] == edited["token"])?;
@@ -155,7 +155,7 @@ fn distinguish_two_uses_of_one_shot_from_their_shared_sound() -> Result<()> {
   assert_eq!(marks[1]["level"], "sound");
   assert_eq!(
     marks[1]["at"],
-    json!({"object":"twice","item":"bed","part":"gain"})
+    json!({"object":"twice","item":"bed","part":"low_cut"})
   );
   app.capture("repeated")?;
   app.press_control(&format!("frame-change-{right}"))?;

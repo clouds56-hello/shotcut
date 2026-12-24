@@ -86,6 +86,7 @@ fn sample_accurate_balance_and_envelopes_agree_with_arbitrary_seeks_and_clipping
     placement: id("bed"),
     gain: Some(64.),
     balance: Some(-1.),
+    low_cut_hz: None,
     envelope: None,
   }])?;
   let mut limited = Mixer::new(&root, &hot, &seq)?;
@@ -94,6 +95,75 @@ fn sample_accurate_balance_and_envelopes_agree_with_arbitrary_seeks_and_clipping
   assert_eq!(over.before_clamp.over[1], 0);
   assert_eq!(over.output.peak, [1., 0.]);
   assert_eq!(over.output.over, [0, 0]);
+  Ok(())
+}
+
+#[test]
+fn low_cut_is_local_to_a_trim_and_seeking_agrees_with_solo_and_taps() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let base = cut(tmp.path())?;
+  let root = MediaRoot::new(tmp.path())?;
+  let seq = id("film");
+  let mut sound = base.sequence(&seq)?.audio[0].clone();
+  sound.span.start = Time::new(12001, 96000)?;
+  sound.offset = Time::new(12001, 96000)?;
+  let mut other = sound.clone();
+  other.id = id("copy");
+  sound.low_cut_hz = 500;
+  sound.balance = -0.5;
+  sound.envelope = Envelope {
+    clock: VolumeClock::Placement,
+    keys: vec![
+      key(Time::ZERO, 1., Easing::Hold),
+      key(Time::millis(375), 0., Easing::Hold),
+      key(Time::millis(425), 1., Easing::Hold),
+    ]
+    .into(),
+  };
+  let project = base.edit(&[Edit::SetAudio {
+    id: seq.clone(),
+    audio: vec![sound, other],
+  }])?;
+  let mut mixer = Mixer::new(&root, &project, &seq)?;
+  let original = Mixer::source(&root, &project, &id("tone"))?.render(0..48000)?;
+  let both = mixer.render(0..48000)?;
+  let report = mixer.measure(0..48000)?;
+  mixer.solo(Some(&id("copy")))?;
+  let dry = mixer.render(0..48000)?;
+  assert_eq!(dry[6001], original[6001].map(|s| s * 0.7));
+  mixer.solo(Some(&id("bed")))?;
+  let wet = mixer.render(0..48000)?;
+  assert_eq!(
+    report.placements[&id("bed")],
+    mixer.measure(0..48000)?.placements[&id("bed")]
+  );
+  assert!(
+    wet[..6001]
+      .iter()
+      .chain(&wet[42001..])
+      .all(|s| *s == [0.; 2])
+  );
+  assert!(wet[24001..26401].iter().all(|s| *s == [0.; 2]));
+  let ratio = energy(&wet[7000..23000]) / energy(&dry[7000..23000]);
+  assert!((0.56..0.64).contains(&ratio), "{ratio}");
+  for n in 0..48000 {
+    assert_eq!(wet[n][0] * 0.5, wet[n][1]);
+    for c in 0..2 {
+      assert_eq!(dry[n][c] + wet[n][c], both[n][c]);
+    }
+  }
+  let mut fresh = Mixer::new(&root, &project, &seq)?;
+  fresh.solo(Some(&id("bed")))?;
+  for span in [
+    41999..42002,
+    22500..30000,
+    6001..6002,
+    0..6100,
+    9013..19346,
+    24000..24001,
+  ] {
+    assert!(fresh.render(span.clone())? == wet[span.start as usize..span.end as usize]);
+  }
   Ok(())
 }
 
@@ -118,6 +188,7 @@ fn per_channel_gain_and_silence_survive_aac_delivery() -> Result<()> {
     placement: id("bed"),
     gain: Some(1.),
     balance: Some(0.5),
+    low_cut_hz: None,
     envelope: Some(curve),
   }])?;
   let movie = tmp.path().join("bed.mp4");

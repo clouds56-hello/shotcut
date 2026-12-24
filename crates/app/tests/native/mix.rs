@@ -97,7 +97,7 @@ fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> 
   app.send(json!({"op":"play"}))?;
   let heard = app.wait(|v| v["mixer"]["levels"][0].as_f64().is_some_and(|n| n > 0.01))?;
   let edit = app.send(json!({"op":"apply","token":first["token"],"edits":[
-    {"op":"set_mix","id":"film","placement":"music","balance":1.,"gain":0.25}
+    {"op":"set_mix","id":"film","placement":"music","balance":1.,"gain":0.25,"low_cut_hz":175}
   ]}))?;
   let live = app.wait(|v| v["token"] == edit["token"] && v["waveform_pending"] == false)?;
   assert_eq!(live["clock_generation"], heard["clock_generation"]);
@@ -120,6 +120,10 @@ fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> 
   ensure!(measure(&first["token"]).is_err());
   let latest = measure(&edit["token"])?;
   assert_eq!(latest["report"]["placements"]["music"]["peak"][0], 0.);
+  assert_eq!(
+    latest["report"]["placements"]["music"]["peak"],
+    ear["mixer"]["selected_peak"]
+  );
   assert!(
     app
       .send(json!({"op":"solo_sound","placement":"absent"}))

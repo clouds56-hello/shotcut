@@ -341,6 +341,13 @@ impl Member for Sound {
       offset,
       gain: owner.field(P::Gain, v.map(|s| &s.gain), |gain| format!("{gain}×")),
       balance: owner.field(P::Balance, v.map(|s| &s.balance), |b| format!("{b:+}")),
+      low_cut_hz: owner.field(P::LowCut, v.map(|s| &s.low_cut_hz), |hz| {
+        if *hz == 0 {
+          "Off".into()
+        } else {
+          format!("{hz} Hz")
+        }
+      }),
       envelope: owner.field(P::Envelope, v.map(|s| &s.envelope), |current| {
         show::envelope(v.map(|s| &s.envelope), current)
       }),

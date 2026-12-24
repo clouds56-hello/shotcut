@@ -128,6 +128,8 @@ Animation uses the same channel model as a reusable asset or an embedded one-off
 
 Audio has its own sample clock, mapping, level envelopes and mix. A music placement can continue across shots and transitions. Picture effects never implicitly retime that music. Keep measuring peaks, waveform analysis, preview and export consistent about sample positions and gain.
 
+A [low cut](../crates/media/src/mix/low_cut.rs) belongs to one sound placement. Subtract a centered triangular average independently on each channel before applying levels. Bound the window to the placement and extend its edge samples at a trim. This preserves timing through seeks and cuts and keeps adjacent takes out of the mix. Read a shared recording once into the decoder pool and filter each use separately. A disabled filter takes the direct path. An inspection of a source always plays the original.
+
 Use a common time base for the MP4 movie and video track that represents the frame grid and the actual end, including a final partial frame. When sound is present, include the sample rate in the movie clock where representable. An audio track has an integral sample count. A media timestamp can require a different scale from a movie edit. If the least common multiple is larger than Core Media permits, keep the exact frame starts on the track and the exact end in the movie edit. Set these clocks before writing and end the session at the same authored duration.
 
 ### Preserve the native video sample

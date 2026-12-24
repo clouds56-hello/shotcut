@@ -205,7 +205,7 @@ fn placement_time(project: &Project, at: &Address) -> Option<Time> {
     Part::Placement | Part::PlacementSource | Part::Transition => {
       Some(project.placement(&at.object, item).ok()?.span.start)
     }
-    Part::Sound | Part::SoundInput | Part::Gain | Part::Balance | Part::Envelope => {
+    p if p.is_sound_placement() => {
       let index = project.sound_position(&at.object, item)?;
       Some(
         project

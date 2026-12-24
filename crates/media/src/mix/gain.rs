@@ -106,6 +106,7 @@ mod tests {
       },
       gain: 1.,
       balance: 0.,
+      low_cut_hz: 0,
       envelope: Envelope {
         keys: keys.into(),
         ..Default::default()

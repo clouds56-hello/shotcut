@@ -103,6 +103,63 @@ fn local_fade_follows_placement_and_can_be_cleared_without_changing_balance() {
 }
 
 #[test]
+fn low_cut_follows_one_sound_and_merges_independently_of_gain() {
+  let base = project();
+  let film = id("film");
+  let score = id("score");
+  let cut = |hz| json!({"op":"set_mix","id":"film","placement":"score","low_cut_hz":hz});
+  let bypassed = serde_json::to_value(base.sound_region(&film, &score).unwrap()).unwrap();
+  assert!(bypassed.get("low_cut_hz").is_none());
+  for hz in [20, 175, 500] {
+    let edited = apply(&base, json!([cut(hz)])).unwrap();
+    let region = edited.sound_region(&film, &score).unwrap();
+    assert_eq!(region.low_cut_hz, hz);
+    assert_eq!(region.source.at, ms(4000));
+    let sounds = edited.frame(&film, ms(2000)).unwrap().audio;
+    assert_eq!(sounds[0].low_cut_hz, hz);
+    assert_eq!(sounds[1].low_cut_hz, 0);
+    assert_eq!(
+      edited
+        .source_sound(&id("select"))
+        .unwrap()
+        .unwrap()
+        .low_cut_hz,
+      0
+    );
+    let changes = base.component_changes(&edited);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].at.part, Part::LowCut);
+    assert_eq!(
+      edited.component_uses(&changes[0].at).unwrap()[0].placement,
+      score
+    );
+    assert_eq!(apply(&edited, json!([cut(0)])).unwrap(), base);
+  }
+  let working = apply(&base, json!([cut(175)])).unwrap();
+  let other = apply(
+    &base,
+    json!([{"op":"set_mix","id":"film","placement":"score","gain":0.4}]),
+  )
+  .unwrap();
+  let merged = base
+    .reconcile(&working, &other, &[])
+    .unwrap()
+    .preview
+    .unwrap();
+  let sound = merged.sound_region(&film, &score).unwrap();
+  assert_eq!(sound.gain, 0.4);
+  assert_eq!(sound.low_cut_hz, 175);
+  let competing = apply(&other, json!([cut(80)])).unwrap();
+  assert_eq!(
+    base
+      .reconcile(&working, &competing, &[])
+      .unwrap()
+      .unresolved,
+    1
+  );
+}
+
+#[test]
 fn invalid_volume_edits_do_not_change_the_soundtrack() {
   let p = project();
   for bad in [
@@ -114,6 +171,8 @@ fn invalid_volume_edits_do_not_change_the_soundtrack() {
       "placement",
     ),
     json!({"op":"set_mix","id":"film","placement":"score","balance":1.01}),
+    json!({"op":"set_mix","id":"film","placement":"score","low_cut_hz":19}),
+    json!({"op":"set_mix","id":"film","placement":"score","low_cut_hz":501}),
     json!({"op":"set_mix","id":"film","placement":"score"}),
     json!({"op":"set_mix","id":"film","placement":"one","gain":0}),
     json!({"op":"set_sound_input","id":"film","placement":"score","offset":ms(5000)}),

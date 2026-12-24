@@ -50,6 +50,10 @@ pub fn channel_gains(gain: f64, balance: f64) -> [f64; 2] {
   [gain * (1. - balance.max(0.)), gain * (1. + balance.min(0.))]
 }
 
+pub(crate) fn no_low_cut(hz: &u16) -> bool {
+  *hz == 0
+}
+
 impl SoundRegion {
   pub fn curve_start(&self) -> Time {
     match self.envelope.clock {
@@ -72,6 +76,9 @@ impl Project {
     }
     if !(-1.0..=1.).contains(&sound.balance) {
       return Err(fail("balance must be between -1 and 1"));
+    }
+    if sound.low_cut_hz != 0 && !(20..=500).contains(&sound.low_cut_hz) {
+      return Err(fail("low_cut_hz must be zero or from 20 to 500 Hz"));
     }
     let envelope = &sound.envelope;
     if envelope.is_empty() {

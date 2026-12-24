@@ -104,10 +104,7 @@ impl<'a> FrameChanges<'a> {
           part,
           Part::Placement | Part::PlacementSource | Part::Transition
         ),
-        FrameLevel::Sound => matches!(
-          part,
-          Part::Sound | Part::SoundInput | Part::Gain | Part::Balance | Part::Envelope
-        ),
+        FrameLevel::Sound => part.is_sound_placement(),
         FrameLevel::Grade => part == Part::Grade,
         FrameLevel::Layer => matches!(
           part,

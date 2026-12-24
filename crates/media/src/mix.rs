@@ -1,5 +1,6 @@
 //! Bounded, deterministic stereo mixing for playback, inspection and export.
 mod gain;
+mod low_cut;
 mod pool;
 mod report;
 use crate::{MediaRoot, Video};
@@ -16,11 +17,12 @@ struct Track {
   range: Range<u64>,
   offset: u64,
   levels: gain::Levels,
+  low_cut: Option<low_cut::LowCut>,
   silent: bool,
 }
 
 /// All taps describe the same output sample clock. Placements include
-/// balance, volume and fader gain. The mix is clamped only at the end.
+/// the low cut, balance, volume and fader gain. The mix is clamped only at the end.
 #[derive(Clone, Copy)]
 pub enum Tap<'a> {
   Placement(&'a Id),
@@ -35,6 +37,7 @@ pub struct Mixer {
   solo: Option<usize>,
   pool: pool::Pool,
   scratch: Vec<[f32; 2]>,
+  context: Vec<[f32; 2]>,
 }
 impl Mixer {
   pub fn new(root: &MediaRoot, project: &Project, sequence: &Id) -> Result<Self> {
@@ -81,6 +84,7 @@ impl Mixer {
       );
       tracks.push(Track {
         levels: gain::Levels::new(&region)?,
+        low_cut: low_cut::LowCut::new(region.low_cut_hz),
         silent: region.gain == 0.
           || (!region.envelope.is_empty() && region.envelope.keys.iter().all(|k| k.value == 0.)),
         id: region.placement,
@@ -96,6 +100,7 @@ impl Mixer {
       active: vec![],
       solo: None,
       scratch: vec![],
+      context: vec![],
     })
   }
 
@@ -151,10 +156,25 @@ impl Mixer {
       if track.silent {
         self.scratch.fill([0.; 2]);
       } else {
+        // Fetch context inside this trim only. Windows in the decoder pool
+        // stay aligned to the source even if a seek crosses a window edge.
+        let (samples, before) = if let Some(filter) = &track.low_cut {
+          let before = filter.radius().min(start - track.range.start);
+          let after = filter.radius().min(track.range.end - end);
+          self
+            .context
+            .resize(self.scratch.len() + (before + after) as usize, [0.; 2]);
+          (&mut self.context, before)
+        } else {
+          (&mut self.scratch, 0)
+        };
         self
           .pool
-          .fill(&track.media, source, &mut self.scratch)
+          .fill(&track.media, source - before, samples)
           .with_context(|| format!("audio placement '{}' from '{}'", track.id, track.media))?;
+        if let Some(filter) = &track.low_cut {
+          filter.process(&self.context, before as usize, &mut self.scratch);
+        }
         track.levels.process(start, &mut self.scratch);
       }
       tap(Tap::Placement(&track.id), start, &self.scratch);

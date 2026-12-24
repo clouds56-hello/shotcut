@@ -103,6 +103,7 @@ pub(super) fn build(dir: &Path, root: &MediaRoot) -> Result<Vec<Edit>> {
     span: span(0, 9000),
     gain: 0.8,
     balance: 0.,
+    low_cut_hz: 0,
     offset: Time::ZERO,
     envelope: volume(
       VolumeClock::Placement,
@@ -125,6 +126,7 @@ pub(super) fn build(dir: &Path, root: &MediaRoot) -> Result<Vec<Edit>> {
     span: span(0, 9000),
     gain: 0.62,
     balance: -0.15,
+    low_cut_hz: 0,
     offset: Time::ZERO,
     envelope: volume(
       VolumeClock::Placement,
@@ -145,6 +147,7 @@ pub(super) fn build(dir: &Path, root: &MediaRoot) -> Result<Vec<Edit>> {
     offset: Time::millis(250),
     gain: 0.82,
     balance: 0.12,
+    low_cut_hz: 0,
     envelope: volume(
       VolumeClock::Recording,
       &[
@@ -163,6 +166,7 @@ pub(super) fn build(dir: &Path, root: &MediaRoot) -> Result<Vec<Edit>> {
     offset: Time::millis(395),
     gain: 0.36,
     balance: -0.42,
+    low_cut_hz: 0,
     ..pass.clone()
   };
   Ok(vec![

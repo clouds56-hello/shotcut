@@ -131,6 +131,8 @@ pub struct AudioSample {
   pub local: Time,
   pub gain: f64,
   pub balance: f64,
+  #[serde(skip_serializing_if = "crate::sound::no_low_cut")]
+  pub low_cut_hz: u16,
   pub channels: [f64; 2],
 }
 
@@ -141,6 +143,8 @@ pub struct SoundRegion {
   pub source: Sample,
   pub gain: f64,
   pub balance: f64,
+  #[serde(skip_serializing_if = "crate::sound::no_low_cut")]
+  pub low_cut_hz: u16,
   pub envelope: Envelope,
 }
 
@@ -306,6 +310,7 @@ impl Project {
           local,
           gain,
           balance: sound.balance,
+          low_cut_hz: sound.low_cut_hz,
           channels: channel_gains(gain, sound.balance),
         });
       }
@@ -338,6 +343,7 @@ impl Project {
       source: self.sample(&a.source, a.offset)?,
       gain: a.gain,
       balance: a.balance,
+      low_cut_hz: a.low_cut_hz,
       envelope: a.envelope.clone(),
     })
   }
@@ -664,6 +670,7 @@ impl Project {
       source: input,
       gain: 1.,
       balance: 0.,
+      low_cut_hz: 0,
       envelope: Envelope::default(),
     }))
   }

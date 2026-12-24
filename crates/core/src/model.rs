@@ -491,6 +491,9 @@ pub struct Sound {
   pub gain: f64,
   #[serde(default, skip_serializing_if = "zero")]
   pub balance: f64,
+  /// Nominal cutoff of the placement's low cut. Zero bypasses it.
+  #[serde(default, skip_serializing_if = "crate::sound::no_low_cut")]
+  pub low_cut_hz: u16,
   #[serde(default, skip_serializing_if = "crate::Envelope::is_default")]
   pub envelope: crate::Envelope,
 }

@@ -190,6 +190,8 @@ pub enum Edit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     balance: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    low_cut_hz: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     envelope: Option<crate::Envelope>,
   },
   SetSoundInput {
@@ -628,17 +630,24 @@ impl Project {
         placement,
         gain,
         balance,
+        low_cut_hz,
         envelope,
       } => {
         let sound = self.sound_mut(id, placement)?;
-        if gain.is_none() && balance.is_none() && envelope.is_none() {
-          return Err(invalid(id, "set_mix requires gain, balance or envelope"));
+        if gain.is_none() && balance.is_none() && low_cut_hz.is_none() && envelope.is_none() {
+          return Err(invalid(
+            id,
+            "set_mix requires gain, balance, low_cut_hz or envelope",
+          ));
         }
         if let Some(gain) = gain {
           sound.gain = *gain;
         }
         if let Some(balance) = balance {
           sound.balance = *balance;
+        }
+        if let Some(hz) = low_cut_hz {
+          sound.low_cut_hz = *hz;
         }
         if let Some(curve) = envelope {
           sound.envelope.clone_from(curve);

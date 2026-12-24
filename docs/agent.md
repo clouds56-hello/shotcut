@@ -1070,15 +1070,17 @@ Use the [crossing example](../README.md#hear-the-lift-pass-overhead). One sequen
         {"at":{"ticks":9,"scale":1},"value":0}
       ]}
     },
+    {"op":"set_mix","id":"film","placement":"tower","low_cut_hz":120},
     {"op":"set_sound_input","id":"film","placement":"tower","offset":{"ticks":3,"scale":10}}
   ]
 }
 ```
 
-- `set_mix` accepts any combination of `gain`, `balance` and `envelope`. A new envelope replaces that entire curve. `{"keys":[]}` restores a flat multiplier of one. Linear gains range from zero to 64. Balance ranges from −1 for left only to +1 for right only. Zero passes both channels at their set levels.
+- `set_mix` accepts any combination of `gain`, `balance`, `low_cut_hz` and `envelope`. A new envelope replaces that entire curve. `{"keys":[]}` restores a flat multiplier of one. Linear gains range from zero to 64. Balance ranges from −1 for left only to +1 for right only. Zero passes both channels at their set levels.
+- Set `low_cut_hz` to a whole number from 20 to 500 for the nominal −3 dB frequency. This reduces low-frequency rumble on this placement before gain and volume keys. Send zero to disable it. New placements start with it disabled. Leaving the field out of a `set_mix` edit preserves its current value. The original recording and other uses of it stay unchanged.
 - `set_sound_input` changes any of `source`, `offset` or `span` on the placement. The span is in sequence time. Offset is relative to the referenced input, including when that input is a clip. Send coordinated timing and curve changes together.
 - The default `placement` clock starts at zero on the first sample of the placement. The `recording` clock includes the clip's in point and the placement offset. Recording keys outside the trim still influence the curve and reappear if the trim is extended. Keys must be strictly increasing within their clock. Each key chooses the interpolation to its successor, `linear` by default, `smooth`, `monotone` or `hold`. Values extend unchanged beyond the outer keys. A key at the exclusive end can set the target of a fade.
-- Fader, balance, envelope and source timing are independently reviewable in History. Two competing curves on one placement require a decision. A trim and a fade can combine only if the resulting keys and source range remain valid.
+- Fader, balance, low cut, envelope and source timing are independently reviewable in History. Two competing curves on one placement require a decision. A trim and a fade can combine only if the resulting keys and source range remain valid.
 
 Read the authored mix through the same commands in the standalone agent or over a private connection.
 
@@ -1088,7 +1090,7 @@ Read the authored mix through the same commands in the standalone agent or over 
 {"op":"measure_audio","sequence":"film","from":{"kind":"working","token":"WORKING_TOKEN"},"span":{"start":{"ticks":2,"scale":1},"duration":{"ticks":2,"scale":1}}}
 ```
 
-The first two requests accept an optional `revision`. Regions identify the original recording and first source time. `audio` returns the active placements in mix order, each local and original time, combined gain and final channel multipliers. Neither request opens media. `measure_audio` reads PCM from the same pinned origins as export. Omit `span` for the entire sequence. Its report contains the half-open sample range at 48 kHz, per-placement levels during each intersection, the sum before clipping and the output. Each level has a frame count and left/right arrays for linear peak, RMS and the number of samples above full scale. This measures the mix before AAC encoding. Listening controls never change these results.
+The first two requests accept an optional `revision`. Regions identify the original recording and first source time. `audio` returns the active placements in mix order, each local and original time, combined gain and final channel multipliers. Both include `low_cut_hz` when the low cut is enabled. Neither request opens media. `measure_audio` reads PCM from the same pinned origins as export. Omit `span` for the entire sequence. Its report contains the half-open sample range at 48 kHz, per-placement levels during each intersection, the sum before clipping and the output. Each level has a frame count and left/right arrays for linear peak, RMS and the number of samples above full scale. This measures the mix before AAC encoding. Listening controls never change these results.
 
 ## Reframe a panorama
 

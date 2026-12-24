@@ -95,6 +95,7 @@ fn cut(root: &Path) -> Result<Project> {
       shots,
       audio: vec![Sound {
         balance: 0.,
+        low_cut_hz: 0,
         envelope: Default::default(),
         id: id("bed"),
         source: id("tone"),

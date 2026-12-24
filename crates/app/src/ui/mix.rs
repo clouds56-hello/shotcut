@@ -272,6 +272,13 @@ impl Review {
       .when(self.tight_mix(), |b| b.gap_0().py(px(3.)))
       .child(header)
       .child(mono(range, SOFT, 10.))
+      .when(s.low_cut_hz != 0, |panel| {
+        panel.child(row().gap_1().child(txt("Low cut", SOFT, 11.)).child(mono(
+          format!("{} Hz", s.low_cut_hz),
+          MINT,
+          11.,
+        )))
+      })
       .child(
         row()
           .gap_1()

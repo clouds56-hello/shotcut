@@ -524,15 +524,7 @@ impl Project {
       return Ok(vec![]);
     };
     if let Object::Sequence(s) = &entry.object {
-      if matches!(
-        at.part,
-        Part::Sound
-          | Part::SoundInput
-          | Part::Gain
-          | Part::Balance
-          | Part::Envelope
-          | Part::AudioOrder
-      ) {
+      if at.part.is_sound_placement() || at.part == Part::AudioOrder {
         return Ok(
           s.audio
             .iter()
