@@ -158,11 +158,15 @@ fn launch(mut args: Args) -> Result<()> {
   gpui::Application::with_platform(platform)
     .with_quit_mode(QuitMode::LastWindowClosed)
     .run(move |cx: &mut App| {
-      let bounds = Bounds::centered(
-        None,
-        size(px(args.width as f32), px(args.height as f32)),
-        cx,
-      );
+      let requested = size(px(args.width as f32), px(args.height as f32));
+      let bounds = if offscreen {
+        // Centering clamps to the desktop and can put the origin on a
+        // half point. AppKit rounds both edges outward, shifting pointer
+        // targets and paired readbacks on odd-sized displays.
+        Bounds::new(gpui::point(px(0.), px(0.)), requested)
+      } else {
+        Bounds::centered(None, requested, cx)
+      };
       let options = WindowOptions {
         focus: activate,
         show: !offscreen,
