@@ -1,4 +1,4 @@
-//! Rectilinear views taken directly from the two calibrated sensors.
+//! Taking and inspection views taken directly from two calibrated sensors.
 //! Only the final gate is rasterized. No intermediate panorama is needed.
 mod level;
 mod readout;
@@ -10,7 +10,9 @@ use euclid::{
 };
 pub use level::HeadingFilter;
 pub use readout::RowOrientations;
-use review_core::{Camera, Horizon, Panorama, Stitch, WaterCalibration, WaterLens};
+use review_core::{
+  Camera, Horizon, Panorama, PanoramaMapping, PanoramaView, Stitch, WaterCalibration, WaterLens,
+};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -131,11 +133,10 @@ impl Capture {
     Ok(direction)
   }
 
-  /// Columns of the gate-to-body transform, with perspective already
-  /// included. The locked view uses the same origin after every seek/trim.
-  fn rays(self, camera: Camera, horizon: Horizon, width: f64, tan: f64) -> Result<[V; 3]> {
+  /// Gate-to-body columns. The side axes include the pixel scale.
+  /// The shader supplies the forward component for each column.
+  fn rays(self, camera: Camera, horizon: Horizon, slope: f64) -> Result<[V; 3]> {
     let direction = self.direction(camera, horizon)?;
-    let slope = 2. * tan / width;
     Ok(
       [
         V::new(1., 0., 0.),
@@ -155,22 +156,30 @@ impl Capture {
 pub struct PanoramaGate {
   direction: R,
   gate: review_core::Size,
-  fov: f64,
+  mapping: PanoramaMapping,
   focal: [f64; 2],
   pub half_extent: [f32; 2],
 }
 
 impl PanoramaGate {
+  pub fn mapping(&self) -> PanoramaMapping {
+    self.mapping
+  }
+
+  pub fn angles(&self) -> review_core::PanoramaAngles {
+    self.mapping.angles(self.gate)
+  }
+
   /// Report size in the fitted picture even on a letterboxed surface.
   pub fn framing(
     &self,
     person: Option<&review_core::TrackedPerson>,
   ) -> review_core::SubjectFraming {
-    review_core::SubjectFraming::measure(person, self.direction, self.gate, self.fov)
+    review_core::SubjectFraming::measure_in(person, self.direction, self.gate, self.mapping)
   }
 
   pub fn project(&self, yaw: f64, pitch: f64) -> Option<[f32; 2]> {
-    let plane = Panorama::project(self.direction, yaw, pitch)?;
+    let plane = self.mapping.project(self.direction, yaw, pitch)?;
     Some(std::array::from_fn(|k| {
       (0.5 + plane[k] * self.focal[k]) as f32
     }))
@@ -191,12 +200,12 @@ impl crate::Rendered {
     let locked = capture.direction(Camera::default(), Horizon::Locked).ok()?;
     let lens = capture.direction(cam, view.horizon).ok()?;
     let gate = crate::fitted_gate(picture.size, self.size).ok()?;
-    let focal =
-      0.5 * f64::from(gate.width) * cam.zoom / (view.horizontal_fov.to_radians() * 0.5).tan();
+    let mapping = picture.panorama_mapping()?;
+    let focal = 0.5 * f64::from(gate.width) / mapping.half_width();
     Some(PanoramaGate {
       direction: locked.then(&lens.inverse()),
       gate,
-      fov: view.fov_at(cam.zoom),
+      mapping,
       focal: [
         focal / f64::from(self.size.width),
         focal / f64::from(self.size.height),
@@ -249,7 +258,7 @@ impl Projector {
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::Texture,
     input: &Input,
-    camera: Camera,
+    (camera, mode): (Camera, PanoramaView),
     water: Option<WaterCalibration>,
   ) -> Result<()> {
     let eyes = input
@@ -259,14 +268,15 @@ impl Projector {
     let view = camera.panorama().context("missing panorama camera")?;
     let w = target.width() as f64;
     let h = target.height() as f64;
-    let tangent = (view.horizontal_fov.to_radians() * 0.5).tan() / camera.zoom;
+    let mapping = mode.mapping(camera).context("missing panorama mapping")?;
+    let slope = 2. * mapping.half_width() / w;
     ensure!(
-      tangent.is_finite() && tangent > 0.,
+      slope.is_finite() && slope > 0.,
       "invalid panorama field of view"
     );
     let capture = eyes.capture;
-    let rays = capture.rays(camera, view.horizon, w, tangent)?;
-    let mut params = [[0_f32; 4]; 16 + 2 * readout::COUNT];
+    let rays = capture.rays(camera, view.horizon, slope)?;
+    let mut params = [[0_f32; 4]; 17 + 2 * readout::COUNT];
     params[0] = [
       w as f32 * 0.5,
       h as f32 * 0.5,
@@ -300,9 +310,10 @@ impl Projector {
         0.,
       ];
     }
+    params[16] = [mapping.compression() as f32, slope as f32, 0., 0.];
     if let Some(rows) = &eyes.rows {
       params[15][3] = 1.;
-      readout::encode(&mut params[16..], capture, rows)?;
+      readout::encode(&mut params[17..], capture, rows)?;
     }
     let buffer = gpu
       .device

@@ -8,9 +8,11 @@ use euclid::{
 use serde::{Deserialize, Serialize};
 
 mod composition;
+mod mapping;
 mod measure;
 mod tracking;
 pub use composition::*;
+pub use mapping::*;
 pub use measure::*;
 pub use tracking::*;
 
@@ -293,8 +295,7 @@ impl Panorama {
   /// Project a locked bearing into a unit focal plane. A direction on
   /// or beyond the tangent plane has no finite image in front of us.
   pub fn project(view: Rotation3D<f64>, yaw: f64, pitch: f64) -> Option<[f64; 2]> {
-    let ray = Self::ray(view, yaw, pitch);
-    (ray.x > 1e-6).then(|| [ray.y / ray.x, ray.z / ray.x])
+    PanoramaMapping::perspective(1.).project(view, yaw, pitch)
   }
 
   fn ray(view: Rotation3D<f64>, yaw: f64, pitch: f64) -> Vector3D<f64> {

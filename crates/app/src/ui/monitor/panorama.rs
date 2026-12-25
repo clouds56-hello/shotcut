@@ -43,10 +43,17 @@ impl Review {
       .as_ref()
       .filter(|v| v.covers(shown.placement.as_ref(), &shown.shot));
     let manual = inspection.is_some();
+    let angles = self
+      .preview
+      .shown_inspection(&self.model)
+      .and_then(|lens| lens.panorama_angles);
+    let corrected = angles.is_some_and(|a| a.panini > 0.);
     let comparing = self.model.panorama_pair();
     let compare = comparing || self.preview.can_compare_panorama(&self.model);
     let targets = self.preview.shown_targets(&self.model);
     let width = width - if compare { 34. } else { 0. } - if targets.is_some() { 34. } else { 0. };
+    let free = manual && view.follow.is_none();
+    let show_projection = free && width > 470.;
     let action = |camera| Action::LookAround {
       camera: Some(camera),
     };
@@ -110,6 +117,13 @@ impl Review {
           "Following"
         }
       }
+      None if show_projection => {
+        if corrected {
+          "Free look · Panini"
+        } else {
+          "Free look · Linear"
+        }
+      }
       None if manual => "Free look",
       None if shown.placement.is_some() => "Cut",
       None if self.model.project.shot(&shown.shot).is_ok() => "Shot",
@@ -125,20 +139,43 @@ impl Review {
         Some(PanoramaFollow::Person(id)) if width > 425. => format!("{prefix}{state} #{id}"),
         _ => format!("{prefix}{state}"),
       };
-      bar = bar.child(strong(label, tint, 11.));
+      // Crossing the wide-angle threshold must not move the controls
+      // under the pointer while the reviewer continues to zoom.
+      bar = bar.child(strong(label, tint, 11.).when(show_projection, |s| {
+        s.w(px(if prefix.is_empty() { 98. } else { 117. }))
+      }));
     }
     let value = if width > 707. {
       format!(
-        "{:+.0}°  {:+.0}°   {:.0}° FOV",
+        "{:+4.0}°  {:+3.0}°  {:3.0}° FOV",
         super::super::panorama_yaw(cam),
         cam.pitch,
         view.fov_at(cam.zoom)
       )
     } else {
-      format!("{:.0}° FOV", view.fov_at(cam.zoom))
+      format!("{:3.0}° FOV", view.fov_at(cam.zoom))
     };
-    if width > if targets.is_some() { 528. } else { 355. } {
-      bar = bar.child(mono(value, TEXT, 11.)).child(rule());
+    if show_projection || width > if targets.is_some() { 528. } else { 355. } {
+      let reading = mono(value, TEXT, 11.);
+      bar = if let Some(a) = angles {
+        let projection = if corrected {
+          "Panini reduces edge stretching in wide free look. The saved camera stays unchanged."
+        } else {
+          "Perspective"
+        };
+        let hint = format!(
+          "{:.1}° horizontal · {:.1}° vertical    {projection}",
+          a.horizontal_fov, a.vertical_fov
+        );
+        bar.child(super::super::icons::hinted(
+          reading,
+          "view-panorama-fov",
+          hint,
+        ))
+      } else {
+        bar.child(reading)
+      };
+      bar = bar.child(rule());
     }
     if targets.is_some() {
       bar = bar.child(self.people_button(cx));
@@ -225,7 +262,7 @@ impl Review {
           row.child(txt(response, color, 11.))
         })
         .when(width > 460., |row| {
-          row.child(mono(super::super::camera::zoom_label(cam.zoom), color, 11.))
+          row.child(mono(super::super::camera::zoom_label(cam.zoom), color, 11.).min_w(px(40.)))
         });
       bar = bar.child(
         clickable(id, label)

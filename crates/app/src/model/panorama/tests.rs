@@ -68,6 +68,87 @@ fn look(source: Option<&str>, follow: Option<PanoramaFollow>) -> Look {
 }
 
 #[test]
+fn a_wide_inspection_changes_only_the_selected_displayed_picture() -> anyhow::Result<()> {
+  let m = initial()?;
+  let frame = m.project.frame(&id("film"), Time::ZERO)?;
+  let mut picture = frame.picture.clone();
+  let mut free = look(None, None);
+  free.camera.zoom = 0.4;
+  free.apply(&m.project, Some(&id("somewhere")), &mut picture)?;
+  assert_eq!(picture, frame.picture);
+  free.apply(&m.project, Some(&id("first")), &mut picture)?;
+  assert_eq!(picture.panorama_mapping().unwrap().compression(), 0.74);
+  assert_eq!(frame.picture.panorama_mapping().unwrap().compression(), 0.);
+  let follow = look(None, Some(PanoramaFollow::Person(2)));
+  follow.apply(&m.project, Some(&id("first")), &mut picture)?;
+  assert_eq!(picture.panorama_mapping().unwrap().compression(), 0.);
+  assert_eq!(frame, m.project.frame(&id("film"), Time::ZERO)?);
+  Ok(())
+}
+
+#[test]
+fn a_wide_drag_keeps_the_grabbed_direction_under_the_pointer_across_the_meridian() {
+  use review_core::Panorama;
+  let mut free = look(None, None);
+  free.camera.zoom = 0.45;
+  free.camera.yaw = 176.;
+  free.camera.pitch = -19.;
+  for roll in [0., 17., -10.] {
+    free.camera.roll = roll;
+    let map = PanoramaView::FreeLook.mapping(free.camera).unwrap();
+    let bearing = |cam: Camera, point: [f32; 2]| {
+      Panorama::rotation(cam.yaw, cam.pitch, cam.roll)
+        .transform_vector3d(map.ray(point.map(f64::from)))
+    };
+    for (from, to) in [
+      ([0.4, 0.], [0., 0.]),
+      ([0.39, 0.08], [-0.16, 0.11]),
+      ([-0.3, -0.16], [0.23, -0.04]),
+    ] {
+      let next = free.dragged(map, from, to);
+      assert_eq!(next.roll, roll);
+      assert_eq!(next.zoom, free.camera.zoom);
+      let delta = bearing(free.camera, from) - bearing(next, to);
+      assert!(delta.length() < 1e-9, "{roll} {from:?} {to:?} {delta:?}");
+    }
+  }
+}
+
+#[test]
+fn first_drag_from_a_wide_shot_uses_the_bearing_visible_before_free_look() {
+  let mut shot = look(None, None);
+  shot.camera.zoom = 0.45;
+  shot.camera.yaw = 0.;
+  let source = PanoramaView::Perspective.mapping(shot.camera).unwrap();
+  let ray = source.ray([0.25, 0.]);
+  let turned = shot.dragged(source, [0.25, 0.], [0., 0.]);
+  assert!((turned.yaw - ray.y.atan2(ray.x).to_degrees()).abs() < 1e-8);
+  assert_eq!(turned.zoom, shot.camera.zoom);
+}
+
+#[test]
+fn a_horizontal_drag_keeps_turning_the_same_way_near_the_poles() {
+  let mut free = look(None, None);
+  free.camera.zoom = 0.3;
+  free.camera.yaw = 0.;
+  for pitch in [-90., -70., -50., -31., 0., 20., 40., 60., 80., 90.] {
+    free.camera.pitch = pitch;
+    let mut previous = 0.;
+    for i in 0..=500 {
+      let map = PanoramaView::FreeLook.mapping(free.camera).unwrap();
+      let next = free.dragged(map, [0., 0.], [i as f32 / 1000., 0.]);
+      assert!((-90. ..=90.).contains(&next.pitch));
+      assert!(
+        (0. ..1.).contains(&(previous - next.yaw)),
+        "{pitch} {i} {previous} {}",
+        next.yaw
+      );
+      previous = next.yaw;
+    }
+  }
+}
+
+#[test]
 fn manual_zoom_uses_the_displayed_scale_and_keeps_the_selected_person() -> anyhow::Result<()> {
   let m = initial()?;
   let before = m.status.clone();
@@ -89,7 +170,8 @@ fn manual_zoom_uses_the_displayed_scale_and_keeps_the_selected_person() -> anyho
     Some(PanoramaFollow::Person(2))
   );
   assert!(wheel.panorama().unwrap().auto_zoom.is_none());
-  let drag = shown.dragged(56., 15., 640.);
+  let displayed = frame.picture.panorama_mapping().unwrap();
+  let drag = shown.dragged(displayed, [0.; 2], [56. / 640., 15. / 640.]);
   assert!(drag.panorama().unwrap().follow.is_none());
   assert!(drag.panorama().unwrap().auto_zoom.is_none());
   assert_eq!(drag.zoom, shown.camera.zoom);

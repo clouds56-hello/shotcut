@@ -12,6 +12,7 @@ pub(crate) struct SourceOptions {
   pub layer: Option<Id>,
   pub suggested: bool,
   pub panorama: Option<review_core::Camera>,
+  pub free_look: bool,
   pub gate: Option<review_core::Size>,
   pub preview_edge: Option<u32>,
 }
@@ -182,12 +183,16 @@ impl Session {
       layer,
       suggested,
       panorama,
+      free_look,
       gate,
       preview_edge,
     } = options;
     let target = self.destination("png")?;
     let version = self.read_version(&from)?;
     let project = &version.project;
+    if free_look && panorama.is_none() {
+      return Err(Error::Invalid("free_look requires a panorama camera"));
+    }
     let picture = if let Some(camera) = panorama {
       if layer.is_some() || suggested {
         return Err(Error::Invalid(
@@ -195,10 +200,18 @@ impl Session {
         ));
       }
       let mut picture = project.source_picture(id, at)?;
-      if !matches!(picture.content, review_core::Content::Panorama { .. }) {
+      let review_core::Content::Panorama { view, .. } = &mut picture.content else {
         return Err(Error::Invalid(
           "choose a panorama recording, trim or shooting camera",
         ));
+      };
+      if free_look {
+        if camera.panorama().is_some_and(|lens| lens.follow.is_some()) {
+          return Err(Error::Invalid(
+            "free_look cannot follow a person or heading",
+          ));
+        }
+        *view = review_core::PanoramaView::FreeLook;
       }
       if let Some(size) = gate {
         if !(1..=16384).contains(&size.width) || !(1..=16384).contains(&size.height) {
@@ -236,11 +249,12 @@ impl Session {
       .bind(self.primary_root()?);
     let mut engine = Engine::new(root)?;
     let image = engine.picture(project, &picture, size)?;
+    let angles = image.panorama_gate(&picture).map(|gate| gate.angles());
     let pixels = engine.renderer.capture(&image)?;
     save_png(&pixels, target)?;
     Ok(
       json!({"from":from,"base":version.base,"id":id,"layer":layer,"suggested":suggested,
-      "gate":picture.size,"camera":picture.camera,"output":{"at":at,"size":pixels.size}}),
+      "gate":picture.size,"camera":picture.camera,"panorama_angles":angles,"output":{"at":at,"size":pixels.size}}),
     )
   }
 

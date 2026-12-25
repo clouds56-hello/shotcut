@@ -61,6 +61,25 @@ fn prepare_a_panorama_move_without_opening_the_recording_or_changing_the_cut() -
     {"at":t(3),"aim":{"kind":"angle","yaw":104,"pitch":-3,"horizontal_fov":90}}
   ]});
   let before = files()?;
+  let still = Session {
+    output: Some(root.join("inspect.png")),
+    ..session.clone()
+  };
+  let mut preview = json!({
+    "op":"render_source","id":"pan","at":t(0),
+    "from":{"kind":"revision","revision":published["base"]},"free_look":true
+  });
+  for message in [
+    "free_look requires a panorama camera",
+    "free_look cannot follow a person or heading",
+  ] {
+    let rejected = still.respond(&serde_json::to_vec(&preview)?);
+    assert_eq!(rejected.error.unwrap()["message"], message);
+    assert!(!root.join("inspect.png").exists());
+    preview["panorama"] =
+      json!({"projection":{"kind":"panorama","horizon":"locked","follow":"ahead"}});
+  }
+  assert_eq!(before, files()?);
   let proposal = ask(&session, request.clone())?;
   assert_eq!(proposal["releases_follow"], true);
   assert_eq!(proposal["source"], "hill");

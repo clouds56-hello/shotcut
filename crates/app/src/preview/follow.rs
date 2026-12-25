@@ -1,7 +1,7 @@
 //! Hit regions belong to a displayed surface. The input can be a trim or
 //! a retimed placement. Never project the playhead onto an older surface.
 use review_core::{Content, Id, PanoramaFollow, Picture, SubjectFraming, Time, TrackedPerson};
-use review_render::{PanoramaGate, Point, Rendered};
+use review_render::{PanoramaGate, Point};
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct FramingPair {
@@ -46,8 +46,31 @@ pub(crate) struct BodyRegion {
   pub half_size: Point,
 }
 
+impl BodyRegion {
+  /// A tracked box can be asymmetric in a wide lens. Fit its measured
+  /// bounds to the surface once, keeping even a partially visible edge.
+  fn fitted(id: u32, framing: SubjectFraming, extent: Point) -> Option<Self> {
+    let bounds = match framing {
+      SubjectFraming::Inside { bounds, .. }
+      | SubjectFraming::Clipped {
+        bounds: Some(bounds),
+      } => bounds,
+      _ => return None,
+    };
+    let [l, t, r, b] = bounds.map(|v| v.clamp(0., 1.) as f32);
+    (l < r && t < b).then_some(Self {
+      id,
+      center: [
+        0.5 + (l + r - 1.) * extent[0],
+        0.5 + (t + b - 1.) * extent[1],
+      ],
+      half_size: [(r - l) * extent[0], (b - t) * extent[1]],
+    })
+  }
+}
+
 impl PanoramaTargets {
-  pub fn capture(picture: &Picture, surface: &Rendered) -> Option<Self> {
+  pub fn capture(picture: &Picture, gate: Option<PanoramaGate>) -> Option<Self> {
     let follow = picture.camera.panorama()?.follow;
     let Content::Panorama {
       input, tracking, ..
@@ -73,48 +96,15 @@ impl PanoramaTargets {
         subjects: vec![],
       });
     };
-    let gate = surface.panorama_gate(picture)?;
+    let gate = gate?;
     let mut people = vec![];
     let mut subjects = vec![];
     for p in sample.people.iter().filter(|p| p.visible) {
-      subjects.push(Observed {
-        id: p.id,
-        framing: gate.framing(Some(p)),
-      });
-      let Some(center) = gate.project(p.yaw, p.pitch) else {
-        continue;
-      };
-      // A box almost tangent to the projection can extend to infinity.
-      if (0..2).any(|k| (center[k] - 0.5).abs() > gate.half_extent[k] + 0.03) {
-        continue;
+      let framing = gate.framing(Some(p));
+      subjects.push(Observed { id: p.id, framing });
+      if let Some(region) = BodyRegion::fitted(p.id, framing, gate.half_extent) {
+        people.push(region);
       }
-      let mut half_size = [0_f32; 2];
-      for dx in [-0.5, 0.5] {
-        for dy in [-0.5, 0.5] {
-          if let Some(corner) = gate.project(
-            p.yaw + dx * p.width,
-            (p.pitch + dy * p.height).clamp(-90., 90.),
-          ) {
-            for k in 0..2 {
-              half_size[k] = half_size[k].max((corner[k] - center[k]).abs());
-            }
-          }
-        }
-      }
-      let mut left = [0.; 2];
-      let mut right = [0.; 2];
-      for k in 0..2 {
-        left[k] = (center[k] - half_size[k]).max(0.5 - gate.half_extent[k]);
-        right[k] = (center[k] + half_size[k]).min(0.5 + gate.half_extent[k]);
-      }
-      if left[0] >= right[0] || left[1] >= right[1] {
-        continue;
-      }
-      people.push(BodyRegion {
-        id: p.id,
-        center: std::array::from_fn(|i| (left[i] + right[i]) * 0.5),
-        half_size: std::array::from_fn(|i| (right[i] - left[i]) * 0.5),
-      });
     }
     subjects.sort_unstable_by_key(|p| p.id);
     let selected = match follow {
@@ -315,6 +305,17 @@ mod tests {
     assert!(card(1900, 8).is_err());
     assert_eq!(before, project.source_picture(&source, at(1000))?);
     Ok(())
+  }
+
+  #[test]
+  fn partial_hits_follow_the_measured_edges_inside_a_letterboxed_picture() {
+    let extent = [0.5, 0.25];
+    let clipped = |bounds| SubjectFraming::Clipped { bounds };
+    let pick = BodyRegion::fitted(7, clipped(Some([0.875, -0.25, 1.4, 0.5])), extent).unwrap();
+    assert_eq!(pick.center, [0.9375, 0.375]);
+    assert_eq!(pick.half_size, [0.0625, 0.125]);
+    assert!(BodyRegion::fitted(7, clipped(None), extent).is_none());
+    assert!(BodyRegion::fitted(7, SubjectFraming::Outside, extent).is_none());
   }
 
   #[test]

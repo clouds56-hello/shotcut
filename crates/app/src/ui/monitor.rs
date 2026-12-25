@@ -20,6 +20,20 @@ use crate::model::{Alignment, Audition, ClipView, Gap};
 use review_render::{Observer, Outline, Point};
 
 pub(super) type Rect = Bounds<Pixels>;
+
+fn panorama_hit(
+  v: &Review,
+  frame: Frame,
+  at: gpui::Point<Pixels>,
+) -> Option<(Point, f32, review_core::PanoramaMapping)> {
+  let uv = frame.subject(at)?;
+  let (mapping, extent) = v.preview.panorama_surface(&v.model)?;
+  let width = 2. * extent[0] * f32::from(frame.picture.size.width);
+  (0..2)
+    .all(|i| (uv[i] - 0.5).abs() <= extent[i])
+    .then_some((uv, width.max(1.), mapping))
+}
+
 pub(super) fn pos(rect: Rect, [x, y]: Point) -> gpui::Point<Pixels> {
   rect.origin + point(rect.size.width * x, rect.size.height * y)
 }
@@ -1283,7 +1297,10 @@ impl Review {
               .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, e: &gpui::MouseDownEvent, w, c| {
-                  let Some(frame) = layout.get().filter(|f| f.subject(e.position).is_some()) else {
+                  let Some(frame) = layout.get() else {
+                    return;
+                  };
+                  let Some((uv, width, mapping)) = panorama_hit(v, frame, e.position) else {
                     return;
                   };
                   let Some(look) = v.preview.requested_panorama(&v.model) else {
@@ -1295,7 +1312,7 @@ impl Review {
                   } else {
                     let pick = v.preview.shown_targets(&v.model).and_then(|targets| {
                       targets.pick(
-                        frame.subject(e.position)?,
+                        uv,
                         [
                           frame.picture.size.width.into(),
                           frame.picture.size.height.into(),
@@ -1306,15 +1323,21 @@ impl Review {
                       pick,
                       turning: false,
                       start: e.position,
+                      center: frame.picture.center(),
                       view: Box::new(look),
-                      width: frame.picture.size.width.into(),
+                      mapping,
+                      width,
                     });
                   }
                   c.stop_propagation();
                 }),
               )
               .on_scroll(cx.listener(move |v, e: &gpui::ScrollEvent, w, c| {
-                if wheel.get().and_then(|f| f.subject(e.position)).is_none() {
+                if wheel
+                  .get()
+                  .and_then(|f| panorama_hit(v, f, e.position))
+                  .is_none()
+                {
                   return;
                 }
                 if let Some(look) = v.preview.requested_panorama(&v.model) {

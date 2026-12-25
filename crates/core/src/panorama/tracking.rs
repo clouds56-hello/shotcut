@@ -101,12 +101,20 @@ impl TrackedPerson {
     view: euclid::default::Rotation3D<f64>,
     aspect: f64,
   ) -> Option<[f64; 4]> {
+    self.bounds_in(aspect, |yaw, pitch| Panorama::project(view, yaw, pitch))
+  }
+
+  pub(super) fn bounds_in(
+    &self,
+    aspect: f64,
+    project: impl Fn(f64, f64) -> Option<[f64; 2]>,
+  ) -> Option<[f64; 4]> {
     let mut left = f64::INFINITY;
     let mut top = f64::INFINITY;
     let mut right = f64::NEG_INFINITY;
     let mut bottom = f64::NEG_INFINITY;
     for [yaw, pitch] in self.contour() {
-      let [x, y] = Panorama::project(view, yaw, pitch)?;
+      let [x, y] = project(yaw, pitch)?;
       left = left.min(x);
       right = right.max(x);
       top = top.min(y * aspect);

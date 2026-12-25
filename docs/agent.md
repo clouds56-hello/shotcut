@@ -1095,7 +1095,7 @@ The first two requests accept an optional `revision`. Regions identify the origi
 
 ## Reframe a panorama
 
-[Inspect, animate and export a dual-fisheye recording](panorama.md) using the normal media, clip and shot operations. A saved `set_panorama_calibration` edit on the source is shared by its trims. A live `look_around` request changes only the monitor. Use the same projection in `render_source` for a one-off inspection or in `set_camera` and `set_motion` to author a shot.
+[Inspect, animate and export a dual-fisheye recording](panorama.md) using the normal media, clip and shot operations. A saved `set_panorama_calibration` edit on the source is shared by its trims. A live `look_around` request changes only the monitor. For a manual angle, add `free_look: true` alongside `panorama` in `render_source` to reproduce the [wide inspection](panorama.md#inspect-a-wide-angle). Both the returned `panorama_angles` and the live lens readings include the actual horizontal and vertical fields of view. Keep the default perspective to check a shot before authoring it with `set_camera` and `set_motion`.
 
 Use [`set_panorama_readout`](panorama.md#correct-rolling-shutter) on a recording with measured scan timing. Inspect `media.readout` on that source or `content.readout` on the evaluated panorama. Passing `readout: null` restores the single attitude per frame. This edit preserves existing tracking, angular motion and underwater settings.
 
@@ -1117,7 +1117,7 @@ Pass `--media-root DIR` to select the primary folder. A native session already h
 | `verify_media` | `id` | Check a saved source or an alternative `path`. Optionally select a historical `revision` |
 | `relink` | `token`, `id`, `path` | Verify a candidate before changing the locator. References retain their identities |
 | `measure_color` | `from`, `sequence`, `at` | [Measure a frame](#grade-a-shot-and-measure-the-output) with optional `without` and `preview_edge` |
-| `render_source` | `from`, `id`, `at`, optional `layer`, `suggested`, `panorama`, `gate` and `preview_edge` | Render an input, isolated model or [proposed camera](#try-a-suggested-camera-on-a-clip) to one PNG |
+| `render_source` | `from`, `id`, `at`, optional `layer`, `suggested`, `panorama`, `free_look`, `gate` and `preview_edge` | Render an input, isolated model or [proposed camera](#try-a-suggested-camera-on-a-clip) to one PNG |
 | `render_frame` | `from`, `sequence`, `at` | Render one PNG at a sequence time |
 | `export` | `from`, `sequence` | Encode H.264 and optional AAC. Set `hardware` to require hardware encoding. See [recording options](#find-the-edit-behind-a-movie) |
 | `deliveries` | optional `sequence`, `pending` | List recorded exports newest first or inspect only interrupted ones |

@@ -1,6 +1,6 @@
 //! Compare a tracked box with the taking gate. The visible part of a
 //! cropped box is useful for picking, but cannot give the subject's size.
-use super::{Horizon, Panorama, PanoramaFollow, TrackedPerson};
+use super::{Horizon, Panorama, PanoramaFollow, PanoramaMapping, TrackedPerson};
 use crate::{Error, Id, Project, Size, Time, invalid};
 use euclid::default::Rotation3D;
 use serde::Serialize;
@@ -34,20 +34,35 @@ impl SubjectFraming {
     gate: Size,
     fov: f64,
   ) -> Self {
+    Self::measure_in(
+      person,
+      view,
+      gate,
+      PanoramaMapping::perspective((fov.to_radians() * 0.5).tan()),
+    )
+  }
+
+  /// Measure in the same map that produced the displayed picture.
+  pub fn measure_in(
+    person: Option<&TrackedPerson>,
+    view: Rotation3D<f64>,
+    gate: Size,
+    mapping: PanoramaMapping,
+  ) -> Self {
     let Some(p) = person else { return Self::Lost };
     if !p.visible {
       return Self::Gap;
     }
     let aspect = f64::from(gate.width) / f64::from(gate.height);
-    let tan = (fov.to_radians() * 0.5).tan();
-    let Some(plane) = p.projected_bounds(view, aspect) else {
+    let half = mapping.half_width();
+    let Some(plane) = p.bounds_in(aspect, |yaw, pitch| mapping.project(view, yaw, pitch)) else {
       // Near the tangent plane a corner can be behind the camera.
       // Test the frustum before the perspective divide, retaining
       // possible partial intersections without reporting a height.
       let mut rejected = [true; 5];
       for [yaw, pitch] in p.contour() {
         let ray = Panorama::ray(view, yaw, pitch);
-        let w = ray.x * tan;
+        let w = mapping.depth(ray) * half;
         let h = w / aspect;
         let beyond = [
           ray.x <= 0.,
@@ -66,7 +81,7 @@ impl SubjectFraming {
         Self::Clipped { bounds: None }
       };
     };
-    let bounds = plane.map(|x| 0.5 + 0.5 * x / tan);
+    let bounds = plane.map(|x| 0.5 + 0.5 * x / half);
     let [l, t, r, b] = bounds;
     if r <= 0. || b <= 0. || l >= 1. || t >= 1. {
       Self::Outside

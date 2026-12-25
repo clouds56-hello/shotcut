@@ -145,7 +145,11 @@ fn a_lens_handoff_keeps_the_preview_zoom_until_reset_or_a_free_angle() -> anyhow
   assert!(held.covers(Some(&id("third")), &id("away")));
   assert!(!held.covers(Some(&id("repeat")), &id("turn")));
   let mut free = middle(None);
-  free.request_camera(held.dragged(10., -6., 640.), Some(&held))?;
+  let displayed = PanoramaView::Perspective.mapping(held.camera).unwrap();
+  free.request_camera(
+    held.dragged(displayed, [0.; 2], [10. / 640., -6. / 640.]),
+    Some(&held),
+  )?;
   let free = free.bind(&m).unwrap();
   assert_eq!(free.zoom_settings(), Some(config));
   assert!(!free.covers(Some(&id("first")), &id("turn")));

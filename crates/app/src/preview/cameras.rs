@@ -11,6 +11,10 @@ pub(crate) struct DisplayedCamera {
   pub shot: Id,
   pub at: Time,
   pub camera: review_core::Camera,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub panorama_angles: Option<review_core::PanoramaAngles>,
+  #[serde(skip)]
+  panorama_surface: Option<(review_core::PanoramaMapping, [f32; 2])>,
   #[serde(skip)]
   targets: Option<Box<PanoramaTargets>>,
 }
@@ -21,12 +25,15 @@ impl DisplayedCamera {
     placement: Option<&Id>,
     rendered: &review_render::Rendered,
   ) -> Self {
+    let gate = rendered.panorama_gate(picture);
     Self {
       placement: placement.cloned(),
       shot: picture.shot.clone(),
       at: picture.at,
       camera: picture.camera,
-      targets: PanoramaTargets::capture(picture, rendered).map(Box::new),
+      panorama_angles: gate.map(|g| g.angles()),
+      panorama_surface: gate.map(|g| (g.mapping(), g.half_extent)),
+      targets: PanoramaTargets::capture(picture, gate).map(Box::new),
     }
   }
 }
@@ -98,6 +105,13 @@ impl Preview {
 
   pub(crate) fn shown_targets(&self, m: &Model) -> Option<&PanoramaTargets> {
     self.panorama_lens(m)?.targets.as_deref()
+  }
+
+  pub(crate) fn panorama_surface(
+    &self,
+    m: &Model,
+  ) -> Option<(review_core::PanoramaMapping, [f32; 2])> {
+    self.panorama_lens(m)?.panorama_surface
   }
 
   /// A gesture may already be queued while the prior angle is still

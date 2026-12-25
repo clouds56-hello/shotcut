@@ -254,6 +254,7 @@ impl Renderer {
             Pass::Panorama {
               input,
               camera,
+              view,
               water,
               ..
             } => self.panorama.draw(
@@ -261,7 +262,7 @@ impl Renderer {
               &mut encoder,
               texture,
               get(*input),
-              *camera,
+              (*camera, *view),
               *water,
             )?,
             Pass::Transition {

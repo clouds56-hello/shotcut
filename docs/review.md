@@ -148,6 +148,8 @@ While comparing two cuts of a filmed clip, the scrubber shows time inside the se
 
 Open a spherical source, a trim and its shot in Camera view. Check that the same gesture can turn a paused or playing view. A temporary look follows just one placement. Check another use of the shot, return to the authored direction and compare with the original. The displayed picture should remain visible during a turn.
 
+Scroll from a close view to a wide angle. The Free look strip changes from Linear to Panini as the effective horizontal field passes 80°. Hover over FOV to see the vertical coverage as well. Place a person near the edge and drag them into the center. Click someone to follow them with the perspective camera. The [wide viewing map](panorama.md#inspect-a-wide-angle) is temporary.
+
 Check the two sides with **Seam** and switch **Water** at a fixed angle. Inspect black regions, surface direction and the sensor corners. The inspector describes the saved calibration. The monitor reports its temporary lens and orientation. Changes to these controls must leave the working token and history untouched. See the [panorama walkthrough](panorama.md) for camera modes, editing and export.
 
 ## Compare a proposed composition

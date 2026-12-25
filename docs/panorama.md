@@ -17,6 +17,20 @@ These controls leave the working file, source and export untouched. The live age
 {"op":"look_around","camera":null}
 ```
 
+### Inspect a wide angle
+
+When you drag or use `look_around` without a follow target, **Free look** uses the horizontal field of view after zoom to select the projection. Up to 80° it stays linear. From 80° to 135° it gradually increases Panini compression. Beyond 135° the compression stays at 0.74. The same angle always gets the same map, even when someone enters or leaves the frame.
+
+The center direction and horizontal coverage stay fixed. People near the sides look less stretched. You see less above and below the center, and some lines across the picture can curve. At 136° in a 16:9 gate the vertical field changes from about 109° to 78°. Hover over the FOV reading to check both angles. Water mode still leaves uncovered directions black.
+
+Click a person to resume perspective framing, or double-click to restore the saved camera. In a comparison only the temporary pane uses the wide map. A cut that ends the inspection also ends the correction. Tracking, the shot camera, its picture in the timeline and movie delivery retain their own perspective.
+
+Read `panorama_angles` on a displayed lens in `view.shown_optics.a` or `view.shown_optics.b`. It reports `horizontal_fov` and `vertical_fov` in degrees through the fitted center lines and the current `panini` coefficient. Zero means perspective. To match a free angle in a standalone PNG use the displayed camera, recording instant and gate with `free_look: true`. Ordinary stills keep perspective. The flag requires a panorama camera without follow.
+
+```json
+{"op":"render_source","id":"sphere","from":{"kind":"working","token":"TOKEN"},"at":{"ticks":3,"scale":1},"panorama":{"yaw":30,"pitch":-10,"projection":{"kind":"panorama","horizontal_fov":136,"horizon":"locked"}},"free_look":true,"gate":{"width":1280,"height":720}}
+```
+
 ## Compare a temporary angle with the cut
 
 Pick a person or drag the picture, then click the split-screen icon next to Reset below the picture. If the shot looks away, pause and use the [people button](#pick-someone-outside-the-current-angle) to find a skier elsewhere in the recording. A shows the current edit and B shows the temporary angle on the same frame. In a sequence the labels read **Cut** and **Preview** with the tracked number, **Preview · Auto** or **Free look**. In a standalone shot or recording A shows the shot or source camera. Play or seek while comparing. A keeps the saved move even when the person goes out of frame. The timeline and shot inspector continue to describe the edit.

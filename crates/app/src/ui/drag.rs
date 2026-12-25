@@ -13,7 +13,9 @@ pub(crate) enum Drag {
   },
   Look {
     start: Point<Pixels>,
+    center: Point<Pixels>,
     view: Box<crate::model::Look>,
+    mapping: review_core::PanoramaMapping,
     pick: Option<u32>,
     turning: bool,
     width: f32,
@@ -117,6 +119,8 @@ impl Review {
       Some(Drag::Scrub { .. }) => self.scrub_to(position.x, w, c),
       Some(Drag::Look {
         start,
+        center,
+        mapping,
         ref view,
         ref mut pick,
         ref mut turning,
@@ -138,7 +142,13 @@ impl Review {
         }
         *turning = true;
         *pick = None;
-        let camera = view.dragged(dx, dy, width);
+        let offset = |p: Point<Pixels>| {
+          [
+            f32::from(p.x - center.x) / width,
+            f32::from(p.y - center.y) / width,
+          ]
+        };
+        let camera = view.dragged(mapping, offset(start), offset(position));
         self.apply(
           Action::LookAround {
             camera: Some(camera),

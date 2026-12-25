@@ -1,4 +1,4 @@
-// Unit rays are evaluated only inside the requested perspective gate.
+// Unit rays are evaluated only inside the requested gate.
 struct Lens {
   axis:vec4<f32>,
   right:vec4<f32>,
@@ -14,6 +14,7 @@ struct View {
   wet_rear:vec4<f32>,
   wet_front:vec4<f32>,
   bounds:vec4<f32>,
+  projection:vec4<f32>,
   rows:array<vec4<f32>,18>,
 }
 @group(0) @binding(0) var rear:texture_2d<f32>;
@@ -26,8 +27,18 @@ struct View {
   return vec4(p,0.,1.);
 }
 
-fn direction(l:Lens,p:vec2<f32>)->vec3<f32>{
-  return normalize(l.axis.xyz+p.x*l.right.xyz+p.y*l.down.xyz);
+// Inverse Panini in gate coordinates. Solve once for both sensors
+// before optical calibration, rolling shutter or seam selection.
+fn forward(pixel_x:f32)->f32{
+  let d=view.projection.x;
+  if d==0. {return 1.;}
+  let u=pixel_x*view.projection.y;
+  let q=u*u;
+  return (1.-d*d*q)/(1.+d*sqrt(1.+(1.-d*d)*q));
+}
+
+fn direction(l:Lens,p:vec2<f32>,x:f32)->vec3<f32>{
+  return normalize(x*l.axis.xyz+p.x*l.right.xyz+p.y*l.down.xyz);
 }
 
 // Invert the monotonic map from the factory lens angle to the
@@ -80,8 +91,9 @@ fn inside(uv:vec2<f32>)->bool{
 
 @fragment fn fragment(@builtin(position) point:vec4<f32>)->@location(0) vec4<f32>{
   let p=point.xy-view.gate.xy;
-  var a=direction(view.rear,p);
-  var b=direction(view.front,p);
+  let x=forward(p.x);
+  var a=direction(view.rear,p,x);
+  var b=direction(view.front,p,x);
   if view.bounds.w>0. {
     if a.z> -0.4 {a=readout(view.rear,a,view.wet_rear,view.bounds.x,0u);}
     if b.z> -0.4 {b=readout(view.front,b,view.wet_front,view.bounds.y,9u);}

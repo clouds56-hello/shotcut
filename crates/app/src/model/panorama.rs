@@ -2,7 +2,7 @@
 //! request can accompany one continuous take across changes of angle.
 mod continuity;
 use super::{Content, Id, Model, Picture};
-use review_core::{Camera, PanoramaFollow, PanoramaZoom, Project, ZoomResponse};
+use review_core::{Camera, PanoramaFollow, PanoramaView, PanoramaZoom, Project, ZoomResponse};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]
@@ -148,8 +148,18 @@ impl Look {
     placement: Option<&Id>,
     picture: &mut Picture,
   ) -> anyhow::Result<()> {
-    if self.covers(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
+    if self.covers(placement, &picture.shot)
+      && let Content::Panorama { view, .. } = &mut picture.content
     {
+      *view = if self
+        .camera
+        .panorama()
+        .is_some_and(|lens| lens.follow.is_none())
+      {
+        PanoramaView::FreeLook
+      } else {
+        PanoramaView::Perspective
+      };
       picture.camera = project.panorama_view_in(self.camera, &picture.content, picture.size)?;
     }
     Ok(())
@@ -186,17 +196,48 @@ impl Look {
     }))
   }
 
-  pub fn dragged(&self, dx: f32, dy: f32, width: f32) -> Camera {
+  /// Positions are relative to the fitted gate center in gate widths.
+  /// Keep the grabbed bearing under the pointer with roll held fixed.
+  /// Near a pole the bearing is ambiguous, so turn in local axes.
+  pub fn dragged(
+    &self,
+    displayed: review_core::PanoramaMapping,
+    from: [f32; 2],
+    to: [f32; 2],
+  ) -> Camera {
     let mut camera = self.camera.with_follow(None);
-    let Some(lens) = camera.panorama() else {
+    let Some(mapping) = PanoramaView::FreeLook.mapping(camera) else {
       return camera;
     };
-    let scale = lens.fov_at(camera.zoom) / f64::from(width.max(1.));
-    let x = scale * f64::from(dx);
-    let y = scale * f64::from(dy);
-    let (s, c) = camera.roll.to_radians().sin_cos();
-    camera.yaw = (camera.yaw - x * c + y * s + 180.).rem_euclid(360.) - 180.;
-    camera.pitch = (camera.pitch + y * c + x * s).clamp(-90., 90.);
+    let roll = review_core::Panorama::rotation(0., 0., camera.roll);
+    // The first drag can start on a wide perspective shot or follow.
+    // The press belongs to that surface. Only the destination is free.
+    let start = roll.transform_vector3d(displayed.ray(from.map(f64::from)));
+    let end =
+      roll.transform_vector3d(mapping.ray([f64::from(to[0].clamp(-0.5, 0.5)), f64::from(to[1])]));
+    let anchor = review_core::Panorama::rotation(0., camera.pitch, 0.).transform_vector3d(start);
+    // Pitch keeps the local right component, yaw keeps the anchor's
+    // height. The remaining forward component fixes both angles. Limit
+    // the solve before its slope becomes singular near a pole. Continue
+    // any excess turn in local angles so a drag never reverses there.
+    let horizontal_sq = anchor.x * anchor.x + anchor.y * anchor.y;
+    const MIN_FORWARD: f64 = 0.2;
+    let limit =
+      (horizontal_sq - MIN_FORWARD.powi(2)).max(0.).sqrt() * (anchor.x / MIN_FORWARD).clamp(0., 1.);
+    let angles = |ray: [f64; 3]| {
+      let [x, y, z] = ray;
+      let right = y.clamp(-limit, limit);
+      let forward = (horizontal_sq - right * right).max(0.).sqrt();
+      let excess = y.clamp(-1., 1.).asin() - right.asin();
+      [
+        right.atan2(forward) + excess,
+        z.atan2(x) - anchor.z.atan2(forward),
+      ]
+    };
+    let [a, b] = angles(start.to_array());
+    let [x, y] = angles(end.to_array());
+    camera.yaw = (camera.yaw + (a - x).to_degrees() + 180.).rem_euclid(360.) - 180.;
+    camera.pitch = (camera.pitch + (y - b).to_degrees()).clamp(-90., 90.);
     camera
   }
   pub fn zoomed(&self, delta: f32) -> Camera {

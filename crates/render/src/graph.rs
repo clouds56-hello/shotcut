@@ -233,6 +233,7 @@ pub(crate) enum Pass {
     input: usize,
     size: Size,
     camera: Camera,
+    view: review_core::PanoramaView,
     water: Option<review_core::WaterCalibration>,
   },
   Grade {
@@ -428,8 +429,11 @@ impl Graph {
   }
 
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
-    if let Content::Panorama { input, water, .. } = &picture.content {
-      let image = self.panorama(input, size, picture.camera, *water);
+    if let Content::Panorama {
+      input, water, view, ..
+    } = &picture.content
+    {
+      let image = self.panorama(input, size, picture.camera, *view, *water);
       return self.finish(image, picture.size, size, &picture.post);
     }
     if spatial::is_stage(picture) {
@@ -588,6 +592,7 @@ impl Graph {
     input: &Sample,
     size: Size,
     camera: Camera,
+    view: review_core::PanoramaView,
     water: Option<review_core::WaterCalibration>,
   ) -> usize {
     let input = self.recording(input, false, true);
@@ -595,6 +600,7 @@ impl Graph {
       input,
       size,
       camera,
+      view,
       water,
     })
   }
@@ -621,6 +627,7 @@ impl Graph {
         input,
         content.size(),
         Camera::default().for_panorama(water.is_some()),
+        review_core::PanoramaView::Perspective,
         *water,
       ),
       Content::Chart { input, space } => {

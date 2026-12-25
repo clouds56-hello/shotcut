@@ -42,6 +42,7 @@ fn shot() -> Picture {
       ..Default::default()
     },
     content: Content::Panorama {
+      view: PanoramaView::Perspective,
       water: None,
       readout: None,
       tracking: None,
@@ -53,6 +54,83 @@ fn shot() -> Picture {
     },
     post: vec![],
   }
+}
+
+#[test]
+fn wide_inspection_samples_the_same_rays_as_the_pointer_on_both_eyes() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let size = Size {
+    width: 256,
+    height: 256,
+  };
+  let ramp = |blue| {
+    let rgba: Vec<_> = (0..=255u8)
+      .flat_map(|y| (0..=255u8).flat_map(move |x| [x, y, blue, 255]))
+      .collect();
+    renderer.gpu().upload(size, &rgba)
+  };
+  let data =
+    Input::dual_fisheye_with_readout(ramp(0)?, ramp(255)?, capture(), Some([IDENTITY; 9]))?;
+  let mut p = shot();
+  let mut draw = |p: &Picture| -> Result<_> {
+    let frame = renderer.render(p, p.size, &mut |_, _| Ok(data.clone()))?;
+    Ok((
+      frame.panorama_gate(p).unwrap(),
+      renderer.capture(&frame)?,
+      frame.passes,
+    ))
+  };
+  for fov in [65., 80., 100., 136., 150.] {
+    p.camera.projection = Projection::Panorama(Panorama {
+      horizontal_fov: fov,
+      ..Default::default()
+    });
+    for yaw in [0., 180.] {
+      p.camera.yaw = yaw;
+      let (_, original, passes) = draw(&p)?;
+      let mut free = p.clone();
+      let Content::Panorama { view, .. } = &mut free.content else {
+        unreachable!()
+      };
+      *view = PanoramaView::FreeLook;
+      let (gate, pixels, work) = draw(&free)?;
+      assert_eq!(passes, work);
+      assert_eq!(gate.angles().panini > 0., fov > 80.);
+      assert_eq!(original.pixel(80, 45), pixels.pixel(80, 45));
+      if fov <= 80. {
+        assert_eq!(original.rgba, pixels.rgba);
+      } else {
+        assert_ne!(original.rgba, pixels.rgba);
+      }
+      let map = free.panorama_mapping().unwrap();
+      for x in [0, 20, 80, 132, 160] {
+        for y in [0, 23, 45, 90] {
+          let ray = map.ray([(f64::from(x) - 80.) / 161., (f64::from(y) - 45.) / 161.]);
+          let bearing = yaw + ray.y.atan2(ray.x).to_degrees();
+          let elevation = (-ray.z).atan2(ray.x.hypot(ray.y)).to_degrees();
+          let [u, v] = gate.project(bearing, elevation).unwrap();
+          assert!((u * 161. - x as f32 - 0.5).abs() < 1e-4);
+          assert!((v * 91. - y as f32 - 0.5).abs() < 1e-4);
+          // An equidistant sensor encodes its physical pixel address
+          // directly in red and green. Include the air parallax offset.
+          let radial = ray.y.hypot(ray.z);
+          let theta = radial.atan2(ray.x) - 0.4_f64.to_radians() * radial;
+          let scale = 256. * 0.27 * theta / radial.max(1e-9);
+          let [r, g, b, _]: [u8; 4] = pixels.pixel(x, y).try_into().unwrap();
+          assert_eq!(b, if yaw == 0. { 255 } else { 0 });
+          for (value, axis) in [(r, ray.y), (g, ray.z)] {
+            let expected = 127.5 + axis * scale;
+            assert!(
+              (f64::from(value) - expected).abs() < 1.5,
+              "{fov} {yaw} ({x},{y}) got {value}, expected {expected}"
+            );
+          }
+        }
+      }
+      assert_eq!(draw(&p)?.1.rgba, original.rgba);
+    }
+  }
+  Ok(())
 }
 
 #[test]
