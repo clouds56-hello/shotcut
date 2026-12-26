@@ -143,6 +143,44 @@ fn a_still_inside_a_film_on_two_solids_follows_each_material_clock() -> Result<(
 }
 
 #[test]
+fn a_highlight_belongs_to_its_instance_and_survives_unlit_inspection() {
+  let p = setup();
+  let base = serde_json::to_value(&p).unwrap();
+  assert!(!base.to_string().contains("specular"));
+  let change = |color, exponent| {
+    edits(
+      json!([{"op":"set_material","id":"space","layer":"lamp","material":{
+        "unlit":true, "specular":{"color":color,"exponent":exponent}
+      }}]),
+    )
+  };
+  let color = [0.75, 0.5, 0.25];
+  let polished = p.edit(&change(color, 96.)).unwrap();
+  let data = serde_json::to_value(&polished).unwrap();
+  let layers = data["objects"]["space"]["object"]["layers"]
+    .as_array()
+    .unwrap();
+  let highlight =
+    layers.iter().find(|l| l["id"] == "lamp").unwrap()["material"]["specular"].clone();
+  assert_eq!(highlight, json!({"color":color,"exponent":96.}));
+  assert_eq!(serde_json::from_value::<Project>(data).unwrap(), polished);
+  for invalid in [
+    change(color, 0.),
+    change(color, 2049.),
+    change([-0.5, 1., 1.], 1.),
+    change([1., 2., 0.], 128.),
+  ] {
+    assert!(
+      p.edit(&invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("specular")
+    );
+  }
+  assert_eq!(serde_json::to_value(&p).unwrap(), base);
+}
+
+#[test]
 fn geometry_and_light_changes_are_explicit_and_bad_spatial_dependencies_are_atomic() {
   let p = setup();
   let edited=p.edit(&edits(json!([
@@ -237,6 +275,58 @@ fn invalid_mesh_data_is_rejected_before_rendering() {
 }
 
 #[test]
+fn lamps_follow_the_scene_clock_in_a_trimmed_shot_and_a_model_portrait() -> Result<(), Error> {
+  let p = setup();
+  let change = |intensity: Value| {
+    p.edit(&edits(
+      json!([{"op":"set_lighting","id":"space","lighting":{"lights":[
+        {"id":"key","intensity":intensity,"contribution":"specular","color":[1,0.75,0.5],
+         "source":{"kind":"directional","toward":[1,1,1]}},
+        {"id":"fill","contribution":"diffuse","color":[0.5,0.5,0.5],
+         "source":{"kind":"point","position":[0,0,-300],"radius":100}}
+      ]}}]),
+    ))
+  };
+  let keys = json!([{"at":Time::ZERO,"value":0},{"at":Time::seconds(4),"value":8}]);
+  let lit = change(json!({"keys":keys}))?;
+  let scene = id("space");
+  for n in [0, 2, 1, 0] {
+    let frame = lit.frame(&id("film"), Time::seconds(n))?;
+    let sub = lit.instance_picture(&scene, &id("base"), Time::seconds(n + 1))?;
+    for content in [&frame.picture.content, &sub.content] {
+      let Content::Scene {
+        lighting: Some(lights),
+        ..
+      } = content
+      else {
+        panic!()
+      };
+      assert_eq!(lights.lights[0].contribution, LightContribution::Specular);
+      assert_eq!(lights.lights[0].intensity, (2 * (n + 1)) as f64);
+      assert_eq!(lights.lights[1].contribution, LightContribution::Diffuse);
+      assert_eq!(lights.lights[1].intensity, 1.);
+    }
+  }
+  assert_eq!(
+    lit.get(&scene)?.object.lighting().unwrap().lights[0]
+      .intensity
+      .keys()
+      .len(),
+    2
+  );
+  for invalid in [
+    json!(-0.01),
+    json!(65),
+    json!({"keys":[]}),
+    json!({"keys":[{"at":Time::seconds(5),"value":1}]}),
+    json!({"keys":[{"at":Time::ZERO,"value":64.1}]}),
+  ] {
+    assert!(change(invalid).is_err());
+  }
+  Ok(())
+}
+
+#[test]
 fn instance_bounds_follow_local_pivots_and_fresh_geometry_across_edits() {
   let p=setup().edit(&edits(json!([
     {"op":"create","id":"model","name":"Offset mesh","object":{"kind":"geometry","shape":"indexed",
@@ -286,6 +376,140 @@ fn instance_bounds_follow_local_pivots_and_fresh_geometry_across_edits() {
   );
 }
 
+fn sail() -> Project {
+  let d = Time::seconds(3);
+  let span = json!({"start":Time::ZERO,"duration":d});
+  let size = json!({"width":400,"height":240});
+  Project::default().edit(&edits(json!([
+    {"op":"create","id":"cloth","name":"Cloth","object":{"kind":"geometry","shape":"indexed",
+      "vertices":[{"position":[0,0,0],"normal":[0,0,1]},{"position":[1,0,0],"normal":[1,0,1]},
+        {"position":[0,1,0],"uv":[0,1]}],"triangles":[[0,1,2]]}},
+    {"op":"create","id":"boat","name":"Boat","object":{"kind":"scene_3d","size":size,"duration":d,
+      "layers":[{"id":"sail","source":"cloth","span":span,"transform":{"width":100,"height":150,"depth":50}}],
+      "rig":{"morphs":[{"id":"wind","control":{"min":-1,"max":1},
+        "keys":[{"at":Time::ZERO,"value":0},{"at":Time::seconds(1),"value":1},{"at":Time::seconds(2),"value":-1}],
+        "vertex_targets":{"sail":{"offsets":[[0,0,0],[0,0,0],[0,0,1]]}}},
+        {"id":"reach","keys":[{"at":Time::ZERO,"value":0},{"at":Time::seconds(1),"value":1}],
+          "vertex_targets":{"sail":{"offsets":[[0,0,0],[1,0,0],[0,0,0]]}},"opacity_targets":{"sail":-0.25}}
+      ]}}},
+    {"op":"create","id":"fleet","name":"Two boats","object":{"kind":"scene_3d","size":size,"duration":d,"layers":[
+      {"id":"left","source":"boat","span":span,"transform":{"width":200,"height":120}},
+      {"id":"right","source":"boat","span":span,"transform":{"width":200,"height":120}}]}},
+    {"op":"set_layer_control","id":"fleet","layer":"right","scene":"boat","control":"wind","value":-0.5}
+  ]))).unwrap()
+}
+
+#[test]
+fn indexed_morphs_follow_each_placement_preserving_topology_shading_and_bounds() -> Result<(), Error>
+{
+  use std::sync::Arc;
+  let p = sail();
+  let bytes = serde_json::to_vec(&p).unwrap();
+  let p: Project = serde_json::from_slice(&bytes).unwrap();
+  let boat = id("boat");
+  let layer = id("sail");
+  assert!(p.rig_drives(&boat, &layer));
+  let Object::Geometry(model) = &p.get(&id("cloth"))?.object else {
+    panic!()
+  };
+  let Geometry::Indexed {
+    triangles: rest, ..
+  } = &**model
+  else {
+    panic!()
+  };
+  for second in [1, 2, 0, 1] {
+    let at = Time::seconds(second);
+    let pose = p.scene_pose(&boat, at)?;
+    assert!(!serde_json::to_string(&pose).unwrap().contains("offsets"));
+    let Content::Scene { layers, .. } = p.source_at(&id("fleet"), at)? else {
+      panic!()
+    };
+    let isolated = p.instance_picture(&boat, &layer, at)?;
+    let Content::Scene { layers: solo, .. } = &isolated.content else {
+      panic!()
+    };
+    for (i, parent) in layers.iter().enumerate() {
+      let Content::Scene {
+        layers: children, ..
+      } = &parent.content
+      else {
+        panic!()
+      };
+      let placed = &children[0];
+      if i == 0 {
+        assert_eq!(placed, &solo[0]);
+      }
+      let Content::Geometry {
+        geometry, bounds, ..
+      } = &placed.content
+      else {
+        panic!()
+      };
+      let Geometry::Indexed {
+        vertices,
+        triangles,
+      } = &**geometry
+      else {
+        panic!()
+      };
+      assert!(Arc::ptr_eq(triangles, rest));
+      assert_eq!(Arc::ptr_eq(geometry, model), i == 0 && second == 0);
+      let z = if i == 0 { pose.morphs[0].weight } else { -0.5 };
+      assert_eq!(vertices[2].position, [0., 1., z as f32]);
+      assert_eq!(vertices[2].uv, [0., 1.]);
+      assert_eq!(vertices[2].normal, None);
+      let [_, y, nz] = vertices[0].normal.unwrap();
+      assert!((f64::from(y) + z * f64::from(nz)).abs() < 1e-6 && nz > 0.);
+      assert_eq!(vertices[1].normal.unwrap()[0], 1.);
+      assert_eq!(bounds.high[0], 1. + pose.morphs[1].weight);
+      assert_eq!(bounds.low[2], z.min(0.));
+      assert_eq!(bounds.high[2], z.max(0.));
+      assert_eq!(placed.opacity, 1. - pose.morphs[1].weight * 0.25);
+    }
+  }
+  assert_eq!(bytes, serde_json::to_vec(&p).unwrap());
+  Ok(())
+}
+
+#[test]
+fn indexed_morphs_validate_the_whole_control_range_and_survive_a_collapsed_face() {
+  let p = sail();
+  let mut rig = serde_json::to_value(&p.get(&id("boat")).unwrap().object).unwrap()["rig"].clone();
+  let parsed: Rig = serde_json::from_value(rig.clone()).unwrap();
+  assert_eq!(parsed.morphs[1].part_count(), 1);
+  let amend = |r: &Value| p.edit(&edits(json!([{"op":"set_rig","id":"boat","rig":r}])));
+  for offsets in [
+    json!([[0, 0, 0]]),
+    json!([[0, 0, 0], [9999, 0, 0], [0, 0, 0]]),
+  ] {
+    let mut bad = rig.clone();
+    bad["morphs"][0]["keys"] = json!([{"at":Time::ZERO,"value":0}]);
+    bad["morphs"][0]["vertex_targets"]["sail"]["offsets"] = offsets;
+    assert!(amend(&bad).is_err());
+  }
+  assert!(
+    p.edit(&edits(
+      json!([{"op":"replace","id":"cloth","object":{"kind":"geometry","shape":"box"}}])
+    ))
+    .is_err()
+  );
+  rig["morphs"][0]["vertex_targets"]["sail"]["offsets"][2] = json!([0, -1, 0]);
+  let collapsed = amend(&rig).unwrap();
+  let Content::Scene { layers, .. } = collapsed.source_at(&id("boat"), Time::seconds(1)).unwrap()
+  else {
+    panic!()
+  };
+  let Content::Geometry { geometry, .. } = &layers[0].content else {
+    panic!()
+  };
+  let Geometry::Indexed { vertices, .. } = &**geometry else {
+    panic!()
+  };
+  assert_eq!(vertices[0].position, vertices[2].position);
+  assert_eq!(vertices[0].normal, Some([0., 0., 1.]));
+}
+
 #[test]
 fn single_instance_follows_the_rig_and_correct_texture_clock_in_isolation() {
   let p = setup();
@@ -304,7 +528,10 @@ fn single_instance_follows_the_rig_and_correct_texture_clock_in_isolation() {
       else {
         panic!()
       };
-      assert_eq!(lighting.as_ref(), p.get(&set).unwrap().object.lighting());
+      assert_eq!(
+        *lighting,
+        p.get(&set).unwrap().object.lighting().map(|v| v.sample(at))
+      );
       assert_eq!(layers.len(), 1);
       let plane = &layers[0];
       assert_eq!(plane.layer, layer);
@@ -369,7 +596,10 @@ fn a_connected_assembly_includes_a_rotated_model_and_its_attachment() -> Result<
     else {
       panic!()
     };
-    assert_eq!(lighting.as_ref(), p.get(&space)?.object.lighting());
+    assert_eq!(
+      *lighting,
+      p.get(&space)?.object.lighting().map(|v| v.sample(at))
+    );
     assert_eq!(layers.len(), 2);
     for layer in layers {
       let isolated = p.instance_picture(&space, &layer.layer, at)?;

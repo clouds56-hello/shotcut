@@ -2,7 +2,7 @@
 //! coordinates. The layer owns its scale, orientation and material.
 mod axes;
 mod bounds;
-use crate::{Error, Id, Stage, invalid};
+use crate::{Error, Id, Scalar, Stage, Time, invalid};
 pub use bounds::Bounds3;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
@@ -51,12 +51,24 @@ pub enum Faces {
   Back,
 }
 
+/// A direct-light highlight, independent of the surface's diffuse color.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Specular {
+  /// Linear RGB reflectance.
+  pub color: [f32; 3],
+  /// Blinn–Phong exponent. Larger values give tighter highlights.
+  pub exponent: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Material {
   pub faces: Faces,
   pub albedo: [f32; 3],
   pub unlit: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub specular: Option<Specular>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub texture: Option<Id>,
 }
@@ -67,14 +79,18 @@ impl Default for Material {
       albedo: [1.; 3],
       faces: Faces::Both,
       unlit: false,
+      specular: None,
       texture: None,
     }
   }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Lighting {
+#[serde(
+  deny_unknown_fields,
+  bound(deserialize = "T: Deserialize<'de> + From<f64>")
+)]
+pub struct Lighting<T = Scalar> {
   /// When placed inside a stage the instance can use the environment
   /// there. Its own lights still apply when filmed independently.
   #[serde(default)]
@@ -82,22 +98,45 @@ pub struct Lighting {
   #[serde(default)]
   pub ambient: [f32; 3],
   #[serde(default)]
-  pub lights: Vec<Light>,
+  pub lights: Vec<Light<T>>,
+}
+
+/// Rendered frames carry levels sampled at the owning stage's clock.
+pub type SampledLighting = Lighting<f64>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightContribution {
+  #[default]
+  Both,
+  Diffuse,
+  Specular,
+}
+
+impl LightContribution {
+  fn both(&self) -> bool {
+    *self == Self::Both
+  }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Light {
+#[serde(
+  deny_unknown_fields,
+  bound(deserialize = "T: Deserialize<'de> + From<f64>")
+)]
+pub struct Light<T = Scalar> {
   pub id: Id,
   /// Display RGB has already been converted to linear scene light.
   pub color: [f32; 3],
   #[serde(default = "unit")]
-  pub intensity: f32,
+  pub intensity: T,
+  #[serde(default, skip_serializing_if = "LightContribution::both")]
+  pub contribution: LightContribution,
   pub source: Emitter,
 }
 
-fn unit() -> f32 {
-  1.
+fn unit<T: From<f64>>() -> T {
+  1.0.into()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,7 +148,7 @@ pub enum Emitter {
   Point { position: [f64; 3], radius: f64 },
 }
 
-impl Default for Lighting {
+impl<T: From<f64>> Default for Lighting<T> {
   fn default() -> Self {
     Self {
       use_parent: false,
@@ -117,7 +156,8 @@ impl Default for Lighting {
       lights: vec![Light {
         id: "key".parse().expect("built-in light"),
         color: [1., 0.97, 0.9],
-        intensity: 0.94,
+        intensity: 0.94.into(),
+        contribution: LightContribution::Both,
         source: Emitter::Directional {
           toward: [-0.5, -0.6, 0.8],
         },
@@ -153,6 +193,7 @@ impl Geometry {
   }
   pub const RINGS: usize = 20;
   pub const SEGMENTS: usize = 40;
+  pub(crate) const POSITION_LIMIT: f32 = 1e4;
   pub(crate) fn validate(&self, id: &Id) -> Result<(), Error> {
     let Self::Indexed {
       vertices,
@@ -165,7 +206,10 @@ impl Geometry {
       return Err(invalid(id, "invalid vertex or triangle count"));
     }
     for v in vertices.iter() {
-      if !v.position.into_iter().all(|x| x.abs() <= 1e4)
+      if !v
+        .position
+        .into_iter()
+        .all(|x| x.abs() <= Self::POSITION_LIMIT)
         || !v.uv.into_iter().all(|x| x.abs() <= 1e4)
         || v.normal.is_some_and(|n| {
           !n.into_iter().all(|x| x.abs() <= 1e6)
@@ -194,12 +238,55 @@ impl Material {
     if !tint(self.albedo, 1.) {
       return Err(invalid(id, "expected linear albedo components in [0, 1]"));
     }
+    if let Some(highlight) = self.specular {
+      if !tint(highlight.color, 1.) {
+        return Err(invalid(id, "expected linear specular components in [0, 1]"));
+      }
+      if !(1.0..=2048.).contains(&highlight.exponent) {
+        return Err(invalid(id, "expected a specular exponent in [1, 2048]"));
+      }
+    }
     Ok(())
   }
 }
 
 impl Lighting {
-  pub(crate) fn validate(&self, id: &Id) -> Result<(), Error> {
+  /// A placed model can change under animated light even if its geometry
+  /// and diffuse texture are still. Isolated portraits use this local rig.
+  pub fn animates(&self, material: Option<&Material>) -> bool {
+    if material.is_some_and(|m| m.unlit) {
+      return false;
+    }
+    self.lights.iter().any(|light| {
+      (light.contribution != LightContribution::Specular
+        || material.is_some_and(|m| m.specular.is_some()))
+        && light
+          .intensity
+          .keys()
+          .windows(2)
+          .any(|k| k[0].value != k[1].value)
+    })
+  }
+
+  pub fn sample(&self, at: Time) -> SampledLighting {
+    Lighting {
+      use_parent: self.use_parent,
+      ambient: self.ambient,
+      lights: self
+        .lights
+        .iter()
+        .map(|light| Light {
+          id: light.id.clone(),
+          color: light.color,
+          intensity: light.intensity.at(at),
+          contribution: light.contribution,
+          source: light.source,
+        })
+        .collect(),
+    }
+  }
+
+  pub(crate) fn validate(&self, id: &Id, duration: Time) -> Result<(), Error> {
     let mut ids = BTreeSet::new();
     if !tint(self.ambient, 16.) || self.lights.len() > MAX_LIGHTS {
       return Err(invalid(id, "invalid ambient light or too many lights"));
@@ -217,7 +304,7 @@ impl Lighting {
           position.into_iter().all(|e| e.abs() <= 1e7) && (0.001..=1e7).contains(&radius)
         }
       };
-      if !valid || !tint(l.color, 1.) || !(0.0..=64.).contains(&l.intensity) {
+      if !valid || !tint(l.color, 1.) || !l.intensity.valid(duration, 0.0..=64.) {
         return Err(invalid(id, format!("invalid light '{}'", l.id)));
       }
     }

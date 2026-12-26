@@ -564,7 +564,17 @@ Other relationships include `{"kind":"look_at","layer":"arrow","target":{"layer"
 
 A scene rig accepts a `morphs` array. Each control has one signed curve in scene time, an optional name and a strength from zero to two (default one). The keys follow ordinary easing rules and stay in the range from minus one to one. Targets use the exact rows and columns of their layer grids. Each offset is a fraction of the original width and height in row-major vertex order. A control can have multiple targets and several controls can act on the same grid.
 
-A morph can carry `opacity_targets` alongside its grid `targets` or on their own. Supply a nonzero signed delta from minus one to one per layer. The solver adds the weighted deltas to the animated opacity and clamps once to the unit interval. The layer must still be visible. For a blink, start the open drawing at opacity one and the closed drawing at zero. Include the following entry in the scene rig's `morphs` array.
+For a 3D layer that directly places indexed geometry, use `vertex_targets`. Supply one local XYZ offset per vertex in the asset's order, before layer scale and rotation. Each layer can have several contributions. The absolute rest coordinates plus all peak displacements must fit within 10,000 on every axis, including the full public control range. After replacing a model, update targets for its vertex order in the same batch. This example bends one corner of a triangle.
+
+```json
+{
+  "id":"bend","control":{"min":-1,"max":1},
+  "keys":[{"at":{"ticks":0,"scale":1},"value":0},{"at":{"ticks":1,"scale":1},"value":1}],
+  "vertex_targets":{"sail":{"offsets":[[0,0,0],[0,0,0],[0,0,0.25]]}}
+}
+```
+
+A morph can carry `opacity_targets` alongside shape changes or on their own. Supply a nonzero signed delta from minus one to one per layer. The solver adds the weighted deltas to the animated opacity and clamps once to the unit interval. The layer must still be visible. For a blink, start the open drawing at opacity one and the closed drawing at zero. Include the following entry in the scene rig's `morphs` array.
 
 ```json
 {
@@ -873,7 +883,9 @@ An isolated model uses a fitted orthographic view at 1280 × 720 before the opti
 - `geometry` accepts the shapes `panel`, `box`, `sphere`, `cylinder` and `indexed`. Built-ins span one unit about the origin. An indexed shape uses `vertices` with `position`, optional `normal` and `uv`, plus zero-based `triangles`. Use X right, Y down, +Z toward a front-facing camera. Keep winding consistent with the front normal. A vertex without a normal uses its face normal. The limits are 150,000 vertices and 200,000 triangles per mesh. For large edits pass one compact request on standard input and stay within the request size limit.
 - A `scene_3d` uses the same size, duration, layers and optional rig as a `scene_2d`. Geometry instances use `width`, `height` and `depth` to scale the asset axes. Set `pitch`, `yaw` and `rotation` in degrees. For nested scenes X and Y scale from the child frame and `depth` multiplies local Z. A nested scene shares the taking camera. Use a clip of a shot to preserve the child's own filmed perspective.
 - `set_material` replaces one instance's material. A null value removes the override. `albedo` is linear RGB in [0, 1]. Optional `texture` is a visual media, clip or title ID sampled with the layer's offset. `unlit` bypasses light. Set `faces` to `front`, `back` or `both`. The inward-facing sky uses `back`. The trail sign maps the title `letters` to the panel `ink`.
+- Add `"specular":{"color":[0.8,0.65,0.46],"exponent":96}` to a material for a direct-light highlight. The color is linear RGB in [0, 1]. The exponent runs from 1 to 2048. Higher values narrow the highlight. Texture alpha still controls coverage. Omit `specular` for diffuse shading. The `unlit` switch bypasses both terms and keeps the settings for later use.
 - `set_lighting` replaces a scene's ambient fill and up to eight named lamps. Define a directional light with `toward`, or a point light with `position` and the half-intensity `radius`. A stage with `use_parent` enabled inherits the outer lighting when placed and uses its own when opened or filmed directly.
+- Each lamp's `intensity` accepts a constant or a key curve on the scene clock. Values range from 0 to 64, default 1. Set `contribution` to `both` (default), `diffuse` or `specular`. A specular-only light requires a glossy material to be visible. Read the authored curves with `object` and sampled levels with `frame`.
 - On a spatial shot, set the camera's pivot with `x`, `y`, `z`. Positive pitch raises the eye. `depth` on a tracking or focus anchor is a fraction along the model's local Z, with 0.5 at the pivot plane. Use `focus_target` or `set_lens.target` to track optical distance independently of screen position.
 
 Import a rendered Blender picture as image media, including any straight alpha. Place it as a card or use it as a texture. Import a supported movie as timed media. Keep a sequence of rendered images as separate stills unless it has already been encoded to a movie. To display editable triangles, create a separate indexed object. A rendered file has no editable vertices. The app does not load a Blender project.

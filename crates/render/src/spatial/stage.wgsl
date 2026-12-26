@@ -15,6 +15,10 @@ struct Params {
   flags:vec4<f32>,
   lens:vec4<f32>,
   ambient:vec4<f32>,
+  // An eye position has w=1. A parallel viewing direction has w=0.
+  eye:vec4<f32>,
+  // Linear reflectance and a Blinn–Phong exponent, zero for diffuse.
+  specular:vec4<f32>,
   lamps:array<Lamp,8>,
   primitive:vec4<u32>,
 }
@@ -57,10 +61,16 @@ fn stage_vertex(pos:vec3<f32>,normal:vec3<f32>,uv:vec2<f32>,sample_index:u32)->C
   return Corner(film,(p.world*model).xyz,n,st);
 }
 
-fn light(in:Corner) -> vec3<f32> {
-  if (p.flags.y>0.) {return vec3<f32>(1.);}
+fn light(in:Corner,tex:vec4<f32>) -> vec3<f32> {
+  if (p.flags.y>0.) {return tex.rgb*p.tint.rgb;}
   let n=normalize(in.normal);
   var rgb=p.ambient.rgb;
+  var highlight=vec3<f32>(0.);
+  var view=vec3<f32>(0.);
+  if(p.specular.w>0.) {
+    let to_eye=p.eye.xyz-in.world*p.eye.w;
+    view=to_eye*inverseSqrt(max(1e-12,dot(to_eye,to_eye)));
+  }
   for(var i=0u;i<u32(p.flags.z);i++) {
     let lamp=p.lamps[i];
     var incident=lamp.source.xyz;
@@ -71,9 +81,20 @@ fn light(in:Corner) -> vec3<f32> {
       incident=v*inverseSqrt(max(1e-12,dist2));
       attenuation=1./(1.+dist2/(lamp.source.w*lamp.source.w));
     }
-    rgb+=lamp.energy.rgb*(attenuation*max(0.,dot(n,incident)));
+    let cosine=max(0.,dot(n,incident));
+    let energy=lamp.energy.rgb*(attenuation*cosine);
+    // The fourth component selects diffuse (-1), both (0) or specular (+1).
+    if(lamp.energy.w<=0.) {rgb+=energy;}
+    if(lamp.energy.w>=0. && p.specular.w>0. && cosine>0. && dot(n,view)>0.) {
+      let sum=incident+view;
+      let halfway=sum*inverseSqrt(max(1e-12,dot(sum,sum)));
+      let alignment=clamp(dot(n,halfway),0.,1.);
+      highlight+=energy*pow(alignment,p.specular.w);
+    }
   }
-  return rgb;
+  // The texture has premultiplied RGB. Highlights share its coverage
+  // while retaining their own color on dark or tinted surfaces.
+  return tex.rgb*rgb*p.tint.rgb + highlight*p.specular.rgb*tex.a;
 }
 
 fn shade(in:Corner, opaque:bool, front:bool) -> vec4<f32>{
@@ -87,7 +108,7 @@ fn surface(in:Corner, front:bool)->vec4<f32>{
   let tex=read_input(in.uv,p.flags.x);
   let alpha=tex.a*p.tint.a;
   if(alpha<=0.){discard;}
-  return vec4<f32>(tex.rgb*light(in)*p.tint.rgb*p.tint.a,alpha);
+  return vec4<f32>(light(in,tex)*p.tint.a,alpha);
 }
 
 @fragment fn solid(in:Corner, @builtin(front_facing) front:bool) -> @location(0) vec4<f32>{

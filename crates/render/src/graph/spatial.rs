@@ -5,7 +5,7 @@ use crate::{GuideLayer, GuideLight, GuideLink, observer::Orbit};
 use anyhow::{Context, Result, ensure};
 use euclid::default::Transform3D;
 use review_core::{
-  Camera, Content, Emitter, Geometry, Lighting, Mesh, Picture, Projection, Size, Transform,
+  Camera, Content, Emitter, Geometry, Mesh, Picture, Projection, SampledLighting, Size, Transform,
 };
 use std::sync::Arc;
 
@@ -22,8 +22,10 @@ pub(crate) struct Surface {
   pub input: Option<usize>,
   pub geometry: Arc<Geometry>,
   pub grid: Option<Mesh>,
-  pub lighting: Arc<Lighting>,
+  pub lighting: Arc<SampledLighting>,
   pub unlit: bool,
+  pub specular: Option<review_core::Specular>,
+  pub eye: [f32; 4],
   pub faces: review_core::Faces,
   pub tint: [f32; 4],
   pub world: [[f32; 4]; 4],
@@ -48,6 +50,7 @@ struct View {
   camera: Camera,
   xy: [f64; 2],
   distance: Option<f64>,
+  eye: [f32; 4],
   lens: [f32; 4],
 }
 
@@ -59,6 +62,16 @@ impl View {
       _ => None,
     };
     let k = 2. * camera.fit(p.content.size(), p.size) * distance.unwrap_or(1.);
+    // A perspective eye is a world point. For a parallel projection the
+    // view vector stays constant even when the camera moves sideways.
+    let (eye, w) = if let Some(observer) = orbit {
+      (observer.toward_eye(), 0.)
+    } else if let Some(d) = distance {
+      (camera.world([0., 0., d]), 1.)
+    } else {
+      (camera.axes()[2], 0.)
+    };
+    let [x, y, z] = eye.map(|v| v as f32);
     let xy = [k / f64::from(p.size.width), -k / f64::from(p.size.height)];
     let lens = match (distance, camera.lens) {
       (Some(_), Some(l)) if l.aperture > 0. => {
@@ -77,6 +90,7 @@ impl View {
       camera,
       xy,
       distance,
+      eye: [x, y, z, w],
       lens,
     }
   }
@@ -114,7 +128,7 @@ fn point(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
   [h.x, h.y, h.z]
 }
 
-fn lights(lighting: &Lighting, m: &Matrix) -> Result<Arc<Lighting>> {
+fn lights(lighting: &SampledLighting, m: &Matrix) -> Result<Arc<SampledLighting>> {
   let mut local = lighting.clone();
   for light in &mut local.lights {
     match &mut light.source {
@@ -194,7 +208,7 @@ impl Visit<'_> {
     content: &Content,
     world: Matrix,
     opacity: f64,
-    parent: Option<&Arc<Lighting>>,
+    parent: Option<&Arc<SampledLighting>>,
     sheet: Option<(&Matrix, f64)>,
   ) -> Result<()> {
     let Content::Scene {
@@ -317,12 +331,12 @@ impl Visit<'_> {
     layer: &review_core::Plane,
     model: Matrix,
     opacity: f64,
-    lighting: Arc<Lighting>,
+    lighting: Arc<SampledLighting>,
     plane_depth: Option<f64>,
   ) -> Result<()> {
     let content = &layer.content;
     let grid = layer.mesh.as_ref();
-    let (geometry, texture, color, unlit, faces) = match content {
+    let (geometry, texture, color, unlit, faces, specular) = match content {
       Content::Geometry {
         geometry,
         material,
@@ -334,6 +348,7 @@ impl Visit<'_> {
         material.albedo,
         material.unlit,
         material.faces,
+        material.specular,
       ),
       _ => (
         Arc::new(Geometry::Panel),
@@ -341,6 +356,7 @@ impl Visit<'_> {
         [1.; 3],
         true,
         review_core::Faces::Both,
+        None,
       ),
     };
     ensure!(grid.is_none_or(Mesh::valid), "invalid deformation grid");
@@ -413,6 +429,8 @@ impl Visit<'_> {
       grid: grid.cloned(),
       lighting,
       unlit,
+      specular,
+      eye: self.view.eye,
       faces,
       tint: [color[0], color[1], color[2], opacity as f32],
       world,

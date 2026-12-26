@@ -90,7 +90,7 @@ pub enum Content {
   },
   Scene {
     #[serde(skip_serializing_if = "Option::is_none")]
-    lighting: Option<Lighting>,
+    lighting: Option<SampledLighting>,
     scene: Id,
     at: Time,
     size: Size,
@@ -621,7 +621,7 @@ impl Project {
         scene: scene.clone(),
         at,
         size: stage.size,
-        lighting: Some(set.lighting.clone()),
+        lighting: Some(set.lighting.sample(at)),
         layers: vec![plane],
         links: vec![],
       },
@@ -849,13 +849,22 @@ impl<'a> Evaluator<'a> {
     };
     let mut content = self.content(&layer.source, time, instance)?;
     if let Content::Geometry {
-      material, texture, ..
+      material,
+      texture,
+      geometry,
+      bounds,
+      ..
     } = &mut content
-      && let Some(surface) = &layer.material
     {
-      *material = surface.clone();
-      if let Some(source) = &surface.texture {
-        *texture = Some(Box::new(self.content(source, time, None)?));
+      if let Some(posed) = pose.and_then(|p| p.deform(geometry)) {
+        *bounds = posed.bounds();
+        *geometry = Arc::new(posed);
+      }
+      if let Some(surface) = &layer.material {
+        *material = surface.clone();
+        if let Some(source) = &surface.texture {
+          *texture = Some(Box::new(self.content(source, time, None)?));
+        }
       }
     }
     Ok(Some(Plane {
@@ -905,7 +914,12 @@ impl<'a> Evaluator<'a> {
         .unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(Content::Scene {
-      lighting: self.project.get(id)?.object.lighting().cloned(),
+      lighting: self
+        .project
+        .get(id)?
+        .object
+        .lighting()
+        .map(|l| l.sample(at)),
       scene: id.clone(),
       at,
       size: s.size,

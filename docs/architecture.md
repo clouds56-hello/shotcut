@@ -88,6 +88,10 @@ A color decision has a stable pass ID within its shot or sequence. Reuse a 3D ta
 
 ### Spatial stage and evaluated geometry
 
+The scene clock drives named lights. A light can illuminate diffuse surfaces, add highlights or do both. Like V1's light parameter, each intensity can change independently of the artwork. V2 samples a scalar in the owning scene before a parent shares that environment with a child. The frame carries numeric light levels so a renderer never has to infer a placement's clock.
+
+Specular highlights are optional on lit material instances. A Blinn–Phong term uses the surface normal, incident light and direction to the viewer in world space. The perspective camera uses its eye position. The orthographic camera and the independent observer each supply a fixed direction. Evaluate highlights in linear light and preserve texture coverage. Unlit pictures bypass lighting. V1 handled highlights as a color correction on the finished picture. This stage needs geometry and viewing direction, so the lighting calculation lives in the V2 spatial pass.
+
 A scene has no taking camera. Both kinds share a stage with a size, duration, timed layers and motion rig. A Scene3D adds lighting and allows solid geometry, depth extents and rotations around the X and Y axes. A Scene2D keeps the cheaper planar path, even with a perspective shot or a depth-of-field pass. References to a Scene2D inside a Scene3D contribute their transformed planes. Spatial nesting preserves the parent's camera. To use the projected result in a flat cut, film the stage, create a clip of that shot and place the clip like any other picture.
 
 Geometry is an independent reusable asset with positions, UV coordinates and triangles, or a built-in solid. A layer places an instance of the asset and supplies material and an optional visual texture. A reference to a rendered file from a 3D package stays an ordinary image or timed video. Reconnecting a folder rebinds the shared input. The editor can move, light and film a mesh. It cannot recover the original geometry or lights from an already rendered picture.
@@ -101,6 +105,8 @@ One input can supply several parts. A layer in a flat or spatial scene, a shot o
 ### Shared deformations and flat artwork
 
 A scene rig can share a signed morph curve across several pieces of artwork. Each target names a layer and contributes a vertex delta in that layer's own grid. This adapts the shared weights and additive vertex math of the V1 mesh renderer. Curves use the scene clock, ordinary animation keys and normalized coordinates. No frame arrays or external rig manifests are required. The solver evaluates role and layer animation first, adds the weighted deltas to the posed grid, then evaluates attachments, tracking and the lens. A hidden driver continues to participate. This keeps a pin and its artwork on the same triangle.
+
+An indexed solid accepts local XYZ displacements in vertex order. V2 extends the signed weighting of V1's flat meshes to the model's own topology. The solver passes active weights and shared deltas to picture evaluation. Only visible instances with a nonzero contribution need a new vertex buffer. Posed bounds follow the geometry. UVs and indices remain fixed. Smooth normals rotate with the change in area-weighted surface orientation, flat corners use the posed face and a collapsed face contributes no area. Rigid anchors keep their local frame.
 
 A morph can also drive layer opacity. The solver collects the signed changes after layer and role animation, clamps their sum with the base opacity once, and preserves visibility as a separate switch. Alternate drawings can share the same public control and a drawing can also have a grid. One layer counts once in the inspector even when both properties change.
 

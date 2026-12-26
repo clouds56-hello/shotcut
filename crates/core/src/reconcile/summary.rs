@@ -239,6 +239,9 @@ pub(super) fn transition(t: Option<&Transition>) -> String {
 pub(super) fn rgb([r, g, b]: [f32; 3]) -> String {
   format!("RGB {r} / {g} / {b}")
 }
+pub(super) fn highlight(s: crate::Specular) -> String {
+  format!("Specular {} · Exponent {}", rgb(s.color), s.exponent)
+}
 pub(super) fn material(m: Option<&Material>) -> String {
   let Some(m) = m else { return "Default".into() };
   let mode = if m.unlit { "Unlit" } else { "Lit" };
@@ -246,12 +249,19 @@ pub(super) fn material(m: Option<&Material>) -> String {
     .texture
     .as_ref()
     .map_or_else(String::new, |t| format!(" · {t}"));
-  format!("{} · {mode} · {:?}{texture}", rgb(m.albedo), m.faces)
+  let sheen = m
+    .specular
+    .map_or_else(String::new, |v| format!(" · {}", highlight(v)));
+  format!("{} · {mode} · {:?}{texture}{sheen}", rgb(m.albedo), m.faces)
 }
 pub(super) fn light(l: &Light) -> String {
+  let intensity = match &l.intensity {
+    Scalar::Constant(value) => format!("{value}×"),
+    Scalar::Curve { keys } => format!("{} keys", keys.len()),
+  };
   format!(
-    "{}× · {} · {}",
-    l.intensity,
+    "{intensity} · {:?} · {} · {}",
+    l.contribution,
     emitter(&l.source),
     rgb(l.color)
   )

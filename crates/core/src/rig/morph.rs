@@ -1,7 +1,7 @@
 //! Signed scene curves are shared by any number of surfaces. A target
 //! stores only a delta. The authored grid and its amount remain independent.
 use super::*;
-use crate::{Key, Stage};
+use crate::{Geometry, Key, Object, Project, Stage};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +22,13 @@ pub struct Morph {
     deserialize_with = "crate::model::unique_ids"
   )]
   pub targets: BTreeMap<Id, MorphTarget>,
+  /// Model-local XYZ deltas indexed by the placed geometry's vertex order.
+  #[serde(
+    default,
+    skip_serializing_if = "BTreeMap::is_empty",
+    deserialize_with = "crate::model::unique_ids"
+  )]
+  pub vertex_targets: BTreeMap<Id, VertexTarget>,
   /// Signed changes to the opacity after layer and role animation.
   #[serde(
     default,
@@ -53,16 +60,18 @@ pub struct MorphSample {
 
 /// Prepared by layer, with immutable deltas shared with the document.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Contribution {
+pub(super) struct Contribution<const N: usize> {
   index: usize,
-  offsets: Arc<[[f32; 2]]>,
+  offsets: Arc<[[f32; N]]>,
 }
 
 impl Morph {
   fn peak(&self, id: &Id, duration: Time) -> Result<f64, Error> {
     if self.name.as_ref().is_some_and(|s| s.trim().is_empty())
       || !(0.0..=2.).contains(&self.strength)
-      || (self.targets.is_empty() && self.opacity_targets.is_empty())
+      || (self.targets.is_empty()
+        && self.vertex_targets.is_empty()
+        && self.opacity_targets.is_empty())
       || !Key::in_range(&self.keys, duration, -1.0..=1.)
     {
       return Err(invalid(
@@ -100,15 +109,22 @@ impl Morph {
   }
 
   pub fn drives(&self, id: &Id) -> bool {
-    self.targets.contains_key(id) || self.opacity_targets.contains_key(id)
+    self.targets.contains_key(id)
+      || self.vertex_targets.contains_key(id)
+      || self.opacity_targets.contains_key(id)
   }
 
   pub fn part_count(&self) -> usize {
     self.targets.len()
       + self
-        .opacity_targets
+        .vertex_targets
         .keys()
         .filter(|id| !self.targets.contains_key(*id))
+        .count()
+      + self
+        .opacity_targets
+        .keys()
+        .filter(|id| !self.targets.contains_key(*id) && !self.vertex_targets.contains_key(*id))
         .count()
   }
 
@@ -118,9 +134,15 @@ impl Morph {
 }
 
 impl Plan {
-  pub(super) fn compile_morphs(&mut self, id: &Id, scene: &Stage) -> Result<(), Error> {
+  pub(super) fn compile_morphs(
+    &mut self,
+    project: &Project,
+    id: &Id,
+    scene: &Stage,
+  ) -> Result<(), Error> {
     let mut names = std::collections::BTreeSet::new();
     let mut bounds = BTreeMap::new();
+    let mut model_bounds = BTreeMap::new();
     for (index, m) in scene.rig.morphs.iter().enumerate() {
       if !names.insert(&m.id) {
         return Err(invalid(id, format!("duplicate morph '{}'", m.id)));
@@ -135,6 +157,51 @@ impl Plan {
           ));
         }
         self.opacity.entry(i).or_default().push((index, delta));
+      }
+      for (layer, target) in &m.vertex_targets {
+        let i = self.index(id, layer)?;
+        let source = &project.get(&scene.layers[i].source)?.object;
+        let vertices = match source {
+          Object::Geometry(model) => match model.as_ref() {
+            Geometry::Indexed { vertices, .. } => Some(vertices),
+            _ => None,
+          },
+          _ => None,
+        }
+        .ok_or_else(|| {
+          invalid(
+            id,
+            format!("morph '{}' requires indexed geometry on '{layer}'", m.id),
+          )
+        })?;
+        if target.offsets.len() != vertices.len() {
+          return Err(invalid(
+            id,
+            format!(
+              "morph '{}' does not match the vertex count of '{layer}'",
+              m.id
+            ),
+          ));
+        }
+        let limit = model_bounds.entry(i).or_insert_with(|| {
+          vertices
+            .iter()
+            .flat_map(|v| v.position.map(|x| f64::from(x.abs())))
+            .collect::<Vec<_>>()
+        });
+        for (bound, delta) in limit.iter_mut().zip(target.offsets.iter().flatten()) {
+          *bound += f64::from(delta.abs()) * peak;
+          if !delta.is_finite() || *bound > f64::from(Geometry::POSITION_LIMIT) {
+            return Err(invalid(
+              id,
+              format!("morph displacement exceeds the model limit on '{layer}'"),
+            ));
+          }
+        }
+        self.vertices.entry(i).or_default().push(Contribution {
+          index,
+          offsets: target.offsets.clone(),
+        });
       }
       for (layer, target) in &m.targets {
         let i = self.index(id, layer)?;
@@ -204,6 +271,17 @@ impl Plan {
         .sum::<f64>();
       let p = &mut pose.layers[layer];
       p.opacity = (p.opacity + delta).clamp(0., 1.);
+    }
+    for (&layer, targets) in &self.vertices {
+      for t in targets {
+        let weight = pose.morphs[t.index].weight;
+        if weight != 0. {
+          pose.layers[layer].vertex_blends.push(vertices::Blend {
+            weight,
+            offsets: t.offsets.clone(),
+          });
+        }
+      }
     }
     for (&layer, targets) in &self.morphs {
       let mesh = pose.layers[layer]

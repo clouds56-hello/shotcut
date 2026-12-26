@@ -122,7 +122,17 @@ pub(in crate::reconcile) fn style(all: [&Style<'_>; 3], value: &Style<'_>) -> St
 
 pub(in crate::reconcile) fn light_changes(all: [&Light; 3], value: &Light) -> String {
   let mut f = Fields::new(all, value);
-  f.show(|s| s.intensity, |v| format!("Intensity {v}×"));
+  f.show(
+    |s| &s.intensity,
+    |v| match v {
+      Scalar::Constant(level) => format!("Intensity {level}×"),
+      Scalar::Curve { keys } => format!(
+        "Intensity {}",
+        curve_changes(all.map(|s| s.intensity.keys()), keys)
+      ),
+    },
+  );
+  f.show(|s| s.contribution, |v| format!("{v:?}"));
   f.show(|s| s.color, rgb);
   f.show(|s| &s.source, emitter);
   f.label()
@@ -142,6 +152,10 @@ pub(in crate::reconcile) fn material_changes(
   f.show(|s| s.albedo, rgb);
   f.show(|s| s.faces, |v| format!("{v:?} faces"));
   f.show(|s| s.unlit, |v| if v { "Unlit" } else { "Lit" }.to_owned());
+  f.show(
+    |s| s.specular,
+    |v| v.map_or_else(|| "No specular highlight".into(), super::highlight),
+  );
   f.show(
     |s| &s.texture,
     |v| {

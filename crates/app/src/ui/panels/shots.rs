@@ -241,7 +241,7 @@ impl Review {
       .flex_none()
       .child(motion)
       .when_some(illumination, |c, lights| {
-        c.child(self.lighting_details(scene, lights, cx))
+        c.child(self.lighting_details(scene, lights, at, cx))
       });
     // Show composed inputs before lengthy parameter lists. Rigs made
     // entirely of drawings keep their motion readings at the top.

@@ -11,7 +11,8 @@ pub(crate) struct Plan {
   pub(super) order: Vec<usize>,
   pub(super) tree_order: Vec<usize>,
   pub(super) grouped: bool,
-  pub(super) morphs: BTreeMap<usize, Vec<super::morph::Contribution>>,
+  pub(super) morphs: BTreeMap<usize, Vec<super::morph::Contribution<2>>>,
+  pub(super) vertices: BTreeMap<usize, Vec<super::morph::Contribution<3>>>,
   pub(super) opacity: BTreeMap<usize, Vec<(usize, f64)>>,
   pub(super) bindings: Vec<Vec<usize>>,
 }
@@ -89,7 +90,7 @@ impl Plan {
         }
       }
     }
-    result.compile_morphs(id, scene)?;
+    result.compile_morphs(project, id, scene)?;
     result.constraints(
       id,
       scene,

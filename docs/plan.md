@@ -4,6 +4,16 @@
 
 An agent can edit a project through code. A person can see the results in the native editor, understand the source and motion of any shot, try an alternative and return to earlier work. Either can work without interrupting the other. The first implementation must exercise genuine editing, persistence and evaluation together.
 
+## Reshape a moving model
+
+Drive several rotating solids with one signed control. Change its weight in just one placement, seek both ways, inspect a part, orbit the set and compare the exported shot. The original asset and other placements must retain their own shape. Check a neutral pose, a sudden reversal, combined shape and opacity changes, a collapsed face and a moving highlight. A stale silhouette, detached texture, invalid light response or loss of the model's original topology fails this workflow. Reject incompatible replacements before updating the working file.
+
+## Inspect moving reflections
+
+When a metal model turns, its highlights should move with the lights and the viewing angle. Make highlight color and concentration properties of a placed material. Keep established surfaces unchanged. Inspect two differently polished instances, compare saved revisions and turn individual lights off during review. Check the perspective camera, parallel rays, observer, transparent decals, unlit art and the exported picture. A reflection on an invisible texel, a highlight stuck to the artwork or a changed older shot fails this workflow.
+
+Light the inner wall of a rotating model without adding glare. Sweep a separate reflection over the rim and dim it during a bend. Keep named lamp intensity keys on scene time through a trim, repeated placement and reverse seek. Show the current setting in the inspector, confirm it through the agent and verify that muting one light for review never changes the result on export. A static model's thumbnails should follow a dynamic light that affects its material.
+
 ## Inspect the picture inputs of a cut
 
 Open Shots in a project with many internal cameras. Reach sequence order directly, keep repeated placements and distinguish the cut count from all shot definitions. See which shots need video, image sequences, or only still art, titles and models. Find the actual input IDs in code, enter a picture, inspect its placed components and return to the same cut and filter. Never infer editorial quality from the file type.

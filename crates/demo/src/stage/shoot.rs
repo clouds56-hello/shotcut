@@ -102,7 +102,8 @@ pub(super) fn light() -> Vec<Edit> {
   let moon = Light {
     id: id("moon"),
     color: [0.54, 0.81, 1.],
-    intensity: 0.58,
+    intensity: 0.58.into(),
+    contribution: Default::default(),
     source: Emitter::Directional {
       toward: [-0.52, -1., 0.25],
     },
@@ -110,7 +111,8 @@ pub(super) fn light() -> Vec<Edit> {
   let sunset = Light {
     id: id("sunset"),
     color: [1., 0.42, 0.19],
-    intensity: 0.66,
+    intensity: 0.66.into(),
+    contribution: Default::default(),
     source: Emitter::Directional {
       toward: [1., -0.46, 0.33],
     },
@@ -118,7 +120,8 @@ pub(super) fn light() -> Vec<Edit> {
   let porch = Light {
     id: id("door"),
     color: [1., 0.42, 0.08],
-    intensity: 2.,
+    intensity: 2.0.into(),
+    contribution: Default::default(),
     source: Emitter::Point {
       position: [62., 36., 84.],
       radius: 67.,
@@ -127,7 +130,8 @@ pub(super) fn light() -> Vec<Edit> {
   let front = Light {
     id: id("lantern"),
     color: [1., 0.57, 0.24],
-    intensity: 1.4,
+    intensity: 1.4.into(),
+    contribution: Default::default(),
     source: Emitter::Point {
       position: [-85., -47., 333.],
       radius: 134.,

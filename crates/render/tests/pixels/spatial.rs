@@ -367,6 +367,132 @@ fn cutout_holes_reveal_opaque_surfaces_and_filter_in_premultiplied_light() -> Re
 }
 
 #[test]
+fn highlights_follow_each_view_and_respect_coverage_and_unlit_surfaces() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = studio();
+  let Content::Scene {
+    lighting: Some(rig),
+    ..
+  } = &mut p.content
+  else {
+    unreachable!()
+  };
+  rig.ambient = [0.; 3];
+  rig.lights.push(Light {
+    id: id("key"),
+    source: Emitter::Directional {
+      toward: [0., 0., 1.],
+    },
+    color: [1., 1., 1.],
+    intensity: 1.,
+    contribution: Default::default(),
+  });
+  let mut panel = object(
+    "panel",
+    Geometry::Panel,
+    Transform {
+      width: 312.,
+      height: 170.,
+      ..Default::default()
+    },
+    [0.; 3],
+  );
+  let Content::Geometry { material, .. } = &mut panel.content else {
+    unreachable!()
+  };
+  material.specular = Some(Specular {
+    color: [1., 0.25, 0.],
+    exponent: 512.,
+  });
+  layers(&mut p).push(panel);
+  let perspective = show(&mut r, &p)?;
+  near(perspective.pixel(160, 90), [255, 137, 0, 255]);
+  assert!(perspective.pixel(300, 90)[0] < 8);
+  p.camera.projection = Projection::Orthographic;
+  let parallel = show(&mut r, &p)?;
+  near(parallel.pixel(300, 90), [255, 137, 0, 255]);
+  for (yaw, expected) in [(0., [255, 137, 0, 255]), (58., [0, 0, 0, 255])] {
+    let (observed, _) = r.observe(
+      &p,
+      p.size,
+      Observer {
+        yaw,
+        pitch: 0.,
+        include_camera: false,
+        ..Default::default()
+      },
+      &mut colors,
+    )?;
+    near(r.capture(&observed)?.pixel(160, 90), expected);
+  }
+  let target = &mut layers(&mut p)[0];
+  target.opacity = 0.5;
+  let Content::Geometry { texture, .. } = &mut target.content else {
+    unreachable!()
+  };
+  *texture = Some(Box::new(image("blue")));
+  let painted = show(&mut r, &p)?;
+  near(painted.pixel(160, 90), [255, 137, 0, 64]);
+  near(painted.pixel(1, 1), [0; 4]);
+  let Content::Geometry { material, .. } = &mut layers(&mut p)[0].content else {
+    unreachable!()
+  };
+  material.unlit = true;
+  near(show(&mut r, &p)?.pixel(160, 90), [0, 0, 0, 64]);
+  Ok(())
+}
+
+#[test]
+fn diffuse_and_specular_lamps_can_be_switched_independently() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut p = studio();
+  p.camera.projection = Projection::Orthographic;
+  let mut card = object(
+    "card",
+    Geometry::Panel,
+    Transform {
+      width: 180.,
+      height: 100.,
+      ..Default::default()
+    },
+    [0., 1., 0.],
+  );
+  let Content::Geometry { material, .. } = &mut card.content else {
+    panic!()
+  };
+  material.specular = Some(Specular {
+    color: [1., 0., 0.],
+    exponent: 96.,
+  });
+  layers(&mut p).push(card);
+  for (contribution, expected) in [
+    (LightContribution::Both, [255, 255, 0, 255]),
+    (LightContribution::Diffuse, [0, 255, 0, 255]),
+    (LightContribution::Specular, [255, 0, 0, 255]),
+  ] {
+    let Content::Scene {
+      lighting: Some(rig),
+      ..
+    } = &mut p.content
+    else {
+      panic!()
+    };
+    rig.ambient = [0.; 3];
+    rig.lights = vec![Light {
+      id: id("key"),
+      source: Emitter::Directional {
+        toward: [0., 0., 1.],
+      },
+      color: [1.; 3],
+      intensity: 1.,
+      contribution,
+    }];
+    near(show(&mut renderer, &p)?.pixel(160, 90), expected);
+  }
+  Ok(())
+}
+
+#[test]
 fn indexed_normals_and_local_lights_react_to_scale_without_changing_an_unlit_instance() -> Result<()>
 {
   let mut r = Renderer::new()?;
@@ -418,6 +544,7 @@ fn indexed_normals_and_local_lights_react_to_scale_without_changing_an_unlit_ins
         source,
         color: [1., 0.5, 0.25],
         intensity: 1.,
+        contribution: Default::default(),
       }],
     });
   };
@@ -621,7 +748,8 @@ fn tracked_fabric(spatial: bool, uv: [f64; 2]) -> Result<Project> {
             toward: [0., 0., 1.],
           },
           color: [1.; 3],
-          intensity: 1.,
+          intensity: 1.0.into(),
+          contribution: Default::default(),
         }],
       },
     })

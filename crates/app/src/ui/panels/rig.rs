@@ -355,6 +355,9 @@ impl Review {
     for (morph, sample) in s.rig.morphs.iter().zip(&pose.morphs) {
       if morph.drives(&layer.layer) {
         panel = panel.child(morph_row(morph, sample));
+        if let Some(target) = morph.vertex_targets.get(&layer.layer) {
+          panel = panel.child(field("Model vertices", target.offsets.len().to_string()));
+        }
       }
     }
     for cue in &layer.cues {

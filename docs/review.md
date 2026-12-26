@@ -510,6 +510,12 @@ At five seconds, select **Focus target** to reveal the tracked layer and its sol
 
 ## Inspect a lit set
 
+Under **Lighting**, each lamp shows its current intensity and, for animated lamps, the number of keys. A **Diffuse** lamp lights the surface color. A **Specular** lamp adds only a reflection on glossy materials. A lamp without either restriction does both. The eye switch affects only your preview.
+
+Select a model layer with a shape control. Its inspector gives the vertex count and the signed weight at the current frame. Step across a bend and inspect the outline and moving light in Scene. Opening the raw geometry shows the original shape. Use the layer portrait to see the shape in that placement.
+
+Expand a model layer to see its material. **Glossy** lists the highlight color and exponent. A larger exponent concentrates the highlight into a smaller spot. Turn the scene with the observer to see the reflection move while the taking camera stays fixed. A diffuse surface has no highlight. Unlit materials bypass both forms of lighting.
+
 In [Blue hour](../README.md#inspect-a-miniature-from-three-cameras), Camera shows the shot as it will appear in the export. Canvas widens the framing around the same gate. Scene shows the set, the taking camera and its beam. The dashed violet outline marks the focal plane. The target diamond follows a specific point. A small sun marks a point light. An arrow shows the direction of incoming light. G hides the guides. The eye beside a lamp temporarily disables that light. A light from an outer scene illuminates instances that inherit their environment.
 
 Expand `lift` in Layers. The selected subject gets a box drawn around its posed geometry. F follows that box through playback. The inspector shows a nested stage's frame size and Z multiplier, a model's scale or a card's dimensions. An image, title or selection can provide a model's texture. Follow the linked shape to see the mesh alone in a neutral studio, or open the texture to inspect the artwork. Previewing an asset never adds a camera to it.

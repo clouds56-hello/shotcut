@@ -1,6 +1,65 @@
 use super::*;
 
 #[test]
+fn inspect_a_posed_model_and_relight_the_same_frame_without_editing_the_asset() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("bend", 1400, 860)?;
+  let before = app.ready()?;
+  let d = Time::seconds(3);
+  let span = json!({"start":Time::ZERO,"duration":d});
+  let size = json!({"width":640,"height":360});
+  let curve = json!([{"at":Time::ZERO,"value":0},{"at":Time::seconds(1),"value":1},{"at":Time::seconds(2),"value":0}]);
+  let added = app.send(json!({"op":"apply","token":before["token"],"edits":[
+    {"op":"create","id":"sheet","name":"Folded sheet","object":{"kind":"geometry","shape":"indexed",
+      "vertices":[{"position":[-0.5,-0.5,0]},{"position":[0.5,-0.5,0]},{"position":[0.5,0.5,0]},{"position":[-0.5,0.5,0]}],
+      "triangles":[[0,1,2],[2,3,0]]}},
+    {"op":"create","id":"set","name":"Set","object":{"kind":"scene_3d","duration":d,"size":size,
+      "layers":[{"id":"card","source":"sheet","span":span,"transform":{"width":466,"height":240,"depth":180}}]}},
+    {"op":"set_material","id":"set","layer":"card","material":{"albedo":[0.25,0.36,0.5],"specular":{"color":[1,0.75,0.5],"exponent":24}}},
+    {"op":"set_lighting","id":"set","lighting":{"ambient":[0.5,0.5,0.5],"lights":[
+      {"id":"flash","source":{"kind":"directional","toward":[0,0,1]},"color":[1,1,1],"intensity":{"keys":curve},"contribution":"specular"}]}},
+    {"op":"set_rig","id":"set","rig":{"morphs":[
+      {"id":"fold","control":{"min":-1,"max":1},"keys":curve,
+      "vertex_targets":{"card":{"offsets":[[0,0,0],[-0.52,0.08,0.4],[0,0,0],[0,0,0]]}}}]}},
+    {"op":"create","id":"shot","name":"Flash","object":{"kind":"shot","duration":d,"size":size,"source":"set"}},
+    {"op":"create","id":"display","name":"Bend","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},
+      "shots":[{"id":"opening","shot":"shot"}]}}
+  ]}))?;
+  app.wait(|v| v["token"] == added["token"])?;
+  let saved = documents(&project)?;
+  app.send(json!({"op":"select_sequence","id":"display"}))?;
+  app.send(seek(0, 1))?;
+  let flat = app.capture("flat")?;
+  app.send(seek(1, 1))?;
+  let folded = app.capture("folded")?;
+  ensure!(monitor_distance(&flat, &folded) > 10.);
+  app.send(json!({"op":"layer_details","scene":"set","layer":"card"}))?;
+  app.capture("model")?;
+  let light = |enabled| {
+    app.send(json!({"op":"preview_light","scene":"set","light":"flash","enabled":enabled}))
+  };
+  light(false)?;
+  let unlit = app.capture("muted")?;
+  ensure!(monitor_distance(&folded, &unlit) > 5.);
+  ensure!(monitor_distance(&flat, &unlit) > 3.);
+  light(true)?;
+  app.send(seek(2, 1))?;
+  ensure!(monitor_distance(&flat, &app.capture("after")?) < 0.5);
+  app.send(seek(1, 1))?;
+  ensure!(monitor_distance(&folded, &app.capture("again")?) < 0.5);
+  assert_eq!(saved, documents(&project)?);
+  let edit = app.send(json!({"op":"apply","token":added["token"],"edits":[
+    {"op":"set_morph_strength","id":"set","morph":"fold","strength":0}
+  ]}))?;
+  app.wait(|v| v["token"] == edit["token"] && v["ready"] == true)?;
+  ensure!(monitor_distance(&folded, &app.capture("disabled")?) > 5.);
+  let undo = app.send(json!({"op":"undo","token":edit["token"]}))?;
+  app.wait(|v| v["token"] == undo["token"] && v["ready"] == true)?;
+  ensure!(monitor_distance(&folded, &app.capture("restored")?) < 0.5);
+  app.quit()
+}
+
+#[test]
 fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   let tmp = tempfile::tempdir()?;
   let dir = tmp.path().canonicalize()?;

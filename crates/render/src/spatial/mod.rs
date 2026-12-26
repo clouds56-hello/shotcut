@@ -11,7 +11,7 @@ use crate::{
   pool::Pool,
 };
 use anyhow::{Result, bail, ensure};
-use review_core::{Emitter, MAX_LIGHTS, Size};
+use review_core::{Emitter, LightContribution, MAX_LIGHTS, Size};
 use wgpu::{TextureFormat as Format, TextureUsages as Uses, util::DeviceExt};
 
 const DEPTH: Format = Format::Depth32Float;
@@ -36,6 +36,8 @@ struct Params {
   flags: [f32; 4],
   lens: [f32; 4],
   ambient: [f32; 4],
+  eye: [f32; 4],
+  specular: [f32; 4],
   lamps: [Lamp; MAX_LIGHTS],
   primitive: [u32; 4],
 }
@@ -346,6 +348,11 @@ impl Spatial {
       ],
       lens,
       ambient: [r, g, b, 0.],
+      eye: s.eye,
+      specular: s.specular.map_or([0.; 4], |v| {
+        let [r, g, b] = v.color;
+        [r, g, b, v.exponent]
+      }),
       primitive: [primitive, s.slot, 0, 0],
       lamps: [Lamp {
         source: [0.; 4],
@@ -358,10 +365,15 @@ impl Spatial {
         Emitter::Point { position, radius } => (position, radius),
       };
       let [x, y, z] = xyz.map(|v| v as f32);
-      let [r, g, b] = src.color.map(|x| x * src.intensity);
+      let [r, g, b] = src.color.map(|x| x * src.intensity as f32);
+      let mode = match src.contribution {
+        LightContribution::Diffuse => -1.,
+        LightContribution::Both => 0.,
+        LightContribution::Specular => 1.,
+      };
       *dst = Lamp {
         source: [x, y, z, w as f32],
-        energy: [r, g, b, 0.],
+        energy: [r, g, b, mode],
       };
     }
     let buffer = gpu

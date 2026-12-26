@@ -380,7 +380,7 @@ impl Project {
       Object::Geometry(geometry) => geometry.validate(id)?,
       Object::Scene2D(s) | Object::Scene3D(Scene3D { stage: s, .. }) => {
         if let Some(lighting) = object.lighting() {
-          lighting.validate(id)?;
+          lighting.validate(id, s.duration)?;
         }
         check_size(id, s.size)?;
         ensure(id, s.duration > Time::ZERO, "empty scene duration")?;

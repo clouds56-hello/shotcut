@@ -450,6 +450,14 @@ pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
           .map_or_else(String::new, |r| format!(" · Public {}…{}", r.min, r.max))
       );
       let peers = all.map(|r| r.morphs.get(i).unwrap_or(v));
+      for (id, target) in &v.vertex_targets {
+        if peers
+          .iter()
+          .any(|m| m.vertex_targets.get(id) != Some(target))
+        {
+          notes.push_str(&format!(" · {id} {} vertices", target.offsets.len()));
+        }
+      }
       for (id, gain) in &v.opacity_targets {
         if peers
           .iter()

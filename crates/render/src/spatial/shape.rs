@@ -165,7 +165,11 @@ fn vertices(g: &Geometry, grid: Option<&Mesh>) -> Result<Vec<Corner>> {
         );
         let v = indices.map(|i| vertices[i as usize]);
         let [a, b, c] = v.map(|p| Vector3D::from(p.position));
-        let face = (b - a).cross(c - a).normalize().to_array();
+        // A signed weight may collapse a face at an intermediate pose.
+        let face = (b - a)
+          .cross(c - a)
+          .try_normalize()
+          .map_or([0., 0., 1.], |n| n.to_array());
         out.extend(v.map(|p| Corner::new(p.position, p.normal.unwrap_or(face), p.uv)));
       }
     }

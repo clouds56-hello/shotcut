@@ -706,7 +706,7 @@ pub struct ModelTile<'a> {
 impl<'a> ModelTile<'a> {
   pub fn for_layer(p: &Project, scene: &'a Id, layer: &'a review_core::Layer) -> Option<Self> {
     use review_core::Object;
-    let Object::Scene3D(_) = &p.get(scene).ok()?.object else {
+    let Object::Scene3D(stage) = &p.get(scene).ok()?.object else {
       return None;
     };
     if !matches!(p.get(&layer.source).ok()?.object, Object::Geometry(_)) {
@@ -714,6 +714,7 @@ impl<'a> ModelTile<'a> {
     }
     let animated = layer.motion.is_some()
       || p.rig_drives(scene, &layer.id)
+      || stage.lighting.animates(layer.material.as_ref())
       || layer
         .material
         .as_ref()
@@ -1837,6 +1838,46 @@ impl Preview {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_static_model_preview_samples_light_curves_that_affect_its_material() {
+    use serde_json::json;
+    let scene: Id = "set".parse().unwrap();
+    let span = json!({"start":Time::ZERO,"duration":Time::seconds(3)});
+    let keys = json!([{"at":Time::ZERO,"value":1},{"at":Time::seconds(2),"value":0}]);
+    let glossy = json!({"specular":{"color":[1,1,1],"exponent":40}});
+    let item = |id, material| {
+      json!({"id":id,"source":"model","span":span,
+      "transform":{"width":100,"height":100},"material":material})
+    };
+    let set = json!({"kind":"scene_3d","duration":Time::seconds(3),"size":{"width":320,"height":180},
+      "lighting":{"lights":[{"id":"key","contribution":"specular","intensity":{"keys":keys},
+        "source":{"kind":"directional","toward":[0,0,1]},"color":[1,1,1]}]},
+      "layers":[item("polished",glossy),item("chalk",json!({})),item("unlit",json!({"unlit":true}))]});
+    let edits: Vec<review_core::Edit> = serde_json::from_value(json!([
+      {"op":"create","id":"model","name":"Sheet","object":{"kind":"geometry","shape":"panel"}},
+      {"op":"create","id":"set","name":"Set","object":set}
+    ]))
+    .unwrap();
+    let p = Project::default().edit(&edits).unwrap();
+    for (i, l) in p
+      .get(&scene)
+      .unwrap()
+      .object
+      .stage()
+      .unwrap()
+      .layers
+      .iter()
+      .enumerate()
+    {
+      let model = ModelTile::for_layer(&p, &scene, l).unwrap();
+      let t = Time::seconds(1);
+      assert_eq!(
+        model.tile(false, t).time,
+        Some(if i == 0 { t } else { Time::ZERO })
+      );
+    }
+  }
 
   #[test]
   fn a_person_card_is_distinct_from_a_poster_or_another_observation() {

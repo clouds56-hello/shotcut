@@ -9,6 +9,7 @@ pub(crate) use opacity::OpacityTrack;
 mod parts;
 mod solve;
 mod surface;
+mod vertices;
 use crate::{Error, Id, Mesh, Motion, Span, Time, Transform, invalid};
 pub(crate) use compile::Plan;
 pub use controls::{ControlRange, ControlSample, LayerControls, SceneOverrides};
@@ -17,6 +18,7 @@ pub use parts::{Attachment, ScenePart, SceneParts};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use surface::AnchorSpace;
+pub use vertices::VertexTarget;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -173,6 +175,9 @@ pub struct LayerPose {
   pub world: Transform,
   pub opacity: f64,
   pub mesh: Option<Mesh>,
+  /// Keep the pose reply compact. The scene exposes each sampled weight.
+  #[serde(skip)]
+  vertex_blends: Vec<vertices::Blend>,
   pub cues: Vec<Cue>,
 }
 

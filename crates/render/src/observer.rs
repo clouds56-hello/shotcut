@@ -340,13 +340,18 @@ impl Orbit {
     [dot(v, self.right), dot(v, self.down)]
   }
 
+  pub(crate) fn toward_eye(&self) -> [f64; 3] {
+    euclid::default::Vector3D::from(self.right)
+      .cross(self.down.into())
+      .to_array()
+  }
+
   pub(crate) fn clip(&self, v: [f64; 3]) -> [f64; 3] {
     let xy = self.raw(v);
-    let normal = euclid::default::Vector3D::from(self.right).cross(self.down.into());
     [
       2. * (xy[0] - self.origin[0]) * self.scale[0],
       -2. * (xy[1] - self.origin[1]) * self.scale[1],
-      dot(v, normal.to_array()),
+      dot(v, self.toward_eye()),
     ]
   }
 

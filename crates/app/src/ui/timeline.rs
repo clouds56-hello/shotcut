@@ -301,13 +301,15 @@ impl Review {
             s.motion.is_some()
               || s.tracking.is_some()
               || s.focus_target.is_some()
-              || project
-                .get(&s.source)
-                .ok()
-                .and_then(|e| e.object.stage())
-                .is_some_and(|scene| {
-                  !scene.rig.is_empty() || scene.layers.iter().any(|l| l.motion.is_some())
-                })
+              || project.get(&s.source).is_ok_and(|entry| {
+                entry
+                  .object
+                  .lighting()
+                  .is_some_and(|rig| rig.lights.iter().any(|l| !l.intensity.keys().is_empty()))
+                  || entry.object.stage().is_some_and(|scene| {
+                    !scene.rig.is_empty() || scene.layers.iter().any(|l| l.motion.is_some())
+                  })
+              })
           })
         {
           caption = caption.child(Icon::Animation.draw(MINT, 13.));

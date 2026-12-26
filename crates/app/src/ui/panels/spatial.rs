@@ -1,6 +1,6 @@
 //! Show the shared mesh, its particular material and the lights affecting it.
 use super::*;
-use review_core::{Emitter, Layer, Lighting, Material};
+use review_core::{Emitter, Layer, LightContribution, Lighting, Material};
 
 fn swatch(values: [f32; 3]) -> Div {
   let [r, g, b] = values.map(|c| (c.clamp(0., 1.).powf(1. / 2.2) * 255.).round() as u32);
@@ -36,6 +36,7 @@ impl Review {
     &self,
     scene: &Id,
     lighting: &Lighting,
+    at: Time,
     cx: &mut Context<Self>,
   ) -> Div {
     let mut section = section()
@@ -55,13 +56,19 @@ impl Review {
         .visibility
         .unlit
         .contains(&(scene.clone(), light.id.clone()));
-      let (kind, info) = match light.source {
+      let (mut kind, info) = match light.source {
         Emitter::Directional { toward } => ("Directional".into(), format!("To   {}", xyz(toward))),
         Emitter::Point { position, radius } => (
           format!("Point · r {radius:.0}"),
           format!("XYZ  {}", xyz(position)),
         ),
       };
+      match light.contribution {
+        LightContribution::Both => {}
+        LightContribution::Diffuse => kind.push_str(" · Diffuse"),
+        LightContribution::Specular => kind.push_str(" · Specular"),
+      }
+      let keys = light.intensity.keys().len();
       section = section.child(
         column()
           .flex_none()
@@ -77,7 +84,10 @@ impl Review {
                 12.,
               ))
               .child(space())
-              .child(mono(format!("{:.2}×", light.intensity), SOFT, 10.5))
+              .when(keys > 0, |r| {
+                r.child(txt(format!("{keys} keys"), BLUE, 10.5))
+              })
+              .child(mono(format!("{:.2}×", light.intensity.at(at)), SOFT, 10.5))
               .child(
                 button(
                   cx,
@@ -144,7 +154,13 @@ impl Review {
       .pb(px(5.))
       .child(field(
         "Shading",
-        if mat.unlit { "Unlit" } else { "Diffuse" },
+        if mat.unlit {
+          "Unlit"
+        } else if mat.specular.is_some() {
+          "Glossy"
+        } else {
+          "Diffuse"
+        },
       ))
       .child(field(
         "Faces",
@@ -155,6 +171,14 @@ impl Review {
         },
       ))
       .child(tint("Albedo", mat.albedo))
+      .when_some(mat.specular, |body, highlight| {
+        body
+          .child(tint("Specular", highlight.color))
+          .child(field("Exponent", highlight.exponent.to_string()))
+          .when(mat.unlit, |body| {
+            body.child(detail("Unlit skips highlights."))
+          })
+      })
       .when_some(mat.texture.as_ref(), |body, id| {
         body
           .child(txt("Texture", SOFT, 11.))
