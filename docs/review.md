@@ -510,6 +510,8 @@ At five seconds, select **Focus target** to reveal the tracked layer and its sol
 
 ## Inspect a lit set
 
+Open the scene to see the model layers above the lamp list. The motion and light icons in the **Layers** header scroll directly to those sections when available. Use the layers icon in either section to return. These buttons keep the current part expanded, the observer in place and the playhead at the same time.
+
 Under **Lighting**, each lamp shows its current intensity and, for animated lamps, the number of keys. A **Diffuse** lamp lights the surface color. A **Specular** lamp adds only a reflection on glossy materials. A lamp without either restriction does both. The eye switch affects only your preview.
 
 Select a model layer with a shape control. Its inspector gives the vertex count and the signed weight at the current frame. Step across a bend and inspect the outline and moving light in Scene. Opening the raw geometry shows the original shape. Use the layer portrait to see the shape in that placement.

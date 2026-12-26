@@ -35,6 +35,16 @@ fn inspect_a_posed_model_and_relight_the_same_frame_without_editing_the_asset() 
   ensure!(monitor_distance(&flat, &folded) > 10.);
   app.send(json!({"op":"layer_details","scene":"set","layer":"card"}))?;
   app.capture("model")?;
+  // An expanded material is taller than the available sidebar. Section
+  // jumps leave it expanded and return to the same rendered frame.
+  let top = app.click_inspector("jump-scene-layers-scene-lighting")?;
+  let motion = app.click_control("jump-scene-lighting-scene-layers")?;
+  assert_eq!(motion["expanded_layer"], json!(["set", "card"]));
+  app.click_control("jump-scene-layers-scene-motion")?;
+  let back = app.click_control("jump-scene-motion-scene-layers")?;
+  assert_eq!(back["expanded_layer"], top["expanded_layer"]);
+  assert_eq!(back["at"], top["at"]);
+  assert_eq!(back["token"], added["token"]);
   let light = |enabled| {
     app.send(json!({"op":"preview_light","scene":"set","light":"flash","enabled":enabled}))
   };

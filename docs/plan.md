@@ -4,6 +4,12 @@
 
 An agent can edit a project through code. A person can see the results in the native editor, understand the source and motion of any shot, try an alternative and return to earlier work. Either can work without interrupting the other. The first implementation must exercise genuine editing, persistence and evaluation together.
 
+## Inspect an assembly in a crowded sidebar
+
+Open a layered scene from a shot and a set of solids from the library. Reach a part before the list of lamps, follow its shape and return to that instance. Jump to motion or lighting and back, including with a tall expanded layer and a short window. Keep the original drawing workflow for flat rigs. Verify the same selection, source time, preview switches and documents after navigation. A section jump must never reorder the stack or track the playhead as it moves.
+
+Switch the grouping at the bottom edge of the inspector. Reveal the new list when no part is selected, or keep the selected part visible through the change.
+
 ## Reshape a moving model
 
 Drive several rotating solids with one signed control. Change its weight in just one placement, seek both ways, inspect a part, orbit the set and compare the exported shot. The original asset and other placements must retain their own shape. Check a neutral pose, a sudden reversal, combined shape and opacity changes, a collapsed face and a moving highlight. A stale silhouette, detached texture, invalid light response or loss of the model's original topology fails this workflow. Reject incompatible replacements before updating the working file.

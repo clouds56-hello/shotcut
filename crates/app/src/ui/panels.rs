@@ -17,10 +17,38 @@ use crate::preview::{ModelTile, Tile, TileLayer};
 use path::PartPath;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-struct Reveal {
-  name: SharedString,
+enum Reveal {
   /// Position within the scroll viewport before a change of view.
-  top: Option<Pixels>,
+  KeepSelection(Pixels),
+  Section(SharedString),
+  Regroup,
+}
+
+impl Reveal {
+  fn section(&self) -> &str {
+    match self {
+      Self::KeepSelection(_) => "expanded-layer",
+      Self::Section(name) => name.as_ref(),
+      Self::Regroup => SceneSection::Layers.key(),
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+enum SceneSection {
+  Layers,
+  Motion,
+  Lighting,
+}
+
+impl SceneSection {
+  fn key(self) -> &'static str {
+    match self {
+      Self::Layers => "scene-layers",
+      Self::Motion => "scene-motion",
+      Self::Lighting => "scene-lighting",
+    }
+  }
 }
 
 /// Show the selected layer in long inspectors once, then leave scrolling
@@ -64,10 +92,10 @@ impl InspectorScroll {
   /// takes priority, and scrolling the selection away releases it.
   pub fn keep_layer_position(&self) {
     if let Some(top) = self.selected_top.get() {
-      self.requested.borrow_mut().get_or_insert_with(|| Reveal {
-        name: "expanded-layer".into(),
-        top: Some(top),
-      });
+      self
+        .requested
+        .borrow_mut()
+        .get_or_insert(Reveal::KeepSelection(top));
     }
   }
 
@@ -75,8 +103,12 @@ impl InspectorScroll {
     self.reveal_section("expanded-layer".into());
   }
 
+  pub fn reveal_layers(&self) {
+    self.requested.replace(Some(Reveal::Regroup));
+  }
+
   pub(crate) fn reveal_section(&self, name: SharedString) {
-    self.requested.replace(Some(Reveal { name, top: None }));
+    self.requested.replace(Some(Reveal::Section(name)));
   }
 
   pub(super) fn expanded(&self, row: Div, details: Div) -> Div {
@@ -100,16 +132,28 @@ impl InspectorScroll {
             .map(|r| r.top() - handle.bounds().top()),
         );
       }
-      if defer_reveal || requested.borrow().as_ref().is_none_or(|r| r.name != name) {
+      if defer_reveal
+        || requested
+          .borrow()
+          .as_ref()
+          .is_none_or(|r| r.section() != name.as_ref())
+      {
         return;
       }
-      let prior = requested.take().and_then(|r| r.top);
+      let intent = requested.take();
       if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
         let visible = handle.bounds();
+        // Regrouping at the lower edge can leave only the header in sight.
+        // Avoid scrolling a visible first part away from its camera controls.
+        if matches!(intent, Some(Reveal::Regroup))
+          && rows.get(1).is_some_and(|r| visible.contains(&r.center()))
+        {
+          return;
+        }
         let offset = handle.offset();
         let top = first.top() - px(6.);
         let bottom = last.bottom() + px(6.);
-        let dy = if let Some(y) = prior {
+        let dy = if let Some(Reveal::KeepSelection(y)) = intent {
           let limit = (visible.size.height - first.size.height - px(6.)).max(px(6.));
           visible.top() + y.clamp(px(6.), limit) - first.top()
         } else if top < visible.top() || bottom - top > visible.size.height {
@@ -137,6 +181,22 @@ impl InspectorScroll {
 pub struct InspectorScrolls(RefCell<std::collections::VecDeque<(SharedString, InspectorScroll)>>);
 
 impl Review {
+  fn scene_jump(&self, from: SceneSection, to: SceneSection, cx: &mut Context<Self>) -> Div {
+    let key = format!("jump-{}-{}", from.key(), to.key());
+    let (image, tooltip) = match to {
+      SceneSection::Layers => (Icon::Layers, "Show scene layers"),
+      SceneSection::Motion => (Icon::Animation, "Show scene motion"),
+      SceneSection::Lighting => (Icon::Light, "Show scene lighting"),
+    };
+    let jump = icon(SharedString::from(key.clone()), image, tooltip, false)
+      .size(px(23.))
+      .on_click(cx.listener(move |view, _, _, cx| {
+        view.detail_scroll().reveal_section(to.key().into());
+        cx.notify();
+      }));
+    self.trace_control(key, div().flex_none().child(jump))
+  }
+
   pub(super) fn trace_control(&self, key: impl Into<String>, el: Div) -> Div {
     #[cfg(feature = "visual-tests")]
     return self.inspector_thumbnails.tracked_label(key.into(), el);

@@ -128,13 +128,16 @@ impl InputGroup {
 }
 
 impl<'a> PartList<'a> {
-  /// A single nested scene still deserves space above finishing controls.
+  /// Even a single placed model needs a route to its shape and surface
+  /// above the lighting and finishing controls.
   pub fn composed(self, project: &Project) -> bool {
     self.mixed()
-      || self
-        .parts
-        .rows()
-        .any(|r| project.input_scene(r.source).is_some())
+      || self.parts.rows().any(|r| {
+        project.input_scene(r.source).is_some()
+          || project
+            .get(r.source)
+            .is_ok_and(|entry| matches!(entry.object, Object::Geometry(_)))
+      })
   }
 
   pub fn mixed(self) -> bool {

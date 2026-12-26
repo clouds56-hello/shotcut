@@ -2495,6 +2495,8 @@ impl Review {
         self.model.layer_tree(scene, enabled)?;
         if self.model.selected_part().is_some() {
           self.requested_detail_scroll().reveal();
+        } else {
+          self.requested_detail_scroll().reveal_layers();
         }
       }
       LayerBranch { scene, layer, open } => {

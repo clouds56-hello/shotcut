@@ -103,6 +103,12 @@ impl Review {
         )
         .child(space())
         .child(txt("Preview only", SOFT, 10.5))
+        .when(!s.rig.is_empty() && !s.layers.is_empty(), |r| {
+          r.child(self.scene_jump(SceneSection::Layers, SceneSection::Motion, cx))
+        })
+        .when(illumination.is_some_and(|l| !l.lights.is_empty()), |r| {
+          r.child(self.scene_jump(SceneSection::Layers, SceneSection::Lighting, cx))
+        })
         .child(self.hierarchy_button(scene, list, cx)),
     );
     // Both orders address the same pose slots. Animated depth never
@@ -237,11 +243,16 @@ impl Review {
     } else {
       body.children((0..s.layers.len()).rev().map(|i| draw(i, None, cx)))
     };
+    let scroll = self.detail_scroll();
+    let body = scroll.section(SceneSection::Layers.key().into(), body);
     let motion = column()
       .flex_none()
-      .child(motion)
+      .child(scroll.section(SceneSection::Motion.key().into(), motion))
       .when_some(illumination, |c, lights| {
-        c.child(self.lighting_details(scene, lights, at, cx))
+        c.child(scroll.section(
+          SceneSection::Lighting.key().into(),
+          self.lighting_details(scene, lights, at, cx),
+        ))
       });
     // Show composed inputs before lengthy parameter lists. Rigs made
     // entirely of drawings keep their motion readings at the top.

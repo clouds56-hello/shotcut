@@ -44,7 +44,10 @@ impl Review {
         row()
           .child(heading(Icon::Light, "Lighting"))
           .child(space())
-          .child(txt("Preview only", SOFT, 10.5)),
+          .child(txt("Preview only", SOFT, 10.5))
+          .when(!lighting.lights.is_empty(), |r| {
+            r.child(self.scene_jump(SceneSection::Lighting, SceneSection::Layers, cx))
+          }),
       )
       .child(tint("Ambient", lighting.ambient));
     if lighting.use_parent {

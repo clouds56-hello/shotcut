@@ -205,7 +205,10 @@ impl Review {
       row()
         .child(heading(Icon::Animation, "Motion"))
         .child(space())
-        .child(mono(seconds(pose.at), SOFT, 11.)),
+        .child(mono(seconds(pose.at), SOFT, 11.))
+        .when(!s.layers.is_empty(), |r| {
+          r.child(self.scene_jump(SceneSection::Motion, SceneSection::Layers, cx))
+        }),
     );
     for (i, b) in s.rig.bindings.iter().enumerate() {
       let local = b.span.local(pose.at).ok().flatten();
