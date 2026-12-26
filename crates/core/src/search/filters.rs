@@ -53,7 +53,7 @@ pub enum SourceType {
 }
 
 impl SourceType {
-  pub(super) fn of(object: &Object) -> Self {
+  pub(crate) fn of(object: &Object) -> Self {
     match object {
       Object::Media(m) => match m.media {
         MediaKind::Frames(_) => Self::Frames,

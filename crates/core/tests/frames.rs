@@ -39,6 +39,55 @@ fn project(media: Media) -> Result<Project, Error> {
 }
 
 #[test]
+fn picture_inputs_follow_film_trims_textures_and_the_finishing_clock() -> Result<(), Error> {
+  let p = project(render())?;
+  let size = json!({"width":640,"height":360});
+  let t = Time::millis;
+  let layer = |id: &str, source: &str, start: u64, duration: u64| {
+    json!({
+      "id":id,"source":source,"span":{"start":t(start),"duration":t(duration)},
+      "transform":{"width":640,"height":360}
+    })
+  };
+  let mut hidden = layer("disabled", "embers", 0, 250);
+  hidden["visible"] = json!(false);
+  let mut screen = layer("panel", "display", 0, 1000);
+  screen["material"] = json!({"texture":"selected"});
+  let changes = json!([
+    {"op":"create","id":"display","name":"Screen","object":{"kind":"geometry","shape":"panel"}},
+    {"op":"create","id":"rush","name":"Water","object":{"kind":"media","path":"river.mp4","media":{
+      "kind":"video","size":size,"duration":t(2000),"has_audio":false}}},
+    {"op":"create","id":"inner","name":"River","object":{"kind":"shot","size":size,"duration":t(2000),"source":"rush","post":[
+      {"kind":"overlay","layer":layer("late","embers",1500,250)},
+      {"kind":"overlay","layer":hidden}
+    ]}},
+    {"op":"create","id":"selected","name":"Earlier","object":{"kind":"clip","source":"inner","span":{"start":t(500),"duration":t(1000)}}},
+    {"op":"create","id":"set","name":"Display","object":{"kind":"scene_3d","size":size,"duration":t(1000),"layers":[screen]}},
+    {"op":"create","id":"outer","name":"Seen","object":{"kind":"shot","size":size,"duration":t(1000),"source":"set",
+      "time_map":[{"at":t(0),"input":t(0)},{"at":t(1000),"input":t(0)}],
+      "post":[{"kind":"overlay","layer":layer("one","embers",650,200)},{"kind":"overlay","layer":layer("two","embers",750,250)}]}},
+    {"op":"create","id":"film","name":"Screen","object":{"kind":"sequence","size":size,"frame_duration":t(40),"shots":[
+      {"id":"screen","shot":"outer"},{"id":"water","shot":"inner"}]}}
+  ]);
+  let p = p.edit(&serde_json::from_value::<Vec<Edit>>(changes).unwrap())?;
+  let inputs = p.picture_inputs(&id("outer"))?;
+  assert_eq!(inputs.len(), 3);
+  assert_eq!(inputs[&id("embers")], SourceType::Frames);
+  assert_eq!(inputs[&id("display")], SourceType::Geometry);
+  assert_eq!(inputs[&id("rush")], SourceType::Video);
+  assert_eq!(p.picture_inputs(&id("selected"))?.len(), 1);
+  assert_eq!(p.video_windows(&id("outer"))?.len(), 1);
+  let overview = p.shot_overview(&id("film"))?;
+  assert_eq!(overview.indices(ShotFeature::Frames), [0, 1]);
+  assert_eq!(overview.indices(ShotFeature::Video), [0, 1]);
+  assert!(overview.indices(ShotFeature::Artwork).is_empty());
+  let counts = overview.setup(0).unwrap().inputs.unwrap();
+  assert_eq!((counts.frames, counts.video, counts.models), (1, 1, 1));
+  assert!(p.picture_inputs(&id("film")).is_err());
+  Ok(())
+}
+
+#[test]
 fn exact_clock_survives_a_half_frame_in_point_and_a_hold() {
   let media = render();
   let zero = Time::ZERO;

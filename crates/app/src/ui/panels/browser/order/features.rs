@@ -1,4 +1,4 @@
-//! Filters describe the placement and its taking camera. Their counts
+//! Filters describe picture inputs and the taking camera. Their counts
 //! come from the same sequence as the unfiltered list.
 use super::*;
 use review_core::{ShotFeature, ShotSetup};
@@ -43,6 +43,24 @@ fn label(feature: Option<ShotFeature>) -> OptionLabel {
       tip: "Focus and aperture are configured, including a closed aperture",
       icon: Icon::Aperture,
     },
+    Some(Video) => OptionLabel {
+      key: "order-video",
+      name: "Video inputs",
+      tip: "Uses a recording or panorama, including a held frame",
+      icon: Icon::Video,
+    },
+    Some(Frames) => OptionLabel {
+      key: "order-frames",
+      name: "Image sequences",
+      tip: "Uses a numbered sequence of images, possibly alongside video",
+      icon: Icon::Frames,
+    },
+    Some(Artwork) => OptionLabel {
+      key: "order-artwork",
+      name: "Artwork only",
+      tip: "Uses still images, titles or models without video or image sequences. Motion can still be animated.",
+      icon: Icon::Image,
+    },
   }
 }
 
@@ -71,7 +89,63 @@ pub(super) fn setup_tip(setup: &ShotSetup) -> String {
       }
     }
   }
+  if let Some(inputs) = setup.inputs {
+    let labels: Vec<_> = [
+      (inputs.video, "video"),
+      (inputs.frames, "image sequence"),
+      (inputs.images, "image"),
+      (inputs.models, "model"),
+      (inputs.titles, "title"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n != 0)
+    .map(|(n, kind)| count_label(n, kind))
+    .collect();
+    if labels.is_empty() {
+      text.push_str("\nNo picture inputs");
+    } else {
+      text.push_str(&format!("\nWhole shot · {}", labels.join(" · ")));
+    }
+  } else {
+    text.push_str("\nPicture input count unavailable");
+  }
   text
+}
+
+/// The chip summarizes the whole placement, including off-frame inputs.
+/// Keep it inside the poster so the timing and optics still fit at small sizes.
+pub(super) fn input_chip(setup: &ShotSetup) -> Option<Div> {
+  let mut chip = row()
+    .absolute()
+    .left(px(2.))
+    .top(px(2.))
+    .gap(px(2.))
+    .px(px(3.))
+    .h(px(16.))
+    .rounded(px(3.))
+    .bg(rgba(0x080b10e0));
+  let Some(inputs) = setup.inputs else {
+    return Some(chip.child(mono("?", DIM, 10.)));
+  };
+  if inputs.video > 0 {
+    chip = chip.child(Icon::Video.draw(TEXT, 13.));
+  }
+  if inputs.frames > 0 {
+    chip = chip.child(Icon::Frames.draw(BLUE, 13.));
+  }
+  if inputs.artwork_only() {
+    let icon = if inputs.models > 0 {
+      Icon::Scene
+    } else if inputs.images > 0 {
+      Icon::Image
+    } else {
+      Icon::Title
+    };
+    chip = chip.child(icon.draw(MINT, 13.));
+  } else if inputs.video == 0 && inputs.frames == 0 {
+    return None;
+  }
+  Some(chip)
 }
 
 pub(super) fn sample(setup: &ShotSetup, at: Time, width: f32) -> Div {
@@ -112,7 +186,7 @@ impl Review {
     let tip = if open {
       "Return to shot order"
     } else {
-      "Filter shots by scene, layer depth or camera"
+      "Filter shots by picture inputs, scene, depth or camera"
     };
     let control = icon(
       "filters",

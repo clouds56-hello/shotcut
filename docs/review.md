@@ -90,9 +90,13 @@ The list follows the playhead until you scroll. With follow on, the selected car
 
 When comparing by time, use **A · Shots** or **B · Shots** to open that film's order. If a sequence was removed from the working edit, its list is available on A.
 
-### Find a shot by its scene or camera
+### Find a shot by its inputs, scene or camera
 
-With **Shot order** open, click the funnel at the top of the library. The counts refer to placements in this sequence. Choose **3D scenes**, **Multiple Z levels**, **Perspective** or **Lens settings**. The film keeps playing in its original order. A card keeps its original shot number. Click the thumbnail to visit its example frame or the time below to see the cut.
+Open **Shots** in the library. The tab counts every shot definition, including cameras used inside other scenes. **Shot order** just below the tabs counts placements in the current sequence. Open it to follow the cut. A reused shot appears at every placement.
+
+The icons on the pictures distinguish recorded video and image sequences. Both can appear on one shot. A green picture, cube or title icon means the shot uses artwork alone. It can still have animation. Hover for counts across the shot, including effects and material textures. Use the frame inputs icon for what contributes at the current time.
+
+Click the funnel above **Shot order** to filter by **Video inputs**, **Image sequences**, **Artwork only**, **3D scenes**, **Multiple Z levels**, **Perspective** or **Lens settings**. Counts refer to placements in this sequence. The film keeps playing in its original order. A card keeps its original shot number. Click the thumbnail to visit its example frame or the time below to see the cut.
 
 Hover over the picture for its projection and scene details. Two layers at the same Z count as one level. The list includes hidden layers and layers that appear for only part of the shot. A 2D scene can have several Z levels. Lens settings can include a closed aperture. Select a layer in Scene to check its actual depth and blur in motion.
 

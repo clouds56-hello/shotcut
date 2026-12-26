@@ -44,6 +44,14 @@ fn the_direct_scene_camera_and_lens_have_independent_properties() {
   let view = p.shot_overview(&f).unwrap();
   let n = |feature| view.indices(feature);
   assert_eq!(n(ShotFeature::Scene3D), [1]);
+  assert_eq!(n(ShotFeature::Artwork), [0, 1, 2, 3]);
+  for i in 0..4 {
+    let count = view.setup(i).unwrap().inputs.unwrap();
+    assert_eq!(count.images, 1);
+    assert!(count.artwork_only());
+  }
+  assert!(n(ShotFeature::Video).is_empty());
+  assert!(n(ShotFeature::Frames).is_empty());
   for feature in [
     ShotFeature::MultipleZ,
     ShotFeature::Perspective,
@@ -87,4 +95,49 @@ fn filter_rows_round_trip_through_the_original_numbers_after_an_edit() {
   assert_eq!(changed.counts()[&ShotFeature::Perspective], 2);
   assert_eq!(setup.counts()[&ShotFeature::Lens], 2);
   assert_eq!(p.cut_list(&f).unwrap(), next.cut_list(&f).unwrap());
+}
+
+fn nested(offset_instances: bool) -> Project {
+  let mut data = serde_json::to_value(example()).unwrap();
+  let mut source = "art".to_string();
+  for depth in (0..16).rev() {
+    let duration = Time::seconds(2 << depth);
+    let instance = |id, offset| {
+      json!({
+        "id":id, "source":source, "span":{"start":Time::ZERO,"duration":duration},
+        "offset":offset, "transform":{"width":40,"height":40}
+      })
+    };
+    let pair = [
+      instance("left", Time::ZERO),
+      instance(
+        "right",
+        if offset_instances {
+          duration
+        } else {
+          Time::ZERO
+        },
+      ),
+    ];
+    source = format!("pair-{depth}");
+    data["objects"][&source] = json!({"name":source,"object":{
+      "kind":"scene_2d","size":{"width":80,"height":40},"duration":duration,"layers":pair
+    }});
+  }
+  data["objects"]["close"]["object"]["source"] = json!(source);
+  serde_json::from_value(data).unwrap()
+}
+
+#[test]
+fn identical_subtrees_are_shared_and_an_exhausted_walk_never_reports_partial_inputs() {
+  let film = id("film");
+  let same = nested(false);
+  assert_eq!(same.picture_inputs(&id("close")).unwrap().len(), 1);
+  let shifted = nested(true);
+  assert!(shifted.picture_inputs(&id("close")).is_err());
+  let overview = shifted.shot_overview(&film).unwrap();
+  assert_eq!(overview.rows(None).len(), 4);
+  assert_eq!(overview.indices(ShotFeature::Artwork), [1, 3]);
+  assert!(overview.setup(0).unwrap().inputs.is_none());
+  assert!(overview.setup(2).unwrap().inputs.is_none());
 }

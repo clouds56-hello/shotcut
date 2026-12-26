@@ -80,6 +80,7 @@ Each group is sorted. Discovery only reads the compiled protocol. Operations tha
 | `locate_source` | `id`, `at` | Earliest matching sequence time for each occurrence of a source cue, including nested and frozen inputs |
 | `cuts` | `sequence` | Ordered placements with exact intervals |
 | `describe_shots` | `sequence`, optional `feature`, `offset`, `limit` | [Read placement counts and camera setups](#find-filmed-stages-and-camera-settings) |
+| `picture_inputs` | `id`, optional `revision` | List the distinct picture assets used throughout a shot or clip, including textures and finishing overlays |
 | `motion_path` | `scope`, optional `target`, `camera_only`, `at` and `samples` | [Camera and part positions](#inspect-a-camera-and-a-moving-part) for one filmed use or one source |
 | `pose` | `scene`, `at` | Read authored, animated and resolved transforms, cue times and constraint lines at this scene time |
 | `frame`, `picture` | `sequence` or `shot`, plus `at` | Evaluate a sequence frame or a shot at local time |
@@ -404,6 +405,18 @@ Read `count` for the complete sequence, `counts` for all four properties, `total
 | `multiple_z` | The direct 2D or 3D scene has at least two distinct stored layer Z values. |
 | `perspective` | The shot uses a perspective projection. |
 | `lens` | Focus distance and aperture are configured, even if the aperture is zero. |
+| `video` | Uses a video or panorama, including a held frame. |
+| `frames` | Uses an image sequence. A placement can also match `video`. |
+| `artwork` | Uses only images, models or titles. An empty shot matches none of these three filters. |
+
+Each placement reports `setup.inputs` with distinct object counts for `video`, `frames`, `images`, `models` and `titles`. Use the shot ID from a row to list the assets. Follow a returned ID with `occurrences` to locate its other uses.
+
+```json
+{"op":"describe_shots","sequence":"film","feature":"video"}
+{"op":"picture_inputs","id":"opening"}
+```
+
+The result covers the full selection. It follows trims, held samples, retimed layers and enabled overlays on their own clocks. Disabled layers and portions outside the selection are skipped. Occlusion, opacity, audio and temporary visibility switches have no effect on these counts. The same asset on two layers counts once. A still drawing can have animated poses and camera moves. If a nested selection exceeds the traversal budget, its summary is null, the three input filters omit it and the detailed query reports an error.
 
 The setup has `perspective` and `lens` flags. Its `scene` is null for a direct recording, image or clip. Otherwise it gives `spatial`, the number of root `layers`, the distinct count `z_levels` and the inclusive minimum and maximum `z_range` (null for an empty scene). These include hidden and timed layers before animation or constraints. Use a resolved picture or `view.shown_layer_depth` for an instant in motion.
 

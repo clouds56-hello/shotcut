@@ -26,10 +26,13 @@ fn filtering_camera_setup_keeps_the_entire_cut_and_uses_its_real_numbers() -> Re
   let bytes = documents(&project)?;
   let unfiltered = app.click_control("order-b")?;
   let counts = &unfiltered["shot_order"]["counts"];
-  assert_eq!(
-    counts,
-    &json!({"scene_3d":0,"multiple_z":2,"perspective":2,"lens":2})
-  );
+  assert_eq!(counts["scene_3d"], 0);
+  assert_eq!(counts["multiple_z"], 2);
+  assert_eq!(counts["perspective"], 2);
+  assert_eq!(counts["lens"], 2);
+  assert_eq!(counts["video"], 2);
+  assert_eq!(counts["frames"], 0);
+  assert_eq!(counts["artwork"], 2);
   let options = app.click_control("filters")?;
   assert_eq!(options["shot_order"]["choosing"], true);
   assert!(rows(&options).is_empty());
@@ -90,6 +93,39 @@ fn filtering_camera_setup_keeps_the_entire_cut_and_uses_its_real_numbers() -> Re
   app.send(json!({"op":"select_sequence","id":"film"}))?;
   assert!(app.ready()?["shot_order"]["feature"].is_null());
   assert_eq!(bytes, documents(&project)?);
+  app.quit()
+}
+
+#[test]
+fn reach_the_cut_from_shot_definitions_and_find_footage_without_changing_the_edit() -> Result<()> {
+  let (_dir, project, app) = fixture("order-inputs", 1240, 780)?;
+  let start = app.ready()?;
+  let before = documents(&project)?;
+  app.send(json!({"op":"scope","scope":"shots"}))?;
+  app.ready()?;
+  app.capture("definitions")?;
+  let listed = app.click_control("library-shot-order")?;
+  assert_eq!(listed["shot_order"]["count"], 3);
+  assert_eq!(listed["at"], start["at"]);
+  let count = listed["shot_order"]["counts"]["video"].as_u64().unwrap();
+  assert!(count > 0 && count < 3);
+  app.click_control("filters")?;
+  let filtered = app.click_control("order-video")?;
+  assert_eq!(filtered["shot_order"]["matches"], count);
+  assert_eq!(filtered["shot_order"]["feature"], "video");
+  let shown = app.wait(|v| !rows(v).is_empty())?;
+  for item in rows(&shown) {
+    assert!(item["setup"]["inputs"]["video"].as_u64().unwrap() > 0);
+  }
+  app.capture("footage")?;
+  app.click_control("frame-inputs")?;
+  let back = app.click_control("frame-inputs")?;
+  assert_eq!(back["shot_order"]["feature"], "video");
+  let closed = app.click_control("order-close")?;
+  assert_eq!(closed["scope"], "shots");
+  assert_eq!(closed["at"], start["at"]);
+  assert_eq!(closed["token"], start["token"]);
+  assert_eq!(before, documents(&project)?);
   app.quit()
 }
 

@@ -25,6 +25,19 @@ fn setup() -> Project {
 }
 
 #[test]
+fn a_panorama_is_a_recording_even_behind_a_filmed_clip() -> Result<(), Error> {
+  let p = setup();
+  assert_eq!(
+    p.picture_inputs(&id("insert"))?[&id("pair")],
+    SourceType::Video
+  );
+  let overview = p.shot_overview(&id("edit"))?;
+  assert_eq!(overview.indices(ShotFeature::Video), [0]);
+  assert!(overview.indices(ShotFeature::Artwork).is_empty());
+  Ok(())
+}
+
+#[test]
 fn a_turn_crosses_the_back_seam_on_the_shot_clock_while_the_recording_runs_faster()
 -> Result<(), Error> {
   let project = setup();

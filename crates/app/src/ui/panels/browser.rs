@@ -276,6 +276,9 @@ impl Review {
       .border_r_1()
       .border_color(rgb(DARK))
       .child(header)
+      .when(scope == Scope::Shots, |panel| {
+        panel.children(self.sequence_order_link(width, cx))
+      })
       .children(self.find_bar(cx))
       .children(self.library_filters(width, cx))
       .child(list)

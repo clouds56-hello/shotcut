@@ -2,7 +2,7 @@
 //! evaluation and A/B alignment do not rebuild an entire long sequence.
 mod overview;
 
-pub use overview::{SceneLayout, ShotFeature, ShotOverview, ShotRows, ShotSetup};
+pub use overview::{PictureCounts, SceneLayout, ShotFeature, ShotOverview, ShotRows, ShotSetup};
 
 use crate::{Easing, Error, Id, Project, Sequence, Span, Time, invalid};
 use serde::{Deserialize, Serialize};

@@ -2,6 +2,12 @@
 
 This document records design decisions. The [plan](plan.md) tracks implementation and verification separately.
 
+## Picture inputs in shot order
+
+The project browser lists shot definitions, including cameras used to turn a scene into an input. Sequence order lists each placement. Give the Shots collection a direct route to the current sequence. A placement summary describes the whole duration using the same trimmed clocks as local preview preparation. It follows enabled layers, filmed clips, material textures and finishing overlays, including inputs absent at the playhead. Count distinct input objects by type. A still drawing or model can animate. Occlusion, review visibility and transient file availability do not change the authored dependency graph.
+
+Keep this summary derived and bounded. Share it across placements of the same shot in one schedule. Resolve earlier revisions against their own graphs. The existing frame browser and occurrence links serve the narrower questions of which inputs are present at a point and where else a selected input is used.
+
 ## The editing loop
 
 A person opens an unfamiliar project, finds a shot, sees what makes its picture and follows a layer back to its source. An agent can change that shot through code while the person continues watching a different part of the cut. Both can inspect previous results, try alternatives and publish a specific change. A plain camera recording should be as easy to cut as a composed scene.

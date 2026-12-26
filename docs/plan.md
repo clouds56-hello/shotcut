@@ -4,6 +4,12 @@
 
 An agent can edit a project through code. A person can see the results in the native editor, understand the source and motion of any shot, try an alternative and return to earlier work. Either can work without interrupting the other. The first implementation must exercise genuine editing, persistence and evaluation together.
 
+## Inspect the picture inputs of a cut
+
+Open Shots in a project with many internal cameras. Reach sequence order directly, keep repeated placements and distinguish the cut count from all shot definitions. See which shots need video, image sequences, or only still art, titles and models. Find the actual input IDs in code, enter a picture, inspect its placed components and return to the same cut and filter. Never infer editorial quality from the file type.
+
+Test a filmed clip on a model, a hidden layer, an input outside a trim, a held input, a panorama, and an image sequence used only as a finishing overlay. Count repeated IDs once within a shot. A camera change must not rewrite the source counts. Check edits and earlier revisions, narrow and wide native views, the reference side and a long sequence. Missing files must leave the structural summary available. A traversal limit must never turn a video into a still-only result or prevent opening the film. Navigation must leave the working copy and history unchanged.
+
 ## First end-to-end workflow
 
 Use generated, redistributable inputs. Build the example through the public editing interface. Repeat the integration checks with disposable projects that reference real media locally.

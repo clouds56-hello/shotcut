@@ -365,6 +365,10 @@ pub enum Request {
     id: Id,
     revision: Option<Uuid>,
   },
+  PictureInputs {
+    id: Id,
+    revision: Option<Uuid>,
+  },
   Cuts {
     sequence: Id,
     revision: Option<Uuid>,
@@ -956,6 +960,17 @@ impl Session {
       ),
       FrameMember { id, at, revision } => value(self.snapshot(revision)?.render_member(&id, at)?),
       Occurrences { id, revision } => value(self.snapshot(revision)?.input_occurrences(&id)?),
+      PictureInputs { id, revision } => {
+        let (from, project) = self.versioned(revision)?;
+        let inputs = project.picture_inputs(&id)?;
+        let counts = review_core::PictureCounts::from_inputs(&inputs);
+        let mut items = Vec::with_capacity(inputs.len());
+        for (input, kind) in inputs {
+          let entry = project.get(&input)?;
+          items.push(json!({"id":input,"name":entry.name,"kind":kind}));
+        }
+        Ok(json!({"from":from,"id":id,"counts":counts,"items":items}))
+      }
       Cuts { sequence, revision } => value(self.snapshot(revision)?.cuts(&sequence)?),
       DescribeShots {
         sequence,

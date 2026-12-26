@@ -42,11 +42,22 @@ fn page_an_order_by_camera_across_two_versions_without_reading_media() -> Result
   assert_eq!(first["count"], 3);
   assert_eq!(
     first["counts"],
-    json!({"scene_3d":0,"multiple_z":0,"perspective":2,"lens":0})
+    json!({"scene_3d":0,"multiple_z":0,"perspective":2,"lens":0,"video":0,"frames":0,"artwork":3})
   );
   assert_eq!(first["total"], 2);
   assert_eq!(first["items"][0]["placement"], "start");
   assert_eq!(first["items"][0]["source"], "art");
+  let summary = read(json!({"op":"picture_inputs","id":"photo"}))?;
+  assert_eq!(first["items"][0]["setup"]["inputs"], summary["counts"]);
+  assert_eq!(
+    summary["items"],
+    json!([{"id":"art","name":"Card","kind":"image"}])
+  );
+  assert_eq!(summary["from"], first["from"]);
+  let art = read(
+    json!({"op":"describe_shots","sequence":"film","feature":"artwork","revision":saved["base"]}),
+  )?;
+  assert_eq!(art["total"], 3);
   op["offset"] = first["next"].clone();
   let last = read(op.clone())?;
   assert_eq!(last["items"][0]["number"], 3);
@@ -60,5 +71,17 @@ fn page_an_order_by_camera_across_two_versions_without_reading_media() -> Result
   op["limit"] = json!(0);
   assert!(read(op).is_err());
   assert_eq!(initial, bytes()?);
+  let status = read(json!({"op":"status"}))?;
+  read(json!({"op":"apply","token":status["token"],"edits":[
+    {"op":"replace","id":"art","object":{"kind":"media","path":"missing.mp4",
+      "media":{"kind":"video","size":size,"duration":duration,"has_audio":false}}}
+  ]}))?;
+  let now = read(json!({"op":"describe_shots","sequence":"film","feature":"video"}))?;
+  assert_eq!(now["total"], 3);
+  assert_eq!(now["counts"]["artwork"], 0);
+  assert_eq!(now["items"][2]["setup"]["inputs"]["video"], 1);
+  let old = read(json!({"op":"picture_inputs","id":"photo","revision":saved["base"]}))?;
+  assert_eq!(old["items"], summary["items"]);
+  assert_eq!(old["counts"], summary["counts"]);
   Ok(())
 }

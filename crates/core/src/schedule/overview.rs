@@ -1,6 +1,6 @@
-//! Direct inputs and camera controls of the placements in one sequence.
+//! Picture inputs and camera controls of the placements in one sequence.
 //! The reader can filter long cuts without evaluating a single picture.
-use crate::{Cut, Error, Id, Project, Projection, Stage};
+use crate::{Cut, Error, Id, Project, Projection, SourceType, Stage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -12,14 +12,20 @@ pub enum ShotFeature {
   MultipleZ,
   Perspective,
   Lens,
+  Video,
+  Frames,
+  Artwork,
 }
 
 impl ShotFeature {
-  pub const ALL: [Self; 4] = [
+  pub const ALL: [Self; 7] = [
     Self::Scene3D,
     Self::MultipleZ,
     Self::Perspective,
     Self::Lens,
+    Self::Video,
+    Self::Frames,
+    Self::Artwork,
   ];
 
   pub fn matches(self, setup: &ShotSetup) -> bool {
@@ -28,6 +34,9 @@ impl ShotFeature {
       Self::MultipleZ => setup.scene.is_some_and(|s| s.z_levels > 1),
       Self::Perspective => setup.perspective,
       Self::Lens => setup.lens,
+      Self::Video => setup.inputs.is_some_and(|inputs| inputs.video > 0),
+      Self::Frames => setup.inputs.is_some_and(|inputs| inputs.frames > 0),
+      Self::Artwork => setup.inputs.is_some_and(PictureCounts::artwork_only),
     }
   }
 }
@@ -56,6 +65,37 @@ impl SceneLayout {
   }
 }
 
+/// Type counts are per distinct asset ID across the entire shot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PictureCounts {
+  pub video: usize,
+  pub frames: usize,
+  pub images: usize,
+  pub models: usize,
+  pub titles: usize,
+}
+
+impl PictureCounts {
+  pub fn from_inputs(inputs: &BTreeMap<Id, SourceType>) -> Self {
+    let mut counts = Self::default();
+    for kind in inputs.values() {
+      match kind {
+        SourceType::Video => counts.video += 1,
+        SourceType::Frames => counts.frames += 1,
+        SourceType::Image => counts.images += 1,
+        SourceType::Geometry => counts.models += 1,
+        SourceType::Title => counts.titles += 1,
+        _ => {}
+      }
+    }
+    counts
+  }
+
+  pub fn artwork_only(self) -> bool {
+    self.video == 0 && self.frames == 0 && self.images + self.models + self.titles > 0
+  }
+}
+
 /// A lens is configured even when its entrance pupil is closed. These
 /// settings alone make no prediction about the appearance of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -63,6 +103,8 @@ pub struct ShotSetup {
   pub scene: Option<SceneLayout>,
   pub perspective: bool,
   pub lens: bool,
+  /// Absent when the bounded traversal cannot resolve the full selection.
+  pub inputs: Option<PictureCounts>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -109,6 +151,7 @@ impl ShotOverview {
 
   pub(super) fn compile(project: &Project, cuts: &[Cut]) -> Result<Self, Error> {
     let mut scenes = BTreeMap::new();
+    let mut inputs = BTreeMap::new();
     let mut view = Self {
       setups: Vec::with_capacity(cuts.len()),
       ..Default::default()
@@ -129,6 +172,14 @@ impl ShotOverview {
         scene,
         perspective: matches!(shot.camera.projection, Projection::Perspective { .. }),
         lens: shot.camera.lens.is_some(),
+        // A large nested graph must remain editable even if it exceeds
+        // the input walk budget. Never report a partial set as complete.
+        inputs: *inputs.entry(&cut.shot).or_insert_with(|| {
+          project
+            .picture_inputs(&cut.shot)
+            .ok()
+            .map(|v| PictureCounts::from_inputs(&v))
+        }),
       };
       for feature in ShotFeature::ALL {
         if feature.matches(&setup) {

@@ -1,9 +1,11 @@
 //! Map a selected clip or shot to its camera-original intervals. This
 //! deliberately walks production clocks, independent of the playhead,
 //! output frame rate, preview visibility and the state of other edits.
-use crate::{Error, Id, Layer, MediaKind, Object, Project, Span, Time, TimeMap, invalid};
+use crate::{
+  Error, Id, Layer, MediaKind, Object, Project, SourceType, Span, Time, TimeMap, invalid,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Most source intervals are half-open. A speed curve that ends by
 /// holding a frame also reaches the right limit. A fully held interval
@@ -144,10 +146,11 @@ impl Project {
   }
 }
 
-struct Walk<'a> {
+struct Walk<'a, F> {
   project: &'a Project,
   remaining: usize,
-  inputs: BTreeMap<Id, Vec<SampleWindow>>,
+  expanded: BTreeSet<(Id, SampleWindow)>,
+  visit: F,
 }
 
 impl Project {
@@ -155,6 +158,42 @@ impl Project {
   /// and moving video textures. An untrimmed recording or whole
   /// sequence is not a selection.
   pub fn video_windows(&self, selection: &Id) -> Result<BTreeMap<Id, Vec<SampleWindow>>, Error> {
+    let mut inputs = BTreeMap::<Id, Vec<SampleWindow>>::new();
+    self.walk_inputs(selection, |id, object, window| {
+      if let Object::Media(m) = object
+        && matches!(m.media, MediaKind::Video { .. })
+      {
+        inputs.entry(id.clone()).or_default().push(window);
+      }
+    })?;
+    for windows in inputs.values_mut() {
+      SampleWindow::merge(windows);
+    }
+    Ok(inputs)
+  }
+
+  /// Distinct picture inputs anywhere in the selected time range. A video
+  /// held on one frame still depends on the original recording.
+  pub fn picture_inputs(&self, selection: &Id) -> Result<BTreeMap<Id, SourceType>, Error> {
+    let mut inputs = BTreeMap::new();
+    self.walk_inputs(selection, |id, object, _| {
+      if matches!(
+        object,
+        Object::Media(_) | Object::Geometry(_) | Object::Title(_)
+      ) {
+        inputs
+          .entry(id.clone())
+          .or_insert_with(|| SourceType::of(object));
+      }
+    })?;
+    Ok(inputs)
+  }
+
+  fn walk_inputs(
+    &self,
+    selection: &Id,
+    visit: impl FnMut(&Id, &Object, SampleWindow),
+  ) -> Result<(), Error> {
     let end = match &self.get(selection)?.object {
       Object::Clip(c) => c.span.duration,
       Object::Shot(s) => s.duration,
@@ -163,7 +202,8 @@ impl Project {
     let mut walk = Walk {
       project: self,
       remaining: 65_536,
-      inputs: Default::default(),
+      expanded: BTreeSet::new(),
+      visit,
     };
     walk.trace(
       selection,
@@ -172,15 +212,11 @@ impl Project {
         end,
         includes_end: false,
       },
-    )?;
-    for windows in walk.inputs.values_mut() {
-      SampleWindow::merge(windows);
-    }
-    Ok(walk.inputs)
+    )
   }
 }
 
-impl Walk<'_> {
+impl<F: FnMut(&Id, &Object, SampleWindow)> Walk<'_, F> {
   fn layer(&mut self, layer: &Layer, window: SampleWindow) -> Result<(), Error> {
     if layer.visible
       && let Some(local) = window.local(layer.span)?
@@ -199,7 +235,13 @@ impl Walk<'_> {
       .remaining
       .checked_sub(1)
       .ok_or_else(|| invalid(id, "too many inputs in this selection"))?;
-    match &self.project.get(id)?.object {
+    let object = &self.project.get(id)?.object;
+    // Both clients collect unions. Repeating a whole subtree at the same
+    // source time adds nothing, but a second trim may reach new layers.
+    if object.stage().is_some() && !self.expanded.insert((id.clone(), window)) {
+      return Ok(());
+    }
+    match object {
       Object::Clip(c) => self.trace(&c.source, window.map(c.span.start, &TimeMap::default())?)?,
       Object::Shot(shot) => {
         // Screen overlays use the shot clock before the camera retime.
@@ -213,10 +255,7 @@ impl Walk<'_> {
           self.layer(layer, window)?;
         }
       }
-      Object::Media(m) if matches!(m.media, MediaKind::Video { .. }) => {
-        self.inputs.entry(id.clone()).or_default().push(window);
-      }
-      _ => {}
+      input => (self.visit)(id, input, window),
     }
     Ok(())
   }

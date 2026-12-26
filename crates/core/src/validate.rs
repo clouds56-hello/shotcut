@@ -51,6 +51,13 @@ impl Project {
       ensure(id, !e.name.trim().is_empty(), "empty object name")?;
       self.visit(id, &mut vec![], &mut depths)?;
     }
+    // The overview samples shot and layer clocks. Validate those clocks
+    // before building schedules, even for a film loaded from disk.
+    for (id, e) in self.entries() {
+      if !matches!(e.object, Object::Sequence(_)) {
+        self.validate_object(id, &e.object)?;
+      }
+    }
     let mut schedules = BTreeMap::new();
     for (id, entry) in self.entries() {
       if let Object::Sequence(s) = &entry.object {
@@ -61,7 +68,9 @@ impl Project {
     let mut rigs = BTreeMap::new();
     let mut bounds = BTreeMap::new();
     for (id, e) in self.entries() {
-      self.validate_object(id, &e.object)?;
+      if matches!(e.object, Object::Sequence(_)) {
+        self.validate_object(id, &e.object)?;
+      }
       if let Object::Geometry(g) = &e.object {
         bounds.insert(id.clone(), g.bounds());
       }

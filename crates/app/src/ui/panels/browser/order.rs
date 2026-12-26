@@ -5,6 +5,45 @@ use super::*;
 use crate::library::CARD_HEIGHT;
 
 impl Review {
+  pub(super) fn sequence_order_link(&self, width: f32, cx: &mut Context<Self>) -> Option<Div> {
+    let side = ShotSide::primary(&self.model);
+    let list = ShotList::open(&self.model, side)?;
+    let count = list.cuts.len();
+    let label = if self.model.shared_timeline() {
+      format!("{} · Shot order", side.named())
+    } else {
+      "Shot order".to_owned()
+    };
+    let hint = format!(
+      "Show {} in sequence order, including repeated shots\nThe library below lists all shot definitions and internal cameras.",
+      count_label(count, "placement")
+    );
+    let tint = if side == ShotSide::A { BLUE } else { MINT };
+    let link = clickable("library-shot-order", hint)
+      .w_full()
+      .h(px(30.))
+      .px(px(8.))
+      .gap(px(5.))
+      .bg(rgb(RAISED))
+      .hover(|s| s.bg(rgb(HOVER)))
+      .when(width >= 185., |s| s.child(Icon::Shot.draw(tint, 14.)))
+      .child(strong(label, tint, 11.))
+      .child(space())
+      .child(mono(count.to_string(), tint, 11.).flex_none())
+      .child(Icon::Arrow.draw(tint, 13.))
+      .on_click(cx.listener(move |v, _, w, c| {
+        v.apply(
+          Action::ShotOrder {
+            open: true,
+            side: Some(side),
+          },
+          w,
+          c,
+        )
+      }));
+    Some(self.trace_control("library-shot-order", div().flex_none().child(link)))
+  }
+
   pub(in crate::ui) fn order_track(
     &self,
     side: ShotSide,
@@ -300,7 +339,11 @@ impl Review {
       reference,
       ..Tile::live(list.sequence.clone(), Some(item.at))
     };
-    let picture = self.detail_tile(tile, w, w * 9. / 16.);
+    let picture = div()
+      .relative()
+      .flex_none()
+      .child(self.detail_tile(tile, w, w * 9. / 16.))
+      .children(features::input_chip(item.setup));
     let zoom = item
       .zoom
       .map(camera::zoom_label)
