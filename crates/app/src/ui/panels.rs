@@ -338,6 +338,11 @@ impl VisibleThumbnails {
   }
 
   #[cfg(feature = "visual-tests")]
+  pub fn center(&self, key: &str) -> Option<[f32; 2]> {
+    self.links.borrow().get(key).copied()
+  }
+
+  #[cfg(feature = "visual-tests")]
   fn tracked_label(&self, key: String, label: Div) -> Div {
     let links = self.links.clone();
     label.on_children_prepainted(move |children, w, _| {

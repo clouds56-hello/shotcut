@@ -417,8 +417,13 @@ impl Review {
                   | Action::KeyTest { .. }
               )
             {
-              let answer =
-                control::test_input(&command.action, window, cx).map(control::Reply::Data);
+              let answer = control::test_input(&command.action, window, cx, |app, key| {
+                view
+                  .read_with(app, |v, _| v.inspector_thumbnails.center(key))
+                  .ok()
+                  .flatten()
+              })
+              .map(control::Reply::Data);
               let _ = command.reply.send(answer);
               continue;
             }

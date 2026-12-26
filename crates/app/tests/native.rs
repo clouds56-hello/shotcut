@@ -138,10 +138,10 @@ impl Hidden {
     self.click_control(key)
   }
   fn press_control(&self, key: &str) -> Result<()> {
-    let v = self
+    self
       .wait(|v| v["inspector_rows"]["links"][key].is_array())
       .with_context(|| format!("Missing visible control {key}"))?;
-    self.send(json!({"op":"pointer_test","from":v["inspector_rows"]["links"][key]}))?;
+    self.send(json!({"op":"pointer_test","from":key}))?;
     Ok(())
   }
   fn click_control(&self, key: &str) -> Result<Value> {

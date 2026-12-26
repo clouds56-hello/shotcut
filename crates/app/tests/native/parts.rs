@@ -755,6 +755,12 @@ fn read_a_placed_pose_before_entry_and_after_exit_without_moving_the_cut() -> Re
   let before = documents(&project)?;
   app.send(seek(1, 1))?;
   let selected = app.click_control("pose-visits-late")?;
+  assert_eq!(selected["expanded_layer"], json!(["visits", "late"]));
+  assert!(
+    app
+      .send(json!({"op":"pointer_test","from":"missing-target"}))
+      .is_err()
+  );
   assert_eq!(selected["layer_browser"]["tree"], true);
   let read = |t: u64, name: &str, target: Time| -> Result<Value> {
     app.send(seek(t, 4))?;

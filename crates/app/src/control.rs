@@ -28,6 +28,14 @@ pub enum PointerPhase {
   Up,
 }
 
+#[cfg(feature = "visual-tests")]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum PointerOrigin {
+  Point([f32; 2]),
+  Control(String),
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenWorking {
@@ -436,7 +444,7 @@ pub enum Action {
     double: bool,
     #[serde(default)]
     alt: bool,
-    from: [f32; 2],
+    from: PointerOrigin,
     to: Option<[f32; 2]>,
   },
   #[cfg(feature = "visual-tests")]
@@ -644,7 +652,12 @@ pub fn capture(window: &gpui::Window, path: &Path) -> Result<Value> {
 }
 
 #[cfg(feature = "visual-tests")]
-pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> Result<Value> {
+pub fn test_input(
+  action: &Action,
+  w: &mut gpui::Window,
+  c: &mut gpui::App,
+  control: impl FnOnce(&gpui::App, &str) -> Option<[f32; 2]>,
+) -> Result<Value> {
   use anyhow::{bail, ensure};
   use gpui::{
     KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -673,9 +686,16 @@ pub fn test_input(action: &Action, w: &mut gpui::Window, c: &mut gpui::App) -> R
         ..Default::default()
       };
       let click_count = if *double { 2 } else { 1 };
-      let end = to.as_ref().unwrap_or(from);
+      // The last status reply can describe the frame before a seek. Use
+      // the freshly painted hit boxes for both location and event delivery.
+      let from = match from {
+        PointerOrigin::Point(p) => *p,
+        PointerOrigin::Control(key) => control(c, key)
+          .ok_or_else(|| anyhow::anyhow!("control '{key}' is outside the painted view"))?,
+      };
+      let end = to.as_ref().unwrap_or(&from);
       let locate = |p: &[f32; 2]| point(px(p[0]), px(p[1]));
-      let start = locate(from);
+      let start = locate(&from);
       let finish = locate(end);
       let size = w.viewport_size();
       for p in [start, finish] {
