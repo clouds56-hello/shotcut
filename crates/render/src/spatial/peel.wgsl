@@ -8,6 +8,7 @@ struct Hit {
   @location(1) @interpolate(perspective,sample) normal:vec3<f32>,
   @location(2) @interpolate(perspective,sample) uv:vec2<f32>,
   @location(3) @interpolate(flat) order:u32,
+  @location(4) @interpolate(flat) shift:vec2<f32>,
 }
 
 @vertex fn strip_vertex(
@@ -19,11 +20,11 @@ struct Hit {
 ) -> Hit {
   let r=stage_vertex(pos,normal,uv,pupil);
   let film=vec4<f32>(r.position.xy*strip.xy+strip.zw*r.position.w,r.position.zw);
-  return Hit(film,r.world,r.normal,r.uv,p.primitive.x+index/3u);
+  return Hit(film,r.world,r.normal,r.uv,p.primitive.x+index/3u,r.shift);
 }
 
 fn corner(hit:Hit)->Corner {
-  return Corner(hit.position,hit.world,hit.normal,hit.uv);
+  return Corner(hit.position,hit.world,hit.normal,hit.uv,hit.shift);
 }
 
 fn behind(hit:Hit,coverage_sample:u32)->bool{

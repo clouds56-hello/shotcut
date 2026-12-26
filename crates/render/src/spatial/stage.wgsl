@@ -20,7 +20,8 @@ struct Params {
   // Linear reflectance and a Blinn–Phong exponent, zero for diffuse.
   specular:vec4<f32>,
   lamps:array<Lamp,8>,
-  primitive:vec4<u32>,
+  primitive:vec2<u32>,
+  pixel:vec2<f32>,
 }
 
 @group(0) @binding(3) var chroma:texture_2d<f32>;
@@ -33,6 +34,7 @@ struct Corner {
   @location(0) world:vec3<f32>,
   @location(1) normal:vec3<f32>,
   @location(2) uv:vec2<f32>,
+  @location(3) @interpolate(flat) shift:vec2<f32>,
 }
 
 @vertex fn vertex(
@@ -44,21 +46,34 @@ struct Corner {
   return stage_vertex(pos,normal,uv,sample_index);
 }
 
+// One sample per 4x4 cell and per 1/16 interval along each axis.
+// Pair the cells with the two pupil rings in a fixed, non-angular order
+// so defocus cannot systematically cancel a pixel offset on one axis.
+const footprint=array<vec2<f32>,16>(
+  vec2(15.,-5.), vec2(5.,7.), vec2(1.,13.), vec2(-1.,-3.),
+  vec2(11.,-11.), vec2(-11.,-7.), vec2(-15.,9.), vec2(-13.,1.),
+  vec2(-5.,-9.), vec2(-9.,-15.), vec2(-3.,5.), vec2(13.,3.),
+  vec2(-7.,11.), vec2(3.,-13.), vec2(7.,-1.), vec2(9.,15.)
+);
+
 fn stage_vertex(pos:vec3<f32>,normal:vec3<f32>,uv:vec2<f32>,sample_index:u32)->Corner{
   let model=vec4<f32>(pos,1.);
   var film=p.clip*model;
+  var shift=vec2<f32>(0.);
   // Sixteen stratified pupil positions. Opposite samples cancel residual
   // parallax. No frame-dependent noise changes on pause or during seeking.
   if (p.lens.w>0.) {
     let angle=6.28318531*(f32(sample_index%8u)+0.5*f32(sample_index/8u))/8.;
     let radius=select(0.5,0.8660254,sample_index>=8u);
     let offset=radius*vec2<f32>(cos(angle),sin(angle))*p.lens.xy;
-    film=vec4<f32>(film.xy+offset*(film.w-p.lens.z),film.zw);
+    // Pupil displacement vanishes at focus. The pixel area stays finite.
+    shift=footprint[sample_index]/32.;
+    film=vec4<f32>(film.xy+offset*(film.w-p.lens.z)+shift*p.pixel*film.w,film.zw);
   }
   let q=uv-0.5;
   let st=vec2<f32>(dot(p.orientation.xy,q),dot(p.orientation.zw,q))+0.5;
   let n=normalize((p.normals*vec4<f32>(normal,0.)).xyz);
-  return Corner(film,(p.world*model).xyz,n,st);
+  return Corner(film,(p.world*model).xyz,n,st,shift);
 }
 
 fn light(in:Corner,tex:vec4<f32>) -> vec3<f32> {
@@ -104,8 +119,20 @@ fn shade(in:Corner, opaque:bool, front:bool) -> vec4<f32>{
 }
 
 fn surface(in:Corner, front:bool)->vec4<f32>{
+  var uv=in.uv;
+  if (p.lens.w>0.) {
+    // Like MSAA, retain the pixel-center texture lookup for coverage
+    // samples. Bilinear filtering already reconstructs magnified texels.
+    // At higher densities keep subpixel UVs along each minified axis.
+    let size=vec2<f32>(textureDimensions(image));
+    let dx=dpdx(in.uv);
+    let dy=dpdy(in.uv);
+    let span=vec2(length(dx*size),length(dy*size));
+    let center=in.shift*(1.-smoothstep(vec2(1.),vec2(2.),span));
+    uv+=dx*center.x-dy*center.y;
+  }
   if (select(p.flags.w>0.,p.flags.w<0.,front)) { discard; }
-  let tex=read_input(in.uv,p.flags.x);
+  let tex=read_input(uv,p.flags.x);
   let alpha=tex.a*p.tint.a;
   if(alpha<=0.){discard;}
   return vec4<f32>(light(in,tex)*p.tint.a,alpha);

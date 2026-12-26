@@ -96,7 +96,9 @@ A scene has no taking camera. Both kinds share a stage with a size, duration, ti
 
 Geometry is an independent reusable asset with positions, UV coordinates and triangles, or a built-in solid. A layer places an instance of the asset and supplies material and an optional visual texture. A reference to a rendered file from a 3D package stays an ordinary image or timed video. Reconnecting a folder rebinds the shared input. The editor can move, light and film a mesh. It cannot recover the original geometry or lights from an already rendered picture.
 
-The camera's reference point is in scene units. At zero angles the camera looks down negative Z. Positive X goes right and Y goes down. Yaw and pitch orbit the reference point, roll turns the gate. Each perspective vertex keeps its own homogeneous W through rasterization. Use per-sample depth tests for solid surfaces and preserve coverage for cutouts. Spatial focus moves the eye around the entrance pupil while keeping the designated plane fixed. An external observer uses an independent projection and shows the taking camera, beam, focus and selected subject without changing authored state.
+The camera's reference point is in scene units. At zero angles the camera looks down negative Z. Positive X goes right and Y goes down. Yaw and pitch orbit the reference point, roll turns the gate. Each perspective vertex keeps its own homogeneous W through rasterization. Use per-sample depth tests for solid surfaces and preserve coverage for cutouts.
+
+Spatial focus moves the eye around the entrance pupil while keeping the designated plane fixed. Each of the sixteen pupil positions also samples a fixed, distinct location within the output pixel. This preserves coverage for thin geometry at focus, including across transparent layers, without changing the sample pattern on a seek. An external observer uses an independent projection and shows the taking camera, beam, focus and selected subject without changing authored state.
 
 ### Identify a drawing in context
 

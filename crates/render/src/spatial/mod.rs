@@ -39,7 +39,8 @@ struct Params {
   eye: [f32; 4],
   specular: [f32; 4],
   lamps: [Lamp; MAX_LIGHTS],
-  primitive: [u32; 4],
+  primitive: [u32; 2],
+  pixel: [f32; 2],
 }
 
 struct Item {
@@ -321,7 +322,7 @@ impl Spatial {
     gpu: &Gpu,
     s: &Surface,
     input: Option<&Input>,
-    lens: [f32; 4],
+    scene: &StagePass,
     primitive: u32,
   ) -> Result<Item> {
     ensure!(s.lighting.lights.len() <= MAX_LIGHTS, "too many lights");
@@ -346,14 +347,15 @@ impl Spatial {
           review_core::Faces::Back => -1.,
         },
       ],
-      lens,
+      lens: scene.lens,
       ambient: [r, g, b, 0.],
       eye: s.eye,
       specular: s.specular.map_or([0.; 4], |v| {
         let [r, g, b] = v.color;
         [r, g, b, v.exponent]
       }),
-      primitive: [primitive, s.slot, 0, 0],
+      primitive: [primitive, s.slot],
+      pixel: [2. / scene.size.width as f32, 2. / scene.size.height as f32],
       lamps: [Lamp {
         source: [0.; 4],
         energy: [0.; 4],
@@ -481,8 +483,8 @@ impl Spatial {
     let target = outputs.color;
     let lens = scene.lens[3] > 0.;
     let samples = if lens { PUPIL_SAMPLES } else { 1 };
-    // Bound MSAA color and depth storage to 128 MiB. Multiple lens
-    // samples share one depth surface and one scratch target.
+    // Bound MSAA color and depth storage to 128 MiB. Lens samples
+    // integrate the pixel footprint directly, sharing one scratch target.
     let pixels = u64::from(scene.size.width) * u64::from(scene.size.height);
     let msaa = if pixels <= 128 * 1024 * 1024 / (4 * 12) && !lens {
       4
@@ -500,13 +502,7 @@ impl Spatial {
     let mut primitive = 1u32;
     let mut items = Vec::with_capacity(scene.surfaces.len());
     for surface in &scene.surfaces {
-      let item = self.item(
-        gpu,
-        surface,
-        surface.input.map(&input),
-        scene.lens,
-        primitive,
-      )?;
+      let item = self.item(gpu, surface, surface.input.map(&input), scene, primitive)?;
       primitive = primitive
         .checked_add(item.shape.triangles())
         .ok_or_else(|| anyhow::anyhow!("too many spatial triangles"))?;

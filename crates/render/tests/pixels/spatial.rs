@@ -288,6 +288,98 @@ fn a_tilted_texture_keeps_perspective_correct_uvs_and_clips_at_the_eye() -> Resu
 }
 
 #[test]
+fn a_focused_wire_keeps_its_coverage_between_pixel_centers() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = studio();
+  p.camera.lens = Some(Lens {
+    aperture: 16.,
+    focus_distance: 400.,
+  });
+  let bar = Transform {
+    width: 0.25,
+    height: 64.,
+    ..Default::default()
+  };
+  layers(&mut p).push(object("wire", Geometry::Panel, bar, [0., 0., 1.]));
+  for vertical in [true, false] {
+    for step in 0..=16 {
+      let t = &mut layers(&mut p)[0].transform;
+      let d = f64::from(step) / 16.;
+      if vertical {
+        t.x = d;
+      } else {
+        t.x = 0.;
+        t.y = d;
+        t.rotation = 90.;
+      }
+      let output = r.render(&p, p.size, &mut colors)?;
+      assert_eq!(output.passes, 32);
+      let frame = r.capture(&output)?;
+      let mut total = 0;
+      for i in -1..=1 {
+        let (x, y) = if vertical { (i, 0) } else { (0, i) };
+        let alpha = frame.pixel((160 + x) as u32, (90 + y) as u32)[3];
+        total += u32::from(alpha);
+      }
+      assert!(
+        total.abs_diff(64) <= 2,
+        "vertical {vertical}, offset {d}: {total}"
+      );
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn thin_diagonals_keep_coverage_through_translucent_intersections() -> Result<()> {
+  let mut r = Renderer::new()?;
+  let mut p = studio();
+  p.camera.lens = Some(Lens {
+    aperture: 12.,
+    focus_distance: 400.,
+  });
+  let bar = Transform {
+    width: 0.25,
+    height: 72.,
+    ..Default::default()
+  };
+  let glass = Transform {
+    width: 90.,
+    yaw: -20.,
+    ..bar
+  };
+  layers(&mut p).extend([
+    object("wire", Geometry::Panel, bar, [0., 0., 1.]),
+    object("glass", Geometry::Panel, glass, [1., 0., 0.]),
+  ]);
+  layers(&mut p)[0].opacity = 0.75;
+  layers(&mut p)[1].opacity = 0.5;
+  for angle in [-45., 45.] {
+    for step in 0..16 {
+      let t = &mut layers(&mut p)[0].transform;
+      t.rotation = angle;
+      t.x = f64::from(step) / 16.;
+      let output = r.render(&p, p.size, &mut colors)?;
+      assert_eq!(output.passes, 16 * 6);
+      let frame = r.capture(&output)?;
+      // A quarter-pixel bar crosses sqrt(2)/4 pixels on this row.
+      // Subtract the constant glass coverage, allowing two sample hits
+      // of variation as the bar moves across the sample lattice.
+      let background = i32::from(frame.pixel(148, 90)[3]);
+      let extra: i32 = (158..=162)
+        .map(|x| i32::from(frame.pixel(x, 90)[3]) - background)
+        .sum();
+      assert!(background.abs_diff(128) <= 1);
+      assert!(
+        extra.abs_diff(34) <= 13,
+        "{angle} degrees, step {step}: {extra}"
+      );
+    }
+  }
+  Ok(())
+}
+
+#[test]
 fn a_single_surface_can_be_in_focus_at_either_end() -> Result<()> {
   let mut p = panel();
   let mut r = Renderer::new()?;
