@@ -72,7 +72,8 @@ Each group is sorted. Discovery only reads the compiled protocol. Operations tha
 | `input_timing` | `id`, `at` and optional `layer` | The active input, local and input time, instantaneous speed and hold interval on this owner |
 | `camera_keys` | shot `id`, optional `revision` | Shot-local camera times, authored times and grouped properties, including terminal keys |
 | `panorama_framing` | shot `id`, `person`, `times`, optional `revision` | [Measure the subject](panorama.md#measure-a-move) in a locked panorama shot at each requested time |
-| `plan_panorama` | shot `id`, `keys`, optional `revision` | [Prepare editable panorama camera keys](panorama.md#plan-an-editable-panorama-camera) from subject positions, angles and holds |
+| `panorama_defaults` | optional `preset`, `correction`, `horizontal_fov`, `zoom`, `gate`, `target_height`, `lead_room` | [Calculate one lens without a viewer or project](panorama.md#resolve-a-lens-without-a-viewer) and read both profiles |
+| `plan_panorama` | shot `id`, `keys`, optional `revision`, `preset`, `correction`, `horizontal_fov`, `target_height`, `lead_room` | [Prepare editable panorama camera keys](panorama.md#plan-an-editable-panorama-camera) from subject positions, angles and holds |
 | `framing_ranges` | `id`, optional `first_frame`, `frames` and `revision` | Find intervals where a recorded guide extends past the authored frame |
 | `shot_framing_at` | `id`, `at` and optional `revision` | Compare the authored and suggested lenses on the same retimed shot input |
 | `camera_suggestion_at` | `id`, `at`, optional `gate` and `revision` | Sample the proposed composition and any subject measurement in clip time |
@@ -1095,7 +1096,7 @@ The first two requests accept an optional `revision`. Regions identify the origi
 
 ## Reframe a panorama
 
-[Inspect, animate and export a dual-fisheye recording](panorama.md) using the normal media, clip and shot operations. A saved `set_panorama_calibration` edit on the source is shared by its trims. A live `look_around` request changes only the monitor. For a manual angle, add `free_look: true` alongside `panorama` in `render_source` to reproduce the [wide inspection](panorama.md#inspect-a-wide-angle). Both the returned `panorama_angles` and the live lens readings include the actual horizontal and vertical fields of view. Keep the default perspective to check a shot before authoring it with `set_camera` and `set_motion`.
+[Inspect, animate and export a dual-fisheye recording](panorama.md) using the normal media, clip and shot operations. `set_panorama_calibration` belongs to the recording and its trims. A live `look_around` request changes only the monitor. The same `projection.correction` applies in a manual camera, a follow, a standalone PNG or the saved shot. Omission selects Auto. Use `set_panorama_correction` inside `apply` to switch one shot while preserving its motion. Read both angles through `panorama_angles` on the displayed lens or in the result of `render_source`.
 
 Use [`set_panorama_readout`](panorama.md#correct-rolling-shutter) on a recording with measured scan timing. Inspect `media.readout` on that source or `content.readout` on the evaluated panorama. Passing `readout: null` restores the single attitude per frame. This edit preserves existing tracking, angular motion and underwater settings.
 

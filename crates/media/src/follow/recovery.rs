@@ -40,6 +40,7 @@ impl Search {
     picture.size = SIZE;
     picture.camera = Camera {
       projection: Projection::Panorama(Panorama {
+        correction: Some(review_core::PanoramaCorrection::Perspective),
         horizon: Horizon::Locked,
         stitch: if water.is_some() {
           Stitch::Water

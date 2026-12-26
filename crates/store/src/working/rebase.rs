@@ -224,7 +224,7 @@ pub(super) fn replay(project: &Project, delta: &[Change], undo: bool) -> Result<
     }
     edits.extend(project.restore(&change.id, to.as_ref()));
   }
-  Ok(project.edit(&edits)?)
+  Ok(project.replay(&edits)?)
 }
 
 pub(super) fn change_base(db: &Connection, id: Uuid, base: &Project, next: &Project) -> Result<()> {

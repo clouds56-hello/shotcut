@@ -59,6 +59,76 @@ fn a_turn_crosses_the_back_seam_on_the_shot_clock_while_the_recording_runs_faste
 }
 
 #[test]
+fn saved_unmarked_lenses_keep_perspective_and_new_requests_use_auto() -> Result<(), Error> {
+  let p = setup();
+  let mut old = serde_json::to_value(&p).unwrap();
+  let lens = &mut old["objects"]["look"]["object"]["camera"]["projection"];
+  assert_eq!(lens["correction"], "auto");
+  lens.as_object_mut().unwrap().remove("correction");
+  lens["horizontal_fov"] = json!(165.);
+  let shot = id("look");
+  let tmp: Project = serde_json::from_value(old.clone()).unwrap();
+  let show = |p: &Project| {
+    p.picture(&shot, Time::ZERO)
+      .unwrap()
+      .panorama_mapping()
+      .unwrap()
+      .compression()
+  };
+  assert_eq!(show(&tmp), 0.);
+  let applied = tmp.edit(&[Edit::SetPanoramaCorrection {
+    id: shot.clone(),
+    correction: PanoramaCorrection::Auto,
+  }])?;
+  assert_eq!(show(&applied), 0.74);
+  assert_eq!(tmp.shot(&shot)?.motion, applied.shot(&shot)?.motion);
+  assert_eq!(tmp.shot(&shot)?.time_map, applied.shot(&shot)?.time_map);
+  let restored = applied.replay(&applied.restore(&shot, Some(tmp.get(&shot)?)))?;
+  assert_eq!(tmp, restored);
+  let old_entry = &mut old["objects"]["look"]["object"];
+  old_entry["camera"] = json!({"roll":12.});
+  let legacy: Project = serde_json::from_value(old).unwrap();
+  assert_eq!(show(&legacy), 0.);
+  let new = legacy.edit(&[Edit::SetCamera {
+    id: shot.clone(),
+    camera: legacy.shot(&shot)?.camera,
+  }])?;
+  assert!(show(&new) > 0.);
+  assert_eq!(
+    new.replay(&new.restore(&shot, Some(legacy.get(&shot)?)))?,
+    legacy
+  );
+  let layer = new.edit(&edits(json!([
+    {"op":"set_camera","id":"look","camera":{"projection":{"kind":"panorama","horizontal_fov":115}}},
+    {"op":"set_panorama_correction","id":"look","correction":{"panini":0.35}}
+  ])))?;
+  assert_eq!(show(&layer), 0.35);
+  let next = layer.edit(&edits(json!([
+    {"op":"set_camera","id":"look","camera":{"projection":{"kind":"panorama","horizontal_fov":140}}}
+  ])))?;
+  assert_eq!(show(&next), 0.74);
+  assert!(
+    next
+      .edit(&[Edit::SetPanoramaCorrection {
+        id: shot.clone(),
+        correction: PanoramaCorrection::Panini(f64::NAN)
+      }])
+      .is_err()
+  );
+  assert!(
+    next
+      .edit(&[Edit::SetPanoramaCorrection {
+        id: id("pair"),
+        correction: PanoramaCorrection::Auto
+      }])
+      .is_err()
+  );
+  let reloaded: Project = serde_json::from_value(serde_json::to_value(&next).unwrap()).unwrap();
+  assert_eq!(reloaded, next);
+  Ok(())
+}
+
+#[test]
 fn spherical_cameras_validate_the_source_and_angular_motion() {
   let project = setup();
   let good=project.edit(&edits(json!([

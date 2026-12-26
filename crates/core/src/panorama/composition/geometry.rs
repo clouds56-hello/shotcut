@@ -1,8 +1,8 @@
-//! Invert the same rectilinear projection that the monitor uses.
+//! Invert the same lens that will rasterize the finished shot.
 //! A bearing goes through a chosen point in the picture. The smoothed
 //! aim of a follow camera does not enter this calculation.
 use super::Projected;
-use crate::{Panorama, Size, TrackedPerson};
+use crate::{Panorama, PanoramaCorrection, Size, TrackedPerson};
 
 #[derive(Clone, Copy)]
 pub(super) struct Lens {
@@ -22,19 +22,38 @@ pub(super) struct Framing {
   pub anchor: [f64; 2],
   pub roll: f64,
   pub gate: Size,
+  pub correction: PanoramaCorrection,
 }
 
 impl Framing {
+  /// A preset is a suggestion. Bound its push-in on distant people
+  /// and pull-out on close passes, reporting the actual achieved size.
+  /// An explicit size request instead uses the exact solver below.
+  pub fn suggested_height(self, height: f64) -> Option<(Lens, Projected)> {
+    let limits = crate::PanoramaZoom::default();
+    let near = self.at_fov(limits.min_fov)?;
+    if near.1.height <= height {
+      return Some(near);
+    }
+    if let Some(result) = self.at_height(height)
+      && result.0.fov <= limits.max_fov
+    {
+      return Some(result);
+    }
+    self.at_fov(limits.max_fov)
+  }
+
   /// Undo the field of view, picture aspect and roll. Pitch rotates
   /// forward and down together until the ray has the measured elevation.
   /// Take the forward solution to avoid flipping over the vertical.
   pub fn at_fov(self, fov: f64) -> Option<(Lens, Projected)> {
     let aspect = f64::from(self.gate.width) / f64::from(self.gate.height);
-    let t = tangent(fov);
+    let mapping = self.correction.at_fov(fov);
+    let t = mapping.half_width();
     let [u, v] = self.anchor;
     let (s, c) = self.roll.to_radians().sin_cos();
-    let x = (2. * u - 1.) * t;
-    let y = (2. * v - 1.) * t / aspect;
+    let ray = mapping.ray([u - 0.5, (v - 0.5) / aspect]);
+    let (x, y) = (ray.y / ray.x, ray.z / ray.x);
     let right = x * c - y * s;
     let down = x * s + y * c;
     let radius = 1_f64.hypot(down);
@@ -55,11 +74,11 @@ impl Framing {
       fov,
     };
     let pose = Panorama::rotation(lens.yaw, lens.pitch, lens.roll).inverse();
-    let [x, y] = Panorama::project(pose, self.person.yaw, self.person.pitch)?;
+    let [x, y] = mapping.project(pose, self.person.yaw, self.person.pitch)?;
     let center = [0.5 + 0.5 * x / t, 0.5 + 0.5 * y * aspect / t];
     let bounds = self
       .person
-      .projected_bounds(pose, aspect)?
+      .bounds_in(aspect, |yaw, pitch| mapping.project(pose, yaw, pitch))?
       .map(|a| 0.5 + 0.5 * a / t);
     Some((
       lens,
@@ -150,6 +169,7 @@ mod tests {
       ] {
         for (pitch, roll) in [(-22., -29.), (8., -9.), (63., 33.), (-52., -28.), (12., 0.)] {
           let framing = Framing {
+            correction: PanoramaCorrection::Perspective,
             gate: Size { width, height },
             anchor,
             roll,

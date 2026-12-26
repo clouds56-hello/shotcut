@@ -48,6 +48,20 @@ fn zoom(pass: &PanoramaTracking, cam: Camera, ms: u64) -> f64 {
   pass.camera_at(cam, Time::millis(ms)).unwrap().zoom
 }
 
+// A tiny person at the center is an independent scale reference. For
+// perspective this ratio equals camera.zoom. A nonlinear lens must
+// bound the visible movement rather than the underlying tangent.
+fn visible_zoom(cam: Camera) -> f64 {
+  let scale = |camera: Camera| {
+    let map = camera.panorama_mapping().unwrap();
+    let p = map
+      .project(Panorama::rotation(0., 0., 0.), 0., -1.)
+      .unwrap();
+    p[1] / map.half_width()
+  };
+  scale(cam) / scale(Camera { zoom: 1., ..cam })
+}
+
 fn near(a: f64, b: f64) {
   assert!((a - b).abs() < 1e-8, "{a} != {b}");
 }
@@ -58,6 +72,27 @@ fn quicker(cam: Camera) -> Camera {
     response: ZoomResponse::Quick,
     ..config
   }))
+}
+
+#[test]
+fn a_subject_keeps_the_requested_height_when_the_lens_changes_projection() {
+  let pass = tracked(10, |_, body| body.height = 18.);
+  let configs = [
+    PanoramaCorrection::Auto,
+    PanoramaCorrection::Perspective,
+    PanoramaCorrection::Panini(0.58),
+    PanoramaCorrection::Auto,
+  ];
+  let mut zooms = vec![];
+  for correction in configs {
+    let cam = camera(PanoramaFollow::Person(1)).with_correction(correction);
+    let resolved = pass.camera_at(cam, Time::ZERO).unwrap();
+    near(screen_height(resolved, pass.frames[0].people[0]), 0.225);
+    zooms.push(resolved.zoom);
+  }
+  assert_ne!(zooms[0], zooms[1]);
+  assert_ne!(zooms[1], zooms[2]);
+  assert_eq!(zooms[0], zooms[3]);
 }
 
 #[test]
@@ -80,12 +115,18 @@ fn a_quick_response_requires_an_explicit_lens_choice() {
 
 #[test]
 fn a_quick_lens_follows_a_close_pass_with_one_pull_and_one_push() {
+  for rule in [PanoramaCorrection::Perspective, PanoramaCorrection::Auto] {
+    close_pass(rule);
+  }
+}
+
+fn close_pass(rule: PanoramaCorrection) {
   let pass = tracked(91, |i, body| {
     let u = (1. - (i as f64 - 45.).abs() / 20.).max(0.);
     body.height = 7. * (1.28 * u).exp();
     body.width = 0.4 * body.height;
   });
-  let smooth = camera(PanoramaFollow::Person(1));
+  let smooth = camera(PanoramaFollow::Person(1)).with_correction(rule);
   let quick = quicker(smooth);
   let errors = |cam| {
     let mut in_band = 0;
@@ -125,7 +166,14 @@ fn a_quick_lens_follows_a_close_pass_with_one_pull_and_one_push() {
   assert!((252..=288).contains(&turn), "{turn}");
   assert!(z[..=turn].windows(2).all(|a| a[0] >= a[1] - 1e-8));
   assert!(z[turn..].windows(2).all(|a| a[0] <= a[1] + 1e-8));
-  assert!(z.windows(2).all(|a| (a[1] / a[0]).ln().abs() < 0.015));
+  let scale: Vec<_> = z
+    .iter()
+    .map(|&zoom| visible_zoom(Camera { zoom, ..quick }))
+    .collect();
+  assert!(scale.windows(2).all(|a| (a[1] / a[0]).ln().abs() < 0.015));
+  if rule == PanoramaCorrection::Perspective {
+    assert!(z.windows(2).all(|a| (a[1] / a[0]).ln().abs() < 0.015));
+  }
   for i in (0..z.len()).rev() {
     near(
       z[i],
@@ -168,7 +216,9 @@ fn projected_height_drives_the_actual_gate_across_the_seam() {
     max_fov: 140.,
     ..Default::default()
   };
-  let cam = camera(PanoramaFollow::Person(1)).with_auto_zoom(Some(cfg));
+  let cam = camera(PanoramaFollow::Person(1))
+    .with_auto_zoom(Some(cfg))
+    .with_correction(PanoramaCorrection::Perspective);
   let focal = (48_f64.to_radians()).tan();
   for (width, height) in [(1920, 1080), (320, 180), (1080, 1920), (720, 720)] {
     let gate = Size { width, height };
@@ -190,8 +240,8 @@ fn projected_height_drives_the_actual_gate_across_the_seam() {
 
 fn screen_height(cam: Camera, body: TrackedPerson) -> f64 {
   let (w, h) = (body.width.to_radians() / 2., body.height.to_radians() / 2.);
-  let field = cam.panorama().unwrap().fov_at(cam.zoom).to_radians();
-  h.tan() / w.cos() * (16. / 9.) / (field / 2.).tan()
+  let map = cam.panorama_mapping().unwrap();
+  h.tan() / (w.cos() + map.compression()) * (16. / 9.) / map.half_width()
 }
 
 #[test]
@@ -255,6 +305,12 @@ fn a_single_bad_scale_estimate_cannot_drive_a_long_push_and_pull() {
 
 #[test]
 fn sustained_distance_changes_ease_both_ways_without_jumps() {
+  for rule in [PanoramaCorrection::Perspective, PanoramaCorrection::Auto] {
+    change_distance(rule);
+  }
+}
+
+fn change_distance(rule: PanoramaCorrection) {
   let pass = tracked(151, |i, p| {
     p.height = match i {
       0..=20 | 131.. => 25.,
@@ -263,7 +319,7 @@ fn sustained_distance_changes_ease_both_ways_without_jumps() {
       _ => 4. + (i as f64 - 95.) * 0.6,
     }
   });
-  let cam = camera(PanoramaFollow::Ahead);
+  let cam = camera(PanoramaFollow::Ahead).with_correction(rule);
   let limits = cam.panorama().unwrap().auto_zoom.unwrap();
   let z: Vec<_> = (0..=900)
     .map(|i| pass.camera_at(cam, Time::new(i, 30).unwrap()).unwrap().zoom)
@@ -280,7 +336,14 @@ fn sustained_distance_changes_ease_both_ways_without_jumps() {
     let fov = p.panorama().unwrap().fov_at(z[i]);
     assert!((limits.min_fov - 1e-7..=limits.max_fov + 1e-7).contains(&fov));
     if i > 0 {
-      assert!((z[i] / z[i - 1]).ln().abs() < 0.0075);
+      let previous = visible_zoom(Camera {
+        zoom: z[i - 1],
+        ..cam
+      });
+      assert!((visible_zoom(p) / previous).ln().abs() < 0.0075);
+      if rule == PanoramaCorrection::Perspective {
+        assert!((z[i] / z[i - 1]).ln().abs() < 0.0075);
+      }
     }
   }
 }
@@ -301,13 +364,19 @@ fn missed_leaders_do_not_cause_an_unnecessary_pullback() {
 
 #[test]
 fn a_long_empty_run_widens_then_prepares_for_the_next_skier() {
+  for rule in [PanoramaCorrection::Perspective, PanoramaCorrection::Auto] {
+    empty_run(rule);
+  }
+}
+
+fn empty_run(rule: PanoramaCorrection) {
   let pass = tracked(220, |i, p| {
     p.height = 5.;
     p.visible = !(50..=159).contains(&i);
   });
-  let cam = camera(PanoramaFollow::Ahead);
+  let cam = camera(PanoramaFollow::Ahead).with_correction(rule);
   let baseline = zoom(&pass, cam, 8000);
-  let open = zoom(&pass, cam, 21000);
+  let open = visible_zoom(pass.camera_at(cam, Time::seconds(21)).unwrap());
   assert!((1.0..1.15).contains(&open), "{open}");
   assert!(zoom(&pass, cam, 32000) > 0.9 * baseline);
   let sampled: Vec<_> = (0..44000)

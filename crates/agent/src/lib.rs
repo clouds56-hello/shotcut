@@ -22,6 +22,7 @@ mod imports;
 pub mod operations;
 pub use imports::{ImportPhase, ImportReport, ImportTask};
 mod media;
+mod panorama;
 mod proxies;
 pub use proxies::{
   InterruptedJob, LocalProxies, ProxyCoverage, ProxyPiece, ProxyPlan, ProxyProgress, ProxyRemoval,
@@ -300,9 +301,27 @@ pub enum Request {
     times: Vec<Time>,
     revision: Option<Uuid>,
   },
+  PanoramaDefaults {
+    #[serde(default)]
+    preset: review_core::PanoramaPreset,
+    #[serde(default)]
+    correction: review_core::PanoramaCorrection,
+    horizontal_fov: Option<f64>,
+    target_height: Option<f64>,
+    lead_room: Option<f64>,
+    zoom: Option<f64>,
+    gate: Option<review_core::Size>,
+  },
   PlanPanorama {
     id: Id,
     keys: Vec<review_core::PanoramaKey>,
+    #[serde(default)]
+    preset: review_core::PanoramaPreset,
+    #[serde(default)]
+    correction: review_core::PanoramaCorrection,
+    horizontal_fov: Option<f64>,
+    target_height: Option<f64>,
+    lead_room: Option<f64>,
     revision: Option<Uuid>,
   },
   ShotFramingAt {
@@ -839,8 +858,36 @@ impl Session {
           .snapshot(revision)?
           .panorama_framing(&id, person, &times)?,
       ),
-      PlanPanorama { id, keys, revision } => {
-        value(self.snapshot(revision)?.plan_panorama(&id, &keys)?)
+      PanoramaDefaults {
+        preset,
+        correction,
+        horizontal_fov,
+        target_height,
+        lead_room,
+        zoom,
+        gate,
+      } => {
+        let profile =
+          panorama::profile(preset, correction, horizontal_fov, target_height, lead_room)?;
+        panorama::defaults(profile, zoom, gate)
+      }
+      PlanPanorama {
+        id,
+        keys,
+        revision,
+        preset,
+        correction,
+        horizontal_fov,
+        target_height,
+        lead_room,
+      } => {
+        let profile =
+          panorama::profile(preset, correction, horizontal_fov, target_height, lead_room)?;
+        value(
+          self
+            .snapshot(revision)?
+            .plan_panorama_with(&id, &keys, profile)?,
+        )
       }
       ShotFramingAt { id, at, revision } => {
         value(self.snapshot(revision)?.shot_framing_at(&id, at)?)

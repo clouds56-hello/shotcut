@@ -60,8 +60,11 @@ pub(in crate::reconcile) fn camera(all: [&Camera; 3], value: &Camera) -> String 
     |p| match p {
       Projection::Panorama(view) => {
         let mut label = format!(
-          "Panorama · {}° · {:?} · {:?}",
-          view.horizontal_fov, view.horizon, view.stitch
+          "Panorama · {}° · {:?} · {:?} · {:?}",
+          view.horizontal_fov,
+          view.correction(),
+          view.horizon,
+          view.stitch
         );
         if let Some(follow) = view.follow {
           label.push_str(&match follow {

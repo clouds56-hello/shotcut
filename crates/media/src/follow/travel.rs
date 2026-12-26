@@ -156,6 +156,8 @@ pub(super) fn observe(
   down.camera = Camera {
     pitch: -90.,
     projection: Projection::Panorama(Panorama {
+      // Optical flow on the snow plane needs a rectilinear view.
+      correction: Some(review_core::PanoramaCorrection::Perspective),
       horizon: Horizon::Locked,
       horizontal_fov: 124.,
       ..Default::default()

@@ -78,10 +78,15 @@ fn a_wide_inspection_changes_only_the_selected_displayed_picture() -> anyhow::Re
   assert_eq!(picture, frame.picture);
   free.apply(&m.project, Some(&id("first")), &mut picture)?;
   assert_eq!(picture.panorama_mapping().unwrap().compression(), 0.74);
-  assert_eq!(frame.picture.panorama_mapping().unwrap().compression(), 0.);
+  assert_eq!(
+    frame.picture.panorama_mapping().unwrap().compression(),
+    review_core::PanoramaCorrection::Auto
+      .at_fov(96.)
+      .compression()
+  );
   let follow = look(None, Some(PanoramaFollow::Person(2)));
   follow.apply(&m.project, Some(&id("first")), &mut picture)?;
-  assert_eq!(picture.panorama_mapping().unwrap().compression(), 0.);
+  assert_eq!(picture.panorama_mapping(), follow.camera.panorama_mapping());
   assert_eq!(frame, m.project.frame(&id("film"), Time::ZERO)?);
   Ok(())
 }
@@ -95,7 +100,7 @@ fn a_wide_drag_keeps_the_grabbed_direction_under_the_pointer_across_the_meridian
   free.camera.pitch = -19.;
   for roll in [0., 17., -10.] {
     free.camera.roll = roll;
-    let map = PanoramaView::FreeLook.mapping(free.camera).unwrap();
+    let map = free.camera.panorama_mapping().unwrap();
     let bearing = |cam: Camera, point: [f32; 2]| {
       Panorama::rotation(cam.yaw, cam.pitch, cam.roll)
         .transform_vector3d(map.ray(point.map(f64::from)))
@@ -119,7 +124,11 @@ fn first_drag_from_a_wide_shot_uses_the_bearing_visible_before_free_look() {
   let mut shot = look(None, None);
   shot.camera.zoom = 0.45;
   shot.camera.yaw = 0.;
-  let source = PanoramaView::Perspective.mapping(shot.camera).unwrap();
+  let source = shot
+    .camera
+    .with_correction(review_core::PanoramaCorrection::Perspective)
+    .panorama_mapping()
+    .unwrap();
   let ray = source.ray([0.25, 0.]);
   let turned = shot.dragged(source, [0.25, 0.], [0., 0.]);
   assert!((turned.yaw - ray.y.atan2(ray.x).to_degrees()).abs() < 1e-8);
@@ -135,7 +144,7 @@ fn a_horizontal_drag_keeps_turning_the_same_way_near_the_poles() {
     free.camera.pitch = pitch;
     let mut previous = 0.;
     for i in 0..=500 {
-      let map = PanoramaView::FreeLook.mapping(free.camera).unwrap();
+      let map = free.camera.panorama_mapping().unwrap();
       let next = free.dragged(map, [0., 0.], [i as f32 / 1000., 0.]);
       assert!((-90. ..=90.).contains(&next.pitch));
       assert!(

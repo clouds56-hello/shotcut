@@ -383,7 +383,7 @@ impl Project {
     let mut camera = if let Some(source) = self.panorama_media(&shot.source) {
       shot
         .camera
-        .for_panorama(source.water_calibration().is_some())
+        .recorded_panorama(source.water_calibration().is_some())
     } else {
       shot.camera
     };

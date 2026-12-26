@@ -83,14 +83,14 @@ pub struct TrackedPerson {
 }
 
 impl TrackedPerson {
-  pub(super) fn contour(&self) -> impl Iterator<Item = [f64; 2]> {
-    [-0.5, 0., 0.5].into_iter().flat_map(move |dx| {
-      [-0.5, 0.5].map(|dy| {
-        [
-          self.yaw + dx * self.width,
-          (self.pitch + dy * self.height).clamp(-90., 90.),
-        ]
-      })
+  pub(super) fn contour(&self) -> [[f64; 2]; 6] {
+    std::array::from_fn(|index| {
+      let dx = [-0.5, 0., 0.5][index / 2];
+      let dy = [-0.5, 0.5][index % 2];
+      [
+        self.yaw + dx * self.width,
+        (self.pitch + dy * self.height).clamp(-90., 90.),
+      ]
     })
   }
 
@@ -391,15 +391,7 @@ impl PanoramaTracking {
     if let Some(view) = camera.panorama()
       && let Some(config) = view.auto_zoom
     {
-      camera.zoom = zoom::sample(
-        self,
-        at,
-        view.follow?,
-        view.horizontal_fov,
-        camera.roll,
-        gate,
-        config,
-      )?;
+      camera.zoom = zoom::sample(self, at, view, camera.roll, gate, config)?;
     }
     Some(camera)
   }

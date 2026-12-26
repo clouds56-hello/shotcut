@@ -233,7 +233,6 @@ pub(crate) enum Pass {
     input: usize,
     size: Size,
     camera: Camera,
-    view: review_core::PanoramaView,
     water: Option<review_core::WaterCalibration>,
   },
   Grade {
@@ -429,11 +428,8 @@ impl Graph {
   }
 
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
-    if let Content::Panorama {
-      input, water, view, ..
-    } = &picture.content
-    {
-      let image = self.panorama(input, size, picture.camera, *view, *water);
+    if let Content::Panorama { input, water, .. } = &picture.content {
+      let image = self.panorama(input, size, picture.camera, *water);
       return self.finish(image, picture.size, size, &picture.post);
     }
     if spatial::is_stage(picture) {
@@ -592,7 +588,6 @@ impl Graph {
     input: &Sample,
     size: Size,
     camera: Camera,
-    view: review_core::PanoramaView,
     water: Option<review_core::WaterCalibration>,
   ) -> usize {
     let input = self.recording(input, false, true);
@@ -600,7 +595,6 @@ impl Graph {
       input,
       size,
       camera,
-      view,
       water,
     })
   }
@@ -626,8 +620,9 @@ impl Graph {
       Content::Panorama { input, water, .. } => self.panorama(
         input,
         content.size(),
-        Camera::default().for_panorama(water.is_some()),
-        review_core::PanoramaView::Perspective,
+        // An unfilmed layer has no lens of its own. Keep the original
+        // input plane stable across historical scene compositions.
+        Camera::default().recorded_panorama(water.is_some()),
         *water,
       ),
       Content::Chart { input, space } => {

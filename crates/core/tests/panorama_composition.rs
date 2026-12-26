@@ -57,12 +57,71 @@ fn setup(width: u32, height: u32) -> Project {
 fn project(camera: Camera, gate: Size, yaw: f64, pitch: f64) -> [f64; 2] {
   let lens = camera.panorama().unwrap();
   let view = Panorama::rotation(camera.yaw, camera.pitch, camera.roll).inverse();
-  let [x, y] = Panorama::project(view, yaw, pitch).unwrap();
-  let scale = 2. * (lens.fov_at(camera.zoom) * 0.5).to_radians().tan();
+  let map = lens.mapping(camera.zoom);
+  let [x, y] = map.project(view, yaw, pitch).unwrap();
+  let scale = 2. * map.half_width();
   [
     0.5 + x / scale,
     0.5 + y * f64::from(gate.width) / f64::from(gate.height) / scale,
   ]
+}
+
+#[test]
+fn automatic_fixed_and_linear_lenses_agree_between_planning_and_the_cut() {
+  let p = setup(1920, 1080);
+  let t = Time::seconds;
+  let shot = id("pan");
+  let at = Time::millis(500);
+  for correction in [
+    PanoramaCorrection::Auto,
+    PanoramaCorrection::Panini(0.64),
+    PanoramaCorrection::Perspective,
+  ] {
+    let profile = PanoramaProfile {
+      correction,
+      ..PanoramaProfile::edit()
+    };
+    for size in [
+      json!({"target_height":0.28}),
+      json!({"horizontal_fov":130}),
+      json!({}),
+    ] {
+      let mut aim = size;
+      aim["kind"] = json!("person");
+      aim["person"] = json!(4);
+      aim["roll"] = json!(-12);
+      aim["anchor"] = json!([0.32, 0.48]);
+      let plan = p
+        .plan_panorama_with(&shot, &keys(json!([{"at":at,"aim":aim}])), profile)
+        .unwrap();
+      let q = p.edit(&plan.edits).unwrap();
+      let result = plan.keys[0];
+      let person = result.subject.unwrap();
+      close(person.center[0], 0.32);
+      close(person.center[1], 0.48);
+      let picture = q.frame(&id("film"), at).unwrap().picture;
+      assert_eq!(picture.camera.panorama().unwrap().correction(), correction);
+      let map = picture.panorama_mapping().unwrap();
+      close(result.panorama_angles.panini, map.compression());
+      let v = q.panorama_framing(&shot, 4, &[at]).unwrap();
+      let SubjectFraming::Inside { height, .. } = v.samples[0].framing else {
+        panic!("unexpected clipping")
+      };
+      close(height, person.height);
+      if aim.get("horizontal_fov").is_none() {
+        close(height, aim["target_height"].as_f64().unwrap_or(0.225));
+      }
+    }
+  }
+  let k = keys(json!([{"at":t(0),"aim":{"kind":"angle","yaw":4.,"pitch":0.}}]));
+  let wide = p
+    .plan_panorama_with(&shot, &k, PanoramaPreset::WideLandscape.profile())
+    .unwrap();
+  close(wide.keys[0].horizontal_fov, 125.);
+  close(
+    p.plan_panorama(&shot, &k).unwrap().keys[0].horizontal_fov,
+    96.,
+  );
 }
 
 #[test]
@@ -132,10 +191,10 @@ fn anticipate_a_turn_across_the_seam_then_release_the_subject() {
   let t = Time::seconds;
   let half = Time::millis(500);
   let path = json!([
-    {"at":t(0),"aim":{"kind":"person","person":4,"sample_at":half,"horizontal_fov":70}},
-    {"at":t(1),"aim":{"kind":"person","person":4,"horizontal_fov":70}},
+    {"at":t(0),"aim":{"kind":"person","person":4,"anchor":[0.5,0.5],"sample_at":half,"horizontal_fov":70}},
+    {"at":t(1),"aim":{"kind":"person","person":4,"anchor":[0.5,0.5],"horizontal_fov":70}},
     {"at":t(2),"aim":{"kind":"angle","yaw":-165,"pitch":-8,"roll":1,"horizontal_fov":64}},
-    {"at":t(3),"aim":{"kind":"person","person":9,"sample_at":t(2),"horizontal_fov":82}},
+    {"at":t(3),"aim":{"kind":"person","person":9,"anchor":[0.5,0.5],"sample_at":t(2),"horizontal_fov":82}},
     {"at":t(4),"aim":{"kind":"hold"}}
   ]);
   let proposal = plan(&p, path.clone());
@@ -300,7 +359,7 @@ fn reject_missing_people_and_ambiguous_or_unsupported_camera_keys() {
     json!({"kind":"person","person":4,"target_height":0.3,"horizontal_fov":60}),
     json!({"kind":"person","person":4,"target_height":0.000001}),
     json!({"kind":"person","person":4,"anchor":[0.,0.5],"horizontal_fov":170}),
-    json!({"kind":"person","person":4}),
+    json!({"kind":"person","person":4,"target_height":0.}),
     json!({"kind":"angle","yaw":0,"pitch":91,"horizontal_fov":84}),
     json!({"kind":"angle","yaw":0,"pitch":-28,"horizontal_fov":180}),
     json!({"kind":"hold"}),

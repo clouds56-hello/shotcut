@@ -1369,9 +1369,17 @@ Analyze a run where the mount turns, two riders cross and a subject leaves view.
 Compare a half-turn of the mount with a subject passing behind the camera. Retain the first skier while their bearing remains steady. Release the second. Check turns crossing the rear meridian between observations. V1 used harmonic slopes to keep camera moves monotone. Apply that principle with the shared V2 key evaluator on a locally unwrapped bearing and the original sample times. Verify that observed bounds do not move when the curve changes. A scan update during playback should preserve a compatible selection, audio clock and waveform on the original, trim and timeline. Reused person numbers with different observations and new authored cameras must release stale views.
 
 
+### Compose and deliver a corrected panorama
+
+The agent should be able to turn a temporary angle into a reproducible shot. Use one projection for the displayed pixels, subject measurements, key planning, tracking, stills and movies. New lenses default to automatic correction after zoom. Offer an explicitly straight perspective and a fixed Panini strength as alternatives. A different default must never reinterpret a published lens, including one saved before correction was available.
+
+Resolve inspection and editing defaults independently with no viewer or project open. Inspect a centered skier, plan a move leaving room along the run, then override a single key. A per-request choice takes priority over the preset. No preference is saved. Verify that the next request starts fresh and the returned edits record the actual settings. Plan, inspect, compare and reset without changing either document. Reject invalid inputs before writing. Apply the plan once, undo, redo, publish on a disposable copy and reopen without the original viewer.
+
+Check both directions through the automatic curve during continuous zoom, a fixed projection below 80°, off-center targets with roll, a personal lock, the edge of a gap, a retimed take, a blend and an underwater mask. Compare original and corrected views, the old cut, a captured frame and movie playback on the same recording clock. Wrong subject selection, stale overrides, drift between planned and measured height, or a silent change to historical pictures all fail the workflow. V1 had no spherical camera, mapping or corresponding presets.
+
 ### Inspect wide panorama angles
 
-Zoom through 80° and 135° in both directions on an original, a trim and an edited shot. Keep the center bearing fixed and both fields of view monotonic. Check near-edge proportions, the forward and inverse map on both eyes, fitted bars, roll, the rear meridian, polar drags and an underwater gap. Drag a skier to center, pick a different skier at the edge, then compare and reset. Confirm that tracking, A, unrelated placements and delivery stay in perspective. Verify a matching free-look still and an unchanged ordinary still. V1 had no interactive spherical map to extract.
+Zoom through 80° and 135° in both directions on an original, a trim and an edited shot. Keep the center bearing fixed and both fields of view monotonic. Check near-edge proportions, the forward and inverse map on both eyes, fitted bars, roll, the rear meridian, polar drags and an underwater gap. Drag a skier to center, pick a different skier at the edge, then compare and reset. Confirm that tracking uses the chosen projection and that A, unrelated placements and delivery keep the authored lens. Verify a matching free-look still and the previous revision’s original rendering. V1 had no interactive spherical map to extract.
 
 ### Follow a skier along the actual run
 

@@ -1,14 +1,62 @@
-//! Projection of an evaluated panorama onto a flat gate. Keep sensor
-//! calibration and the taking camera independent of the monitor's map.
+//! One spherical lens for framing, pointer gestures, preview and delivery.
 use super::Panorama;
 use crate::{Camera, Content, Picture, Size};
 use euclid::default::{Rotation3D, Vector3D};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PanoramaView {
+/// Auto follows the *effective* horizontal field of view at each frame.
+/// A fixed Panini distance is independent of zoom, framing and subjects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanoramaCorrection {
   #[default]
+  Auto,
   Perspective,
-  FreeLook,
+  Panini(f64),
+}
+
+// Accept a plain algorithm name as well as a fixed coefficient. Always
+// serialize the latter numerically so the shot carries the exact choice.
+impl<'de> Deserialize<'de> for PanoramaCorrection {
+  fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+    struct Rule;
+    impl<'de> serde::de::Visitor<'de> for Rule {
+      type Value = PanoramaCorrection;
+      fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("auto, perspective, panini or a panini coefficient")
+      }
+      fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Self::Value, E> {
+        match s {
+          "auto" => Ok(PanoramaCorrection::Auto),
+          "perspective" => Ok(PanoramaCorrection::Perspective),
+          "panini" => Ok(PanoramaCorrection::Panini(PanoramaCorrection::MAX_AUTO)),
+          _ => Err(E::unknown_variant(s, &["auto", "perspective", "panini"])),
+        }
+      }
+      fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fixed {
+          panini: f64,
+        }
+        let value = Fixed::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+        let rule = PanoramaCorrection::Panini(value.panini);
+        if !rule.valid() {
+          return Err(serde::de::Error::custom(
+            "Panini strength must be between 0 and 1",
+          ));
+        }
+        Ok(rule)
+      }
+    }
+    de.deserialize_any(Rule)
+  }
+}
+
+pub(super) fn requested_correction<'de, D: serde::Deserializer<'de>>(
+  de: D,
+) -> Result<Option<PanoramaCorrection>, D::Error> {
+  PanoramaCorrection::deserialize(de).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,7 +66,7 @@ pub struct PanoramaMapping {
 }
 
 /// Angles through the center lines of the actual fitted gate.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct PanoramaAngles {
   pub horizontal_fov: f64,
   pub vertical_fov: f64,
@@ -27,30 +75,63 @@ pub struct PanoramaAngles {
 
 impl Picture {
   pub fn panorama_mapping(&self) -> Option<PanoramaMapping> {
-    let Content::Panorama { view, .. } = &self.content else {
+    let Content::Panorama { .. } = &self.content else {
       return None;
     };
-    view.mapping(self.camera)
+    self.camera.panorama_mapping()
   }
 }
 
-impl PanoramaView {
-  pub fn mapping(self, camera: Camera) -> Option<PanoramaMapping> {
-    let lens = camera.panorama()?;
-    let tan = (lens.horizontal_fov.to_radians() * 0.5).tan() / camera.zoom;
-    if self == Self::Perspective || lens.follow.is_some() {
-      return Some(PanoramaMapping::perspective(tan));
+impl Panorama {
+  pub fn mapping(self, zoom: f64) -> PanoramaMapping {
+    let tan = (self.horizontal_fov.to_radians() * 0.5).tan() / zoom;
+    self.correction().at_tangent(tan)
+  }
+}
+
+impl Camera {
+  pub fn panorama_mapping(self) -> Option<PanoramaMapping> {
+    Some(self.panorama()?.mapping(self.zoom))
+  }
+
+  pub fn with_correction(mut self, correction: PanoramaCorrection) -> Self {
+    if let crate::Projection::Panorama(ref mut lens) = self.projection {
+      lens.correction = Some(correction);
     }
+    self
+  }
+}
+
+impl PanoramaCorrection {
+  pub const START_FOV: f64 = 80.;
+  pub const FULL_FOV: f64 = 135.;
+  pub const MAX_AUTO: f64 = 0.74;
+
+  pub fn valid(self) -> bool {
+    !matches!(self, Self::Panini(d) if !(0.0..=1.0).contains(&d))
+  }
+
+  pub fn at_fov(self, fov: f64) -> PanoramaMapping {
+    self.at_tangent((fov.to_radians() * 0.5).tan())
+  }
+
+  pub(super) fn at_tangent(self, tan: f64) -> PanoramaMapping {
     // Smoothstep in the effective horizontal angle. Zero slope at
     // both joins avoids a change of speed when scrolling through them.
-    let fov = 2. * tan.atan().to_degrees();
-    let t = ((fov - 80.) / 55.).clamp(0., 1.);
-    let d = 0.74 * t * t * (3. - 2. * t);
-    Some(PanoramaMapping {
+    let d = match self {
+      Self::Perspective => 0.,
+      Self::Panini(d) => d,
+      Self::Auto => {
+        let fov = 2. * tan.atan().to_degrees();
+        let t = ((fov - Self::START_FOV) / (Self::FULL_FOV - Self::START_FOV)).clamp(0., 1.);
+        Self::MAX_AUTO * t * t * (3. - 2. * t)
+      }
+    };
+    PanoramaMapping {
       // sin(half FOV) / (cos(half FOV) + d) preserves both side rays.
       half_width: tan / (1. + d * tan.hypot(1.)),
       compression: d,
-    })
+    }
   }
 }
 

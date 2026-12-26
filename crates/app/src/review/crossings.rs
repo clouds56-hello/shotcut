@@ -154,7 +154,7 @@ impl Report {
       let media = project.panorama_media(&shot.source);
       let locked = shot
         .camera
-        .for_panorama(media.is_some_and(|m| m.water_calibration().is_some()))
+        .recorded_panorama(media.is_some_and(|m| m.water_calibration().is_some()))
         .panorama()
         .is_some_and(|p| p.horizon == Horizon::Locked);
       if !locked {

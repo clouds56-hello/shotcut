@@ -1151,6 +1151,13 @@ impl Review {
               "Horizontal FOV",
               format!("{:.1}°", view.fov_at(cam.zoom)),
             ))
+            .child(field(
+              "Correction",
+              super::super::camera::correction_label(
+                view.correction(),
+                view.mapping(cam.zoom).compression(),
+              ),
+            ))
             .when_some(view.follow, |panel, follow| {
               panel.child(field(
                 "Shot follow",

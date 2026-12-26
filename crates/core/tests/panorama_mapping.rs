@@ -1,4 +1,4 @@
-use review_core::{Camera, Panorama, PanoramaFollow, PanoramaView, Projection, Size};
+use review_core::{Camera, Panorama, PanoramaCorrection, PanoramaFollow, Projection, Size};
 
 fn camera(fov: f64) -> Camera {
   Camera {
@@ -14,7 +14,7 @@ fn camera(fov: f64) -> Camera {
 fn free_look_preserves_bearings_and_has_one_inverse_across_the_whole_picture() {
   let orientation = Panorama::rotation(179., -34., 27.);
   for fov in [1., 55., 80., 96., 110., 135., 150., 170.] {
-    let map = PanoramaView::FreeLook.mapping(camera(fov)).unwrap();
+    let map = camera(fov).panorama_mapping().unwrap();
     for gate in [
       Panorama::GATE,
       Size {
@@ -53,23 +53,47 @@ fn free_look_preserves_bearings_and_has_one_inverse_across_the_whole_picture() {
 }
 
 #[test]
+fn fixed_panini_is_independent_of_zoom_and_has_an_inverse_at_the_limits() {
+  for fixed in [0., 0.2, 0.74, 1.] {
+    let projection = PanoramaCorrection::Panini(fixed);
+    for fov in [1., 60., 80., 96., 135., 160., 170.] {
+      let map = projection.at_fov(fov);
+      assert_eq!(map.compression(), fixed);
+      for offset in [[-0.5, 0.5], [0., -0.27], [0.31, 0.11], [0.5, -0.7]] {
+        let ray = map.ray(offset);
+        let xy = map
+          .project(
+            Panorama::rotation(0., 0., 0.),
+            ray.y.atan2(ray.x).to_degrees(),
+            (-ray.z).atan2(ray.x.hypot(ray.y)).to_degrees(),
+          )
+          .unwrap();
+        for i in 0..2 {
+          assert!((xy[i] / (2. * map.half_width()) - offset[i]).abs() < 1e-10);
+        }
+      }
+    }
+  }
+}
+
+#[test]
 fn zoom_out_never_reverses_at_the_center_or_sides_and_depends_only_on_effective_fov() {
-  let view = PanoramaView::FreeLook;
+  let view = PanoramaCorrection::Auto;
   let mut previous = [0.; 5];
   let mut last_d = 0.;
   for tenth in 10..=1700 {
     let fov = f64::from(tenth) * 0.1;
-    let map = view.mapping(camera(fov)).unwrap();
+    let map = view.at_fov(fov);
     let mut adjusted = camera(96.);
     adjusted.zoom = 48_f64.to_radians().tan() / (0.5 * fov.to_radians()).tan();
-    let other = view.mapping(adjusted).unwrap();
+    let other = adjusted.panorama_mapping().unwrap();
     assert!((other.half_width() - map.half_width()).abs() < 1e-12);
     assert!((other.compression() - map.compression()).abs() < 1e-12);
     let d = map.compression();
     assert!((last_d..=last_d + 0.0021).contains(&d));
     last_d = d;
     if fov <= 80. {
-      assert_eq!(map, PanoramaView::Perspective.mapping(camera(fov)).unwrap());
+      assert_eq!(map, PanoramaCorrection::Perspective.at_fov(fov));
     } else if fov >= 135. {
       assert_eq!(d, 0.74);
     }
@@ -89,10 +113,10 @@ fn zoom_out_never_reverses_at_the_center_or_sides_and_depends_only_on_effective_
 }
 
 #[test]
-fn a_wide_free_look_reduces_edge_stretch_but_preserves_a_personal_lock() {
+fn wide_views_reduce_edge_stretch_independently_of_who_is_followed() {
   let wide = camera(136.);
-  let original = PanoramaView::Perspective.mapping(wide).unwrap();
-  let corrected = PanoramaView::FreeLook.mapping(wide).unwrap();
+  let original = PanoramaCorrection::Perspective.at_fov(136.);
+  let corrected = wide.panorama_mapping().unwrap();
   let ratio = |map: review_core::PanoramaMapping| {
     let plane = |yaw, pitch| {
       map
@@ -107,7 +131,14 @@ fn a_wide_free_look_reduces_edge_stretch_but_preserves_a_personal_lock() {
   assert!((78. ..79.).contains(&corrected.angles(Panorama::GATE).vertical_fov));
   for follow in [PanoramaFollow::Ahead, PanoramaFollow::Person(1)] {
     assert_eq!(
-      PanoramaView::FreeLook.mapping(wide.with_follow(Some(follow))),
+      wide.with_follow(Some(follow)).panorama_mapping(),
+      Some(corrected)
+    );
+    assert_eq!(
+      wide
+        .with_follow(Some(follow))
+        .with_correction(PanoramaCorrection::Perspective)
+        .panorama_mapping(),
       Some(original)
     );
   }

@@ -89,7 +89,7 @@ impl Preview {
   }
 
   /// Use the displayed camera, even when a seek or edit is still pending.
-  fn panorama_lens(&self, m: &Model) -> Option<&DisplayedCamera> {
+  pub(crate) fn panorama_lens(&self, m: &Model) -> Option<&DisplayedCamera> {
     if m.view_mode() != Mode::Camera || m.reference_only() {
       return None;
     }
@@ -177,6 +177,12 @@ impl Preview {
       }
       shown.camera = camera;
       shown.held_auto_zoom = view.held_auto_zoom;
+    } else {
+      // The grabbed surface keeps the saved lens. A new inspection
+      // starts with the preview rule, even on an older linear shot.
+      shown.camera = shown
+        .camera
+        .with_correction(review_core::PanoramaProfile::preview().correction);
     }
     Some(shown)
   }

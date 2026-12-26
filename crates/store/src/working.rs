@@ -169,12 +169,21 @@ impl WorkingCopy {
       }
       edits.extend(state.project.restore(id, base.get(id).ok()));
     }
-    self.apply(token, actor, &edits)
+    self.apply_step(token, actor, |current| current.replay(&edits))
   }
 
   pub fn apply(&self, token: Uuid, actor: Actor, edits: &[Edit]) -> Result<Snapshot> {
+    self.apply_step(token, actor, |current| current.edit(edits))
+  }
+
+  fn apply_step(
+    &self,
+    token: Uuid,
+    actor: Actor,
+    run: impl FnOnce(&Project) -> std::result::Result<Project, review_core::Error>,
+  ) -> Result<Snapshot> {
     self.write(token, None, |db, _, base, current| {
-      let next = current.edit(edits)?;
+      let next = run(&current)?;
       let delta = current.diff(&next);
       let step = push(db, &delta)?;
       record(db, base, &next, &delta)?;

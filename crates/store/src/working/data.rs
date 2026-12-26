@@ -45,7 +45,7 @@ pub(super) fn load(db: &Connection) -> Result<(Project, Project)> {
   let current = if edits.is_empty() {
     base.clone()
   } else {
-    base.edit(&edits)?
+    base.replay(&edits)?
   };
   Ok((base, current))
 }

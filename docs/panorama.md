@@ -1,6 +1,6 @@
 # Reframe a dual-fisheye recording
 
-Import a supported DJI OSV as one source. A trim keeps both lenses, the original audio and the recording clock. A shot aims a perspective camera within that source. Using the filmed result of the shot as a new input gives a flat picture.
+Import a supported DJI OSV as one source. A trim keeps both lenses, the original audio and the recording clock. A shot aims a virtual camera within that source. Using the filmed result of the shot as a new input gives a flat picture.
 
 ## Inspect the sphere
 
@@ -19,16 +19,46 @@ These controls leave the working file, source and export untouched. The live age
 
 ### Inspect a wide angle
 
-When you drag or use `look_around` without a follow target, **Free look** uses the horizontal field of view after zoom to select the projection. Up to 80° it stays linear. From 80° to 135° it gradually increases Panini compression. Beyond 135° the compression stays at 0.74. The same angle always gets the same map, even when someone enters or leaves the frame.
+New panorama lenses use `correction: "auto"` in previews, stills, follow cameras, planned moves and finished shots. The effective horizontal angle after zoom selects the map at every frame. Up to 80° it stays linear. From 80° to 135° a smoothstep increases Panini compression. Beyond 135° the compression stays at 0.74. The same effective angle gives the same mapping across the edit and the viewer.
 
 The center direction and horizontal coverage stay fixed. People near the sides look less stretched. You see less above and below the center, and some lines across the picture can curve. At 136° in a 16:9 gate the vertical field changes from about 109° to 78°. Hover over the FOV reading to check both angles. Water mode still leaves uncovered directions black.
 
-Click a person to resume perspective framing, or double-click to restore the saved camera. In a comparison only the temporary pane uses the wide map. A cut that ends the inspection also ends the correction. Tracking, the shot camera, its picture in the timeline and movie delivery retain their own perspective.
+Click a person to follow them or double-click to restore the saved camera. In a comparison the temporary choice affects B. A and the exported movie keep the saved shot's projection. A historical shot saved before this option continues to render in perspective until explicitly edited.
 
-Read `panorama_angles` on a displayed lens in `view.shown_optics.a` or `view.shown_optics.b`. It reports `horizontal_fov` and `vertical_fov` in degrees through the fitted center lines and the current `panini` coefficient. Zero means perspective. To match a free angle in a standalone PNG use the displayed camera, recording instant and gate with `free_look: true`. Ordinary stills keep perspective. The flag requires a panorama camera without follow.
+Read `panorama_angles` on a displayed lens in `view.shown_optics.a` or `view.shown_optics.b`. It reports `horizontal_fov` and `vertical_fov` in degrees through the fitted center lines and the current `panini` coefficient. Zero means perspective. To match a free angle in a PNG, use the same camera, instant and gate. The optional `free_look: true` guard rejects missing cameras and follow requests. The lens itself determines the projection.
 
 ```json
 {"op":"render_source","id":"sphere","from":{"kind":"working","token":"TOKEN"},"at":{"ticks":3,"scale":1},"panorama":{"yaw":30,"pitch":-10,"projection":{"kind":"panorama","horizontal_fov":136,"horizon":"locked"}},"free_look":true,"gate":{"width":1280,"height":720}}
+```
+
+### Resolve a lens without a viewer
+
+A direct `panorama_defaults` request works without a project, media, socket or saved preferences. The `preview` and `edit` profiles are independent. `presets` gives named starting points. `resolved` contains this request's profile, camera, output gate, effective angles and algorithm. Nothing is written. Omitting the correction in the next request starts from Auto again.
+
+```json
+{"op":"panorama_defaults","horizontal_fov":136}
+{"op":"panorama_defaults","horizontal_fov":136,"zoom":4,"gate":{"width":1080,"height":1920}}
+{"op":"panorama_defaults","horizontal_fov":136,"correction":"perspective"}
+{"op":"panorama_defaults","horizontal_fov":136,"correction":{"panini":0.45}}
+```
+
+| `correction` | Behavior |
+| --- | --- |
+| omitted or `"auto"` | Smooth transition based on effective horizontal FOV |
+| `"perspective"` | Keep straight lines at every zoom |
+| `"panini"` | Fixed strength 0.74 even at narrow angles |
+| `{"panini":0.45}` | Fixed distance between 0 and 1 inclusive |
+
+At 136° and 1×, Auto gives 0.74. At 4× the lens is inside the linear range. Fixed values are stored numerically. Use the field directly on `plan_panorama` or inside `camera.projection` for a camera request. To change just the projection on an existing shot, send the following edit in `apply`. It preserves the angle, speed map, zoom keys, stabilization, stitching and subject selection.
+
+```json
+{"op":"apply","token":"TOKEN","edits":[{"op":"set_panorama_correction","id":"turn","correction":"auto"}]}
+```
+
+A new camera can also specify the algorithm alongside its base field of view.
+
+```json
+{"op":"apply","token":"TOKEN","edits":[{"op":"set_camera","id":"turn","camera":{"projection":{"kind":"panorama","horizon":"locked","horizontal_fov":118,"correction":{"panini":0.52}}}}]}
 ```
 
 ## Compare a temporary angle with the cut
@@ -86,7 +116,7 @@ To inspect a direction without a shot, supply a new PNG destination with `--outp
 {"op":"render_source","id":"sphere","from":{"kind":"working","token":"TOKEN"},"at":{"ticks":3,"scale":1},"panorama":{"yaw":-60,"pitch":-8},"gate":{"width":1280,"height":720},"preview_edge":640}
 ```
 
-A temporary angle without an explicit projection inherits the lens, horizon and stitch settings and turns off automatic follow. To make a repeatable edit, create a shot with a panorama camera or change one with `set_camera` and `set_motion`. Positive yaw looks right. Positive pitch looks up. Zoom multiplies focal length. Angles are in degrees. A continuous turn through the rear can use 170 to 190 degrees. The camera stays at the center of the sphere.
+A temporary angle without an explicit projection inherits the base FOV, horizon and stitch settings, releases follow and selects Auto correction. To make a repeatable edit, create a shot with a panorama camera or change one with `set_camera` and `set_motion`. Positive yaw looks right. Positive pitch looks up. Zoom multiplies focal length. Angles are in degrees. A continuous turn through the rear can use 170 to 190 degrees. The camera stays at the center of the sphere.
 
 ```json
 {
@@ -125,6 +155,14 @@ Give the direct agent a new MP4 output and the same working file and folder conn
 
 Use `plan_panorama` on a shot of a panorama or its trim. This read works offline and on the live connection, including an optional revision UUID. It converts a few framing choices into ordinary camera and motion edits. There is no need to open the media or follow the person during playback.
 
+With no preset, planning uses `ski_cinematic`. Following a tracked source uses `ski_follow`. Both aim for 22.5% height with a base 96° lens. The edited move can leave up to 13% extra width in the direction of travel. The preview keeps a centered aim. `wide_landscape` starts angle keys at 125° and suggests 14% height for a person.
+
+Pass `preset`, `correction`, `horizontal_fov`, `lead_room` (0–0.35) or `target_height` (0.05–0.9) on the request to override only that plan. The plan's `horizontal_fov` supplies the fallback for angle keys. A person's explicit `anchor`, `horizontal_fov` or `target_height` wins at that key. The response includes the effective `profile` and `keys[].panorama_angles`. The edits carry ordinary camera fields and keyframes. Replay needs no preset or viewer state.
+
+```json
+{"op":"plan_panorama","id":"pass-by","keys":[{"at":{"ticks":0,"scale":1},"aim":{"kind":"person","person":3}},{"at":{"ticks":1,"scale":1},"aim":{"kind":"person","person":3,"anchor":[0.35,0.5],"horizontal_fov":136}}]}
+```
+
 Suppose the four-second shot below has a person numbered 3 in the recording's analysis. Start with room on their left. Anticipate the turn by 200 ms, let them go through the left edge, and then look down the run.
 
 ```json
@@ -141,7 +179,7 @@ Suppose the four-second shot below has a person numbered 3 in the recording's an
 
 Times are relative to the shot. Each key needs a strictly later `at` than its predecessor. The first and last poses extend to the shot boundaries. A key may sit on the end boundary. Observations must be inside the shot, so a terminal person key needs an earlier `sample_at`. The planner resolves both times through the speed map, shot offset and clip trim.
 
-- **Person** uses the center bearing of the measured box, independent of the smoothed preview direction. The two normalized `anchor` coordinates start at the top left and default to the image center. Choose either a horizontal field of view in degrees from 1 to 170 or a `target_height` above zero and at most one. Height is the projected vertical span of the angular box divided by the taking height. Wide views can give two solutions near a corner. The planner looks for the narrower one first. Clipping the box at the frame edge would change the reading, so the returned bounds can extend outside the frame.
+- **Person** uses the center bearing of the measured box, independent of the smoothed preview direction. The two normalized `anchor` coordinates start at the top left and pin a precise position. Without an anchor the planner measures lateral movement within 300 ms on either side in shot time. Stillness and missing observations reduce the lead. With neither size field it fits the preset height within the usual zoom stops. For an exact request choose either a horizontal field of view in degrees from 1 to 170 or a `target_height` above zero and at most one. Height is the projected vertical span of the angular box divided by the taking height. Wide views can give two solutions near a corner. The planner looks for the narrower one first. Clipping the box at the frame edge would change the reading, so the returned bounds can extend outside the frame.
 - Set `sample_at` later than the key to anticipate motion, earlier to lag. The desired placement applies to the sampled bearing. The person in the current picture can be elsewhere. A missing or hidden person returns an error. Use an angle or hold during a loss.
 - **Angle** sets a locked `yaw`, `pitch` from −90 to 90 and `horizontal_fov`. Both angle and person allow `roll` in degrees, defaulting to zero. Yaw and roll take the shorter route through a wrap. Add intermediate keys for a longer turn.
 - **Hold** repeats the entire preceding angle and lens at this time. A key's optional `easing` controls the interval that follows. The default is `monotone`. The separate `"easing":"hold"` keeps the outgoing value until an abrupt change at the next key.
@@ -266,7 +304,7 @@ A saved shot opts in explicitly. This example replaces a zoom-only animation wit
 - `target_height` is a fraction of the taking frame, from 0.05 to 0.9. A smaller target leaves more room for the run. Both limits are horizontal fields of view in degrees from 1 to 170. The minimum bounds how far the camera can push in. The maximum bounds how far it can pull back. Keep the minimum at or below the maximum.
 - Read the actual zoom in `shown_panorama.camera.zoom` or the evaluated `picture.camera.zoom`. The Camera row draws the saved move even without authored keys. The Inspector retains the saved shot settings while the monitor shows a temporary inspection. A preview reduction or letterbox keeps the taking aspect ratio.
 - Framing uses the visible person's projected bounds and the damped camera direction. Lead changes share one path. When the current subject is coming closer, the lens can wait before pushing in on a distant successor. A locked subject uses only its own observations, including reviewed links. A long personal loss holds the zoom. A brief gap between leaders holds similar framing. Across a longer empty run the lens opens up and prepares for the next person before they appear.
-- A time median suppresses short size changes. A tolerance band holds the lens during small fluctuations. Planning on both sides of a turn limits the speed in log focal length and allows an early pullback near the frame edges. Quick also suppresses small reversals within the size tolerance. A soft change of speed matters more than an exact percentage. Very distant people can remain small. Close or partly detected bodies can still extend beyond the gate. Enlarging a small detection cannot supply missing detail.
+- A time median suppresses short size changes. A tolerance band holds the lens during small fluctuations. Planning on both sides of a turn limits the change of visible scale at the center and allows an early pullback near the frame edges. Quick also suppresses small reversals within the size tolerance. A soft change of speed matters more than an exact percentage. Very distant people can remain small. Close or partly detected bodies can still extend beyond the gate. Enlarging a small detection cannot supply missing detail.
 
 ## Correct rolling shutter
 

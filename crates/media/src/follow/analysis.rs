@@ -101,6 +101,8 @@ pub fn analyze_panorama(
   picture.size = SIZE;
   picture.camera = Camera {
     projection: Projection::Panorama(Panorama {
+      // Detector coordinates are inverted with a pinhole model.
+      correction: Some(review_core::PanoramaCorrection::Perspective),
       horizontal_fov: FOV,
       horizon: Horizon::Level,
       stitch: if water.is_some() {

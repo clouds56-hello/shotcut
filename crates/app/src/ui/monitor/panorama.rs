@@ -45,7 +45,7 @@ impl Review {
     let manual = inspection.is_some();
     let angles = self
       .preview
-      .shown_inspection(&self.model)
+      .panorama_lens(&self.model)
       .and_then(|lens| lens.panorama_angles);
     let corrected = angles.is_some_and(|a| a.panini > 0.);
     let comparing = self.model.panorama_pair();
@@ -158,11 +158,7 @@ impl Review {
     if show_projection || width > if targets.is_some() { 528. } else { 355. } {
       let reading = mono(value, TEXT, 11.);
       bar = if let Some(a) = angles {
-        let projection = if corrected {
-          "Panini reduces edge stretching in wide free look. The saved camera stays unchanged."
-        } else {
-          "Perspective"
-        };
+        let projection = super::super::camera::correction_label(view.correction(), a.panini);
         let hint = format!(
           "{:.1}° horizontal · {:.1}° vertical    {projection}",
           a.horizontal_fov, a.vertical_fov

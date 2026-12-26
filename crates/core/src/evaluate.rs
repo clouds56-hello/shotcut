@@ -65,10 +65,6 @@ pub enum Content {
   },
   Panorama {
     input: Sample,
-    /// Only the evaluated monitor picture can request a different map.
-    /// This never enters an authored camera, recording or edit.
-    #[serde(skip)]
-    view: PanoramaView,
     #[serde(skip_serializing_if = "Option::is_none")]
     water: Option<WaterCalibration>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -458,7 +454,7 @@ impl Project {
       if content.panorama_frame().is_some() {
         camera = camera
           .with_follow(Some(PanoramaFollow::Ahead))
-          .with_auto_zoom(Some(PanoramaZoom::default()));
+          .with_auto_zoom(Some(PanoramaProfile::preview().zoom(ZoomResponse::Smooth)));
         camera = self.panorama_view(camera, &content)?;
       }
     }
@@ -957,7 +953,6 @@ impl<'a> Evaluator<'a> {
               .map(Box::new);
             return Ok(Content::Panorama {
               input,
-              view: PanoramaView::Perspective,
               water,
               readout,
               tracking,

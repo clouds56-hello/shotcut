@@ -1,7 +1,7 @@
 //! Plan the focal length on the recording clock. The output is an
 //! ordinary monotone curve in log zoom. No playback state is involved.
 use super::{FollowFrame, PanoramaFollow, PanoramaTracking, TrackedPerson, aim::Sighting};
-use crate::{Easing, Key, Panorama, PanoramaZoom, Size, Time, ZoomResponse};
+use crate::{Easing, Key, Panorama, PanoramaCorrection, PanoramaZoom, Size, Time, ZoomResponse};
 use std::{
   cell::RefCell,
   sync::{Arc, Weak},
@@ -24,6 +24,7 @@ struct Lens {
   roll: f64,
   aspect: f64,
   base: f64,
+  correction: PanoramaCorrection,
   config: PanoramaZoom,
 }
 
@@ -78,30 +79,111 @@ fn scale_for_lens(track: &PanoramaTracking, index: usize, body: TrackedPerson) -
 }
 
 impl Lens {
-  /// Measure the body in the actual perspective view. The director's
-  /// aim may be well ahead of the detection when changing subjects.
+  // The value that controls the size of objects at the center is the
+  // inverse local magnification. The ordinary tangent works only for
+  // perspective. Planning in screen space keeps the same speed and
+  // tolerance through both ends of the automatic correction ramp.
+  fn radius(self, tan: f64) -> f64 {
+    let map = self.correction.at_tangent(tan);
+    (1. + map.compression()) * map.half_width()
+  }
+
+  fn multiplier(self, value: f64) -> f64 {
+    if self.correction == PanoramaCorrection::Perspective {
+      return value.exp();
+    }
+    let target = self.radius(self.base) / value.exp();
+    if self.correction == PanoramaCorrection::Auto
+      && target <= tangent(PanoramaCorrection::START_FOV)
+    {
+      return self.base / target;
+    }
+    // Invert the same monotone map used by framing and the GPU.
+    let mut lo = tangent(self.config.min_fov);
+    let mut hi = tangent(self.config.max_fov);
+    for _ in 0..44 {
+      let mid = 0.5 * (lo + hi);
+      if self.radius(mid) < target {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    self.base / (0.5 * (lo + hi))
+  }
+
+  /// At a given Panini distance the projected size and safe margin are
+  /// independent of the lens width. Only Auto between the joins needs
+  /// a search. Transform each contour just once per observation.
   fn measure(self, p: &TrackedPerson, yaw: f64, pitch: f64) -> (f64, f64) {
     let view = Panorama::rotation(yaw, pitch, self.roll).inverse();
-    let Some(bounds) = p.projected_bounds(view, self.aspect) else {
-      let wide = tangent(self.config.max_fov);
+    let rays = p.contour().map(|[yaw, pitch]| {
+      let r = Panorama::ray(view, yaw, pitch);
+      (r, r.x.hypot(r.y))
+    });
+    if rays.iter().any(|(ray, _)| ray.x <= 1e-6) {
+      let wide = self.radius(tangent(self.config.max_fov));
       return (wide, wide);
+    }
+    let demand = |d: f64| {
+      let mut top = f64::INFINITY;
+      let mut bottom = f64::NEG_INFINITY;
+      let mut side = 0_f64;
+      for (ray, horizontal) in &rays {
+        let depth = ray.x + d * horizontal;
+        let y = ray.z / depth * self.aspect;
+        top = top.min(y);
+        bottom = bottom.max(y);
+        side = side.max(ray.y.abs() / depth);
+      }
+      let target = (bottom - top) * 0.5 / self.config.target_height;
+      let edge = side.max(-top).max(bottom) / EDGE;
+      [target * (1. + d), edge * (1. + d)]
     };
-    let [_, top, _, bottom] = bounds;
-    let reach = bounds.into_iter().map(f64::abs).fold(0., f64::max);
-    // The plane coordinates are in half-widths at unit focal length.
-    let height = 0.5 * (bottom - top);
-    (height / self.config.target_height, reach / EDGE)
+    let [size, edge] = match self.correction {
+      PanoramaCorrection::Perspective => demand(0.),
+      PanoramaCorrection::Panini(d) => demand(d),
+      PanoramaCorrection::Auto => {
+        let start = tangent(PanoramaCorrection::START_FOV);
+        let end = tangent(PanoramaCorrection::FULL_FOV);
+        let narrow = demand(0.);
+        let fit = |i: usize| {
+          if narrow[i] <= start {
+            return narrow[i];
+          }
+          let wide = demand(PanoramaCorrection::MAX_AUTO)[i];
+          if wide >= self.radius(end) {
+            return wide;
+          }
+          let (mut lo, mut hi) = (start, end);
+          for _ in 0..32 {
+            let mid = (lo + hi) * 0.5;
+            let map = self.correction.at_tangent(mid);
+            let d = map.compression();
+            if demand(d)[i] > map.half_width() * (1. + d) {
+              lo = mid;
+            } else {
+              hi = mid;
+            }
+          }
+          self.radius(hi)
+        };
+        [fit(0), fit(1)]
+      }
+    };
+    (size, edge)
   }
 
   fn path(self, track: &PanoramaTracking) -> Vec<Key> {
     let mut points = Vec::with_capacity(track.frames.len());
     let mut last: Option<Sighting> = None;
     let mut time = 0.;
-    let tight = (self.base / tangent(self.config.min_fov)).ln();
-    let wide = (self.base / tangent(self.config.max_fov)).ln();
+    let base = self.radius(self.base);
+    let tight = (base / self.radius(tangent(self.config.min_fov))).ln();
+    let wide = (base / self.radius(tangent(self.config.max_fov))).ln();
     // Leave the hold filter one band to work with at the stops. Clipping
     // its input at the stop would keep a receding person needlessly small.
-    let demand = |tan: f64| (self.base / tan).ln().clamp(wide - BAND, tight + BAND);
+    let demand = |radius: f64| (base / radius).ln().clamp(wide - BAND, tight + BAND);
     let mut blank = 0;
     for (index, f) in track.frames.iter().enumerate() {
       let measure =
@@ -357,8 +439,7 @@ thread_local! {
 pub(super) fn sample(
   track: &PanoramaTracking,
   at: Time,
-  follow: PanoramaFollow,
-  fov: f64,
+  view: Panorama,
   roll: f64,
   gate: Size,
   config: PanoramaZoom,
@@ -367,10 +448,11 @@ pub(super) fn sample(
     return None;
   }
   let lens = Lens {
-    follow,
+    follow: view.follow?,
+    correction: view.correction(),
     roll,
     aspect: f64::from(gate.width) / f64::from(gate.height),
-    base: tangent(fov),
+    base: tangent(view.horizontal_fov),
     config,
   };
   PATHS.with_borrow_mut(|paths| {
@@ -388,7 +470,7 @@ pub(super) fn sample(
         keys: lens.path(track),
       },
     };
-    let result = Key::sample(&path.keys, at).map(f64::exp);
+    let result = Key::sample(&path.keys, at).map(|v| lens.multiplier(v));
     if paths.len() == 6 {
       paths.remove(0);
     }

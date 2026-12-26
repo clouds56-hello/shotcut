@@ -2,7 +2,7 @@
 //! request can accompany one continuous take across changes of angle.
 mod continuity;
 use super::{Content, Id, Model, Picture};
-use review_core::{Camera, PanoramaFollow, PanoramaView, PanoramaZoom, Project, ZoomResponse};
+use review_core::{Camera, PanoramaFollow, PanoramaZoom, Project, ZoomResponse};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(test)]
@@ -148,18 +148,8 @@ impl Look {
     placement: Option<&Id>,
     picture: &mut Picture,
   ) -> anyhow::Result<()> {
-    if self.covers(placement, &picture.shot)
-      && let Content::Panorama { view, .. } = &mut picture.content
+    if self.covers(placement, &picture.shot) && matches!(picture.content, Content::Panorama { .. })
     {
-      *view = if self
-        .camera
-        .panorama()
-        .is_some_and(|lens| lens.follow.is_none())
-      {
-        PanoramaView::FreeLook
-      } else {
-        PanoramaView::Perspective
-      };
       picture.camera = project.panorama_view_in(self.camera, &picture.content, picture.size)?;
     }
     Ok(())
@@ -179,6 +169,7 @@ impl Look {
     {
       return camera;
     }
+    let camera = camera.with_correction(review_core::PanoramaProfile::preview().correction);
     // An original or a trim starts in automatic inspection. A shot
     // with an authored follow has its own lens to preserve.
     if self.camera.panorama().is_some_and(|p| p.follow.is_some())
@@ -190,10 +181,7 @@ impl Look {
       PanoramaFollow::Person(_) => ZoomResponse::Quick,
       PanoramaFollow::Ahead => ZoomResponse::Smooth,
     };
-    camera.with_auto_zoom(Some(PanoramaZoom {
-      response,
-      ..Default::default()
-    }))
+    camera.with_auto_zoom(Some(review_core::PanoramaProfile::preview().zoom(response)))
   }
 
   /// Positions are relative to the fitted gate center in gate widths.
@@ -206,7 +194,7 @@ impl Look {
     to: [f32; 2],
   ) -> Camera {
     let mut camera = self.camera.with_follow(None);
-    let Some(mapping) = PanoramaView::FreeLook.mapping(camera) else {
+    let Some(mapping) = camera.panorama_mapping() else {
       return camera;
     };
     let roll = review_core::Panorama::rotation(0., 0., camera.roll);

@@ -11,6 +11,72 @@ fn ask(session: &Session, request: Value) -> Result<Value> {
 }
 
 #[test]
+fn resolve_one_lens_without_a_viewer_document_or_preferences() -> Result<()> {
+  let empty = Session::default();
+  let defaults = || ask(&empty, json!({"op":"panorama_defaults"}));
+  let before = defaults()?;
+  assert_eq!(before["preview"]["preset"], "ski_follow");
+  assert_eq!(before["edit"]["preset"], "ski_cinematic");
+  assert_eq!(before["preview"]["lead_room"], 0.);
+  assert!(before["edit"]["lead_room"].as_f64().unwrap() > 0.);
+  for part in ["preview", "edit"] {
+    assert_eq!(before[part]["correction"], "auto");
+  }
+  for (fov, expected) in [
+    (60., 0.),
+    (80., 0.),
+    (107.5, 0.37),
+    (135., 0.74),
+    (160., 0.74),
+  ] {
+    let r = ask(
+      &empty,
+      json!({"op":"panorama_defaults","horizontal_fov":fov}),
+    )?;
+    let a = &r["resolved"]["panorama_angles"];
+    assert!((a["panini"].as_f64().unwrap() - expected).abs() < 1e-12);
+    assert!((a["horizontal_fov"].as_f64().unwrap() - fov).abs() < 1e-12);
+  }
+  for (fov, correction, expected) in [
+    (70, json!("panini"), 0.74),
+    (140, json!("perspective"), 0.),
+    (65, json!({"panini":0.45}), 0.45),
+    (150, json!({"panini":1.0}), 1.),
+  ] {
+    let query = json!({"op":"panorama_defaults","preset":"wide_landscape",
+      "horizontal_fov":fov,"correction":correction,"gate":{"width":720,"height":1280}});
+    let r = ask(&empty, query)?;
+    assert_eq!(r["resolved"]["panorama_angles"]["panini"], expected);
+    assert_eq!(r["preview"], before["preview"]);
+    assert_eq!(r["edit"], before["edit"]);
+  }
+  let zoomed = ask(
+    &empty,
+    json!({"op":"panorama_defaults","horizontal_fov":140,"zoom":4}),
+  )?;
+  assert_eq!(zoomed["resolved"]["algorithm"], "perspective");
+  for bad in [
+    json!({"correction":"typo"}),
+    json!({"correction":{"panini":-0.1}}),
+    json!({"correction":{"panini":1.1}}),
+    json!({"correction":{"panini":0.3,"extra":true}}),
+    json!({"correction":null}),
+    json!({"horizontal_fov":180}),
+    json!({"target_height":-1}),
+    json!({"zoom":0}),
+    json!({"lead_room":0.6}),
+    json!({"gate":{"width":0,"height":720}}),
+    json!({"preset":"unlisted"}),
+  ] {
+    let mut op = bad;
+    op["op"] = json!("panorama_defaults");
+    assert!(ask(&empty, op.clone()).is_err(), "{op}");
+  }
+  assert_eq!(before, defaults()?);
+  Ok(())
+}
+
+#[test]
 fn prepare_a_panorama_move_without_opening_the_recording_or_changing_the_cut() -> Result<()> {
   let temp = tempfile::tempdir()?;
   let root = temp.path().canonicalize()?;
@@ -61,6 +127,32 @@ fn prepare_a_panorama_move_without_opening_the_recording_or_changing_the_cut() -
     {"at":t(3),"aim":{"kind":"angle","yaw":104,"pitch":-3,"horizontal_fov":90}}
   ]});
   let before = files()?;
+  let mut wide = json!({"op":"plan_panorama","id":"pan","keys":[
+    {"at":t(1),"aim":{"kind":"person","person":8,"horizontal_fov":136}}
+  ]});
+  let dynamic = ask(&session, wide.clone())?;
+  assert!(dynamic["keys"][0]["subject"]["center"][0].as_f64().unwrap() < 0.5);
+  assert_eq!(dynamic["keys"][0]["panorama_angles"]["panini"], 0.74);
+  wide["preset"] = json!("ski_follow");
+  wide["correction"] = json!("perspective");
+  let centered = ask(&session, wide.clone())?;
+  assert!(
+    (centered["keys"][0]["subject"]["center"][0]
+      .as_f64()
+      .unwrap()
+      - 0.5)
+      .abs()
+      < 1e-8
+  );
+  assert_eq!(centered["keys"][0]["panorama_angles"]["panini"], 0.);
+  wide["correction"] = json!({"panini":0.44});
+  let fixed = ask(&session, wide)?;
+  assert_eq!(fixed["keys"][0]["panorama_angles"]["panini"], 0.44);
+  assert_eq!(
+    fixed["edits"][0]["camera"]["projection"]["correction"],
+    json!({"panini":0.44})
+  );
+  assert_eq!(files()?, before);
   let still = Session {
     output: Some(root.join("inspect.png")),
     ..session.clone()

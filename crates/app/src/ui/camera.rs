@@ -50,6 +50,16 @@ pub(super) fn zoom_response(response: review_core::ZoomResponse) -> &'static str
   }
 }
 
+pub(super) fn correction_label(mode: review_core::PanoramaCorrection, strength: f64) -> String {
+  use review_core::PanoramaCorrection::*;
+  match mode {
+    Auto if strength == 0. => "Auto · Perspective".into(),
+    Auto => format!("Auto · Panini {strength:.2}"),
+    Perspective => "Perspective".into(),
+    Panini(d) => format!("Panini {d:.2}"),
+  }
+}
+
 pub(super) fn zoom_label(zoom: f64) -> String {
   if zoom < 0.01 {
     format!("{zoom:.4}×")

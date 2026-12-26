@@ -11,7 +11,7 @@ use euclid::{
 pub use level::HeadingFilter;
 pub use readout::RowOrientations;
 use review_core::{
-  Camera, Horizon, Panorama, PanoramaMapping, PanoramaView, Stitch, WaterCalibration, WaterLens,
+  Camera, Horizon, Panorama, PanoramaMapping, Stitch, WaterCalibration, WaterLens,
 };
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -258,7 +258,7 @@ impl Projector {
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::Texture,
     input: &Input,
-    (camera, mode): (Camera, PanoramaView),
+    camera: Camera,
     water: Option<WaterCalibration>,
   ) -> Result<()> {
     let eyes = input
@@ -268,7 +268,9 @@ impl Projector {
     let view = camera.panorama().context("missing panorama camera")?;
     let w = target.width() as f64;
     let h = target.height() as f64;
-    let mapping = mode.mapping(camera).context("missing panorama mapping")?;
+    let mapping = camera
+      .panorama_mapping()
+      .context("missing panorama mapping")?;
     let slope = 2. * mapping.half_width() / w;
     ensure!(
       slope.is_finite() && slope > 0.,

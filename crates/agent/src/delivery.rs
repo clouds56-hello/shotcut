@@ -200,18 +200,15 @@ impl Session {
         ));
       }
       let mut picture = project.source_picture(id, at)?;
-      let review_core::Content::Panorama { view, .. } = &mut picture.content else {
+      let review_core::Content::Panorama { .. } = &picture.content else {
         return Err(Error::Invalid(
           "choose a panorama recording, trim or shooting camera",
         ));
       };
-      if free_look {
-        if camera.panorama().is_some_and(|lens| lens.follow.is_some()) {
-          return Err(Error::Invalid(
-            "free_look cannot follow a person or heading",
-          ));
-        }
-        *view = review_core::PanoramaView::FreeLook;
+      if free_look && camera.panorama().is_some_and(|lens| lens.follow.is_some()) {
+        return Err(Error::Invalid(
+          "free_look cannot follow a person or heading",
+        ));
       }
       if let Some(size) = gate {
         if !(1..=16384).contains(&size.width) || !(1..=16384).contains(&size.height) {

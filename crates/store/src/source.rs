@@ -159,7 +159,7 @@ pub(crate) fn restore(
   let project = if edits.is_empty() {
     base.clone()
   } else {
-    base.edit(&edits)?
+    base.replay(&edits)?
   };
 
   Ok((base, from, project))

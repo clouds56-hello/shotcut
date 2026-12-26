@@ -102,7 +102,23 @@ impl TryFrom<Document> for Project {
 #[serde(deny_unknown_fields)]
 pub struct Entry {
   pub name: String,
+  #[serde(deserialize_with = "recorded_object")]
   pub object: Object,
+}
+
+/// An entry is a recorded state (snapshot, overlay or undo step). An
+/// incoming create/replace instead carries an Object directly. Decode
+/// the old lens once here so replay and comparisons see the same value.
+fn recorded_object<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Object, D::Error> {
+  let mut object = Object::deserialize(de)?;
+  if let Object::Shot(shot) = &mut object
+    && let Projection::Panorama(lens) = &mut shot.camera.projection
+  {
+    lens
+      .correction
+      .get_or_insert(crate::PanoramaCorrection::Perspective);
+  }
+  Ok(object)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

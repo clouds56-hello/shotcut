@@ -42,7 +42,6 @@ fn shot() -> Picture {
       ..Default::default()
     },
     content: Content::Panorama {
-      view: PanoramaView::Perspective,
       water: None,
       readout: None,
       tracking: None,
@@ -82,6 +81,7 @@ fn wide_inspection_samples_the_same_rays_as_the_pointer_on_both_eyes() -> Result
   };
   for fov in [65., 80., 100., 136., 150.] {
     p.camera.projection = Projection::Panorama(Panorama {
+      correction: Some(PanoramaCorrection::Perspective),
       horizontal_fov: fov,
       ..Default::default()
     });
@@ -89,11 +89,20 @@ fn wide_inspection_samples_the_same_rays_as_the_pointer_on_both_eyes() -> Result
       p.camera.yaw = yaw;
       let (_, original, passes) = draw(&p)?;
       let mut free = p.clone();
-      let Content::Panorama { view, .. } = &mut free.content else {
-        unreachable!()
-      };
-      *view = PanoramaView::FreeLook;
+      free.camera = free.camera.with_correction(PanoramaCorrection::Auto);
       let (gate, pixels, work) = draw(&free)?;
+      let mut fixed = free.clone();
+      fixed.camera = fixed
+        .camera
+        .with_correction(PanoramaCorrection::Panini(0.74));
+      let (pinned, manual, cost) = draw(&fixed)?;
+      assert_eq!(cost, work);
+      assert_eq!(pinned.angles().panini, 0.74);
+      if fov >= 135. {
+        assert_eq!(pixels.rgba, manual.rgba);
+      } else {
+        assert_ne!(pixels.rgba, manual.rgba);
+      }
       assert_eq!(passes, work);
       assert_eq!(gate.angles().panini > 0., fov > 80.);
       assert_eq!(original.pixel(80, 45), pixels.pixel(80, 45));
@@ -334,6 +343,8 @@ fn a_person_projects_back_through_roll_body_pose_and_fitted_bars() -> Result<()>
    -> Result<Option<[f32; 2]>> {
     picture.camera.projection = Projection::Panorama(Panorama {
       horizontal_fov: 90.,
+      // This test uses analytic rectilinear ray coordinates below.
+      correction: Some(PanoramaCorrection::Perspective),
       horizon: view,
       ..Default::default()
     });

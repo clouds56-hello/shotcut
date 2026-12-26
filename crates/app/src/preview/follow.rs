@@ -186,6 +186,7 @@ fn portrait(body: &TrackedPerson, stitch: review_core::Stitch) -> review_core::C
     yaw: body.yaw,
     pitch: body.pitch,
     projection: Projection::Panorama(Panorama {
+      correction: Some(review_core::PanoramaCorrection::Perspective),
       horizontal_fov: fov,
       horizon: Horizon::Locked,
       stitch,

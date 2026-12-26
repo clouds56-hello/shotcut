@@ -117,6 +117,10 @@ pub enum Edit {
     #[serde(deserialize_with = "Option::deserialize")]
     water: Option<crate::WaterCalibration>,
   },
+  SetPanoramaCorrection {
+    id: Id,
+    correction: crate::PanoramaCorrection,
+  },
   SetCamera {
     id: Id,
     camera: Camera,
@@ -249,6 +253,16 @@ impl Project {
   /// The final graph is validated once, so forward references and coordinated
   /// replacement of several dependencies are possible in a single operation.
   pub fn edit(&self, edits: &[Edit]) -> Result<Self, Error> {
+    self.transaction(edits, true)
+  }
+
+  /// Restoring a snapshot must not expand an older implicit lens with
+  /// today's defaults. Restore operations already contain recorded values.
+  pub fn replay(&self, edits: &[Edit]) -> Result<Self, Error> {
+    self.transaction(edits, false)
+  }
+
+  fn transaction(&self, edits: &[Edit], authoring: bool) -> Result<Self, Error> {
     if edits.is_empty() {
       return Err(Error::Empty);
     }
@@ -260,6 +274,34 @@ impl Project {
         return Err(invalid(id, "use replace to preserve an existing identity"));
       }
       next.apply(edit)?;
+    }
+    if authoring {
+      // Resolve the input after the whole batch, including forward
+      // references and trims. Unrelated edits leave old shots alone.
+      for edit in edits {
+        if let Edit::Create {
+          id,
+          object: Object::Shot(_),
+          ..
+        }
+        | Edit::Replace {
+          id,
+          object: Object::Shot(_),
+        }
+        | Edit::SetCamera { id, .. } = edit
+          && let Ok(shot) = next.shot(id)
+          && let Some(media) = next.panorama_media(&shot.source)
+        {
+          let camera = shot
+            .camera
+            .for_panorama(media.water_calibration().is_some());
+          if camera != shot.camera
+            && let Object::Shot(s) = &mut next.mutable(id)?.object
+          {
+            s.camera = camera;
+          }
+        }
+      }
     }
     if self == &next {
       return Err(Error::Unchanged);
@@ -532,6 +574,19 @@ impl Project {
           ));
         };
         *current = *water;
+      }
+      Edit::SetPanoramaCorrection { id, correction } => {
+        let shot = self.shot(id)?;
+        let media = self
+          .panorama_media(&shot.source)
+          .ok_or_else(|| invalid(id, "correction needs a panorama shot"))?;
+        let camera = shot
+          .camera
+          .for_panorama(media.water_calibration().is_some())
+          .with_correction(*correction);
+        if let Object::Shot(s) = &mut self.mutable(id)?.object {
+          s.camera = camera;
+        }
       }
       Edit::SetCamera { id, camera } => {
         let Object::Shot(shot) = &mut self.mutable(id)?.object else {

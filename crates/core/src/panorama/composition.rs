@@ -3,7 +3,8 @@
 mod geometry;
 use crate::{
   Animation, Camera, Channel, Easing, Edit, Error, Horizon, Id, Key, Motion, Panorama,
-  PanoramaTracking, Project, Projection, Property, Shot, Time, invalid,
+  PanoramaAngles, PanoramaProfile, PanoramaTracking, Project, Projection, Property, Shot, Time,
+  TrackedPerson, invalid,
 };
 use geometry::{Framing, Lens, tangent};
 use serde::{Deserialize, Serialize};
@@ -21,9 +22,6 @@ pub struct PanoramaKey {
 fn monotone() -> Easing {
   Easing::Monotone
 }
-fn center() -> [f64; 2] {
-  [0.5; 2]
-}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -32,15 +30,16 @@ pub enum PanoramaAim {
   Angle {
     yaw: f64,
     pitch: f64,
-    horizontal_fov: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    horizontal_fov: Option<f64>,
     #[serde(default)]
     roll: f64,
   },
   Person {
     person: u32,
     /// Place the measured center bearing here, from the top left.
-    #[serde(default = "center")]
-    anchor: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<[f64; 2]>,
     /// A different shot time anticipates a turn or delays a pan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sample_at: Option<Time>,
@@ -58,6 +57,7 @@ pub enum PanoramaAim {
 #[derive(Clone, Debug, Serialize)]
 pub struct PanoramaPlan {
   pub source: Id,
+  pub profile: PanoramaProfile,
   pub replaces_motion: bool,
   pub releases_follow: bool,
   pub keys: Vec<PlannedAngle>,
@@ -72,6 +72,7 @@ pub struct PlannedAngle {
   pub pitch: f64,
   pub roll: f64,
   pub horizontal_fov: f64,
+  pub panorama_angles: PanoramaAngles,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub subject: Option<FramedPerson>,
 }
@@ -99,6 +100,7 @@ struct Planner<'a> {
   id: &'a Id,
   shot: &'a Shot,
   tracking: Option<&'a PanoramaTracking>,
+  profile: PanoramaProfile,
 }
 
 fn nearest(previous: f64, next: f64) -> f64 {
@@ -120,6 +122,44 @@ impl Planner<'_> {
     Ok(self.project.sample(&self.shot.source, input)?.at)
   }
 
+  /// Estimate lateral movement in shot time, accounting for roll,
+  /// retiming, the rear meridian and changes of tracking number. Leave
+  /// less space when slowing down, holding still or crossing a gap.
+  fn moving_anchor(&self, at: Time, body: TrackedPerson, roll: f64) -> [f64; 2] {
+    let center = [0.5; 2];
+    if self.profile.lead_room == 0. {
+      return center;
+    }
+    let view = Panorama::rotation(body.yaw, body.pitch, roll).inverse();
+    let lateral = |sample: Time| -> Option<f64> {
+      let tracking = self.tracking?;
+      let frame = tracking.sample(self.source_at(sample).ok()?)?;
+      let seen = frame.people.iter().find(|p| p.id == body.id && p.visible)?;
+      let direction = Panorama::ray(view, seen.yaw, seen.pitch);
+      (direction.x > 0.5).then_some(direction.y)
+    };
+    let step = Time::millis(300);
+    let before = at.sample_since(step).ok().and_then(lateral);
+    let after = at
+      .sample_plus(step)
+      .ok()
+      .filter(|&t| t < self.shot.duration)
+      .and_then(lateral);
+    let movement = match (before, after) {
+      (Some(a), Some(b)) => (b - a) * 0.5,
+      (Some(a), None) => -a,
+      (None, Some(b)) => b,
+      _ => return center,
+    };
+    // Sub-degree changes can be detector noise. Ease towards full
+    // lead room by six degrees of movement in the sample window.
+    let t = ((movement.abs() - 1_f64.to_radians().sin())
+      / (6_f64.to_radians().sin() - 1_f64.to_radians().sin()))
+    .clamp(0., 1.);
+    let shift = self.profile.lead_room * t * t * (3. - 2. * t);
+    [0.5 - shift.copysign(movement), 0.5]
+  }
+
   fn pose(
     &self,
     key: PanoramaKey,
@@ -137,6 +177,7 @@ impl Planner<'_> {
         roll,
         horizontal_fov,
       } => {
+        let horizontal_fov = horizontal_fov.unwrap_or(self.profile.horizontal_fov);
         if !valid_fov(horizontal_fov)
           || !(-90.0..=90.).contains(&pitch)
           || !yaw.is_finite()
@@ -168,7 +209,7 @@ impl Planner<'_> {
         if at >= self.shot.duration {
           return Err(fail("sample_at must be inside the shot, before its end"));
         }
-        if !roll.is_finite() || !anchor.iter().all(|n| (0.0..=1.).contains(n)) {
+        if !roll.is_finite() || !anchor.iter().flatten().all(|n| (0.0..=1.).contains(n)) {
           return Err(fail(
             "expected a finite roll and normalized anchor coordinates",
           ));
@@ -193,19 +234,32 @@ impl Planner<'_> {
           })?;
         let framing = Framing {
           person: body,
-          anchor,
+          anchor: anchor.unwrap_or_else(|| self.moving_anchor(at, body, roll)),
           roll,
           gate: self.shot.size,
+          correction: self.profile.correction,
         };
-        let result = match (horizontal_fov, target_height) {
-          (Some(fov), None) if valid_fov(fov) => framing.at_fov(fov),
-          (None, Some(height)) if height > 0. && height <= 1. => framing.at_height(height),
-          _ => {
-            return Err(fail(
-              "choose horizontal_fov from 1 to 170 degrees or target_height in (0, 1]",
-            ));
-          }
+        let fit = |framing: Framing| {
+          Ok(match (horizontal_fov, target_height) {
+            (Some(fov), None) if valid_fov(fov) => framing.at_fov(fov),
+            (None, Some(height)) if height > 0. && height <= 1. => framing.at_height(height),
+            (None, None) => framing.suggested_height(self.profile.target_height),
+            _ => {
+              return Err(fail(
+                "choose horizontal_fov from 1 to 170 degrees or target_height in (0, 1]",
+              ));
+            }
+          })
         };
+        let mut result = fit(framing)?;
+        // An implicit lead must never prevent an otherwise possible
+        // composition. A requested anchor, by contrast, is exact.
+        if result.is_none() && anchor.is_none() && framing.anchor != [0.5; 2] {
+          result = fit(Framing {
+            anchor: [0.5; 2],
+            ..framing
+          })?;
+        }
         let (lens, projected) = result.ok_or_else(|| {
           fail("the lens cannot frame this observation at the requested position and size")
         })?;
@@ -228,6 +282,18 @@ impl Project {
   /// A read-only proposal. The caller reviews the result and applies
   /// the changes together against the same working token.
   pub fn plan_panorama(&self, id: &Id, keys: &[PanoramaKey]) -> Result<PanoramaPlan, Error> {
+    self.plan_panorama_with(id, keys, PanoramaProfile::edit())
+  }
+
+  pub fn plan_panorama_with(
+    &self,
+    id: &Id,
+    keys: &[PanoramaKey],
+    profile: PanoramaProfile,
+  ) -> Result<PanoramaPlan, Error> {
+    if !profile.valid() {
+      return Err(invalid(id, "invalid panorama profile"));
+    }
     let shot = self.shot(id)?;
     let media = self
       .panorama_media(&shot.source)
@@ -246,6 +312,7 @@ impl Project {
       id,
       shot,
       tracking: media.panorama_tracking(),
+      profile,
     };
     if keys.is_empty()
       || keys.windows(2).any(|p| p[0].at >= p[1].at)
@@ -274,6 +341,7 @@ impl Project {
         pitch: lens.pitch,
         roll: lens.roll,
         horizontal_fov: lens.fov,
+        panorama_angles: profile.correction.at_fov(lens.fov).angles(shot.size),
         subject,
       });
     }
@@ -286,6 +354,7 @@ impl Project {
       zoom: zoom(&first),
       projection: Projection::Panorama(Panorama {
         horizon: Horizon::Locked,
+        correction: Some(profile.correction),
         follow: None,
         auto_zoom: None,
         ..base
@@ -348,6 +417,7 @@ impl Project {
     }
     Ok(PanoramaPlan {
       source,
+      profile,
       keys: angles,
       edits,
       replaces_motion,

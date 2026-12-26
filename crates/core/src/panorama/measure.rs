@@ -156,7 +156,7 @@ impl Project {
           })?;
         let body = sample.people.iter().find(|p| p.id == person);
         let view = Panorama::rotation(camera.yaw, camera.pitch, camera.roll).inverse();
-        SubjectFraming::measure(body, view, shot.size, lens.fov_at(camera.zoom))
+        SubjectFraming::measure_in(body, view, shot.size, lens.mapping(camera.zoom))
       } else {
         SubjectFraming::Untracked
       };

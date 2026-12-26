@@ -24,7 +24,7 @@ impl<'a> Take<'a> {
       });
     let camera = shot
       .camera
-      .for_panorama(media.water_calibration().is_some());
+      .recorded_panorama(media.water_calibration().is_some());
     let start = trim.plus(shot.offset).ok()?;
     let end = start.plus(shot.time_map.extent(shot.duration)).ok()?;
     Some(Self {

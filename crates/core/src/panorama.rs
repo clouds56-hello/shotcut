@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 mod composition;
 mod mapping;
 mod measure;
+mod presets;
 mod tracking;
 pub use composition::*;
 pub use mapping::*;
 pub use measure::*;
+pub use presets::*;
 pub use tracking::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,13 +251,21 @@ impl PanoramaZoom {
   }
 }
 
-/// The virtual lens of a perspective view inside a spherical recording.
+/// The virtual lens inside a spherical recording.
 /// Yaw turns right. Positive pitch looks up. All angles are in degrees.
 /// Zoom multiplies focal length. Continuous yaw values may cross 180.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Panorama {
   pub horizontal_fov: f64,
+  /// Missing only while decoding. A new request chooses Auto. Stored
+  /// entries from before projection selection used perspective.
+  #[serde(
+    default,
+    deserialize_with = "mapping::requested_correction",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub correction: Option<PanoramaCorrection>,
   pub horizon: Horizon,
   pub stitch: Stitch,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,6 +278,7 @@ impl Default for Panorama {
   fn default() -> Self {
     Self {
       horizontal_fov: 96.,
+      correction: Some(PanoramaCorrection::Auto),
       horizon: Horizon::Level,
       stitch: Stitch::Air,
       follow: None,
@@ -277,6 +288,10 @@ impl Default for Panorama {
 }
 
 impl Panorama {
+  pub fn correction(self) -> PanoramaCorrection {
+    self.correction.unwrap_or_default()
+  }
+
   /// Library inspection gate. A taking shot uses its own size and aspect.
   pub const GATE: Size = Size {
     width: 1920,
@@ -348,7 +363,9 @@ impl Camera {
   pub fn checked_panorama(mut self, id: &Id, base: Projection) -> Result<Self, Error> {
     if self.projection == Projection::Orthographic && matches!(base, Projection::Panorama(_)) {
       self.projection = base;
-      self = self.with_follow(None);
+      self = self
+        .with_follow(None)
+        .with_correction(PanoramaCorrection::Auto);
     }
     self.validate_position(id)?;
     self.validate_panorama(id, true)?;
@@ -361,8 +378,22 @@ impl Camera {
         stitch: if water { Stitch::Water } else { Stitch::Air },
         ..Panorama::default()
       });
+    } else if let Projection::Panorama(ref mut lens) = self.projection {
+      lens.correction.get_or_insert_default();
     }
     self
+  }
+
+  /// An unexpanded shot camera in an old project used the source's
+  /// stitch choice and a rectilinear lens. Do not change its picture.
+  pub fn recorded_panorama(self, water: bool) -> Self {
+    if self.projection == Projection::Orthographic {
+      self
+        .for_panorama(water)
+        .with_correction(PanoramaCorrection::Perspective)
+    } else {
+      self.for_panorama(water)
+    }
   }
 
   pub(crate) fn validate_panorama(self, id: &Id, panoramic: bool) -> Result<(), Error> {
@@ -400,6 +431,9 @@ impl Camera {
           "panorama auto zoom needs a target height from 0.05 to 0.9 and ordered FOV limits from 1 to 170 degrees",
         ));
       }
+    }
+    if !view.correction().valid() {
+      return Err(invalid(id, "Panini strength must be between 0 and 1"));
     }
     if !(1.0..=170.).contains(&view.horizontal_fov) {
       return Err(invalid(
