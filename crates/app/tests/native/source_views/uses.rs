@@ -1,5 +1,59 @@
 use super::*;
 
+#[test]
+fn open_a_repeated_layer_in_the_second_shot_and_explain_the_excluded_uses() -> Result<()> {
+  let (_tmp, project, app) = fixture("layer-uses", 1260, 816)?;
+  let initial = app.ready()?;
+  let mut scene = app.send(json!({"op":"object","id":"crossing"}))?["object"].clone();
+  let layers = scene["layers"].as_array_mut().unwrap();
+  let cabin = layers.iter().find(|v| v["id"] == "cabin").unwrap().clone();
+  for name in ["second", "clear", "off"] {
+    let mut copy = cabin.clone();
+    copy["id"] = json!(name);
+    copy["name"] = json!(name);
+    copy["visible"] = json!(name != "off");
+    copy["opacity"] = json!(if name == "clear" { 0. } else { 1. });
+    layers.push(copy);
+  }
+  let changed = app.send(json!({"op":"apply","token":initial["token"],"edits":[
+    {"op":"replace","id":"crossing","object":scene}
+  ]}))?;
+  app.wait(|v| v["token"] == changed["token"])?;
+  let saved = documents(&project)?;
+  app.send(seek(1, 1))?;
+  app.send(json!({"op":"select_source","id":"cabin"}))?;
+  let source = app.ready()?;
+  let context = &source["source_context"];
+  assert_eq!(context["project_uses"], 8);
+  assert_eq!(context["project_shots"], 2);
+  assert_eq!(context["matching_shots"], 2);
+  assert_eq!(context["matches"], 4);
+  assert_eq!(context["excluded"]["zero_opacity"], 2);
+  assert_eq!(context["excluded"]["disabled"], 2);
+  assert!(context["target"].is_null());
+  app.click_control("jump-uses")?;
+  let groups = app.capture_layout("all-shots")?;
+  let links = &groups["inspector_rows"]["links"];
+  assert!(links["use-group-0"].is_array() && links["use-group-4"].is_array());
+  assert!(links["occurrence-0"].is_null());
+  app.click_control("use-group-0")?;
+  app.reveal_inspector("occurrence-2")?;
+  app.click_inspector("filter-uses")?;
+  let filtered = app.capture_layout("only-matches")?;
+  assert_eq!(filtered["sequence_at"], source["sequence_at"]);
+  assert_eq!(filtered["at"], source["at"]);
+  assert_eq!(filtered["source_context"], *context);
+  let links = &filtered["inspector_rows"]["links"];
+  assert!(links["occurrence-0"].is_array());
+  assert!(links["occurrence-2"].is_null() && links["occurrence-3"].is_null());
+  app.click_inspector("use-group-4")?;
+  let target = app.click_inspector("occurrence-5")?;
+  assert_eq!(target["placement"], "passengers");
+  assert_eq!(target["expanded_layer"], json!(["crossing", "second"]));
+  assert_eq!(saved, documents(&project)?);
+  app.quit()
+}
+
 /// Start the comparison from inside the input. No visit to History
 /// or to the parked placement should be required to explain the pair.
 #[test]
@@ -124,6 +178,11 @@ fn show_choices_for_repeated_stills_and_ignore_disabled_or_other_films() -> Resu
   let choices = source()?;
   let context = &choices["source_context"];
   assert_eq!(context["matches"], 2);
+  assert_eq!(context["matching_shots"], 2);
+  assert_eq!(context["project_shots"], 3);
+  assert_eq!(context["project_uses"], 6);
+  assert_eq!(context["excluded"]["other_sequences"], 2);
+  assert_eq!(context["excluded"]["disabled"], 2);
   assert!(context["target"].is_null());
   assert_eq!(choices["inspector"], false);
   app.capture("two-uses")?;

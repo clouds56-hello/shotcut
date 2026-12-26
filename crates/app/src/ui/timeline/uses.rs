@@ -98,21 +98,24 @@ impl Review {
       return header;
     };
     let Some(link) = context.target else {
-      if context.matches < 2 {
+      let summary = context.summary;
+      if summary.matches < 2 {
         return header;
       }
-      let first = context.first_match;
-      let count = context.matches;
-      let show = clickable("matching-uses", "Choose a matching use in this sequence")
+      let mut hint = String::from("Choose a use of this source frame in the current sequence");
+      if summary.matches != summary.project_uses {
+        hint.push_str(&format!(" · {}", summary.exclusions()));
+      }
+      let show = clickable("matching-uses", hint)
         .rounded(px(4.))
         .px_1()
         .gap_1()
         .h(px(23.))
         .hover(|b| b.bg(rgb(HOVER)))
         .child(Icon::Shot.draw(BLUE, 14.))
-        .child(strong(format!("{count} matches"), BLUE, 11.))
+        .child(strong(summary.matching_label(), BLUE, 11.))
         .child(Icon::Down.draw(BLUE, 12.))
-        .on_click(cx.listener(move |v, _, _, c| v.show_uses(first, c)));
+        .on_click(cx.listener(move |v, _, _, c| v.show_uses(true, c)));
       return header.child(self.trace_control("matching-uses", div().flex_none().child(show)));
     };
     let dest = &link.destination;

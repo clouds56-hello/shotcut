@@ -1,6 +1,8 @@
 mod selections;
+mod uses;
 use super::*;
 use review_core::Alignment;
+pub(super) use uses::UseList;
 pub(super) fn readout_field(timing: Option<review_core::PanoramaReadout>) -> Div {
   let value = timing.map_or_else(
     || "Off".to_owned(),
@@ -268,14 +270,6 @@ impl Review {
     self.trace_control(key, div().flex_none().child(button))
   }
 
-  pub(in crate::ui) fn show_uses(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-    self.panel = crate::review::Panel::Picture;
-    self.show_inspector = true;
-    let key = index.map_or_else(|| "uses".to_string(), |i| format!("occurrence-{i}"));
-    self.detail_scroll().reveal_section(key.into());
-    cx.notify();
-  }
-
   pub(super) fn source_details(&self, id: &Id, cx: &mut Context<Self>) -> Div {
     let m = &self.model;
     let shown = self.preview.monitor_slot(m);
@@ -297,7 +291,7 @@ impl Review {
           .hover(|s| s.bg(rgb(HOVER)))
           .child(self.trace_control("jump-uses", strong(count, BLUE, 11.)))
           .child(Icon::Down.draw(BLUE, 12.))
-          .on_click(cx.listener(|v, _, _, c| v.show_uses(None, c))),
+          .on_click(cx.listener(|v, _, _, c| v.show_uses(false, c))),
       );
     }
     let parent = match &entry.object {
@@ -569,235 +563,6 @@ impl Review {
       let title = self.take_title(film.id, at, format!("Shot · {}", seconds(at)), cx);
       body = body.child(self.take_details(film.id, at, title, cx));
     }
-    let mut references = section().child(heading(Icon::Shot, "Used in project"));
-    let uses = match &m.occurrences {
-      Ok(uses) => uses,
-      Err(err) => return body.child(references.child(detail(err.clone()))),
-    };
-    let group = m.part_list(id).and_then(|list| list.selected_group());
-    if !uses.is_empty()
-      && let Some(part) = group
-      && let Some(root) = m
-        .project
-        .scene_parts(id)
-        .ok()
-        .and_then(|p| p.get(part.root))
-    {
-      let name = crate::model::part_name(&m.project, id, part.root);
-      references = references.child(
-        row()
-          .gap_1()
-          .flex_none()
-          .child(Icon::Filter.draw(MINT, 13.))
-          .child(strong(name, MINT, 11.))
-          .child(txt(count_label(root.branch_range().len(), "part"), SOFT, 10.5).flex_none()),
-      );
-    }
-    use crate::model::UseTime;
-    let sample = m.source_sample(shown);
-    let scroll = self.detail_scroll();
-    for (i, item) in uses.items.iter().enumerate() {
-      let usage = &item.route;
-      let sequence = usage.sequence.clone();
-      let destination = m.label(&sequence);
-      let target = m.use_target(item, sample);
-      let at = target.at;
-      let (time, detail) = match target.timing {
-        UseTime::Here => ("Here", "Parked time"),
-        UseTime::Match => ("Match", "Matching source frame"),
-        UseTime::Middle => ("Middle", "Middle of this still"),
-        UseTime::Active => ("α>0", "Positive layer opacity at this frame"),
-        UseTime::Zero => ("α=0", "Zero layer opacity throughout this placement"),
-        UseTime::Unresolved => ("α?", "Incomplete opacity search"),
-        UseTime::Start => ("Start", "Start of this use"),
-        UseTime::Disabled => ("Off", "Disabled in the edit"),
-      };
-      let parts = PartPath::new(&m.project, &usage.layer_owners, &usage.layers);
-      let route = parts.full();
-      let name = if let (Some(pass), Some(owner)) = (&usage.grade, &usage.post) {
-        format!("{} · {pass}", m.label(owner))
-      } else {
-        match (&usage.shot, &usage.post) {
-          (Some(shot), Some(_)) => format!("{} · Overlay", m.label(shot)),
-          (Some(shot), None) if shot == id => usage.placement.to_string(),
-          (Some(shot), None) => m.label(shot),
-          (None, Some(_)) => format!("Overlay · {}", usage.placement),
-          _ => format!("Audio · {}", usage.placement),
-        }
-      };
-      let name = if let Some(binding) = &usage.binding {
-        format!("{binding} · {name}")
-      } else {
-        name
-      };
-      let thumb = match &usage.shot {
-        _ if sample.still || usage.binding.is_some() || !usage.clocks.is_empty() => {
-          self.sample_thumbnail(&sequence, at, 52., 30.)
-        }
-        Some(id) => self.inspector_thumbnail(id, 52., 30.),
-        None if usage.post.is_some() => self.inspector_thumbnail(id, 52., 30.),
-        None => row()
-          .w(px(52.))
-          .h(px(30.))
-          .justify_center()
-          .bg(rgb(0x212f45))
-          .rounded(px(4.))
-          .child(Icon::Music.draw(BLUE, 17.)),
-      };
-      let thumb = if i == 0 {
-        self.trace_control("first-use", div().flex_none().child(thumb))
-      } else {
-        thumb
-      };
-      let action = target.visit();
-      let matched = sample.matches_shot(item, m.sequence.as_ref());
-      let shot_number = usage
-        .shot
-        .as_ref()
-        .and_then(|_| m.project.shot_position(&sequence, &usage.placement));
-      let number = shot_number.map(|index| format!("Shot {:02}", index + 1));
-      let title = number
-        .as_ref()
-        .map_or_else(|| name.clone(), |n| format!("{n} · {name}"));
-      let clock = seconds(at);
-      let mut tip = format!("Go to {destination} · {title} at {clock} · {detail}");
-      if !route.is_empty() {
-        tip.push_str(&format!(" · {route}"));
-      }
-      let tint = if matched
-        || matches!(
-          target.timing,
-          UseTime::Here | UseTime::Match | UseTime::Active
-        ) {
-        MINT
-      } else {
-        SOFT
-      };
-      let link = clickable(("use", i), tip)
-        .min_w_0()
-        .flex_1()
-        .py(px(5.))
-        .gap_2()
-        .hover(|s| s.bg(rgb(HOVER)))
-        .child(thumb)
-        .child(
-          column()
-            .flex_1()
-            .child(
-              row()
-                .gap_1()
-                .when_some(number, |r, label| {
-                  r.child(strong(label, if matched { MINT } else { SOFT }, 11.).flex_none())
-                })
-                .child(Icon::Video.draw(DIM, 11.))
-                .child(txt(destination.clone(), SOFT, 11.)),
-            )
-            .child(strong(name, TEXT, 12.))
-            .when(!route.is_empty(), |c| c.child(parts.line(SOFT, 10.5)))
-            .child(
-              row()
-                .gap_1()
-                .child(mono(clock, tint, 10.5).flex_none())
-                .child(txt(time, tint, 10.5)),
-            ),
-        )
-        .child(Icon::Arrow.draw(SOFT, 14.))
-        .on_click(cx.listener(move |v, _, w, c| v.apply(action.clone(), w, c)));
-      let link = self.trace_control(format!("occurrence-{i}"), row().flex_1().child(link));
-      let mut line = row().w_full().child(link);
-      if entry.object.stage().is_some_and(|s| !s.layers.is_empty()) {
-        let title = format!(
-          "Show {} layers in {destination} · {}",
-          entry.name,
-          seconds(at)
-        );
-        let pin = |branch: Option<&Id>| {
-          let direct = usage
-            .shot
-            .as_ref()
-            .and_then(|shot| m.project.shot(shot).ok())
-            .is_some_and(|shot| shot.source == *id);
-          Action::Visit {
-            sequence: sequence.clone(),
-            at,
-            placement: target.placement.clone(),
-            layer: if direct && branch.is_some() {
-              group.map(|part| part.layer.clone())
-            } else {
-              target.layer.clone()
-            },
-            grade: None,
-            scene_lanes: Some(id.clone()),
-            scene_branch: branch.cloned(),
-          }
-        };
-        let scene = button(cx, ("pin-use", i), Icon::Layers, title, false, pin(None));
-        let mut pins = column()
-          .flex_none()
-          .child(self.trace_control(format!("pin-use-{i}"), div().flex_none().child(scene)));
-        if let Some(part) = group {
-          let name = crate::model::part_name(&m.project, id, part.root);
-          let tip = format!(
-            "Show only the parts of {name} in {destination} · {}",
-            seconds(at)
-          );
-          let group = button(
-            cx,
-            ("group-use", i),
-            Icon::Filter,
-            tip,
-            false,
-            pin(Some(part.root)),
-          );
-          pins = pins
-            .child(self.trace_control(format!("group-use-{i}"), div().flex_none().child(group)));
-        }
-        line = line.child(pins);
-      }
-      references = references.child(scroll.section(format!("occurrence-{i}").into(), line));
-      if let Some(window) = item.input_window {
-        let start = elapsed(window.start);
-        let end = elapsed(window.end);
-        let (text, help) = if window.start == window.end {
-          (
-            format!("Hold {start}"),
-            format!("Show held source frame at {start}"),
-          )
-        } else {
-          let until = if window.includes_end {
-            "through"
-          } else {
-            "until"
-          };
-          (
-            format!("{start} – {end}"),
-            format!("Show source range from {start} {until} {end}"),
-          )
-        };
-        let color = if usage.enabled && m.sequence.as_ref() == Some(&sequence) {
-          MINT
-        } else {
-          SOFT
-        };
-        let mark = clickable(("use-start", i), help)
-          .w_full()
-          .h(px(23.))
-          .gap_1()
-          .px_1()
-          .rounded(px(4.))
-          .hover(|b| b.bg(rgb(HOVER)))
-          .child(Icon::Clock.draw(color, 12.))
-          .child(mono(text, color, 10.))
-          .on_click(cx.listener(move |v, _, w, c| v.apply(Action::seek(window.start), w, c)));
-        references = references.child(self.trace_control(
-          format!("used-input-{i}"),
-          div().w_full().flex_none().child(mark),
-        ));
-      }
-    }
-    if uses.is_empty() {
-      references = references.child(detail("No sequence uses this source."));
-    }
-    body.child(scroll.section("uses".into(), references))
+    body.child(self.use_details(id, entry, shown, cx))
   }
 }

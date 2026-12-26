@@ -35,23 +35,41 @@ impl PartPath {
     self.0.join(" / ")
   }
 
-  /// Keep the distinguishing part visible in a narrow inspector.
-  /// The containing link or hint carries the complete path.
-  pub(super) fn line(mut self, color: u32, size: f32) -> Div {
-    let leaf = self.0.pop().unwrap_or_default();
-    if self.0.is_empty() {
-      return txt(leaf, color, size);
+  /// Reusable groups often name their last layer identically. Reserve
+  /// room for the immediate parent before truncating the outer path.
+  fn labels(&self) -> (String, Option<&str>, &str) {
+    match self.0.as_slice() {
+      [rest @ .., parent, leaf] => (rest.join(" / "), Some(parent), leaf),
+      [leaf] => (String::new(), None, leaf),
+      [] => (String::new(), None, ""),
+    }
+  }
+
+  pub(super) fn line(self, color: u32, size: f32) -> Div {
+    let (prefix, parent, leaf) = self.labels();
+    let Some(parent) = parent else {
+      return txt(leaf.to_owned(), color, size);
+    };
+    let separator = || txt("/", DIM, size).flex_none();
+    let pair = row()
+      .gap_1()
+      .overflow_hidden()
+      .child(txt(parent.to_owned(), SOFT, size))
+      .child(separator())
+      .child(
+        txt(leaf.to_owned(), color, size)
+          .flex_none()
+          .max_w(gpui::relative(0.62)),
+      );
+    if prefix.is_empty() {
+      return pair;
     }
     row()
       .gap_1()
       .overflow_hidden()
-      .child(txt(self.full(), DIM, size))
-      .child(txt("/", DIM, size).flex_none())
-      .child(
-        txt(leaf, color, size)
-          .flex_none()
-          .max_w(gpui::relative(0.62)),
-      )
+      .child(txt(prefix, DIM, size))
+      .child(separator())
+      .child(pair.flex_none().max_w(gpui::relative(0.74)))
   }
 }
 
@@ -59,6 +77,23 @@ impl PartPath {
 mod tests {
   use super::*;
   use serde_json::json;
+
+  #[test]
+  fn recurring_parts_keep_their_owner_and_full_hint() {
+    let part = |parent: &str| PartPath(["Stage", "Cast", parent, "Hand"].map(String::from).into());
+    let left = part("Left");
+    let right = part("Right");
+    assert_eq!(left.labels(), ("Stage / Cast".into(), Some("Left"), "Hand"));
+    assert_eq!(
+      right.labels(),
+      ("Stage / Cast".into(), Some("Right"), "Hand")
+    );
+    assert_eq!(right.full(), "Stage / Cast / Right / Hand");
+    assert_eq!(
+      PartPath(vec!["Sky".into()]).labels(),
+      (String::new(), None, "Sky")
+    );
+  }
 
   #[test]
   fn repeated_ids_resolve_in_their_own_scene_and_overlay() {

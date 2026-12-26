@@ -3,7 +3,37 @@
 //! frame currently under the playhead or inspected in the monitor.
 use super::*;
 use crate::library::{Selection, UseCounts};
+use crate::model::UseSummary;
 use review_core::SourceUsage;
+
+impl UseSummary {
+  pub(in crate::ui) fn matching_label(self) -> String {
+    let shots = count_label(self.matching_shots, "shot");
+    if self.matches != self.project_uses {
+      format!("{shots} · {} of {} uses", self.matches, self.project_uses)
+    } else if self.matches != self.matching_shots {
+      format!("{shots} · {}", count_label(self.matches, "use"))
+    } else {
+      shots
+    }
+  }
+
+  pub(in crate::ui) fn exclusions(self) -> String {
+    let e = self.excluded;
+    [
+      (e.zero_opacity, "transparent"),
+      (e.disabled, "disabled"),
+      (e.outside_sample, "outside this frame"),
+      (e.other_sequences, "in other sequences"),
+      (e.outside_shots, "outside shots"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, why)| format!("{n} {why}"))
+    .collect::<Vec<_>>()
+    .join(" · ")
+  }
+}
 
 impl UseCounts {
   pub(super) fn describe(self, text: &mut String) {

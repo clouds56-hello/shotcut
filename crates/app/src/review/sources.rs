@@ -1,7 +1,7 @@
 //! An input and a sequence have separate clocks. The timeline header
 //! and the inspector follow the same route back from the visible sample.
 use super::*;
-use crate::model::{UseTarget, UseTime};
+use crate::model::{UseSummary, UseTarget, UseTime};
 use crate::versions::{SourceChange, SourceDifference};
 use review_core::Id;
 use serde::Serialize;
@@ -13,8 +13,8 @@ pub(crate) struct SourceContext<'a> {
   pub change: Option<SourceChange>,
   pub difference: Option<SourceDifference<'a>>,
   pub sequence: Option<&'a Id>,
-  pub matches: usize,
-  pub first_match: Option<usize>,
+  #[serde(flatten)]
+  pub summary: UseSummary,
   pub target: Option<ShotUse>,
 }
 
@@ -77,29 +77,27 @@ impl Review {
     let uses = m.occurrences.as_ref().ok()?;
     let sample = m.source_sample(self.preview.monitor_slot(m));
     let sequence = m.sequence.as_ref();
-    let mut routes = uses
-      .items
-      .iter()
-      .enumerate()
-      .filter(|(_, item)| sample.matches_shot(item, sequence));
-    let first = routes.next();
-    let matches = usize::from(first.is_some()) + routes.count();
-    let target = first.filter(|_| matches == 1).and_then(|(_, item)| {
-      let route = &item.route;
-      let destination = m.use_target(item, sample);
-      if matches!(
-        destination.timing,
-        UseTime::Start | UseTime::Disabled | UseTime::Zero | UseTime::Unresolved
-      ) {
-        return None;
-      }
-      Some(ShotUse {
-        destination,
-        shot: route.shot.clone()?,
-        number: 1 + m.project.shot_position(&route.sequence, &route.placement)?,
-        changes: self.versions.placement_changes(m, &route.placement),
-      })
-    });
+    let summary = uses.summary(sample, sequence);
+    let target = summary
+      .first_match
+      .filter(|_| summary.matches == 1)
+      .and_then(|index| {
+        let item = &uses.items[index];
+        let route = &item.route;
+        let destination = m.use_target(item, sample);
+        if matches!(
+          destination.timing,
+          UseTime::Start | UseTime::Disabled | UseTime::Zero | UseTime::Unresolved
+        ) {
+          return None;
+        }
+        Some(ShotUse {
+          destination,
+          shot: route.shot.clone()?,
+          number: 1 + m.project.shot_position(&route.sequence, &route.placement)?,
+          changes: self.versions.placement_changes(m, &route.placement),
+        })
+      });
     let (change, difference) = self.versions.source_change(m).unzip();
     Some(SourceContext {
       id,
@@ -107,8 +105,7 @@ impl Review {
       change,
       difference: difference.flatten(),
       sequence,
-      matches,
-      first_match: first.map(|(index, _)| index),
+      summary,
       target,
     })
   }

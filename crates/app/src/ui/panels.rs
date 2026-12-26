@@ -61,6 +61,8 @@ pub struct InspectorScroll {
   selected_top: Rc<std::cell::Cell<Option<Pixels>>>,
   requested: Rc<RefCell<Option<Reveal>>>,
   pub(super) camera_details: Rc<std::cell::Cell<Option<bool>>>,
+  /// Disclosure belongs to this inspector, even across a seek or reorder.
+  use_list: Rc<RefCell<inputs::UseList>>,
 }
 
 /// Only the order is held. Poses, thumbnails and time labels still follow
