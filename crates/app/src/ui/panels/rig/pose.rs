@@ -1,6 +1,7 @@
 //! Keep each coordinate on one line through animation and constraint solving.
 //! The row set depends on the kind of layer, never on the current sample.
 use super::*;
+use review_core::{ControlSample, Property};
 
 const MAX_VALUE_CHARS: usize = 7;
 
@@ -28,6 +29,28 @@ fn number(value: f64, precision: usize) -> String {
   }
 }
 
+/// A single driven axis has a meaningful physical readout. Keep a mixed
+/// control in its normalized range so no one part stands in for the rest.
+pub(super) fn single_axis(control: &ControlSample) -> Option<(Property, f64)> {
+  let mut axes = control
+    .pose_targets
+    .values()
+    .flat_map(|target| target.channels());
+  let (axis, amount) = axes.next()?;
+  axes
+    .next()
+    .is_none()
+    .then_some((axis, amount * control.strength))
+}
+
+pub(super) fn delta(axis: Property, v: f64) -> String {
+  let unit = match axis {
+    Property::Rotation | Property::Pitch | Property::Yaw => "°",
+    _ => "",
+  };
+  format!("{}{unit}", number(v, 1))
+}
+
 fn field_name(name: &'static str) -> Div {
   txt(name, SOFT, 10.5).w(px(41.)).flex_none()
 }
@@ -37,7 +60,7 @@ fn cell(text: Div) -> Div {
 }
 
 fn heading() -> Div {
-  let help = "Base is the saved transform. Motion adds animation and bindings. \
+  let help = "Base is the saved transform. Motion adds animation, bindings and controls. \
               Scene includes the parent and constraints. Highlights mark changes \
               from the column on the left.";
   let head = row()
@@ -150,6 +173,33 @@ impl Review {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_turn_reports_the_weighted_angle_and_a_mixed_control_keeps_its_input() {
+    let mut sample = ControlSample {
+      id: "turn".parse().unwrap(),
+      name: "Turn".into(),
+      range: review_core::ControlRange { min: -1., max: 1. },
+      authored: 0.,
+      value: -0.25,
+      strength: 0.5,
+      weight: -0.125,
+      custom: None,
+      pose_targets: [(
+        "arm".parse().unwrap(),
+        review_core::PoseTarget {
+          yaw: 180.,
+          ..Default::default()
+        },
+      )]
+      .into(),
+    };
+    let (axis, per_input) = single_axis(&sample).unwrap();
+    assert_eq!(delta(axis, sample.value * per_input), "-22.5°");
+    assert_eq!(delta(Property::X, 53.), "53.0");
+    sample.pose_targets.values_mut().next().unwrap().z = 1.;
+    assert!(single_axis(&sample).is_none());
+  }
 
   #[test]
   fn keep_signs_and_small_scales_in_the_narrowest_value_column() {

@@ -9,6 +9,8 @@ mod morphs;
 mod parts;
 #[path = "rig/paths.rs"]
 mod paths;
+#[path = "rig/pose.rs"]
+mod pose;
 
 fn id(name: &str) -> Id {
   name.parse().unwrap()

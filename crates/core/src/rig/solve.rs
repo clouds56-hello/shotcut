@@ -93,6 +93,7 @@ impl Project {
       || plan.morphs.contains_key(&i)
       || plan.vertices.contains_key(&i)
       || plan.opacity.contains_key(&i)
+      || plan.poses.contains_key(&i)
       || node.attachment.is_some()
       || node.aim.is_some()
       || node.arm.is_some()

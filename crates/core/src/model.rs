@@ -371,7 +371,7 @@ pub struct Transform {
 fn disabled(v: &bool) -> bool {
   !*v
 }
-fn zero(v: &f64) -> bool {
+pub(crate) fn zero(v: &f64) -> bool {
   *v == 0.
 }
 fn unit_scale(v: &f64) -> bool {

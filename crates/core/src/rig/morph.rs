@@ -36,6 +36,13 @@ pub struct Morph {
     deserialize_with = "crate::model::unique_ids"
   )]
   pub opacity_targets: BTreeMap<Id, f64>,
+  /// Add signed offsets to a part's animated local transform.
+  #[serde(
+    default,
+    skip_serializing_if = "BTreeMap::is_empty",
+    deserialize_with = "crate::model::unique_ids"
+  )]
+  pub pose_targets: BTreeMap<Id, PoseTarget>,
 }
 
 fn unit() -> f64 {
@@ -71,7 +78,8 @@ impl Morph {
       || !(0.0..=2.).contains(&self.strength)
       || (self.targets.is_empty()
         && self.vertex_targets.is_empty()
-        && self.opacity_targets.is_empty())
+        && self.opacity_targets.is_empty()
+        && self.pose_targets.is_empty())
       || !Key::in_range(&self.keys, duration, -1.0..=1.)
     {
       return Err(invalid(
@@ -112,20 +120,18 @@ impl Morph {
     self.targets.contains_key(id)
       || self.vertex_targets.contains_key(id)
       || self.opacity_targets.contains_key(id)
+      || self.pose_targets.contains_key(id)
   }
 
   pub fn part_count(&self) -> usize {
-    self.targets.len()
-      + self
-        .vertex_targets
-        .keys()
-        .filter(|id| !self.targets.contains_key(*id))
-        .count()
-      + self
-        .opacity_targets
-        .keys()
-        .filter(|id| !self.targets.contains_key(*id) && !self.vertex_targets.contains_key(*id))
-        .count()
+    self
+      .targets
+      .keys()
+      .chain(self.vertex_targets.keys())
+      .chain(self.opacity_targets.keys())
+      .chain(self.pose_targets.keys())
+      .collect::<std::collections::BTreeSet<_>>()
+      .len()
   }
 
   pub fn label(&self) -> &str {
@@ -139,15 +145,18 @@ impl Plan {
     project: &Project,
     id: &Id,
     scene: &Stage,
+    spatial: bool,
   ) -> Result<(), Error> {
     let mut names = std::collections::BTreeSet::new();
     let mut bounds = BTreeMap::new();
     let mut model_bounds = BTreeMap::new();
+    let mut pose_bounds = BTreeMap::new();
     for (index, m) in scene.rig.morphs.iter().enumerate() {
       if !names.insert(&m.id) {
         return Err(invalid(id, format!("duplicate morph '{}'", m.id)));
       }
       let peak = m.peak(id, scene.duration)?;
+      self.compile_pose(id, spatial, index, m, peak, &mut pose_bounds)?;
       for (layer, &delta) in &m.opacity_targets {
         let i = self.index(id, layer)?;
         if !(-1.0..=1.).contains(&delta) || delta == 0. {
@@ -262,6 +271,13 @@ impl Plan {
         strength: m.strength,
         weight: value * m.strength,
       });
+    }
+    for (&layer, targets) in &self.poses {
+      let part = &mut pose.layers[layer];
+      for &(index, delta) in targets {
+        delta.apply(&mut part.animated, pose.morphs[index].weight);
+      }
+      part.world = part.animated;
     }
     // Saturate only once so opposing controls are independent of order.
     for (&layer, deltas) in &self.opacity {

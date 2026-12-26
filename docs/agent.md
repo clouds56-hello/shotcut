@@ -586,6 +586,18 @@ A morph can carry `opacity_targets` alongside shape changes or on their own. Sup
 
 An instance can now use `set_layer_control` to close the eyes at its own time. Keep shared poses in the rig and place the expression curve on the layer.
 
+Use `pose_targets` for the rigid travel of a part or a nested scene. For example, add this control to a 3D rig and use `set_layer_control` on an enclosing layer to turn the whole wheel. An input of `0.25` at strength one adds 45 degrees of yaw. A second placement can turn the same part the other way while holding the same source frame.
+
+```json
+{
+  "id":"turn","name":"Wheel angle","control":{"min":-1,"max":1},
+  "keys":[{"at":{"ticks":0,"scale":1},"value":0}],
+  "pose_targets":{"wheel":{"yaw":180}}
+}
+```
+
+Write offsets as `x`, `y`, `z` in scene units and `rotation`, `yaw`, `pitch` in degrees. Yaw and pitch require a 3D stage. One control can drive several layers and combine motion with deformation or opacity. The solver adds the weighted offsets after local animation and binding, before constraints. Look-at and IK retain exclusive ownership of the axes they solve. The `layer_controls` query includes nonempty `pose_targets` alongside the normalized value and weight. For a single axis the inspector shows the resulting offset in both value columns. Hover for inputs and affected parts.
+
 For a stage with a two-by-two mesh on `cloth`, append this entry to `rig.morphs` and send the complete rig through `set_rig`.
 
 ```json
@@ -1399,6 +1411,8 @@ Use a disposable project or an isolated copy, a private socket and a hidden, ina
 Run `cargo test -p clip-review-v2 --features visual-tests --test native -- --nocapture` to generate a disposable project and launch wide and narrow windows. The test prints the relative folder for GPUI scene captures. All captures and source media remain untracked.
 
 While paused, background callbacks still need a layout pass. The hidden viewer observes changes to the Review entity and combines outstanding notifications with its next draw. A test can wait for a visible control without forcing a capture or sending unrelated input. Keep the viewer idle after the control appears and verify that repeated status reads do not run a draw loop.
+
+For a hidden test, pass a key from `view.inspector_rows.links` as `from` in `pointer_test`. The viewer looks up its center after the latest layout pass and dispatches a pointer event through GPUI. This keeps a seek that reorders the rows from redirecting a click. Missing or clipped centers fail. An explicit `[x,y]` still addresses that position for gestures and hit testing.
 
 The native socket also accepts the [viewing request types](../crates/app/src/control.rs). Query `{"op":"view"}` to inspect the current placement, working token, preview readiness and actual window activation and visibility. Set `mode` to `camera`, `canvas` or `scene`. Use `select_source` with an ID or null, `select_shot` with a placement ID, or `seek` with a time. A direct selection starts a fresh path at zero or the optional `at`. `inspect_input` follows an input `id` at local `at`. Read `source_path` in the view and call `source_back` to return one level. The `visit` request can include a direct scene `layer` to reveal at the chosen placement. Use `visit` with `sequence` and `at` for a deliberate jump to a mapped occurrence. Include an active shot `placement` to follow its side of a join. Neither operation edits the cut. `preview_layer` takes an `owner` ID for a scene, shot or sequence, a `layer` ID and a `mode` of `hidden`, `shown`, `solo` or `clear_solo`. See [group inspection](#check-a-group-in-the-monitor-and-on-the-timeline) for the optional scope and per-picture readings. Only the explicit authored edit `set_visibility` affects the project. `window_frame` and `quit_test` are hidden-test operations excluded from the normal build.
 

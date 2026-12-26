@@ -14,6 +14,7 @@ pub(crate) struct Plan {
   pub(super) morphs: BTreeMap<usize, Vec<super::morph::Contribution<2>>>,
   pub(super) vertices: BTreeMap<usize, Vec<super::morph::Contribution<3>>>,
   pub(super) opacity: BTreeMap<usize, Vec<(usize, f64)>>,
+  pub(super) poses: BTreeMap<usize, Vec<(usize, PoseTarget)>>,
   pub(super) bindings: Vec<Vec<usize>>,
 }
 
@@ -90,13 +91,9 @@ impl Plan {
         }
       }
     }
-    result.compile_morphs(project, id, scene)?;
-    result.constraints(
-      id,
-      scene,
-      &drivers,
-      project.get(id)?.object.lighting().is_some(),
-    )?;
+    let spatial = project.get(id)?.object.lighting().is_some();
+    result.compile_morphs(project, id, scene, spatial)?;
+    result.constraints(id, scene, &drivers, spatial)?;
     result.arrange_parts();
     Ok(result)
   }
@@ -193,7 +190,12 @@ impl Plan {
       )
     };
     let driven = |i: usize, property| -> Result<(), Error> {
-      if drivers.contains_key(&(i, property)) {
+      let shifted = self.poses.get(&i).is_some_and(|targets| {
+        targets
+          .iter()
+          .any(|(_, target)| target.channels().any(|(axis, _)| axis == property))
+      });
+      if drivers.contains_key(&(i, property)) || shifted {
         return Err(invalid(
           id,
           format!(

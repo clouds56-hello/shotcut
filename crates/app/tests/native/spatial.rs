@@ -1,6 +1,67 @@
 use super::*;
 
 #[test]
+fn compare_a_held_instance_with_its_default_angle_and_return_to_the_cut() -> Result<()> {
+  use review_core::Time;
+  let (_tmp, project, app) = fixture("pose-travel", 1400, 860)?;
+  let initial = app.ready()?;
+  let t = Time::seconds;
+  let size = json!({"width":640,"height":360});
+  let span = json!({"start":t(0),"duration":t(3)});
+  let result = app.send(json!({"op":"apply","token":initial["token"],"edits":[
+    {"op":"create","id":"bar","name":"Bar","object":{"kind":"geometry","shape":"box"}},
+    {"op":"create","id":"arm","name":"Arm","object":{
+      "kind":"scene_3d","size":size,"duration":t(3),
+      "layers":[{"id":"lever","source":"bar","span":span,
+        "transform":{"width":460,"height":154,"depth":48},
+        "material":{"unlit":true,"albedo":[0.84,0.41,0.14]}}],
+      "rig":{"morphs":[{"id":"turn","name":"Angle","keys":[{"at":t(0),"value":0}],
+        "control":{"min":-1,"max":1},"pose_targets":{"lever":{"yaw":90}}}]}}},
+    {"op":"create","id":"machine","name":"Machine","object":{
+      "kind":"scene_3d","size":size,"duration":t(3),"layers":[
+        {"id":"wheel","source":"arm","transform":size,"span":span,"offset":t(1),
+         "time_map":[{"at":t(0),"input":t(0)},{"at":t(3),"input":t(0)}]}]}},
+    {"op":"set_layer_control","id":"machine","scene":"arm","layer":"wheel","control":"turn",
+      "value":{"keys":[{"at":t(0),"value":0},{"at":t(1),"value":1}]}},
+    {"op":"create","id":"take","name":"Take","object":{
+      "kind":"shot","source":"machine","size":size,"duration":t(3)}},
+    {"op":"create","id":"display","name":"Machine detail","object":{
+      "kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},
+      "shots":[{"id":"detail","shot":"take"}]}}
+  ]}))?;
+  app.wait(|v| v["token"] == result["token"])?;
+  let saved = documents(&project)?;
+  app.send(json!({"op":"select_sequence","id":"display"}))?;
+  app.send(seek(0, 1))?;
+  let face = app.capture("front")?;
+  app.send(seek(1, 1))?;
+  let side = app.capture("side")?;
+  ensure!(monitor_distance(&face, &side) > 10.);
+  let details =
+    app.send(json!({"op":"layer_controls","id":"machine","layer":"wheel","at":t(1)}))?;
+  let c = &details["instance"]["controls"][0];
+  assert_eq!(c["pose_targets"]["lever"]["yaw"], 90.);
+  assert_eq!(c["weight"], 1.);
+  assert_eq!(c["authored"], 0.);
+  let placed = app.click_control("portrait-wheel")?;
+  assert_eq!(placed["source"], "arm");
+  assert_eq!(placed["performance"]["link"]["layer"], "wheel");
+  let posed = app.capture("placed")?;
+  app.click_control("use-performance")?;
+  let original = app.capture("shared")?;
+  ensure!(monitor_distance(&posed, &original) > 10.);
+  app.click_control("use-performance")?;
+  ensure!(monitor_distance(&posed, &app.capture("placed-again")?) < 0.4);
+  app.send(json!({"op":"source_back"}))?;
+  let back = app.ready()?;
+  assert_eq!(back["at"], json!(t(1)));
+  assert_eq!(back["token"], result["token"]);
+  ensure!(monitor_distance(&side, &app.capture("restored")?) < 0.4);
+  assert_eq!(documents(&project)?, saved);
+  app.quit()
+}
+
+#[test]
 fn inspect_a_posed_model_and_relight_the_same_frame_without_editing_the_asset() -> Result<()> {
   use review_core::Time;
   let (_tmp, project, app) = fixture("bend", 1400, 860)?;

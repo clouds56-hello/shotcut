@@ -50,6 +50,9 @@ pub struct ControlSample {
   pub value: f64,
   pub strength: f64,
   pub weight: f64,
+  /// Rigid offsets per unit of weight, before attachments and aiming.
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub pose_targets: BTreeMap<Id, PoseTarget>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub custom: Option<Scalar>,
 }
@@ -178,6 +181,7 @@ impl Project {
           value,
           strength: m.strength,
           weight: value * m.strength,
+          pose_targets: m.pose_targets.clone(),
           custom,
         })
       })

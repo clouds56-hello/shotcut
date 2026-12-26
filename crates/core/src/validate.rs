@@ -2,7 +2,7 @@ use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_DEPTH: usize = 64;
-const SPACE_LIMIT: f64 = 1e7;
+pub(crate) const SPACE_LIMIT: f64 = 1e7;
 
 fn layers<'a>(items: impl Iterator<Item = &'a Layer>) -> impl Iterator<Item = &'a Id> {
   items.flat_map(|l| {

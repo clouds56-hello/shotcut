@@ -466,6 +466,13 @@ pub(in crate::reconcile) fn rig(all: [&Rig; 3], value: &Rig) -> String {
           notes.push_str(&format!(" · {id} opacity {gain:+}"));
         }
       }
+      for (id, target) in &v.pose_targets {
+        if peers.iter().any(|m| m.pose_targets.get(id) != Some(target)) {
+          for (axis, amount) in target.channels() {
+            notes.push_str(&format!(" · {id} {axis:?} {amount:+}"));
+          }
+        }
+      }
       notes
     },
   );

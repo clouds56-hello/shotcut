@@ -125,17 +125,31 @@ impl Review {
         ),
         None => "Follows shared motion".to_owned(),
       };
-      let hint = format!(
-        "{} · {}…{} · {detail} · ×{} = {:+.3}",
-        control.name, control.range.min, control.range.max, control.strength, control.weight
+      let axis = pose::single_axis(&control);
+      let mut hint = format!(
+        "{} · {}…{} · {detail}\nDefault {:+.3}   Here {:+.3} × {} = {:+.3}",
+        control.name,
+        control.range.min,
+        control.range.max,
+        control.authored,
+        control.value,
+        control.strength,
+        control.weight
       );
+      for (part, target) in &control.pose_targets {
+        for (property, amount) in target.channels() {
+          let shift = pose::delta(property, amount * control.weight);
+          hint.push_str(&format!("\n{part} · {property:?} offset {shift}"));
+        }
+      }
       let custom = control.custom.is_some();
       let keyed = control.custom.is_some_and(|v| !v.keys().is_empty());
       let value = |num: f64, color| {
-        mono(format!("{num:+.3}"), color, 10.5)
-          .w(px(49.))
-          .flex_none()
-          .text_right()
+        let label = match axis {
+          Some((property, amount)) => pose::delta(property, num * amount),
+          None => format!("{num:+.3}"),
+        };
+        mono(label, color, 10.5).w(px(49.)).flex_none().text_right()
       };
       let line = row()
         .w_full()
@@ -148,7 +162,7 @@ impl Review {
         .child(value(control.authored, DIM))
         .child(value(control.value, override_color));
       let id = SharedString::from(format!("control-{owner}-{layer}-{}", control.id));
-      body = body.child(icons::hinted(line, id, hint));
+      body = body.child(icons::hinted(line, id, hint.clone()).aria_label(hint));
     }
     Some(body)
   }
@@ -360,6 +374,14 @@ impl Review {
         panel = panel.child(morph_row(morph, sample));
         if let Some(target) = morph.vertex_targets.get(&layer.layer) {
           panel = panel.child(field("Model vertices", target.offsets.len().to_string()));
+        }
+        if let Some(target) = morph.pose_targets.get(&layer.layer) {
+          for (axis, amount) in target.channels() {
+            panel = panel.child(field(
+              format!("{axis:?} offset"),
+              pose::delta(axis, amount * sample.weight),
+            ));
+          }
         }
       }
     }
