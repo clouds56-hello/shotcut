@@ -7,6 +7,13 @@
 - All edits must be expressible through the headless editor API. The agent and the native UI share transactions, validation and change notifications. View navigation, preview visibility and the observer camera must leave project history and working copies untouched.
 - Keep tracked documentation, code comments and conventional commit messages in English. Use relative paths and generated fixtures. Exclude machine identifiers, personal information, real project data, media, working files, exports and local application bundles.
 
+# Audio privacy
+
+- Keep audio on the local machine by default. This applies to recordings, video soundtracks, music, extracts, mixes and exports. Never use Base64, data URLs, byte dumps or inline audio to pass sound through model context, tool output, logs or chat. Rendering an audio block instead of printing the encoding still transmits the sound.
+- An editing, listening or quality check request does not authorize sending audio to a conversational model or a remote service. Get explicit permission for the specific excerpt, destination and purpose before any such transfer. Share local paths for playback in Clip Review.
+- Use the local agent's `measure_audio` and local decoders to check levels, peaks, silence, duration and cuts. For speech boundaries, prefer offline voice activity detection or offline transcription with networking disabled. Return only the timestamps, flags and aggregate values needed for the decision. Keep transcripts and sample arrays local. State what remains unverified when measurements cannot settle a listening question.
+- Pipe samples directly between local processes. If temporary extracts are necessary, use a private directory and remove only the extracts created for that check. Preserve original files, project assets and exports.
+
 # Goal completion and product quality
 
 - The user owns the closing decision for the ongoing Clip Review polish goal. Keep it active until the user explicitly asks to close it. Continue working between reviews. A progress report, an installation, a review with no new findings or a period without feedback does not authorize closure.
