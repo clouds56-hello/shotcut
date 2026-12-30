@@ -2,13 +2,21 @@
 
 **Decision report · 31 December 2026, Shanghai · Public data collected 30 December UTC**
 
-**Keep Windows in charge of SMB sign-in and file access.** Give the editor one small, asynchronous, read-only interface for originals. Compare the current Windows reader with [Compio](https://docs.rs/compio/0.19.2/compio/) on the same share. Choose [Apache OpenDAL](https://docs.rs/opendal/0.60.0/opendal/) if a second storage service needs it. If the editor has to log in to an SMB server itself, evaluate the upstream [`smb` client](https://docs.rs/crate/smb/0.13.0) first.
+**Current implementation.** [Clip Review on Windows](windows.md#connect-a-network-folder)
+keeps Windows sign-in for ordinary shares. Independent SMB accounts use the
+Cargo package [`smb-rs` 0.14.0](https://docs.rs/crate/smb-rs/0.14.0).
+[Apache OpenDAL 0.60.0](https://docs.rs/opendal/0.60.0/opendal/) supplies
+WebDAV, S3 and SFTP. The editor exposes only those three OpenDAL adapters.
+Local files and UNC paths use native handles, with [Compio](https://docs.rs/compio/0.19.2/compio/)
+available for Windows offset-read comparisons.
 
 **OpenDAL leads on breadth** with 99 named services in 69 implementation families. Its repository merged 1,599 pull requests in the review window. `object_store` ships six built-ins and reaches a larger Rust package network, with 813 direct reverse dependencies versus 209. Neither project ships a direct SMB client.
 
 The distinction matters when a camera folder moves. The editor needs to find the same recording, preserve the cut and stop export if the original is gone. A library can support dozens of clouds while still lacking a direct SMB client or the ability to inspect the exact Windows handle being decoded.
 
-This is a source and ecosystem assessment. The recommendations are proposals. The existing Windows reader is the only implementation here that has run the Clip Review playback workload.
+The package comparisons below describe the research snapshot. Versions
+in the [dependency lock](../Cargo.lock) may differ. For example, the survey
+covers Tokio 1.55.1 and the current build uses 1.54.1.
 
 [Package metrics and source queries](storage-ecosystem/packages.csv) · [All 99 OpenDAL service entries](storage-ecosystem/opendal-services.csv) · [How the counts were derived](#evidence-and-counting-rules)
 
@@ -21,9 +29,9 @@ This is a source and ecosystem assessment. The recommendations are proposals. Th
 | [RemoteFS 1.2.1](https://docs.rs/crate/remotefs/1.2.1/source/README.md) | **8** separately published clients, **6** with an async implementation | The SMB adapter uses blocking WNet on Windows | Remote directory browsing and transfers |
 | [Fusio 0.6.1](https://docs.rs/crate/fusio/0.6.1/source/src/impls/) | **4** storage families from **6** filesystem implementations | OS path through the local backend | Reference for buffer ownership and offset reads |
 | [`vfs` 0.13.0](https://docs.rs/crate/vfs/0.13.0/source/README.md) | **2** async storage types plus **2** wrappers. One additional synchronous source. | OS path through the physical filesystem | Lightweight fixtures and path composition |
-| [`smb` 0.13.0](https://docs.rs/smb/0.13.0/smb/resource/file_util/trait.ReadAt.html) | **1** protocol family, SMB2/3 | Direct async client | First candidate if explicit share sessions become necessary |
-| [`smb-rs` 0.14.0](https://docs.rs/crate/smb-rs/0.14.0) | **1** protocol family, separate fork | Direct async client | Watch the cancellation API and adoption |
-| [Compio 0.19.2](https://docs.rs/compio/0.19.2/compio/) and [Tokio 1.55.1](https://docs.rs/tokio/1.55.1/tokio/fs/) | Both are runtimes with local file APIs. Provider counts do not apply. | OS-managed UNC or mapped paths to test | Compio for positioned I/O, Tokio when required by a client |
+| [`smb` 0.13.0](https://docs.rs/smb/0.13.0/smb/resource/file_util/trait.ReadAt.html) | **1** protocol family, SMB2/3 | Direct async client | Longer release history for evaluating direct SMB |
+| [`smb-rs` 0.14.0](https://docs.rs/crate/smb-rs/0.14.0) | **1** protocol family, separate fork | Direct async client | Selected for independent signed sessions. Monitor adoption and upstream changes |
+| [Compio 0.19.2](https://docs.rs/compio/0.19.2/compio/) and [Tokio 1.55.1](https://docs.rs/tokio/1.55.1/tokio/fs/) | Both are runtimes with local file APIs. Provider counts do not apply. | OS-managed UNC or mapped paths | Compio for positioned I/O, Tokio when required by a client |
 
 ### What a default build includes
 
@@ -157,9 +165,16 @@ The [Apache bridge manifest](https://docs.rs/crate/object_store_opendal/0.61.0/s
 
 ### Keep the existing Windows grant
 
-Clip Review already stores a [folder ID, relative path and content identity](../crates/core/src/model.rs#L155). [MediaRoot](../crates/media/src/sources.rs#L79) resolves that reference against host settings. On Windows, [Stamp](../crates/media/src/identity.rs#L28) checks the final path and file metadata on one handle. [The FFmpeg bridge](../crates/media/src/windows/reader.cpp#L57) then opens the path for reading. A replacement between those operations is the failure to design around.
-
-An async interface should list a granted folder, open one validated relative name and read a byte range from the opened object. Have the decoder use that handle, or revalidate a newly opened handle before consuming bytes. Keep the folder generation, the transient file version and the project's portable content identity separate. A reconnect must invalidate late work from the previous mapping. Credentials and UNC paths stay in host settings. Existing project history, working files and export publication keep their own persistence rules.
+Clip Review stores a [folder ID, relative path and content identity](../crates/core/src/model.rs#L155).
+[MediaRoot](../crates/media/src/sources/root.rs) resolves the name against
+an explicitly granted [filesystem](../crates/storage/src/lib.rs).
+On Windows, [Stamp](../crates/storage/src/stamp.rs) checks the final path
+and file metadata on one handle. The [FFmpeg bridge](../crates/media/src/windows/reader.cpp)
+reads through the [validated reader](../crates/media/src/reader.rs). Opening
+a name again requires another identity check. A folder generation, a live
+file version and a portable content identity have separate roles. The
+[architecture](architecture.md#read-only-filesystems-for-originals) describes
+how an edit stays portable across providers and reconnects.
 
 **Do not construct a local storage adapter against a missing original without a specific no-write guarantee.** Both OpenDAL [Fs](https://docs.rs/crate/opendal-service-fs/0.60.0/source/src/backend.rs#101) and [Compfs](https://docs.rs/crate/opendal-service-compfs/0.60.0/source/src/backend.rs#64) can create the configured directory when it is missing. OpenDAL's [confined join](https://docs.rs/crate/opendal-core/0.60.0/source/src/raw/path.rs#148) checks the path lexically. The [`object_store` local backend](https://docs.rs/crate/object_store/0.14.3/source/src/local.rs#227) follows symlinks. Keep the final handle and directory checks inside the editor's grant boundary, including for junctions.
 
@@ -173,11 +188,11 @@ An async interface should list a granted folder, open one validated relative nam
 | [Fusio's Tokio reader](https://docs.rs/crate/fusio/0.6.1/source/src/impls/disk/tokio/mod.rs#118) | On Windows, `read_exact_at` takes `&mut self` and performs seek followed by read. | Concurrent cursors need separate handles or synchronization. This weakens the case for the abstraction here. |
 | [`object_store`](https://docs.rs/crate/object_store/0.14.3/source/src/lib.rs#1154) | Supports multiple ranges, listing and [conditional reads](https://docs.rs/crate/object_store/0.14.3/source/src/lib.rs#1727). | Strong fit for versioned objects and range reads when an object service is required. |
 
-The [preview worker](../crates/app/src/preview.rs#L999) already invalidates obsolete requests. A blocked read can still occupy its worker after the playhead moves. Let the UI and headless agent share a bounded scheduler. Prioritize audio deadlines, the requested picture and upcoming cuts over thumbnail scans. FFmpeg's synchronous AVIO callback can wait on the decoder worker. Neither GPUI nor the audio device thread should wait on the share. Keep persistent caching off by default and [preview proxies opt-in](review.md#prepare-a-local-preview-of-a-slow-clip-or-shot).
+The [preview worker](../crates/app/src/preview.rs) already invalidates obsolete requests. A blocked read can still occupy its worker after the playhead moves. Let the UI and headless agent share a bounded scheduler. Prioritize audio deadlines, the requested picture and upcoming cuts over thumbnail scans. FFmpeg's synchronous AVIO callback can wait on the decoder worker. Neither GPUI nor the audio device thread should wait on the share. Keep persistent caching off by default and [preview proxies opt-in](review.md#prepare-a-local-preview-of-a-slow-clip-or-shot).
 
 ### When a direct SMB client is warranted
 
-For an existing Windows login, keep the UNC path through the OS. A direct client becomes useful if Clip Review needs to manage a share session independently of the OS. Qualify credentials, permissions, disconnects and server compatibility separately.
+For an existing Windows login, keep the UNC path through the OS. Choose `smb-rs://` to manage a share session independently of the OS. Qualify credentials, permissions, disconnects and server compatibility separately.
 
 - **`smb` 0.13.0** offers [async positioned reads](https://docs.rs/crate/smb/0.13.0/source/src/resource/file_util.rs#34) and its [project](https://docs.rs/crate/smb/0.13.0) documents SMB2/3, NTLM and Kerberos. The community is small. It has the longer release history of the two direct clients.
 - **`smb-rs` 0.14.0** is a [separate fork](https://docs.rs/crate/smb-rs/0.14.0) with [per-operation deadlines and cancellation](https://docs.rs/crate/smb-rs/0.14.0/source/src/domain/operation.rs#108). Both packages expose the Rust import `smb`. Pin the Cargo package name. The fork had 78 downloads and no reverse dependencies at collection.

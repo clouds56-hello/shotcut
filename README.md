@@ -30,8 +30,11 @@ cargo run --locked --release -p clip-review-v2 --example review-windows -- --wai
 ```
 
 The [Windows guide](docs/windows.md) covers setup, an isolated production check,
-the private agent, SMB folders and disk use. The first launch opens an editable
-color example. Use **Ctrl+O** to switch working files. In **Color**, add a look to
+the private agent and disk use. Connect [network folders](docs/windows.md#connect-a-network-folder)
+through Windows SMB, an independent signed SMB session, WebDAV, S3 or SFTP.
+The [Rust storage report](docs/storage-ecosystem.md) compares backend coverage
+and maintenance. The first launch opens an editable color example. Use
+**Ctrl+O** to switch working files. In **Color**, add a look to
 the shot or the sequence. [Adjust its filters](docs/review.md#edit-color-and-filters)
 or apply a table imported from the media browser.
 

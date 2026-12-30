@@ -73,24 +73,77 @@ $view = ('{"op":"view"}' | & $agent --socket $socket | ConvertFrom-Json).data
 $view | Select-Object build,process_id,visible,ready,at,shown_at
 ```
 
-## Connect an SMB source
+## Connect a network folder
 
-Sign in to the share through Windows. In the library, open **Media files**,
-**Source folders**, then **SMB folder…**. Enter `smb://studio/recordings/Camera%20A`
-or `\\studio\recordings\Camera A`. Check the server and share shown above the
-address. Select **Check folder** or press **Enter** to contact it. Confirm the
-location, select files and import. Use the server icon beside a network folder
-to check a new address if it moves. **Esc** cancels without changing a mapping.
+In the library, open **Media files**, **Source folders**, then **Network
+folder…**. Enter a folder address. Check the destination and account scope
+before pressing **Enter** or **Check folder**. The editor checks the originals
+in the background. Confirm the location, select files and import. Use the
+network icon beside a folder to check a replacement. On reconnect, press
+**Enter** to retry the selected address or type a new one. Confirm again
+after changing service credentials to refresh the session. Entering a
+saved service address in **Network folder…** also checks the account and
+offers to reconnect the existing folder. Press **Esc** to cancel a check
+without changing the mapping.
 
-The Windows folder picker accepts a UNC location or mapped drive. To pick
-individual files in one folder use the file button. A named share may be the
-folder. Choose a subfolder for a drive or an administrative drive share.
+| Source | Address example | Account |
+| --- | --- | --- |
+| SMB through Windows | `smb://studio/recordings/Camera%20A` or `\\studio\recordings\Camera A` | Windows sign-in or a mapped drive |
+| Separate signed SMB session | `smb-rs://studio/recordings/Camera%20A` | A generic credential for `Clip Review V2/smb-rs://studio/recordings` |
+| WebDAV over HTTPS | `webdavs://storage.example.com/dav/rushes` | Anonymous or `Clip Review V2/webdavs://storage.example.com` |
+| S3 | `s3://example-bucket/rushes` | Anonymous or `Clip Review V2/s3://example-bucket` |
+| S3-compatible storage over HTTPS | `s3+https://storage.example.com/example-bucket/rushes` | Anonymous or `Clip Review V2/s3+https://storage.example.com/example-bucket` |
+| SFTP | `sftp://storage.example.com:2222/rushes` | `Clip Review V2/sftp://storage.example.com:2222` and a trusted SSH host key |
 
-Only the host can grant a new directory. For a script, pass `--source-folder` to a
-direct agent call. It accepts UNC and `smb://studio/recordings/Camera%20A`.
-Use UTF-8 percent escapes in URLs. Credentials, ports, queries, fragments and path
-traversal are rejected. Use the original working file for both the check and the
-connection. These commands use the generated example and an illustrative folder.
+The Windows folder picker also accepts a UNC location or mapped drive. To
+pick individual files in one directory use the file button. A named share
+may be the folder. Select a subfolder for a drive or administrative drive share.
+Use UTF-8 percent escapes in addresses. Omit user info, queries and fragments.
+A custom port is part of the account scope. Windows SMB uses the system port.
+
+For a private service, open **Credential Manager**, **Windows Credentials**,
+**Add a generic credential**. Use the copy button beside the service name
+and paste the result into the address field. Use the service username
+and password. Direct SMB uses NTLM with signing required. For Kerberos
+or managed domain sign-in use Windows SMB. S3 uses the access key
+ID and secret access key. The default S3 region is `us-east-1`. The editor
+does not load credentials from AWS profiles or instance metadata. Verify
+an SFTP host key independently before adding it to OpenSSH's `known_hosts`.
+SFTP paths start at the server root. The account needs enough directory
+access to check each path component for links. Use a read-only account
+restricted on the server to the intended originals.
+
+For a supervised process the host can inject `CLIP_REVIEW_STORAGE_AUTH`
+as a JSON object. Keys are the credential scopes in the table with the
+`Clip Review V2/` prefix removed. Values contain `username` and `password`,
+with optional `region` and `session_token` for S3. A matching entry overrides
+Credential Manager for that process. Keep the object out of shell history,
+project files, logs and agent requests. Plain `webdav://` supports anonymous
+read access. Authenticated HTTP and `s3+http://` are restricted to loopback.
+
+Use a service with stable revisions and HTTP byte ranges where applicable.
+An unavailable or changed original can stop delivery even when a local
+preview exists. Only an explicit preview preparation writes a local video
+cache. Imported originals, including audio, remain at their original locations.
+Remote file sizes in the browser come from the latest listing when
+available. An import checks the selected members again. Cancelling a check
+abandons a pending service listing. Large verification jobs check for
+cancellation between ranges. An active read or Windows filesystem call
+can take time to return.
+
+An SFTP server can expose only the size and a coarse modification time.
+With such a server a same-size rewrite inside one timestamp interval can
+be invisible to a warm reader. Use a full identity check for critical
+handoffs and keep recordings immutable while editing. SMB directory
+checks can be slower in very large, flat folders. Select the smallest
+useful source directory.
+
+### Grant access through the direct agent
+
+Only the host can grant a new directory. For a script, pass `--source-folder`
+to a direct agent call. It accepts the addresses above. Use the same working
+file for the check and the connection. These commands use the generated
+example and an illustrative share.
 
 ```powershell
 $working = Join-Path $root 'v2\first-light\take.changes'
@@ -134,6 +187,7 @@ cargo test --locked --release --workspace -- --test-threads=1
 cargo test --locked --release -p gpui_renderer_d3d11 --lib
 cargo test --locked --release -p clip-review-v2 --example review-windows
 cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- --test-threads=1
+cargo test --locked --release -p review-render --test transfer -- --ignored --nocapture
 cargo run --locked --release -p review-media --example profile
 cargo run --locked --release -p review-media --example profile -- --tagged
 cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- measure_sustained_playback_across_fifteen_cuts --ignored --nocapture
@@ -149,6 +203,43 @@ cargo test --locked --release -p review-agent --test folders -- smb:: --ignored
 cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- folders::smb:: --ignored --test-threads=1
 cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- measure_sustained_playback_from_smb --ignored --nocapture
 ```
+
+### Check the independent services
+
+The regular tests use private WebDAV and S3-compatible HTTP fixtures and
+generated data, without any cloud account. For the optional authenticated
+tests expose a disposable local directory through an existing signed SMB
+or SFTP server bound to IPv4 loopback. Prefer a read-only test account.
+The tests generate their files on the local side of the grant and remove
+their own subdirectories. They need no project, recording or user share.
+
+- `CLIP_REVIEW_TEST_SOURCE` points to that writable local directory.
+- `CLIP_REVIEW_TEST_SHARE` points to its service equivalent, for example
+  `smb-rs://127.0.0.1:1445/review/takes` or `sftp://127.0.0.1:2222/takes`.
+- Supply a disposable credential for the matching authority as described
+  above. For SFTP use an isolated home with the fixture's known host key.
+  Keep the normal host key checks enabled.
+
+```powershell
+cargo test --locked --release -p review-storage --test protocol -- seek_concurrently --ignored
+cargo test --locked --release -p review-storage --test throughput -- --ignored --nocapture
+cargo test --locked --release -p review-agent --test folders -- authenticated_service --ignored
+cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- enter_and_reopen_an_authenticated_service_folder --ignored
+cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- measure_sustained_playback_from_account_service --ignored --nocapture
+```
+
+For the local and Windows SMB comparisons, set `CLIP_REVIEW_WINDOWS_IO`
+to `compio` in the test process to try overlapped offset reads. The default
+uses ordinary file handles on media workers. The independent services use
+their own asynchronous transports. Clear the override between comparisons.
+
+The sustained test reports submitted preview samples, cut intervals and
+the time spent copying decoded pixels. On Windows systems with at least
+eight available logical processors, a mapped transfer of at least 16 MiB
+can use three helpers in addition to the render worker. Smaller transfers
+and unaligned rows take the ordinary path. Check the number of split
+copies before comparing transfer times. The [loopback measurements](plan.md#reading-originals-through-services)
+include both reader and upload costs.
 
 The [Rust storage report](storage-ecosystem.md) compares async readers, SMB
 clients and storage providers. It also describes how to repeat the comparison

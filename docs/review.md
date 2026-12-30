@@ -323,7 +323,12 @@ Reviewers must be able to scroll through hundreds of saved clips, see real pictu
 
 ## Bring in files and recover missing originals
 
-Select the folder with a plus sign at the top of Library. In **Media files**, the current folder appears under the heading. Click the heading to switch folders. On Windows, use the folder or file button to choose a directory or individual recordings in one directory. Select [SMB folder…](windows.md#connect-an-smb-source) to type a network address. On macOS, use the plus button for files or folders. When choosing individual files, Review proposes their parent folder and preselects the files. Check the proposed directory and choose **Connect and review**. Only this computer remembers its location. Files stay in place. Importing is a separate action.
+Select the folder with a plus sign at the top of Library. In **Media files**, the current folder appears under the heading. Click the heading to switch folders. On Windows, use the folder or file button to choose a directory or individual recordings in one directory. Select [Network folder…](windows.md#connect-a-network-folder) to enter an SMB, WebDAV, S3 or SFTP address. On macOS, use the plus button for files or folders. When choosing individual files, Review proposes their parent folder and preselects the files. Check the proposed directory and choose **Connect and review**. Only this computer remembers its location. Files stay in place. Importing is a separate action.
+
+A connected network row shows the service and the number of files linked
+to the working project. A new folder can show zero linked files and still
+contain media to import. If two folders share a name, search by the short
+parent path shown in the list, for example `Left Camera/DCIM/001`.
 
 New files and candidates come from the selected folder. Issues and Linked cover the entire project. A search can include the folder's local display name or its portable ID. If the drive is missing the existing file status remains visible.
 
