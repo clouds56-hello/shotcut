@@ -4,6 +4,33 @@
 
 An agent can edit a project through code. A person can see the results in the native editor, understand the source and motion of any shot, try an alternative and return to earlier work. Either can work without interrupting the other. The first implementation must exercise genuine editing, persistence and evaluation together.
 
+## Browse and edit originals across filesystems
+
+Someone opening a cut on Windows should be able to grant a local directory,
+a Windows SMB folder, an independent SMB session or an OpenDAL source and
+edit the same originals in place. A provider that only lists files or
+requires a local copy to decode a movie fails this outcome.
+
+1. Use generated nested Unicode fixtures. Check a folder before connecting
+   from the native panel and the direct agent. Browse, inspect and import
+   a video with sound, a still, a PNG sequence and a table. Exercise reopening
+   the working copy and a headless process. Keep all addresses and credentials
+   out of the edit and live protocol. Do not grant a root from socket input.
+2. Exercise concurrent independent offsets, short reads, EOF, cancellation,
+   slow sources, disconnects, malformed listings and invalid names. Reject
+   escapes and replacement while a reader is warm. An absent folder stays
+   absent. Verify byte and concurrency limits, and no implicit staging files.
+3. Seek across cuts, compare pixels and sound measurements, apply a LUT,
+   prepare an explicit preview and export. Lose the original and refuse a
+   same-name substitute or a cached proxy for delivery. Restore the right
+   original under a new mapping, preserve the working bytes and token and
+   retry. Late work from a previous mapping must not appear in the monitor.
+4. Compare native Windows playback and seeking with positioned reads. Measure
+   stalls, submissions, peak memory and local writes using isolated fixtures.
+   Check the native viewer in a hidden private session, then verify the
+   installed build and running viewer separately. Distinguish loopback
+   evidence from testing on a separate NAS.
+
 ## Review and finish material on a Windows host
 
 The user should be able to open the native V2 editor on Windows, review an edit using

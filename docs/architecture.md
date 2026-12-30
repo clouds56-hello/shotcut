@@ -79,6 +79,45 @@ V1 selected individual files with a system picker and used a separate draft
 resource store. The SMB field uses V2's local text input, folder grants and
 identity checks. It adds no path-based project records.
 
+## Read-only filesystems for originals
+
+The editor must be able to browse a granted folder, import a selection, seek,
+play sound and pictures, read tables, prepare an optional preview and deliver
+from that same folder even when it has no OS path. A camera folder on WebDAV
+or a separately authenticated SMB session currently fails before the browser
+can list it. Staging the recording on disk would violate the source contract.
+
+Give each grant a read-only asynchronous interface for listing children,
+checking metadata and opening a validated member. An open file owns its
+identity, length and positioned reads. Use the same file for inspection,
+verification and decoding, or verify a replacement handle before use.
+Keep native paths, including Windows-managed SMB, usable. Use OpenDAL for
+remote service adapters and the Cargo package `smb-rs` for independent SMB
+sessions. Evaluate Compio for Windows offset reads. Keep runtimes and
+provider types behind the storage interface.
+
+An address can enter only through a local host action or direct host argument.
+Keep endpoints in private folder settings and credentials in host secret
+storage or process configuration. Never serialize either into a project,
+working copy, socket request, error sent to a client, or recovery record.
+The UI and direct agent share folder checking, generation checks and import
+transactions. Keep the existing portable folder ID, relative name and content
+identity across moves between providers. Reconnection invalidates earlier
+work. Reject traversal, links outside a grant, stale reads and replacement
+objects. Losing a source must not create it or publish an incomplete export.
+
+Bound read sizes, concurrent calls, waits and in-memory read-ahead. Keep
+network waits off the UI and audio device threads. Synchronous decoder
+callbacks may wait on a decoder worker. Keep persistent preview storage
+explicit. The store, private settings and atomic export publication retain
+their local ownership and durability rules.
+
+The frozen V1 tree at `bac5d15` verified sampled windows on seekable files
+and restored embedded copies into a draft folder. Keep V2's existing content
+sampling over seekable reads so the same recording matches after a move.
+Implement the grant, async readers and decoder bridge in V2. No extracted
+copy, V1 draft record or embedded resource store is needed.
+
 ## Picture inputs in shot order
 
 The project browser lists shot definitions, including cameras used to turn a scene into an input. Sequence order lists each placement. Give the Shots collection a direct route to the current sequence. A placement summary describes the whole duration using the same trimmed clocks as local preview preparation. It follows enabled layers, filmed clips, material textures and finishing overlays, including inputs absent at the playhead. Count distinct input objects by type. A still drawing or model can animate. Occlusion, review visibility and transient file availability do not change the authored dependency graph.
