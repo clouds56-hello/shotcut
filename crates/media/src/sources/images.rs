@@ -74,7 +74,7 @@ impl Sources {
             "image size differs from project"
           );
           let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
-          file.check()?;
+          file.check_blocking()?;
           pixels
         };
         ensure!(

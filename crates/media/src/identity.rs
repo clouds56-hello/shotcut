@@ -13,18 +13,29 @@ const BLOCK: u64 = 128 * 1024;
 const WINDOWS: u64 = 16;
 const BUDGET: u64 = BLOCK * WINDOWS;
 
-fn sample(source: &mut (impl Read + Seek), bytes: u64) -> io::Result<String> {
-  let mut digest = Sha256::new();
-  digest.update(b"clip-review/source/v1");
-  digest.update(bytes.to_le_bytes());
-  let mut buffer = vec![0; BLOCK as usize];
-  for n in 0..bytes.div_ceil(BLOCK).min(WINDOWS) {
+fn windows(bytes: u64) -> impl Iterator<Item = (u64, usize)> {
+  (0..bytes.div_ceil(BLOCK).min(WINDOWS)).map(move |n| {
     let offset = if bytes <= BUDGET {
       n * BLOCK
     } else {
       (u128::from(bytes - BLOCK) * u128::from(n) / u128::from(WINDOWS - 1)) as u64
     };
-    let chunk = &mut buffer[..(bytes - offset).min(BLOCK) as usize];
+    (offset, (bytes - offset).min(BLOCK) as usize)
+  })
+}
+
+fn header(bytes: u64) -> Sha256 {
+  let mut digest = Sha256::new();
+  digest.update(b"clip-review/source/v1");
+  digest.update(bytes.to_le_bytes());
+  digest
+}
+
+fn sample(source: &mut (impl Read + Seek), bytes: u64) -> io::Result<String> {
+  let mut digest = header(bytes);
+  let mut buffer = vec![0; BLOCK as usize];
+  for (offset, len) in windows(bytes) {
+    let chunk = &mut buffer[..len];
     source.seek(SeekFrom::Start(offset))?;
     source.read_exact(chunk)?;
     digest.update(offset.to_le_bytes());
@@ -44,25 +55,48 @@ pub(crate) fn from_bytes(data: &[u8]) -> Result<SourceIdentity> {
 
 pub(crate) fn read(path: &Member, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
   let file = path.open_blocking(stamp)?;
-  let mut input = file.cursor();
-  let sample_sha256 = sample(&mut input, stamp.len)?;
+  let mut sampled = header(stamp.len);
   let sha256 = if full {
-    input.rewind()?;
+    // Hash both identities during the same pass. Sampling windows may
+    // straddle a read boundary, and each offset enters the digest once.
+    const CHUNK: u64 = review_storage::MAX_READ as u64;
     let mut digest = Sha256::new();
-    let mut block = vec![0; BLOCK as usize];
-    let mut left = stamp.len;
-    while left > 0 {
-      let chunk = &mut block[..left.min(BLOCK) as usize];
-      input.read_exact(chunk)?;
-      digest.update(&*chunk);
-      left -= chunk.len() as u64;
-    }
+    let ranges = (0..stamp.len.div_ceil(CHUNK)).map(|index| {
+      let offset = index * CHUNK;
+      (offset, CHUNK.min(stamp.len - offset) as usize)
+    });
+    let sample = windows(stamp.len).collect::<Vec<_>>();
+    file.visit_ranges_blocking(ranges, |offset, data| {
+      digest.update(data);
+      let end = offset + data.len() as u64;
+      for &(start, len) in &sample {
+        let stop = start + len as u64;
+        if start < end && stop > offset {
+          if start >= offset {
+            sampled.update(start.to_le_bytes());
+          }
+          sampled.update(
+            &data[start.saturating_sub(offset) as usize..(stop.min(end) - offset) as usize],
+          );
+        }
+      }
+      Ok(())
+    })?;
     Some(hex::encode(digest.finalize()))
   } else {
+    file.visit_ranges_blocking(windows(stamp.len), |offset, data| {
+      sampled.update(offset.to_le_bytes());
+      sampled.update(data);
+      Ok(())
+    })?;
     None
   };
-  file.check()?;
-  ensure!(path.stat()? == stamp, "file changed during verification");
+  let sample_sha256 = hex::encode(sampled.finalize());
+  file.check_blocking()?;
+  ensure!(
+    path.stat_blocking()? == stamp,
+    "file changed during verification"
+  );
   Ok(SourceIdentity {
     bytes: stamp.len,
     sample_sha256,
@@ -231,6 +265,32 @@ mod tests {
     }
     Ok(())
   }
+  #[test]
+  fn one_pass_full_verification_matches_independent_byte_and_seek_samples() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("take");
+    for length in [
+      0,
+      1,
+      BLOCK,
+      BUDGET - 5,
+      BUDGET,
+      BUDGET + 1,
+      5 * 1024 * 1024 + 707,
+      4 * BUDGET + 13,
+    ] {
+      let data = (0..length).map(|n| (n % 241) as u8).collect::<Vec<_>>();
+      std::fs::write(&path, &data)?;
+      let expected = from_bytes(&data)?;
+      assert_eq!(file_identity(&path, true)?, expected);
+      assert_eq!(
+        file_identity(&path, false)?.sample_sha256,
+        expected.sample_sha256
+      );
+    }
+    Ok(())
+  }
+
   #[test]
   fn relocation_and_unsampled_changes_are_distinct() -> Result<()> {
     use std::io::Write;

@@ -20,6 +20,9 @@ requires a local copy to decode a movie fails this outcome.
    slow sources, disconnects, malformed listings and invalid names. Reject
    escapes and replacement while a reader is warm. An absent folder stays
    absent. Verify byte and concurrency limits, and no implicit staging files.
+   A high-latency service should verify a large original with up to four
+   ranges in flight. Feed the digest in the original sampling order and
+   compare the sample and the full result against a native file.
 3. Seek across cuts, compare pixels and sound measurements, apply a LUT,
    prepare an explicit preview and export. Lose the original and refuse a
    same-name substitute or a cached proxy for delivery. Restore the right

@@ -43,8 +43,11 @@ impl Cube {
       "expected a stable color table up to 32 MiB"
     );
     let cube = Self::read(file.cursor())?;
-    file.check()?;
-    ensure!(stamp == path.stat()?, "color table changed while reading");
+    file.check_blocking()?;
+    ensure!(
+      stamp == path.stat_blocking()?,
+      "color table changed while reading"
+    );
     Ok(cube)
   }
 

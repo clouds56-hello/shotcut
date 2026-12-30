@@ -315,19 +315,41 @@ impl Sources {
     } else {
       media
     };
-    let (path, stamp) = self
-      .root
-      .select(media.folder.as_ref())
-      .resolve_stamped(&media.path)?;
+    let root = self.root.select(media.folder.as_ref());
     match media.media {
       MediaKind::Image { .. } | MediaKind::Lut3d { .. } => {
+        let (path, stamp) = root.resolve_stamped(&media.path)?;
         self.texture(gpu, media, path, stamp, reads)
       }
       MediaKind::Video { .. } | MediaKind::Panorama { .. } => {
         let start = self.cost.as_ref().map(|_| std::time::Instant::now());
         let mut stats = self.cost.map(|c| c.reader);
         let before = self.proxies.counts;
-        let result = self.recorded_input(gpu, sample, &path, stamp, media, &mut stats);
+        // Resolve the name on every frame. A live cursor can decode
+        // while the service checks the same member. No speculative
+        // result reaches the compositor before this check completes.
+        let warm = self
+          .videos
+          .iter()
+          .rev()
+          .find(|v| &v.media == media)
+          .map(|v| v.stamp);
+        let result = if let Some(stamp) = warm
+          && let Some((path, pending)) = root.start_remote_stat(&media.path)?
+        {
+          let decoded = self.recorded_input(gpu, sample, &path, stamp, media, &mut stats);
+          let current = root.finish_stat(&media.path, pending)?;
+          if current == stamp {
+            decoded
+          } else {
+            drop(decoded);
+            self.videos.retain(|entry| !entry.matches(media, stamp));
+            self.recorded_input(gpu, sample, &path, current, media, &mut stats)
+          }
+        } else {
+          let (path, stamp) = root.resolve_stamped(&media.path)?;
+          self.recorded_input(gpu, sample, &path, stamp, media, &mut stats)
+        };
         if let (Some(start), Some(cost), Some(reader)) = (start, &mut self.cost, stats) {
           cost.reader = reader;
           cost.video_inputs += 1;

@@ -347,18 +347,44 @@ fn measure_sustained_playback_from_smb_with_grade_and_filters() -> Result<()> {
   Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the local side of a disposable loopback SMB or SFTP fixture"]
+fn measure_sustained_playback_from_account_service() -> Result<()> {
+  let address = review_media::RemoteAddress::parse(&std::env::var("CLIP_REVIEW_TEST_SHARE")?)?;
+  ensure!(address.is_loopback(), "use an isolated loopback fixture");
+  let folder = tempfile::Builder::new().prefix("generated-").tempdir_in(
+    std::env::var_os("CLIP_REVIEW_TEST_SOURCE").context("Set CLIP_REVIEW_TEST_SOURCE")?,
+  )?;
+  let segment = folder.path().file_name().unwrap().to_str().unwrap();
+  let uri = format!("{}/{segment}", address.as_str());
+  let temp = tempfile::tempdir()?;
+  let dir = fixture_path(&temp)?;
+  sustained(&dir, folder.path(), Some(uri.into()))?;
+  ensure!(
+    !dir.join("sample/pattern.mp4").exists(),
+    "unexpected local media copy"
+  );
+  Ok(())
+}
+
 fn sustained(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<()> {
   let project = dir.join("sample");
   let network = share.is_some();
   let root = source(&project, originals, share)?;
   let out = capture_directory(if network {
-    "sustained-smb"
+    "sustained-network"
   } else {
     "sustained"
   })?;
   let read = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
   let before = read();
+  let started = Instant::now();
   let app = Hidden::open(dir, &project, 1400, 890, &out)?;
+  eprintln!(
+    "Startup to first ready frame {:.1} ms",
+    started.elapsed().as_secs_f64() * 1000.
+  );
   if network {
     let first = app.ready()?;
     ensure!(
@@ -367,7 +393,7 @@ fn sustained(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<()>
     );
     ensure!(
       first["folder_panel"]["folders"][0]["network"] == true,
-      "missing SMB folder"
+      "missing network folder"
     );
   }
   app.send(json!({"op":"loop","enabled":false}))?;
@@ -400,11 +426,16 @@ fn sustained(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<()>
   let target = seek(521, 60);
   app.send(target.clone())?;
   let known = app.capture("reference")?;
+  let seeking = Instant::now();
   for n in 0..55 {
     app.send(seek((n * 1349) % 3840, 60))?;
   }
   app.send(target.clone())?;
   let final_image = app.capture("settled")?;
+  eprintln!(
+    "Seek burst to settled readback {:.1} ms",
+    seeking.elapsed().as_secs_f64() * 1000.
+  );
   assert_eq!(app.ready()?["shown_at"], target["at"]);
   assert_eq!(monitor_distance(&known, &final_image), 0.);
   app.send(seek(3113, 60))?;

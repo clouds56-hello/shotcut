@@ -141,7 +141,10 @@ impl<'a> Reads<'a> {
           c.verify_us += answer.cost.verify_us;
           c.decode_us += answer.cost.decode_us;
         }
-        ensure!(path.stat()? == stamp, "PNG frame changed before upload");
+        ensure!(
+          path.stat_blocking()? == stamp,
+          "PNG frame changed before upload"
+        );
         return answer.image;
       }
     }

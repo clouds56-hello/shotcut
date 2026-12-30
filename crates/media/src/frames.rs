@@ -98,8 +98,11 @@ fn read_bytes(file: &Member, stamp: Stamp) -> Result<Vec<u8>> {
   let input = file.open_blocking(stamp)?;
   let mut bytes = vec![0; stamp.len as usize];
   input.read_exact_at(&mut bytes, 0)?;
-  input.check()?;
-  ensure!(file.stat()? == stamp, "frame changed while reading");
+  input.check_blocking()?;
+  ensure!(
+    file.stat_blocking()? == stamp,
+    "frame changed while reading"
+  );
   Ok(bytes)
 }
 

@@ -85,7 +85,9 @@ impl Connection {
           }
         }
       }
-      dir.close().await.map_err(error)?;
+      // A validated component is no longer needed. The directory's
+      // reserved cleanup slot sends CLOSE while we check the next one.
+      drop(dir);
       if found.ok_or_else(missing)?.is_reparse_point() {
         return Err(denied("SMB member is linked or has changed"));
       }

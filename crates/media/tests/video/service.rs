@@ -73,3 +73,30 @@ fn remote_replacement_and_reconnect_invalidate_prepared_and_warm_cursors() -> Re
   assert_eq!(server.stats().unexpected.load(SeqCst), 0);
   Ok(())
 }
+
+#[test]
+fn ordered_remote_windows_match_the_existing_native_identity() -> Result<()> {
+  let temp = tempfile::tempdir()?;
+  let server = fixture::Server::start()?;
+  let name = "sample.bin";
+  let data = (0..(5 * 1024 * 1024 + 707))
+    .map(|n| (n % 251) as u8)
+    .collect::<Vec<_>>();
+  std::fs::write(temp.path().join(name), &data)?;
+  server.put(name, data);
+  let remote = MediaRoot::new(server.dav())?;
+  let local = MediaRoot::new(temp.path())?;
+  server.stats().gather(4);
+  let original = local.read_identity(name, true)?;
+  assert_eq!(remote.read_identity(name, true)?, original);
+  assert_eq!(server.stats().ranges.load(SeqCst), 6);
+  server.stats().gather(4);
+  assert_eq!(
+    remote.read_identity(name, false)?.sample_sha256,
+    original.sample_sha256
+  );
+  assert_eq!(server.stats().peak.load(SeqCst), 4);
+  assert_eq!(server.stats().ranges.load(SeqCst), 16 + 6);
+  assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
+  Ok(())
+}

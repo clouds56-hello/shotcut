@@ -124,15 +124,9 @@ impl MediaRoot {
     )
   }
 
-  pub(crate) fn resolve_stamped(&self, path: &str) -> Result<(Member, Stamp)> {
-    review_storage::member_name(path)?;
-    self
-      .directory()
-      .and_then(|root| {
-        root
-          .stat_blocking(path)
-          .with_context(|| format!("missing media '{path}'"))
-      })
+  fn member_result<T>(&self, path: &str, result: std::io::Result<T>) -> Result<T> {
+    result
+      .with_context(|| format!("missing media '{path}'"))
       .map_err(|err| {
         if let Some(folder) = &self.selected
           && err
@@ -147,6 +141,26 @@ impl MediaRoot {
           err
         }
       })
+  }
+
+  pub(crate) fn resolve_stamped(&self, path: &str) -> Result<(Member, Stamp)> {
+    review_storage::member_name(path)?;
+    self.member_result(path, self.directory()?.stat_blocking(path))
+  }
+
+  pub(super) fn start_remote_stat(
+    &self,
+    path: &str,
+  ) -> Result<Option<(Member, review_storage::PendingStat)>> {
+    self.member_result(path, self.directory()?.start_remote_stat(path))
+  }
+
+  pub(super) fn finish_stat(
+    &self,
+    path: &str,
+    pending: review_storage::PendingStat,
+  ) -> Result<Stamp> {
+    self.member_result(path, pending.finish())
   }
 
   pub fn open_video(&self, path: &str) -> Result<Video> {
@@ -168,7 +182,7 @@ impl MediaRoot {
       let input = file.open_blocking(stamp)?;
       let reader = image::ImageReader::with_format(std::io::BufReader::new(input.cursor()), format);
       if let Ok((width, height)) = reader.into_dimensions() {
-        input.check()?;
+        input.check_blocking()?;
         return Ok(MediaKind::Image {
           size: Size { width, height },
         });

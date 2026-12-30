@@ -10,6 +10,7 @@ mod native;
 mod runtime;
 mod smb;
 mod stamp;
+mod stream;
 #[cfg(windows)]
 mod windows;
 
@@ -22,6 +23,7 @@ use std::{
   path::{Path, PathBuf},
   sync::Arc,
 };
+pub use stream::DecoderStream;
 
 const ENTRY_LIMIT: usize = 100_000;
 fn invalid(detail: &'static str) -> io::Error {
@@ -237,6 +239,20 @@ impl FileSystem {
     }
   }
 
+  /// A decoder with a previously validated cursor can overlap the
+  /// current remote lookup with decoding. The sample must be discarded
+  /// unless the lookup succeeds and still identifies that cursor.
+  pub fn start_remote_stat(&self, path: &str) -> io::Result<Option<(Member, PendingStat)>> {
+    if !self.is_remote() {
+      return Ok(None);
+    }
+    member_name(path)?;
+    let member = Member(Location::Remote(self.clone(), path.to_owned()));
+    let checking = member.clone();
+    let job = runtime::start(async move { checking.stat().await })?;
+    Ok(Some((member, PendingStat(job))))
+  }
+
   pub fn stat_blocking(&self, path: &str) -> io::Result<(Member, Stamp)> {
     member_name(path)?;
     match &*self.0 {
@@ -257,6 +273,14 @@ impl FileSystem {
       }
       Root::Remote(remote) => remote.open(path).await,
     }
+  }
+}
+
+pub struct PendingStat(runtime::Job<Stamp>);
+
+impl PendingStat {
+  pub fn finish(mut self) -> io::Result<Stamp> {
+    self.0.finish()
   }
 }
 
@@ -302,7 +326,17 @@ impl Member {
       None
     }
   }
-  pub fn stat(&self) -> io::Result<Stamp> {
+  pub async fn stat(&self) -> io::Result<Stamp> {
+    match &self.0 {
+      Location::Native(path) => {
+        let path = path.clone();
+        runtime::blocking(move || Stamp::path(&path)).await
+      }
+      Location::Remote(fs, name) => fs.stat(name).await.map(|(_, stamp)| stamp),
+    }
+  }
+
+  pub fn stat_blocking(&self) -> io::Result<Stamp> {
     match &self.0 {
       Location::Native(path) => Stamp::path(path),
       Location::Remote(fs, name) => fs.stat_blocking(name).map(|(_, stamp)| stamp),

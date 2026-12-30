@@ -21,7 +21,10 @@ async fn positioned_reads_are_independent_bounded_and_do_not_write() -> io::Resu
   assert_eq!(listing[0].name, "雪");
   assert!(listing[0].directory);
   assert_eq!(drive.list("雪").await?[0].name, "take 1.bin");
+  let (member, revision) = drive.stat("雪/take 1.bin").await?;
   let file = drive.open("雪/take 1.bin").await?;
+  file.check().await?;
+  assert_eq!(member.stat().await?, revision);
   assert_eq!(file.len(), data.len() as u64);
   let (head, tail) = tokio::join!(
     file.read_at(2, usize::MAX),
@@ -53,11 +56,11 @@ fn cursors_are_independent_and_replacement_invalidates_a_stamp() -> io::Result<(
   assert!(other.seek(SeekFrom::Current(-1)).is_err());
   other.read_exact(&mut buf)?;
   assert_eq!(&buf, b"01");
-  opened.check()?;
+  opened.check_blocking()?;
   fs::rename(&path, root.join("old"))?;
   fs::write(&path, b"abcdefghij")?;
   assert!(member.open_blocking(stamp).is_err());
-  assert_ne!(member.stat()?, stamp);
+  assert_ne!(member.stat_blocking()?, stamp);
   first.seek(SeekFrom::Start(3))?;
   first.read_exact(&mut buf)?;
   assert_eq!(&buf, b"34");

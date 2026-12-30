@@ -28,6 +28,7 @@ async fn webdav_and_s3_check_list_and_read_only_conditional_ranges() -> io::Resu
     assert_eq!(children[0].name, "take #1.bin");
     assert!(!children[0].directory);
     let reader = drive.open(name).await?;
+    reader.check().await?;
     let (first, last) = tokio::join!(
       reader.read_at(1234, 711),
       reader.read_at(reader.len() - 100, 999)
@@ -61,7 +62,7 @@ fn sync_bridge_buffers_small_reads_and_refuses_wrong_ranges_and_escapes() -> io:
   assert!(file == drive.stat_blocking("take.bin")?.0);
   assert!(file != reconnected.stat_blocking("take.bin")?.0);
   let input = file.open_blocking(stamp)?;
-  input.check()?;
+  input.check_blocking()?;
   let mut cursor = input.cursor();
   for i in [10, 55, 24, 511] {
     cursor.seek(SeekFrom::Start(i))?;
@@ -78,12 +79,12 @@ fn sync_bridge_buffers_small_reads_and_refuses_wrong_ranges_and_escapes() -> io:
   stats.malformed.store(true, SeqCst);
   assert!(drive.list_blocking("").is_err());
   stats.offline.store(true, SeqCst);
-  let error = input.check().unwrap_err();
+  let error = input.check_blocking().unwrap_err();
   assert!(!error.to_string().contains("127.0.0.1"));
   stats.offline.store(false, SeqCst);
-  input.check()?;
+  input.check_blocking()?;
   server.put("take.bin", vec![8u8; MAX_READ * 2]);
-  assert!(input.check().is_err());
+  assert!(input.check_blocking().is_err());
   assert!(file.open_blocking(stamp).is_err());
   Ok(())
 }
@@ -96,6 +97,7 @@ async fn concurrent_reads_are_bounded_and_cancelled_reads_do_not_strand_slots() 
     .open("take")
     .await?;
   let stats = server.stats();
+  stats.gather(2);
   stats.delay_ms.store(50, SeqCst);
   let many = |n| futures_util::future::try_join_all((0..n).map(|i| file.read_at(i, 1)));
   assert_eq!(many(40).await?.len(), 40);
@@ -112,6 +114,98 @@ async fn concurrent_reads_are_bounded_and_cancelled_reads_do_not_strand_slots() 
       .await??
       .len(),
     24
+  );
+  Ok(())
+}
+
+#[tokio::test]
+async fn ordered_ranges_overlap_network_waits_and_refuse_partial_verification() -> io::Result<()> {
+  let server = Server::start()?;
+  let data: Vec<u8> = (0..30000).map(|n| (n % 239) as u8).collect();
+  server.put("take", data.clone());
+  let file = FileSystem::remote(Address::parse(&server.dav())?)
+    .open("take")
+    .await?;
+  let stats = server.stats();
+  stats.gather(4);
+  let mut seen = Vec::new();
+  let offsets = [10032, 820, 28400, 415, 888, 50, 7777, 200, 181];
+  file
+    .visit_ranges(offsets.map(|at| (at, 271)), |offset, bytes| {
+      seen.push(offset);
+      let n = offset as usize;
+      assert!(bytes == &data[n..n + 271]);
+      Ok(())
+    })
+    .await?;
+  assert_eq!(seen, offsets);
+  assert_eq!(stats.peak.load(SeqCst), 4);
+  assert_eq!(stats.ranges.load(SeqCst), offsets.len());
+  for invalid in [(29990, 11), (u64::MAX, 4), (0, MAX_READ + 1)] {
+    assert!(
+      file
+        .visit_ranges([invalid], |_, _| panic!("range should fail"))
+        .await
+        .is_err()
+    );
+  }
+  stats.wrong_offset.store(true, SeqCst);
+  assert!(
+    file
+      .visit_ranges([(1200, 35)], |_, _| panic!("wrong bytes"))
+      .await
+      .is_err()
+  );
+  Ok(())
+}
+
+#[test]
+fn streaming_a_recording_prefetches_only_in_sequence_with_a_bounded_working_set() -> io::Result<()>
+{
+  let server = Server::start()?;
+  let generated = (0..MAX_READ * 9 + 51)
+    .map(|n| (n % 251) as u8)
+    .collect::<Vec<_>>();
+  server.put("recording", generated.clone());
+  let drive = FileSystem::remote(Address::parse(&server.dav())?);
+  let (member, stamp) = drive.stat_blocking("recording")?;
+  let stream = member.open_blocking(stamp)?.into_stream();
+  let stats = server.stats();
+  let read = |at: usize| -> io::Result<()> {
+    let mut out = vec![0; 256 * 1024];
+    let size = stream.read_into_at(at as u64, &mut out)?;
+    assert_eq!(
+      size,
+      (MAX_READ - at % MAX_READ)
+        .min(out.len())
+        .min(generated.len() - at)
+    );
+    assert!(out[..size] == generated[at..at + size]);
+    Ok(())
+  };
+  read(0)?;
+  assert_eq!(stats.ranges.load(SeqCst), 1);
+  stats.gather(2);
+  read(256 * 1024)?;
+  read(2 * MAX_READ - 20)?;
+  // A non-consecutive seek into the second prefetched page cannot
+  // itself trigger another read-ahead window.
+  read(2 * MAX_READ + 1)?;
+  assert_eq!(stats.peak.load(SeqCst), 2);
+  assert_eq!(stats.ranges.load(SeqCst), 3);
+  read(9 * MAX_READ)?;
+  read(generated.len())?;
+  read(5 * MAX_READ)?;
+  read(7 * MAX_READ + 12)?;
+  let before = stats.ranges.load(SeqCst);
+  read(0)?;
+  assert!(stats.ranges.load(SeqCst) > before);
+  assert_eq!(stats.largest.load(SeqCst), MAX_READ);
+  server.put("recording", vec![2u8; generated.len()]);
+  assert!(
+    stream
+      .read_into_at((6 * MAX_READ) as u64, &mut [0; 43])
+      .is_err()
   );
   Ok(())
 }

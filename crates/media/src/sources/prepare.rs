@@ -124,7 +124,10 @@ impl MediaRoot {
       "skip speculative decoding above 4K"
     );
     source.prime(at)?;
-    ensure!(path.stat()? == stamp, "video changed while preparing it");
+    ensure!(
+      path.stat_blocking()? == stamp,
+      "video changed while preparing it"
+    );
     let measured = start.map(|t| {
       let finished = Instant::now();
       (finished, finished.duration_since(t).as_micros() as u64)

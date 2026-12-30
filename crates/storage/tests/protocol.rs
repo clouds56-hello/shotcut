@@ -9,7 +9,21 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
   let addr =
     Address::parse(&std::env::var("CLIP_REVIEW_TEST_SHARE").expect("Set a loopback fixture"))?;
   assert!(addr.is_loopback() && matches!(addr.service(), Service::Smb | Service::Sftp));
-  let drive = FileSystem::remote(addr);
+  let source = tempfile::Builder::new().prefix("generated-").tempdir_in(
+    std::env::var_os("CLIP_REVIEW_TEST_SOURCE").expect("Set the local side of the fixture"),
+  )?;
+  let path = source.path().join("originals");
+  std::fs::create_dir_all(path.join("雪 A"))?;
+  let data = (0..251 * 9000).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+  std::fs::write(path.join("雪 A/read.bin"), &data)?;
+  std::fs::write(source.path().join("ungranted"), b"outside")?;
+  #[cfg(unix)]
+  std::os::unix::fs::symlink("../ungranted", path.join("linked.bin"))?;
+  let segment = source.path().file_name().unwrap().to_str().unwrap();
+  let drive = FileSystem::remote(Address::parse(&format!(
+    "{}/{segment}/originals",
+    addr.as_str()
+  ))?);
   drive.check_blocking()?;
   assert!(
     drive
@@ -24,11 +38,12 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
       .iter()
       .any(|e| e.name == "read.bin" && !e.directory)
   );
+  #[cfg(unix)]
   assert!(drive.stat_blocking("linked.bin").is_err());
   let (member, stamp) = drive.stat_blocking("雪 A/read.bin")?;
   let file = member.open_blocking(stamp)?;
   assert_eq!(file.len(), 251 * 9000);
-  file.check()?;
+  file.check_blocking()?;
   std::thread::scope(|scope| -> io::Result<()> {
     let mut workers = vec![];
     for start in [0, 774001, 1700002] {
@@ -52,8 +67,17 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     }
     Ok(())
   })?;
-  assert_eq!(member.stat()?, stamp);
-  file.check()?;
+  assert_eq!(member.stat_blocking()?, stamp);
+  let (path, pending) = drive.start_remote_stat("雪 A/read.bin")?.unwrap();
+  let mut visited = 0;
+  file.visit_ranges_blocking((0..16).map(|n| (n * 131072, 131072)), |at, bytes| {
+    assert!(bytes == &data[at as usize..at as usize + bytes.len()]);
+    visited += 1;
+    Ok(())
+  })?;
+  assert_eq!(visited, 16);
+  assert!(path == member && pending.finish()? == stamp);
+  file.check_blocking()?;
   Ok(())
 }
 
@@ -85,7 +109,7 @@ fn an_open_reader_must_not_follow_a_swapped_sftp_link() -> io::Result<()> {
   std::fs::rename(&granted, inner.join("away"))?;
   std::os::unix::fs::symlink("../outside", &granted)?;
   assert!(reader.read_into_at(0, &mut [0; 4]).is_err());
-  assert!(reader.check().is_err());
-  assert!(member.stat().is_err());
+  assert!(reader.check_blocking().is_err());
+  assert!(member.stat_blocking().is_err());
   Ok(())
 }

@@ -83,7 +83,7 @@ impl OpenFile {
     }
   }
 
-  pub fn check(&self) -> io::Result<()> {
+  fn local_revision(&self) -> io::Result<Stamp> {
     let now = match self.reader.as_ref() {
       #[cfg(unix)]
       Reader::Native(file) => Stamp::file(file)?,
@@ -95,16 +95,43 @@ impl OpenFile {
       )?,
       #[cfg(windows)]
       Reader::Compio(file) => Stamp::handle(file)?,
-      Reader::Dal(file) => runtime::wait(runtime::network(false, file.stat()))?,
-      Reader::Smb(file) => runtime::wait(runtime::network(false, file.stat()))?,
+      _ => unreachable!(),
     };
-    if now != self.stamp {
+    Ok(now)
+  }
+
+  fn compare(&self, current: Stamp) -> io::Result<()> {
+    if current != self.stamp {
       return Err(changed());
     }
     Ok(())
   }
 
-  fn size(&self, offset: u64, requested: usize) -> usize {
+  pub async fn check(&self) -> io::Result<()> {
+    let now = match self.reader.as_ref() {
+      Reader::Dal(file) => runtime::network(false, file.stat()).await?,
+      Reader::Smb(file) => runtime::network(false, file.stat()).await?,
+      _ => {
+        let handle = self.clone();
+        runtime::blocking(move || handle.local_revision()).await?
+      }
+    };
+    self.compare(now)
+  }
+
+  pub fn check_blocking(&self) -> io::Result<()> {
+    if self.is_remote() {
+      runtime::wait(self.check())
+    } else {
+      self.compare(self.local_revision()?)
+    }
+  }
+
+  pub(super) fn is_remote(&self) -> bool {
+    matches!(self.reader.as_ref(), Reader::Dal(_) | Reader::Smb(_))
+  }
+
+  pub(super) fn size(&self, offset: u64, requested: usize) -> usize {
     self
       .len()
       .saturating_sub(offset)
@@ -158,6 +185,66 @@ impl OpenFile {
       return Err(changed());
     }
     Ok(data)
+  }
+
+  fn require_range(&self, offset: u64, len: usize) -> io::Result<()> {
+    if len > MAX_READ || offset > self.len() || self.size(offset, len) != len {
+      return Err(crate::invalid("Invalid or excessive media range"));
+    }
+    Ok(())
+  }
+
+  pub(super) async fn exact(&self, offset: u64, len: usize) -> io::Result<Bytes> {
+    self.require_range(offset, len)?;
+    let first = self.read_at(offset, len).await?;
+    if first.len() == len {
+      return Ok(first);
+    }
+    let mut output = Vec::with_capacity(len);
+    output.extend_from_slice(&first);
+    while output.len() < len {
+      let more = self
+        .read_at(offset + output.len() as u64, len - output.len())
+        .await?;
+      output.extend_from_slice(&more);
+    }
+    Ok(output.into())
+  }
+
+  /// Feed a verifier in the requested order with at most four reads in
+  /// flight. Never retain the entire source or a list of all its ranges.
+  pub async fn visit_ranges(
+    &self,
+    ranges: impl IntoIterator<Item = (u64, usize)>,
+    mut visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
+  ) -> io::Result<()> {
+    use futures_util::{StreamExt, TryStreamExt, stream};
+    let requests = stream::iter(ranges)
+      .map(|(offset, len)| async move { self.exact(offset, len).await.map(|data| (offset, data)) })
+      .buffered(4);
+    futures_util::pin_mut!(requests);
+    while let Some((offset, data)) = requests.try_next().await? {
+      visit(offset, &data)?;
+    }
+    Ok(())
+  }
+
+  pub fn visit_ranges_blocking(
+    &self,
+    ranges: impl IntoIterator<Item = (u64, usize)>,
+    mut visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
+  ) -> io::Result<()> {
+    if !matches!(self.reader.as_ref(), Reader::Native(_)) {
+      return runtime::wait(self.visit_ranges(ranges, visit));
+    }
+    let mut buf = Vec::new();
+    for (offset, len) in ranges {
+      self.require_range(offset, len)?;
+      buf.resize(len, 0);
+      self.read_exact_at(&mut buf, offset)?;
+      visit(offset, &buf)?;
+    }
+    Ok(())
   }
 
   pub fn read_into_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {

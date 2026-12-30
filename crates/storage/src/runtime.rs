@@ -68,3 +68,29 @@ pub(crate) fn cleanup(op: impl Future<Output = ()> + Send + 'static) {
     });
   }
 }
+
+/// Unlike a detached runtime task, a job lives only for its owning
+/// decoder or frame request. Dropping queued work cancels it.
+pub(crate) struct Job<T>(tokio::task::JoinHandle<io::Result<T>>);
+
+pub(crate) fn start<T: Send + 'static>(
+  op: impl Future<Output = io::Result<T>> + Send + 'static,
+) -> io::Result<Job<T>> {
+  Ok(Job(executor()?.spawn(op)))
+}
+
+impl<T> Job<T> {
+  pub fn finish(&mut self) -> io::Result<T> {
+    wait(async {
+      (&mut self.0)
+        .await
+        .map_err(|_| io::Error::other("Media request stopped"))?
+    })
+  }
+}
+
+impl<T> Drop for Job<T> {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
+}

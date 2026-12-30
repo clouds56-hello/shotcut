@@ -6,7 +6,7 @@ use std::{
   io::{self, BufRead, BufReader, Read, Write},
   net::{SocketAddr, TcpListener, TcpStream},
   sync::{
-    Arc, RwLock,
+    Arc, Condvar, Mutex, RwLock,
     atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
   },
   thread,
@@ -29,6 +29,8 @@ struct State {
 
 #[derive(Default)]
 pub struct Stats {
+  batch: Mutex<usize>,
+  ready: Condvar,
   pub ranges: AtomicUsize,
   pub conditional: AtomicUsize,
   pub largest: AtomicUsize,
@@ -41,6 +43,33 @@ pub struct Stats {
   pub stale_tag: AtomicBool,
   pub offline: AtomicBool,
   pub malformed: AtomicBool,
+}
+
+impl Stats {
+  // Hold the next response until the requested number of requests have
+  // actually arrived. CPU scheduling cannot turn a slow test into a pass.
+  pub fn gather(&self, requests: usize) {
+    *self.batch.lock().unwrap() = requests;
+  }
+
+  fn arrive(&self) -> io::Result<()> {
+    let mut left = self.batch.lock().unwrap();
+    if *left != 0 {
+      *left -= 1;
+      if *left == 0 {
+        self.ready.notify_all();
+      } else {
+        let (_remaining, timeout) = self
+          .ready
+          .wait_timeout_while(left, Duration::from_secs(5), |n| *n > 0)
+          .unwrap();
+        if timeout.timed_out() {
+          return Err(io::ErrorKind::TimedOut.into());
+        }
+      }
+    }
+    Ok(())
+  }
 }
 
 #[derive(Clone)]
@@ -315,12 +344,14 @@ impl State {
       return reply(&mut stream, "200 OK", &fields, &file.data, false);
     }
     let delay = self.stats.delay_ms.load(SeqCst);
+    let active = self.stats.active.fetch_add(1, SeqCst) + 1;
+    self.stats.peak.fetch_max(active, SeqCst);
+    let arrival = self.stats.arrive();
     if delay != 0 {
-      let active = self.stats.active.fetch_add(1, SeqCst) + 1;
-      self.stats.peak.fetch_max(active, SeqCst);
       thread::sleep(Duration::from_millis(delay as u64));
-      self.stats.active.fetch_sub(1, SeqCst);
     }
+    self.stats.active.fetch_sub(1, SeqCst);
+    arrival?;
     if self.stats.stale_tag.load(SeqCst) {
       fields = fields.replace(&file.tag, "\"another-revision\"");
     }

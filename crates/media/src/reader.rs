@@ -17,7 +17,7 @@ type NativeFrame = c_void;
 use crate::native::path_bytes;
 use review_core::{MediaKind, Size, Time};
 use review_render::{Gpu, Input};
-use review_storage::{Member, OpenFile};
+use review_storage::{DecoderStream, Member};
 use std::{
   ffi::c_void,
   path::Path,
@@ -76,7 +76,7 @@ unsafe extern "C" fn read_at(context: *const c_void, offset: u64, data: *mut u8,
   // SAFETY: The descriptor passed at open refers to the Arc retained by
   // every Video, including siblings. AVIO lends a writable buffer for this
   // callback only. No I/O operation keeps that buffer after the return.
-  let file = unsafe { &*context.cast::<OpenFile>() };
+  let file = unsafe { &*context.cast::<DecoderStream>() };
   let out = unsafe { std::slice::from_raw_parts_mut(data, size as usize) };
   std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
     file.read_into_at(offset, out).map_or(-1, |n| n as i32)
@@ -138,7 +138,7 @@ struct Decoded {
 pub struct Video {
   // Drop the decoder before releasing the file its callbacks borrow.
   handle: Handle,
-  input: Arc<OpenFile>,
+  input: Arc<DecoderStream>,
   info: Info,
   current: Option<Decoded>,
   next: Option<Decoded>,
@@ -159,7 +159,7 @@ impl Video {
   }
 
   pub(crate) fn open_member(file: &Member, stamp: review_storage::Stamp) -> Result<Self> {
-    let input = Arc::new(file.open_blocking(stamp)?);
+    let input = Arc::new(file.open_blocking(stamp)?.into_stream());
     let panorama = file
       .name()
       .extension()
@@ -168,6 +168,7 @@ impl Video {
     let descriptor = MediaInput {
       context: Arc::as_ptr(&input).cast(),
       length: input
+        .file()
         .len()
         .try_into()
         .context("Media exceeds the decoder offset range")?,
@@ -207,7 +208,7 @@ impl Video {
         info,
         input.clone(),
       );
-      let recording = Arc::new(Recording::from_file((*input).clone(), duration)?);
+      let recording = Arc::new(Recording::from_file(input.file().clone(), duration)?);
       video.pair = Some(Box::new(Pair { front, recording }));
     }
     Ok(video)
@@ -229,7 +230,7 @@ impl Video {
     Some(copy)
   }
 
-  fn empty(handle: Handle, info: Info, input: Arc<OpenFile>) -> Self {
+  fn empty(handle: Handle, info: Info, input: Arc<DecoderStream>) -> Self {
     Self {
       handle,
       input,
