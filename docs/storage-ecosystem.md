@@ -18,7 +18,7 @@ The package comparisons below describe the research snapshot. Versions
 in the [dependency lock](../Cargo.lock) may differ. For example, the survey
 covers Tokio 1.55.1 and the current build uses 1.54.1.
 
-[Package metrics and source queries](storage-ecosystem/packages.csv) · [All 99 OpenDAL service entries](storage-ecosystem/opendal-services.csv) · [How the counts were derived](#evidence-and-counting-rules)
+[Package metrics and source queries](storage-ecosystem/packages.csv) · [All 99 OpenDAL service entries](storage-ecosystem/opendal-services.csv) · [How the counts were derived](#evidence-and-counting-rules) · [Repeat the counts in Windows PowerShell](#repeat-the-counts-in-windows-powershell)
 
 ## Which library covers which storage?
 
@@ -212,3 +212,37 @@ For an existing Windows login, keep the UNC path through the OS. Choose `smb-rs:
 - **Contributors.** For each repository, walk the same default-branch query with 100 results per page. Check unique commit IDs against the total. Count distinct GitHub author IDs of type `User` and separate `Bot` and unclassified commits. A user account can run automation. The leading share uses only user-attributed commits. Read user and team counts from the package’s crates.io owners endpoint. The [package sheet](storage-ecosystem/packages.csv) includes the queries and aggregate counts.
 - **Adoption.** Use the registry's [`recent_downloads` field](https://github.com/rust-lang/crates.io/blob/main/crates/crates_io_api_types/src/lib.rs) for the rolling 90 days and `meta.total` on its reverse-dependency endpoint. Downloads include CI and repeat fetches. Reverse dependencies span versions. Repository stars, forks, license strings and declared Rust versions are in the [package sheet](storage-ecosystem/packages.csv). A blank Rust version means the package did not declare one.
 - **Coverage.** Verify the archive hashes against crates.io and the service hashes against [OpenDAL's shipped lockfile](https://docs.rs/crate/opendal/0.60.0/source/Cargo.lock). Match features to registration calls and unique implementation crates. Exclude the Azure common helper, transports, layers and wrappers. Inspect declarations before simulation layers, cross-check missing readers and listers, then trace the range path. The [inventory](storage-ecosystem/opendal-services.csv) gives source links for every row. Named S3 profiles inherit family-level declarations. Endpoint behavior, optional features and OS support still require tests.
+
+### Repeat the counts in Windows PowerShell
+
+Run the following from the repository root. Both tables use the saved
+snapshot and work offline. The third row narrows the list to **69 names
+in 39 families** with all three folder operations and a range or position
+passed into the reader. It includes the S3 family under its different
+service names. The editor's enabled services are listed in the
+[storage manifest](../crates/storage/Cargo.toml).
+
+```powershell
+$catalogue = Import-Csv -LiteralPath .\docs\storage-ecosystem\opendal-services.csv
+$folders = $catalogue | Where-Object {
+    $_.stat -eq 'yes' -and $_.list -eq 'yes' -and $_.read -eq 'yes'
+}
+$range = $folders | Where-Object {
+    $_.reader_path -in 'positioned reader', 'range or offset passed to reader'
+}
+$sets = [ordered]@{
+    Catalogue = $catalogue
+    Folders = $folders
+    'Range candidates' = $range
+}
+$sets.GetEnumerator() | ForEach-Object {
+    [pscustomobject]@{
+        Coverage = $_.Key
+        Names = $_.Value.Count
+        Families = @($_.Value | Group-Object implementation_package).Count
+    }
+} | Format-Table -AutoSize
+Import-Csv -LiteralPath .\docs\storage-ecosystem\packages.csv |
+    Where-Object { $_.package -in 'opendal', 'object_store', 'smb', 'smb-rs' } |
+    Format-Table package, stable_version, repo_commits_90d, reverse_dependencies -AutoSize
+```
