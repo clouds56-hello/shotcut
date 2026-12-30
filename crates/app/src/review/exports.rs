@@ -283,6 +283,27 @@ impl Review {
     window: &Window,
     path: &std::path::Path,
   ) -> Result<()> {
+    // A generated service fixture must be explicitly chosen by the parent
+    // process. No socket input can select a different origin or path.
+    if let Some(address) = review_media::RemoteAddress::from_host(path)? {
+      ensure!(
+        self.offscreen
+          && !window.is_visible()
+          && !window.is_window_active()
+          && address.is_loopback()
+          && address
+            .as_str()
+            .split_once("://")
+            .is_some_and(|(scheme, path)| {
+              matches!(scheme, "webdav" | "s3+http" | "sftp" | "smb-rs")
+                && path.starts_with("127.0.0.1:")
+            })
+          && std::env::var("CLIP_REVIEW_TEST_SERVICE")
+            .is_ok_and(|allowed| allowed == address.as_str()),
+        "Choose the private loopback fixture"
+      );
+      return Ok(());
+    }
     // Derive the only permitted loopback prefix from the private local socket.
     // Never ask the network to resolve a test-supplied server or path.
     let dir = self

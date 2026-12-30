@@ -201,8 +201,8 @@ impl Field {
   }
 
   #[cfg(windows)]
-  pub fn address(window: &mut Window, cx: &mut Context<Self>) -> Self {
-    let mut field = Self::new(String::new(), "smb://server/share", window, cx);
+  pub fn address(text: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    let mut field = Self::new(text, "smb://server/share", window, cx);
     field.value.address = true;
     field
   }

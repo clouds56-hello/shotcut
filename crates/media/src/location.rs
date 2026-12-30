@@ -115,7 +115,14 @@ pub fn network_folder(input: &str) -> Result<std::path::PathBuf> {
   if let Some(address) = review_storage::Address::from_host(Path::new(input))? {
     return Ok(address.as_str().into());
   }
-  smb_folder(input)
+  if input.starts_with(r"\\")
+    || input
+      .get(..4)
+      .is_some_and(|s| s.eq_ignore_ascii_case("smb:"))
+  {
+    return smb_folder(input);
+  }
+  anyhow::bail!("Use smb, smb-rs, webdavs, s3, s3+https or sftp without a username or password")
 }
 
 /// Parse locally entered share addresses without any filesystem access.
@@ -200,6 +207,22 @@ fn share(location: &str) -> Result<std::path::PathBuf> {
 #[cfg(all(test, windows))]
 mod tests {
   use super::*;
+
+  #[test]
+  fn network_entry_accepts_service_addresses_and_suggests_supported_schemes() {
+    assert_eq!(
+      network_folder("SFTP://MEDIA/reels/雪 A").unwrap(),
+      Path::new("sftp://media/reels/%E9%9B%AA%20A")
+    );
+    assert_eq!(
+      network_folder(r"\\studio\scans").unwrap(),
+      Path::new(r"\\studio\scans")
+    );
+    let error = network_folder("https://private.example/folder")
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains("webdavs") && !error.contains("private.example"));
+  }
 
   #[test]
   fn typed_share_addresses_have_no_local_fallback_or_parent_navigation() {

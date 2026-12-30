@@ -152,6 +152,18 @@ pub fn read(path: &Path) -> Result<(Document, Preferences)> {
   open(path, true)
 }
 
+// A direct host argument may grant a service for one process. Persistent
+// connections belong in the private folder store, outside recovery files.
+fn check_workspace_root(root: Option<&Path>) -> Result<()> {
+  if let Some(path) = root {
+    ensure!(
+      review_media::RemoteAddress::from_host(path)?.is_none(),
+      "Use Source folders to connect a service in a workspace"
+    );
+  }
+  Ok(())
+}
+
 fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
   ensure!(
     path.extension().is_some_and(|e| e == "workspace"),
@@ -161,6 +173,7 @@ fn open(path: &Path, resume: bool) -> Result<(Document, Preferences)> {
   let state: Workspace = serde_json::from_slice(&fs::read(path)?)?;
   let working = base.join(&state.working);
   let project = state.project.map(|p| base.join(p)).filter(|p| p.is_file());
+  check_workspace_root(state.media_root.as_deref())?;
   let root = state.media_root.map(|p| base.join(p));
   let mut doc = Document::open(&working, project.as_deref(), root.as_deref(), None)?;
   let mut prefs = Preferences::default();
@@ -303,6 +316,7 @@ fn persist(
     muted: prefs.muted,
     looping: prefs.looping,
   };
+  check_workspace_root(session.media_root.as_deref())?;
   let workspace = Workspace {
     working: relative(session.working.as_ref().context("no working file")?),
     project: session.project.as_ref().map(relative),
@@ -423,6 +437,28 @@ mod tests {
       assert_eq!(v.current(), Time::millis(7125));
     }
     assert!(before == fs::read(&working)?);
+    Ok(())
+  }
+
+  #[test]
+  fn service_roots_cannot_enter_a_workspace_or_its_recovery_record() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let history = History::create(root.join("cut.review"))?;
+    let working = root.join("take.changes");
+    let work = history.checkout(history.head(&id("main"))?, &working)?;
+    work.apply(work.status()?.token, Actor::Agent, &fixture()?)?;
+    let doc = Document::open(&working, None, Some(Path::new("s3://sample/rushes")), None)?;
+    let path = root.join("local.workspace");
+    fs::write(&path, br#"{"working":"take.changes"}"#)?;
+    let before = fs::read(&path)?;
+    assert!(save(&path, &doc.session, &doc.model, Preferences::default()).is_err());
+    assert_eq!(before, fs::read(&path)?);
+    fs::write(
+      &path,
+      br#"{"working":"take.changes","media_root":"s3://sample/rushes"}"#,
+    )?;
+    assert!(read(&path).is_err());
     Ok(())
   }
 

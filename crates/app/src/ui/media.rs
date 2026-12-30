@@ -193,6 +193,10 @@ impl Review {
           })),
       );
       if folder.is_some() {
+        #[cfg(windows)]
+        {
+          note = note.child(self.network_button(folder.clone(), busy, cx));
+        }
         note = note.child(self.pick_button(cx, 1, folder));
       }
       panel = panel.child(section().child(note));
@@ -227,9 +231,10 @@ impl Review {
       } else {
         match files.group {
           Group::Issues => "All referenced files are present.",
-          Group::New => {
-            "No new files. Add recordings, sound or pictures to the media folder and refresh."
+          Group::New if !files.listing.linked.is_empty() => {
+            "No new files. Open Linked to review imported originals."
           }
+          Group::New => "No new files. Choose another folder or refresh after adding files.",
           Group::Linked => "No linked files yet.",
         }
       })));
@@ -634,6 +639,16 @@ impl Review {
           .on_click(cx.listener(move |v, _, w, c| {
             if v.find.is_some() {
               v.finish_find(false, w, c);
+            }
+            #[cfg(windows)]
+            if v
+              .folders
+              .locations
+              .directory(&target)
+              .is_some_and(review_media::is_network_folder)
+            {
+              v.enter_network_address(Some(target.clone()), w, c);
+              return;
             }
             v.choose_folder(Some(target.clone()), c);
           })),

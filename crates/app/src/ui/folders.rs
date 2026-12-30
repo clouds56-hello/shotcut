@@ -126,12 +126,12 @@ impl Review {
     if let Some(label) = state.progress() {
       panel = panel.child(section().child(txt(label, BLUE, 12.)));
     }
-    if let Some(error) = state.error.as_ref().or(state.settings_error.as_ref()) {
-      panel = panel.child(section().child(detail(error.clone()).text_color(rgb(AMBER))));
-    }
     #[cfg(windows)]
     if let Some(address) = &state.address {
       return panel.child(self.network_address(address, cx));
+    }
+    if let Some(error) = state.error.as_ref().or(state.settings_error.as_ref()) {
+      panel = panel.child(section().child(detail(error.clone()).text_color(rgb(AMBER))));
     }
     if let Some(proposal) = &state.proposal {
       return panel.child(self.confirm_folder(proposal, cx));
@@ -284,7 +284,7 @@ impl Review {
         ));
       if let Some(id) = folder {
         #[cfg(windows)]
-        if issue.is_some() || row_data.is_some_and(|r| r.network || !r.connected) {
+        {
           item = item.child(self.network_button(Some(id.clone()), disabled, cx));
         }
         item = item.child(self.pick_button(cx, i, Some(id.clone())));
@@ -315,7 +315,7 @@ impl Review {
       .child(section().child(detail(if a.is_some() || b.is_some() {
         "Use the link beside the offline folder to check its new location."
       } else if cfg!(windows) {
-        "Choose files or a folder above, or enter an SMB address. Windows handles sign-in."
+        "Choose local files or connect an SMB, WebDAV, S3 or SFTP folder."
       } else {
         "Choose a folder to browse new files. Issues and linked files cover the whole project."
       })))
@@ -339,6 +339,9 @@ impl Review {
   fn folder_choice(&self, p: &Proposal) -> Div {
     let check = &p.check;
     let leaf = |path: &std::path::Path| {
+      if let Ok(Some(address)) = review_media::RemoteAddress::from_host(path) {
+        return address.label().to_owned();
+      }
       review_media::folder_name(path)
         .unwrap_or_default()
         .to_string_lossy()
@@ -559,8 +562,18 @@ impl Review {
       .hover(|s| s.bg(rgb(0x2b534f)))
       .child(Icon::Link.draw(MINT, 16.))
       .child(strong(label, MINT, 12.))
-      .on_click(cx.listener(move |v, _, _, c| {
+      .on_click(cx.listener(move |v, _, _window, c| {
         if !eligible {
+          #[cfg(windows)]
+          if v
+            .folders
+            .proposal
+            .as_ref()
+            .is_some_and(|p| review_media::is_network_folder(&p.directory))
+          {
+            v.enter_network_address(target.clone(), _window, c);
+            return;
+          }
           v.choose_folder(target.clone(), c);
         } else if let Err(e) = v
           .active_session()

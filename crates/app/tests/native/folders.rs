@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(windows)]
+#[path = "folders/opendal.rs"]
+mod opendal;
 
 #[cfg(windows)]
 #[path = "folders/smb.rs"]

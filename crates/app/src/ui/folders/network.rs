@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Result, ensure};
 
 impl Review {
-  pub(super) fn network_button(
+  pub(in crate::ui) fn network_button(
     &self,
     folder: Option<Id>,
     disabled: bool,
@@ -20,7 +20,7 @@ impl Review {
     let action = match &folder {
       None => clickable(
         SharedString::from(key.clone()),
-        "Enter an SMB address or network path",
+        "Enter an SMB, WebDAV, S3 or SFTP address",
       )
       .w_full()
       .h(px(33.))
@@ -30,11 +30,14 @@ impl Review {
       .bg(rgb(RAISED))
       .hover(|s| s.bg(rgb(HOVER)))
       .child(Icon::Network.draw(MINT, 16.))
-      .child(strong("SMB folder…", TEXT, 12.)),
+      .child(strong("Network folder…", TEXT, 12.)),
       Some(id) => icon(
         SharedString::from(key.clone()),
         Icon::Network,
-        format!("Reconnect {} using an SMB address", self.folder_label(id)),
+        format!(
+          "Reconnect {} using a network address",
+          self.folder_label(id)
+        ),
         false,
       )
       .size(px(25.)),
@@ -49,23 +52,44 @@ impl Review {
     self.trace_control(key, div().flex_none().child(button))
   }
 
-  fn enter_network_address(
+  pub(in crate::ui) fn enter_network_address(
     &mut self,
     folder: Option<Id>,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) {
-    if self.folders.progress().is_some() || self.files.editing() || !self.folders.open {
+    if self.folders.progress().is_some() || self.files.editing() {
       return;
     }
+    if !self.folders.open {
+      self.apply(Action::FolderPanel { open: true }, window, cx);
+      if !self.folders.open {
+        return;
+      }
+    }
+    // Select the previous destination so Enter retries it and typing
+    // replaces it. Only a local check may initiate a connection.
+    let previous = self
+      .folders
+      .proposal
+      .as_ref()
+      .map(|p| p.directory.as_path())
+      .or_else(|| self.folders.locations.directory(folder.as_ref()?))
+      .filter(|path| review_media::is_network_folder(path))
+      .map(display_folder)
+      .filter(|text| text.len() <= 4096 && review_media::network_folder(text).is_ok())
+      .unwrap_or_default();
     self.folders.reset();
-    let input = cx.new(|c| Field::address(window, c));
+    let input = cx.new(|c| Field::address(previous, window, c));
     cx.subscribe_in(&input, window, |v, field, event, w, c| {
       if v.folders.address.as_ref().is_none_or(|a| &a.input != field) {
         return;
       }
       match event {
         Event::Change => {
+          if let Some(address) = &mut v.folders.address {
+            address.copied = false;
+          }
           v.folders.error = field
             .read(c)
             .refused()
@@ -82,7 +106,11 @@ impl Review {
       c.notify();
     })
     .detach();
-    self.folders.address = Some(NetworkAddress { folder, input });
+    self.folders.address = Some(NetworkAddress {
+      folder,
+      input,
+      copied: false,
+    });
     cx.notify();
   }
 
@@ -112,7 +140,7 @@ impl Review {
         self.library_visible() && self.files.open,
         "Open Source folders first"
       );
-      let folder = review_media::smb_folder(field.text())?;
+      let folder = review_media::network_folder(field.text())?;
       if self.offscreen {
         #[cfg(feature = "visual-tests")]
         self.check_network_fixture(window, &folder)?;
@@ -133,7 +161,7 @@ impl Review {
 
   pub(super) fn network_address(&self, address: &NetworkAddress, cx: &mut Context<Self>) -> Div {
     let title = address.folder.as_ref().map_or_else(
-      || "SMB folder".to_owned(),
+      || "Network folder".to_owned(),
       |id| format!("Reconnect {}", self.folder_label(id)),
     );
     let mut body = section().gap_2().child(
@@ -160,35 +188,123 @@ impl Review {
         .when(!disabled, |s| {
           s.on_click(cx.listener(|v, _, w, c| v.submit_network_address(w, c)))
         });
-      // Keep the destination visible before Windows contacts it, even when
-      // the input is horizontally scrolled to the end of a long path.
-      let hint = review_media::smb_folder(field.text())
-        .ok()
-        .and_then(|path| {
-          use std::path::{Component, Prefix};
-          let Component::Prefix(prefix) = path.components().next()? else {
-            return None;
-          };
-          let Prefix::UNC(host, share) = prefix.kind() else {
-            return None;
-          };
-          Some(
-            column()
-              .child(detail(format!("Server   {}", host.to_string_lossy())))
-              .child(detail(format!("Share    {}", share.to_string_lossy()))),
+      // Keep the account scope visible on this computer even when
+      // the field scrolls to the end of a long path.
+      let (hint, help) = if let Ok(remote) = review_media::RemoteAddress::parse(field.text()) {
+        let target = remote.credential_target();
+        let service = remote.service().name();
+        if remote.as_str().starts_with("webdav://") && !remote.is_loopback() {
+          (
+            column().child(strong("WebDAV · Anonymous", AMBER, 12.)),
+            "Use webdavs:// for encrypted access or a private account.",
           )
-        })
-        .unwrap_or_else(|| {
+        } else {
+          let copy = icon(
+            "copy-storage-scope",
+            Icon::Copy,
+            "Copy the address for Windows Credential Manager",
+            address.copied,
+          )
+          .size(px(25.))
+          .on_click(cx.listener(move |v, _, w, c| {
+            if !v.offscreen
+              && w.is_visible()
+              && let Some(address) = &mut v.folders.address
+            {
+              c.write_to_clipboard(gpui::ClipboardItem::new_string(target.clone()));
+              address.copied = true;
+              c.notify();
+            }
+          }));
+          let help = if remote.as_str().starts_with("sftp://") {
+            "Add a Windows generic credential and verify the server key in OpenSSH known_hosts."
+          } else if remote.as_str().starts_with("smb-rs://") {
+            "Add a generic credential with this address in Windows Credential Manager."
+          } else if remote.as_str().starts_with("s3") {
+            "For private buckets, use your access key ID and secret as a Windows generic credential."
+          } else {
+            "For private folders, add this address as a generic credential in Windows Credential Manager."
+          };
+          (
+            column()
+              .child(
+                row()
+                  .child(strong(service, MINT, 12.))
+                  .child(space())
+                  .when(address.copied, |s| s.child(txt("Copied", MINT, 11.)))
+                  .child(self.trace_control("copy-storage-scope", div().child(copy))),
+              )
+              .child(detail(remote.credential_target())),
+            help,
+          )
+        }
+      } else if let Some((host, share)) =
+        review_media::smb_folder(field.text())
+          .ok()
+          .and_then(|path| {
+            use std::path::{Component, Prefix};
+            let Component::Prefix(prefix) = path.components().next()? else {
+              return None;
+            };
+            let Prefix::UNC(host, share) = prefix.kind() else {
+              return None;
+            };
+            Some((
+              host.to_string_lossy().into_owned(),
+              share.to_string_lossy().into_owned(),
+            ))
+          })
+      {
+        (
+          column()
+            .child(detail(format!("Server   {host}")))
+            .child(detail(format!("Share    {share}"))),
+          "Windows handles sign-in. Leave passwords out of the address.",
+        )
+      } else {
+        (
           column()
             .child(mono("smb://server/share", SOFT, 12.))
-            .child(mono(r"\\server\share\folder", SOFT, 12.))
-        });
-      body = body.child(hint)
-        .child(self.trace_control("smb-address", row().w_full().h(px(32.)).px_2()
-          .bg(rgb(BG)).rounded(px(5.)).border_1().border_color(rgb(BLUE)).child(address.input.clone())))
+            .child(mono("smb-rs://server/share", SOFT, 12.))
+            .child(mono("webdavs://server/folder", SOFT, 12.))
+            .child(mono("s3://bucket/folder", SOFT, 12.))
+            .child(mono("sftp://server/folder", SOFT, 12.)),
+          "Enter a folder address without a username or password. Use smb-rs for a separate SMB account.",
+        )
+      };
+      body = body
+        .child(
+          self.trace_control(
+            "smb-address",
+            row()
+              .w_full()
+              .h(px(32.))
+              .px_2()
+              .bg(rgb(BG))
+              .rounded(px(5.))
+              .border_1()
+              .border_color(rgb(BLUE))
+              .child(address.input.clone()),
+          ),
+        )
         .child(self.trace_control("smb-check", div().w_full().child(check)))
-        .child(detail("Windows handles sign-in. Leave passwords out of the address. Check the folder before linking it."));
+        .when_some(
+          self
+            .folders
+            .error
+            .as_ref()
+            .or(self.folders.settings_error.as_ref()),
+          |s, error| s.child(detail(error.clone()).text_color(rgb(AMBER))),
+        )
+        .child(hint)
+        .child(detail(help));
     }
-    body
+    column().flex_1().min_h_0().child(
+      column()
+        .id("network-details")
+        .flex_1()
+        .overflow_y_scroll()
+        .child(body),
+    )
   }
 }

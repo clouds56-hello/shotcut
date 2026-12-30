@@ -1,4 +1,4 @@
-//! The picker or a locally entered SMB address grants a folder. The application asks
+//! The picker or a locally entered network address grants a folder. The application asks
 //! before remembering that folder or changing which originals it supplies.
 use crate::{media_files::Group, model::Model, review::Review};
 use anyhow::{Context as _, Result, ensure};
@@ -28,6 +28,7 @@ pub struct Proposal {
 pub struct NetworkAddress {
   pub folder: Option<Id>,
   pub input: gpui::Entity<crate::ui::field::Field>,
+  pub copied: bool,
 }
 
 pub struct Browse {
@@ -221,6 +222,11 @@ impl Panel {
       .take()
       .context("Enter the network address again")?;
     let result = self.check_selection(session, token, address.folder.clone(), move |_| {
+      if let Some(address) = review_media::RemoteAddress::from_host(&location)? {
+        // The common check opens the grant on this worker. Do not sign in
+        // twice or turn a private URI into an operating system path.
+        return Ok((address.as_str().into(), vec![]));
+      }
       let root = review_media::MediaRoot::new(location)
         .context("Cannot open this SMB folder. Check the address and Windows sign-in.")?;
       let folder = root.primary();

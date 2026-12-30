@@ -12,6 +12,8 @@ pub(super) enum Icon {
   Folder,
   #[cfg(windows)]
   Network,
+  #[cfg(windows)]
+  Copy,
   Find,
   Filter,
   Plus,
@@ -109,6 +111,8 @@ impl Icon {
   pub(super) fn draw(self, color: u32, side: f32) -> gpui::Svg {
     let bytes: &'static [u8] = match self {
       Self::Hierarchy => glyph!("M3 2h5v5H3z M5.5 7v9H12 M5.5 10H12 M12 8h5v4h-5z M12 14h5v4h-5z"),
+      #[cfg(windows)]
+      Self::Copy => glyph!("M7 7h10v11H7z M4 13H2V2h10v2"),
       Self::Comment => glyph!(
         "M4 3h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 3.5V14a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M6 7h8M6 10h5"
       ),
