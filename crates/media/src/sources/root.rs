@@ -182,11 +182,17 @@ impl MediaRoot {
     )
   }
 
+  pub(super) fn accepts(&self, check: &QueuedLookup, name: &str, stamp: Stamp) -> bool {
+    self
+      .directory()
+      .is_ok_and(|drive| check.is_pending_for(drive, name, stamp))
+  }
+
   pub(super) fn start_remote_stat(
     &self,
     path: &str,
     expected: Stamp,
-  ) -> Result<Option<(Member, review_storage::PendingStat)>> {
+  ) -> Result<Option<QueuedLookup>> {
     self.member_result(
       path,
       self
@@ -198,9 +204,18 @@ impl MediaRoot {
   pub(super) fn finish_stat(
     &self,
     path: &str,
-    pending: review_storage::PendingStat,
-  ) -> Result<Stamp> {
-    self.member_result(path, pending.finish())
+    pending: QueuedLookup,
+    queued: bool,
+  ) -> Result<(Member, Stamp, Option<QueuedLookup>)> {
+    // Avoid a second network request for brief waits at the end of decoding.
+    let result = if queued && !pending.is_finished() {
+      pending.finish_with_successor(std::time::Duration::from_millis(4))
+    } else {
+      pending
+        .finish()
+        .map(|(member, stamp)| (member, stamp, None))
+    };
+    self.member_result(path, result)
   }
 
   pub fn open_video(&self, path: &str) -> Result<Video> {

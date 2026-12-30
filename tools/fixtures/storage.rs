@@ -41,6 +41,8 @@ pub struct Stats {
   pub largest: AtomicUsize,
   pub unexpected: AtomicUsize,
   pub delay_ms: AtomicUsize,
+  pub lookup_delay_ms: AtomicUsize,
+  pub lookups: AtomicUsize,
   pub active: AtomicUsize,
   pub peak: AtomicUsize,
   pub hold_listings: AtomicBool,
@@ -276,6 +278,14 @@ impl State {
     let (key, query) = path.split_once('?').unwrap_or((path, ""));
     let key = decode(key.trim_start_matches('/'));
     let key = key.strip_prefix("bucket/").unwrap_or(&key);
+    if method == "HEAD" || (method == "PROPFIND" && headers.get("depth").is_some_and(|s| s == "0"))
+    {
+      self.stats.lookups.fetch_add(1, SeqCst);
+      let millis = self.stats.lookup_delay_ms.load(SeqCst);
+      if millis > 0 {
+        thread::sleep(Duration::from_millis(millis as u64));
+      }
+    }
     let s3 = method == "GET" && query.contains("list-type=2");
     if method == "PROPFIND" || s3 {
       if self.stats.hold_listings.load(SeqCst) {

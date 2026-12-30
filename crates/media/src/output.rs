@@ -60,6 +60,24 @@ impl Engine {
     self.sources.can_continue_video(media, at)
   }
 
+  /// Allow only consecutive, already scheduled playback pictures to
+  /// overlap service checks. All other rendering uses a fresh lookup.
+  pub fn with_queued_lookup<R>(
+    &mut self,
+    current: Option<crate::QueuedLookup>,
+    next: Option<&mut Option<crate::QueuedLookup>>,
+    draw: impl FnOnce(&mut Self) -> R,
+  ) -> R {
+    self.sources.checks.current = current;
+    self.sources.checks.requested = next.is_some();
+    let result = draw(self);
+    let checks = std::mem::take(&mut self.sources.checks);
+    if let Some(slot) = next {
+      *slot = checks.next;
+    }
+    result
+  }
+
   /// Offer a concurrently decoded input for the second pane of the
   /// current monitor frame. Unused offers expire at the end of the pair.
   pub fn offer_monitor_video(&mut self, reader: crate::PreparedVideo) {

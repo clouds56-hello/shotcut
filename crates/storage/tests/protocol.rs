@@ -78,7 +78,7 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     Ok(())
   })?;
   assert_eq!(member.stat_blocking()?, stamp);
-  let (resolved, pending) = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
+  let pending = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
   let mut visited = 0;
   file.visit_ranges_blocking((0..16).map(|n| (n * 131072, 131072)), |at, bytes| {
     assert!(bytes == &data[at as usize..at as usize + bytes.len()]);
@@ -86,12 +86,13 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     Ok(())
   })?;
   assert_eq!(visited, 16);
-  assert!(resolved == member && pending.finish()? == stamp);
+  let (resolved, current) = pending.finish()?;
+  assert!(resolved == member && current == stamp);
   file.check_blocking()?;
   if smb {
     let refresh = |known| {
-      let (_, pending) = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
-      let now = pending.finish()?;
+      let pending = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
+      let (_, now) = pending.finish()?;
       assert_eq!(now, member.stat_blocking()?);
       assert_eq!(now == stamp, known);
       Ok::<_, io::Error>(now)
@@ -103,7 +104,7 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     let saved = path.join("away");
     std::fs::rename(&current, &saved)?;
     let absent = || -> io::Result<()> {
-      let (_, pending) = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
+      let pending = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
       assert!(pending.finish().is_err());
       Ok(())
     };

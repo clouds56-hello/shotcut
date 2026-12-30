@@ -113,11 +113,31 @@ pub(crate) fn start<T: Send + 'static>(
 }
 
 impl<T> Job<T> {
+  pub fn is_finished(&self) -> bool {
+    self.0.is_finished()
+  }
+
+  async fn result(&mut self) -> io::Result<T> {
+    (&mut self.0)
+      .await
+      .map_err(|_| io::Error::other("Media request stopped"))?
+  }
+
   pub fn finish(&mut self) -> io::Result<T> {
+    wait(self.result())
+  }
+
+  pub fn on_stall(&mut self, delay: Duration, action: impl FnOnce()) -> io::Result<T> {
     wait(async {
-      (&mut self.0)
-        .await
-        .map_err(|_| io::Error::other("Media request stopped"))?
+      let answer = self.result();
+      tokio::pin!(answer);
+      match tokio::time::timeout(delay, answer.as_mut()).await {
+        Ok(result) => result,
+        Err(_) => {
+          action();
+          answer.await
+        }
+      }
     })
   }
 }

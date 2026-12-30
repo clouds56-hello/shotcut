@@ -61,10 +61,34 @@ fn remote_replacement_and_reconnect_invalidate_prepared_and_warm_cursors() -> Re
     assert_eq!(pixel[0] > 200, ms < 500);
     assert_eq!(pixel[2] > 200, ms >= 500);
   }
+  // A completed reply for the queued picture must never authorize
+  // stale pixels, even if the newly requested sample is still warm.
+  let stats = server.stats();
+  stats.hold_listings.store(true, SeqCst);
+  stats.gather(2);
+  let mut next = None;
+  engine.with_queued_lookup(None, Some(&mut next), |e| {
+    e.playback_frame([], |e| e.picture(&project, &frame, size))
+  })?;
+  stats.hold_listings.store(false, SeqCst);
+  let queued = next.unwrap();
+  let start = std::time::Instant::now();
+  while !queued.is_finished() {
+    assert!(start.elapsed() < std::time::Duration::from_secs(4));
+    std::thread::sleep(std::time::Duration::from_millis(1));
+  }
+
   let pending = again.prepare_file(name, false)?;
   let bytes = std::fs::read(&local)?;
   server.put(name, vec![0u8; bytes.len()]);
   assert!(pending.finish_while(|| true).is_err());
+  assert!(
+    engine
+      .with_queued_lookup(Some(queued), None, |e| {
+        e.playback_frame([], |e| e.picture(&project, &frame, size))
+      })
+      .is_err()
+  );
   assert!(engine.picture(&project, &frame, size).is_err());
   server.remove(name);
   assert!(engine.picture(&project, &frame, size).is_err());

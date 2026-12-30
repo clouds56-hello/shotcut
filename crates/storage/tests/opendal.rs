@@ -287,3 +287,76 @@ fn streaming_a_recording_prefetches_only_in_sequence_with_a_bounded_working_set(
   );
   Ok(())
 }
+
+#[test]
+fn a_queued_lookup_is_single_use_and_cannot_reuse_a_completed_response() -> io::Result<()> {
+  use std::time::Instant;
+  let wait = |until: &dyn Fn() -> bool| {
+    let start = Instant::now();
+    while !until() {
+      assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "check did not settle"
+      );
+      std::thread::sleep(Duration::from_millis(1));
+    }
+  };
+  let server = Server::start()?;
+  server.put("shot", vec![1u8]);
+  server.put("other", vec![2u8]);
+  let address = Address::parse(&server.dav())?;
+  let root = FileSystem::remote(address.clone());
+  let again = FileSystem::remote(address);
+  let (member, stamp) = root.stat_blocking("shot")?;
+  let (_, different) = root.stat_blocking("other")?;
+  let gate = server.stats();
+  gate.hold_listings.store(true, SeqCst);
+  gate.gather(3);
+  let first = root.start_remote_stat("shot", stamp)?.unwrap();
+  let next = root.start_remote_stat("shot", stamp)?.unwrap();
+  wait(&|| gate.held.load(SeqCst) == 2);
+  assert!(first.is_pending_for(&root, "shot", stamp));
+  assert!(!first.is_pending_for(&again, "shot", stamp));
+  assert!(!first.is_pending_for(&root, "other", stamp));
+  assert!(!first.is_pending_for(&root, "shot", different));
+  gate.release();
+  let (checked, current) = first.finish()?;
+  assert!(member == checked && stamp == current);
+  wait(&|| next.is_finished());
+  server.put("shot", vec![3u8]);
+  assert!(!next.is_pending_for(&root, "shot", stamp));
+  assert_ne!(stamp, root.stat_blocking("shot")?.1);
+  Ok(())
+}
+
+#[test]
+fn only_a_stalled_lookup_starts_a_second_request_for_the_same_member() -> io::Result<()> {
+  let server = Server::start()?;
+  server.put("take", vec![1u8]);
+  let fs = FileSystem::remote(Address::parse(&server.dav())?);
+  let (member, stamp) = fs.stat_blocking("take")?;
+  let stats = server.stats();
+  let before = stats.requests.load(SeqCst);
+  let prompt = fs.start_remote_stat("take", stamp)?.unwrap();
+  let (_, checked, next) = prompt.finish_with_successor(Duration::from_secs(10))?;
+  assert_eq!(checked, stamp);
+  assert!(next.is_none());
+  assert_eq!(stats.requests.load(SeqCst), before + 1);
+  stats.hold_listings.store(true, SeqCst);
+  stats.gather(2);
+  let slow = fs.start_remote_stat("take", stamp)?.unwrap();
+  let (first, checked, next) = slow.finish_with_successor(Duration::from_millis(4))?;
+  assert!(first == member && checked == stamp);
+  let (second, checked) = next.unwrap().finish()?;
+  assert!(second == member && checked == stamp);
+  assert_eq!(stats.requests.load(SeqCst), before + 3);
+  // A stalled request can already be in flight for the next draw
+  // when the current lookup discovers a replacement.
+  server.put("take", vec![2u8]);
+  stats.gather(2);
+  let stale = fs.start_remote_stat("take", stamp)?.unwrap();
+  let (_, changed, next) = stale.finish_with_successor(Duration::from_millis(4))?;
+  assert!(changed != stamp && next.is_none());
+  assert_eq!(stats.requests.load(SeqCst), before + 5);
+  Ok(())
+}

@@ -167,6 +167,7 @@ enum Demand {
 
 struct Request {
   advancing: bool,
+  eligible_for_lookup: bool,
   wake: Option<(async_channel::Sender<Wake>, Wake)>,
   screen: Screen,
   measurement: Option<u64>,
@@ -925,6 +926,9 @@ fn run(
   let mut files = (0, VecDeque::new(), root.clone());
   let mut thumbs: Option<Thumbs> = None;
   let mut pictures = VecDeque::<Request>::new();
+  let mut queued_lookup = None;
+  #[cfg(feature = "visual-tests")]
+  let serial = std::env::var_os("CLIP_REVIEW_TEST_SERIAL_LOOKUPS").is_some();
   let mut settle = Instant::now();
   let mut playhead = Time::ZERO;
   loop {
@@ -948,11 +952,13 @@ fn run(
           incoming.cancel();
           thumbs = None;
           pictures.clear();
+          queued_lookup = None;
           proxies = files;
           engine.use_proxies(proxies.clone());
         }
         Command::Locations(updated) => {
           incoming.cancel();
+          queued_lookup = None;
           root = updated;
           engine.update_root(root.clone());
           files = (0, VecDeque::new(), root.clone());
@@ -978,6 +984,9 @@ fn run(
             job.advancing = advancing;
             job.epoch == epoch && job.at >= from && job.at <= until
           });
+          if !advancing || pictures.is_empty() {
+            queued_lookup = None;
+          }
           pictures.extend(jobs);
         }
         Command::Thumbnails(jobs) => thumbs = Some(jobs),
@@ -992,6 +1001,7 @@ fn run(
     let task;
     let ready = if let Some(job) = pictures.pop_front() {
       task = trace::Task::Picture;
+      let lookup = queued_lookup.take().filter(|_| job.eligible_for_lookup);
       let started = job.measurement.map(|request| {
         engine.start_measurement();
         (request, Instant::now())
@@ -1036,8 +1046,16 @@ fn run(
         let reference = job.render(engine, &mut comparison, other, &current);
         (image, reference)
       };
+      let follows = |next: &Request| next.advancing && next.epoch == job.epoch && next.at > job.at;
       let (image, reference) = if job.advancing {
         let prepared = incoming.take(job.epoch, job.at);
+        let next = pictures
+          .front()
+          .is_some_and(follows)
+          .then_some(&mut queued_lookup);
+        #[cfg(feature = "visual-tests")]
+        let next = next.filter(|_| !serial);
+        let render = |engine: &mut Engine| engine.with_queued_lookup(lookup, next, render);
         if job.mode == Mode::Scene {
           engine.scene_playback_frame(playhead, job.at, prepared, render)
         } else {
@@ -1050,6 +1068,18 @@ fn run(
         comparison = MonitorTarget::default();
       }
       let stopped = cancelled.get();
+      if stopped
+        || image.as_ref().is_some_and(Result::is_err)
+        || reference.as_ref().is_some_and(Result::is_err)
+      {
+        queued_lookup = None;
+      } else if queued_lookup.is_some() {
+        // The clock can skip an entry while we draw. Mark the original
+        // queue before accepting new work, even at the same media time.
+        for next in &mut pictures {
+          next.eligible_for_lookup = follows(next);
+        }
+      }
       let (image, reference) = if stopped {
         (None, None)
       } else {
@@ -1445,6 +1475,7 @@ impl Preview {
         }
         pictures.push(Request {
           advancing: playing,
+          eligible_for_lookup: false,
           wake: wake.and_then(|why| self.interactive_ready.clone().map(|signal| (signal, why))),
           screen,
           measurement: self.trace.next_request(),

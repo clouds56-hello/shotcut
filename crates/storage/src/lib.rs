@@ -278,11 +278,7 @@ impl FileSystem {
   /// A decoder with a previously validated cursor can overlap the
   /// current remote lookup with decoding. The sample must be discarded
   /// unless the lookup succeeds and still identifies that cursor.
-  pub fn start_remote_stat(
-    &self,
-    path: &str,
-    expected: Stamp,
-  ) -> io::Result<Option<(Member, PendingStat)>> {
+  pub fn start_remote_stat(&self, path: &str, expected: Stamp) -> io::Result<Option<PendingStat>> {
     if !self.is_remote() {
       return Ok(None);
     }
@@ -296,7 +292,11 @@ impl FileSystem {
       };
       remote.current(&name, expected).await
     })?;
-    Ok(Some((member, PendingStat(job))))
+    Ok(Some(PendingStat {
+      member,
+      expected,
+      job,
+    }))
   }
 
   pub fn stat_blocking(&self, path: &str) -> io::Result<(Member, Stamp)> {
@@ -322,11 +322,47 @@ impl FileSystem {
   }
 }
 
-pub struct PendingStat(runtime::Job<Stamp>);
+/// One lookup bound to a grant, member name and cursor revision.
+/// Dropping the request cancels any remaining work.
+pub struct PendingStat {
+  member: Member,
+  expected: Stamp,
+  job: runtime::Job<Stamp>,
+}
 
 impl PendingStat {
-  pub fn finish(mut self) -> io::Result<Stamp> {
-    self.0.finish()
+  pub fn member(&self) -> &Member {
+    &self.member
+  }
+
+  pub fn is_finished(&self) -> bool {
+    self.job.is_finished()
+  }
+
+  /// A queued draw can adopt work still running, never a cached answer.
+  pub fn is_pending_for(&self, drive: &FileSystem, path: &str, expected: Stamp) -> bool {
+    self.expected == expected
+      && matches!(&self.member.0, Location::Remote(owner, name) if name == path && drive.same_mapping(owner))
+      && !self.is_finished()
+  }
+
+  pub fn finish(mut self) -> io::Result<(Member, Stamp)> {
+    Ok((self.member, self.job.finish()?))
+  }
+
+  /// Start a separate check for a queued successor only if this one
+  /// keeps blocking. A failed lookup or changed revision cancels it.
+  pub fn finish_with_successor(
+    mut self,
+    delay: std::time::Duration,
+  ) -> io::Result<(Member, Stamp, Option<Self>)> {
+    let mut next = None;
+    let stamp = self.job.on_stall(delay, || {
+      if let Location::Remote(drive, name) = &self.member.0 {
+        next = drive.start_remote_stat(name, self.expected).ok().flatten();
+      }
+    })?;
+    Ok((self.member, stamp, next.filter(|_| stamp == self.expected)))
   }
 }
 

@@ -26,7 +26,7 @@ mod location;
 pub use location::{allowed_source_folder, folder_name, is_network_folder};
 #[cfg(windows)]
 pub use location::{network_folder, smb_folder};
-pub use review_storage::Address as RemoteAddress;
+pub use review_storage::{Address as RemoteAddress, PendingStat as QueuedLookup};
 mod report;
 pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod proxy;

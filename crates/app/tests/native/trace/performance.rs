@@ -13,8 +13,7 @@ fn direct(session: &Session, req: Value) -> Result<Value> {
   response.data.context("missing response")
 }
 
-fn source(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<review_media::MediaRoot> {
-  fs::create_dir(dir)?;
+fn pattern(originals: &Path) -> Result<()> {
   let generated = Command::new("ffmpeg")
     .args([
       "-nostdin",
@@ -40,6 +39,14 @@ fn source(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<review
     .arg(originals.join("pattern.mp4"))
     .status()?;
   ensure!(generated.success(), "generate the temporary UHD pattern");
+  Ok(())
+}
+
+fn source(dir: &Path, share: Option<PathBuf>) -> Result<review_media::MediaRoot> {
+  fs::create_dir(dir)?;
+  if share.is_none() {
+    pattern(dir)?;
+  }
   let session = Session {
     project: Some(dir.join("first-light.review")),
     working: Some(dir.join("take.changes")),
@@ -252,6 +259,7 @@ fn summary(rows: &[Value]) -> Result<()> {
   let mut painted = 0;
   let mut worker = vec![];
   let mut service = vec![];
+  let (mut scheduled, mut overlapped) = (0, 0);
   #[cfg(windows)]
   let mut uploads: [Vec<u64>; 3] = Default::default();
   #[cfg(windows)]
@@ -289,6 +297,12 @@ fn summary(rows: &[Value]) -> Result<()> {
     }
     let inputs = &row["timing"]["inputs"];
     if inputs["service_checks"].as_u64().unwrap_or(0) > 0 {
+      scheduled += inputs["scheduled_checks"]
+        .as_u64()
+        .context("missing scheduled checks")?;
+      overlapped += inputs["overlapped_checks"]
+        .as_u64()
+        .context("missing concurrent checks")?;
       service.push(
         inputs["service_wait_us"]
           .as_u64()
@@ -334,6 +348,9 @@ fn summary(rows: &[Value]) -> Result<()> {
     ("Worker time of painted frames", worker),
   ];
   if !service.is_empty() {
+    eprintln!(
+      "On painted frames, scheduled {scheduled} early service checks and used {overlapped} in flight."
+    );
     timings.push(("Remaining service wait", service));
   }
   #[cfg(windows)]
@@ -362,7 +379,7 @@ fn summary(rows: &[Value]) -> Result<()> {
 fn measure_sustained_playback_across_fifteen_cuts() -> Result<()> {
   let temp = tempfile::tempdir()?;
   let dir = fixture_path(&temp)?;
-  sustained(&dir, &dir.join("sample"), None)
+  sustained(&dir, None)
 }
 
 #[cfg(windows)]
@@ -376,7 +393,8 @@ fn measure_sustained_playback_from_smb_with_grade_and_filters() -> Result<()> {
   let dir = fixture_path(&temp)?;
   let originals = dir.join("Camera #1 雪");
   fs::create_dir(&originals)?;
-  sustained(&dir, &originals, Some(smb::loopback(&originals, true)?))?;
+  pattern(&originals)?;
+  sustained(&dir, Some(smb::loopback(&originals, true)?))?;
   ensure!(
     !dir.join("sample/pattern.mp4").exists(),
     "unexpected local media copy"
@@ -397,7 +415,8 @@ fn measure_sustained_playback_from_account_service() -> Result<()> {
   let uri = format!("{}/{segment}", address.as_str());
   let temp = tempfile::tempdir()?;
   let dir = fixture_path(&temp)?;
-  sustained(&dir, folder.path(), Some(uri.into()))?;
+  pattern(folder.path())?;
+  sustained(&dir, Some(uri.into()))?;
   ensure!(
     !dir.join("sample/pattern.mp4").exists(),
     "unexpected local media copy"
@@ -405,10 +424,40 @@ fn measure_sustained_playback_from_account_service() -> Result<()> {
   Ok(())
 }
 
-fn sustained(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<()> {
+#[cfg(windows)]
+#[test]
+#[ignore = "generate a UHD pattern and play a slow private WebDAV source for 64 seconds"]
+fn measure_sustained_playback_from_delayed_webdav() -> Result<()> {
+  use std::sync::atomic::Ordering::SeqCst;
+  let server = crate::storage_fixture::Server::start()?;
+  let recording = tempfile::tempdir()?;
+  pattern(recording.path())?;
+  server.put(
+    "pattern.mp4",
+    fs::read(recording.path().join("pattern.mp4"))?,
+  );
+  recording.close()?;
+  let stats = server.stats();
+  stats.lookup_delay_ms.store(18, SeqCst);
+  stats.delay_ms.store(6, SeqCst);
+  let temp = tempfile::tempdir()?;
+  let dir = fixture_path(&temp)?;
+  sustained(&dir, Some(server.dav().into()))?;
+  let lookups = stats.lookups.load(SeqCst);
+  let ranges = stats.ranges.load(SeqCst);
+  eprintln!("Delayed WebDAV completed {lookups} metadata requests and {ranges} ranges.");
+  ensure!(lookups > 0 && ranges > 0);
+  assert!(stats.conditional.load(SeqCst) >= ranges);
+  assert!(stats.largest.load(SeqCst) <= 1024 * 1024);
+  assert_eq!(stats.unexpected.load(SeqCst), 0);
+  assert!(!dir.join("sample/pattern.mp4").exists());
+  Ok(())
+}
+
+fn sustained(dir: &Path, share: Option<PathBuf>) -> Result<()> {
   let project = dir.join("sample");
   let network = share.is_some();
-  let root = source(&project, originals, share)?;
+  let root = source(&project, share)?;
   let out = capture_directory(if network {
     "sustained-network"
   } else {

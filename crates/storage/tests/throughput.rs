@@ -84,8 +84,8 @@ fn measure_loopback_reads() -> io::Result<()> {
         None
       };
       let len = stream.read_into_at(offset as u64, &mut out)?;
-      if let Some((_, pending)) = pending {
-        assert_eq!(pending.finish()?, stamp);
+      if let Some(pending) = pending {
+        assert_eq!(pending.finish()?.1, stamp);
       }
       times.push(start.elapsed());
       assert!(

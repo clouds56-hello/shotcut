@@ -11,6 +11,8 @@ use std::{
   path::{Path, PathBuf},
 };
 
+mod checks;
+use crate::QueuedLookup;
 mod images;
 mod prepare;
 mod proxies;
@@ -46,6 +48,8 @@ pub struct SourceCost {
   pub source_us: u64,
   pub video_us: u64,
   pub service_checks: u32,
+  pub scheduled_checks: u32,
+  pub overlapped_checks: u32,
   /// Time still waiting for the name after decoding a warm service input.
   pub service_wait_us: u64,
   pub reader: crate::ReaderCost,
@@ -155,6 +159,7 @@ pub struct Sources {
   /// monitor draws, only thumbnails and file previews use this pool.
   monitor: Option<(u64, u64)>,
   prepared: Vec<PreparedVideo>,
+  pub(crate) checks: checks::PlaybackChecks,
   pub(crate) cost: Option<SourceCost>,
   last_video: Option<(Id, review_core::Time)>,
   render_timing: Option<(Id, crate::FrameTimes)>,
@@ -173,6 +178,7 @@ impl Sources {
       window: Default::default(),
       monitor: None,
       prepared: Vec::new(),
+      checks: Default::default(),
       cost: None,
       last_video: None,
       render_timing: None,
@@ -190,6 +196,7 @@ impl Sources {
     self.images.retain(|_, entry| same(&entry.media));
     self.videos.retain(|entry| same(&entry.media));
     self.window = Default::default();
+    self.checks = Default::default();
     self.last_video = None;
     self.render_timing = None;
     self.prepared.clear();
@@ -339,16 +346,27 @@ impl Sources {
           .find(|v| &v.media == media)
           .map(|v| v.stamp);
         let result = if let Some(stamp) = warm
-          && let Some((path, pending)) = root.start_remote_stat(&media.path, stamp)?
+          && let Some(pending) = self
+            .checks
+            .begin(&root, &media.path, stamp, &mut self.cost)?
         {
-          let decoded = self.recorded_input(gpu, sample, &path, stamp, media, &mut stats);
+          let decoded =
+            self.recorded_input(gpu, sample, pending.member(), stamp, media, &mut stats);
           let wait = start.map(|_| std::time::Instant::now());
-          let current = root.finish_stat(&media.path, pending)?;
+          let queued = decoded.is_ok() && self.checks.requested;
+          let (path, current, next) = root.finish_stat(&media.path, pending, queued)?;
           if let (Some(wait), Some(cost)) = (wait, &mut self.cost) {
             cost.service_checks += 1;
             cost.service_wait_us += wait.elapsed().as_micros() as u64;
           }
           if current == stamp {
+            if let Some(next) = next {
+              self.checks.requested = false;
+              self.checks.next = Some(next);
+              if let Some(cost) = &mut self.cost {
+                cost.scheduled_checks += 1;
+              }
+            }
             decoded
           } else {
             drop(decoded);

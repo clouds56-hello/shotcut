@@ -1,8 +1,7 @@
 //! Only the exact loopback address granted by the hidden viewer's parent
 //! can be entered through test controls.
 use super::*;
-#[path = "../../../../../tools/fixtures/storage.rs"]
-mod storage;
+use crate::storage_fixture as storage;
 
 fn sample() -> Result<Vec<u8>> {
   let mut image = std::io::Cursor::new(Vec::new());

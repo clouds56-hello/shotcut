@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 #[cfg(windows)]
 #[path = "../../../tools/fixtures/smb.rs"]
 mod smb_fixture;
+#[cfg(windows)]
+#[path = "../../../tools/fixtures/storage.rs"]
+mod storage_fixture;
 
 use std::{
   fs,
