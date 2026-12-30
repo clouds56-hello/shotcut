@@ -46,10 +46,18 @@ fn changed() -> io::Error {
 pub struct Entry {
   pub name: String,
   pub directory: bool,
+  /// A listing hint for display and candidate filtering. Always open a
+  /// selected file through its grant to establish the current identity.
+  pub bytes: Option<u64>,
 }
 
 impl Entry {
-  fn push(entries: &mut Vec<Self>, name: &str, directory: bool) -> io::Result<()> {
+  fn push(
+    entries: &mut Vec<Self>,
+    name: &str,
+    directory: bool,
+    bytes: Option<u64>,
+  ) -> io::Result<()> {
     address::remote_part(name)?;
     if entries.len() >= ENTRY_LIMIT {
       return Err(invalid("Select a smaller media root"));
@@ -57,6 +65,7 @@ impl Entry {
     entries.push(Self {
       name: name.to_owned(),
       directory,
+      bytes: bytes.filter(|_| !directory),
     });
     Ok(())
   }

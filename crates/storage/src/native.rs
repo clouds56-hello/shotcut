@@ -52,6 +52,7 @@ pub(super) fn list(root: &Path, path: &str) -> io::Result<Vec<Entry>> {
     names.push(Entry {
       name,
       directory: kind.is_dir(),
+      bytes: None,
     });
   }
   Ok(names)

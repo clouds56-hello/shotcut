@@ -36,7 +36,7 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     drive
       .list_blocking("雪 A")?
       .iter()
-      .any(|e| e.name == "read.bin" && !e.directory)
+      .any(|e| e.name == "read.bin" && !e.directory && e.bytes == Some(data.len() as u64))
   );
   #[cfg(unix)]
   assert!(drive.stat_blocking("linked.bin").is_err());

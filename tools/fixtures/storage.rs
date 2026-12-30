@@ -31,6 +31,7 @@ struct State {
 pub struct Stats {
   batch: Mutex<usize>,
   ready: Condvar,
+  pub requests: AtomicUsize,
   pub ranges: AtomicUsize,
   pub conditional: AtomicUsize,
   pub largest: AtomicUsize,
@@ -231,6 +232,7 @@ impl State {
     if let Some(n) = headers.get("content-length").and_then(|s| s.parse().ok()) {
       io::copy(&mut input.take(n), &mut io::sink())?;
     }
+    self.stats.requests.fetch_add(1, SeqCst);
     if self.stats.offline.load(SeqCst) {
       return reply(&mut stream, "503 Unavailable", "", &[], false);
     }

@@ -210,7 +210,10 @@ impl Connection {
       if name.starts_with('.') && name != ".." && !name.contains('/') {
         continue;
       }
-      Entry::push(&mut output, name, kind.is_dir())?;
+      // A zero length can also mean the server omitted the listing
+      // property. Fall back to a file lookup in that case.
+      let len = child.metadata().content_length();
+      Entry::push(&mut output, name, kind.is_dir(), (len > 0).then_some(len))?;
       if probe {
         break;
       }

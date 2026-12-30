@@ -192,10 +192,19 @@ impl MediaRoot {
   }
 
   pub fn scan(&self) -> Result<Vec<String>> {
-    self.scan_while(|| true)
+    Ok(
+      self
+        .scan_while(|| true)?
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect(),
+    )
   }
 
-  pub(crate) fn scan_while(&self, current: impl Fn() -> bool) -> Result<Vec<String>> {
+  pub(crate) fn scan_while(
+    &self,
+    current: impl Fn() -> bool,
+  ) -> Result<Vec<(String, Option<u64>)>> {
     let drive = self.directory()?;
     let mut pending = vec![String::new()];
     let mut paths = vec![];
@@ -219,7 +228,7 @@ impl MediaRoot {
           );
           pending.push(path);
         } else if supported_file(Path::new(&path)) {
-          paths.push(path);
+          paths.push((path, entry.bytes));
         }
       }
     }

@@ -109,7 +109,12 @@ impl Connection {
         if entry.is_reparse_point() || entry.name().starts_with('.') {
           continue;
         }
-        Entry::push(&mut results, entry.name(), entry.is_directory())?;
+        Entry::push(
+          &mut results,
+          entry.name(),
+          entry.is_directory(),
+          Some(entry.len()),
+        )?;
       }
     }
     dir.close().await.map_err(error)?;

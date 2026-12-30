@@ -24,9 +24,11 @@ async fn webdav_and_s3_check_list_and_read_only_conditional_ranges() -> io::Resu
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "雪 A");
     assert!(list[0].directory);
+    assert_eq!(list[0].bytes, None);
     let children = drive.list("雪 A").await?;
     assert_eq!(children[0].name, "take #1.bin");
     assert!(!children[0].directory);
+    assert_eq!(children[0].bytes, Some(data.len() as u64));
     let reader = drive.open(name).await?;
     reader.check().await?;
     let (first, last) = tokio::join!(

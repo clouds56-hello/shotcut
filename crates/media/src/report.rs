@@ -1,4 +1,4 @@
-//! Resolve a project against one local folder without changing either.
+//! Resolve a project against one granted folder without changing either.
 //! Location, byte count and sampled content are separate checks. Searching
 //! for matches uses bounded samples for recordings and full digests for LUTs.
 use crate::{FrameRun, MediaRoot};
@@ -283,7 +283,7 @@ impl MediaRoot {
     let runs = if missing_renders.is_empty() {
       vec![]
     } else {
-      FrameRun::ranges(paths.iter().map(String::as_str), 1)
+      FrameRun::ranges(paths.iter().map(|(path, _)| path.as_str()), 1)
     };
     for (key, frames) in missing_renders {
       let matches = report.candidates.get_mut(&key).expect("offline render");
@@ -295,9 +295,10 @@ impl MediaRoot {
       })?;
       matches.sort();
     }
-    for path in paths {
+    for (path, listed) in paths {
       ensure!(current(), "media scan cancelled");
-      let Ok(bytes) = self.resolve_stamped(&path).map(|(_, stamp)| stamp.len) else {
+      let Some(bytes) = listed.or_else(|| self.resolve_stamped(&path).ok().map(|(_, s)| s.len))
+      else {
         report.unreadable.push(path);
         continue;
       };

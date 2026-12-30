@@ -75,6 +75,41 @@ fn remote_replacement_and_reconnect_invalidate_prepared_and_warm_cursors() -> Re
 }
 
 #[test]
+fn browsing_new_files_does_not_open_every_member() -> Result<()> {
+  let server = fixture::Server::start()?;
+  for i in 0..100 {
+    server.put(&format!("雪/take-{i:03}.mp4"), vec![0u8; 100 + i]);
+  }
+  for uri in [server.dav(), server.s3()] {
+    server.put("雪/take-002.mp4", vec![0u8; 102]);
+    server.put("雪/take-003.mp4", vec![0u8; 103]);
+    let root = MediaRoot::new(&uri)?;
+    let stats = server.stats();
+    let before = stats.requests.load(SeqCst);
+    let report = root.report(&Project::default())?;
+    assert!(report.folder_problem.is_none());
+    assert_eq!(report.available.len(), 100);
+    for (i, entry) in report.available.iter().enumerate() {
+      assert_eq!(entry.path, format!("雪/take-{i:03}.mp4"));
+      assert_eq!(entry.bytes, (100 + i) as u64);
+    }
+    // WebDAV can also check the type of the two folders being listed.
+    assert!(stats.requests.load(SeqCst) - before <= 4);
+    assert_eq!(stats.ranges.load(SeqCst), 0);
+    let path = &report.available[2].path;
+    server.remove(path);
+    assert!(root.prepare_file(path, false).is_err());
+    let other = &report.available[3].path;
+    server.put(other, vec![0u8; 300]);
+    let next = root.report(&Project::default())?;
+    assert_eq!(next.available.len(), 99);
+    assert_eq!(next.available[2].path, *other);
+    assert_eq!(next.available[2].bytes, 300);
+  }
+  Ok(())
+}
+
+#[test]
 fn ordered_remote_windows_match_the_existing_native_identity() -> Result<()> {
   let temp = tempfile::tempdir()?;
   let server = fixture::Server::start()?;
