@@ -55,6 +55,11 @@ fn sync_bridge_buffers_small_reads_and_refuses_wrong_ranges_and_escapes() -> io:
   server.put("take.bin", vec![9u8; MAX_READ * 2]);
   let drive = FileSystem::remote(Address::parse(&server.dav())?);
   let (file, stamp) = drive.stat_blocking("take.bin")?;
+  let reconnected = FileSystem::remote(Address::parse(&server.dav())?);
+  assert!(drive.same_mapping(&drive.clone()));
+  assert!(!drive.same_mapping(&reconnected));
+  assert!(file == drive.stat_blocking("take.bin")?.0);
+  assert!(file != reconnected.stat_blocking("take.bin")?.0);
   let input = file.open_blocking(stamp)?;
   input.check()?;
   let mut cursor = input.cursor();

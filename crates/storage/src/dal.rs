@@ -7,6 +7,7 @@ use opendal::{ErrorKind, HttpTransporter, Metadata, Operator, services};
 use opendal_http_transport_reqwest::ReqwestTransport;
 use std::{io, time::Duration};
 
+#[derive(Clone)]
 pub(super) struct Connection {
   operator: Operator,
   service: Service,
@@ -129,9 +130,9 @@ impl Connection {
 
   // SFTP STAT follows symbolic links. Use attributes from READDIR to
   // reject links and other special entries before touching their targets.
-  async fn validate(&self, key: &str) -> io::Result<()> {
+  async fn validate(&self, key: &str) -> io::Result<Option<Metadata>> {
     if self.service != Service::Sftp {
-      return Ok(());
+      return Ok(None);
     }
     let mut parent = String::new();
     for component in key.split('/').filter(|s| !s.is_empty()) {
@@ -151,6 +152,9 @@ impl Connection {
           if !kind.is_dir() && (!kind.is_file() || parent != key) {
             return Err(denied("Linked SFTP member"));
           }
+          if parent == key {
+            return Ok(Some(entry.metadata().clone()));
+          }
           found = true;
           break;
         }
@@ -159,14 +163,26 @@ impl Connection {
         return Err(missing());
       }
     }
-    Ok(())
+    Ok(None)
+  }
+
+  async fn file_metadata(&self, key: &str) -> io::Result<Metadata> {
+    if let Some(meta) = self.validate(key).await?
+      && meta.last_modified().is_some()
+    {
+      return Ok(meta);
+    }
+    self.operator.stat(key).await.map_err(error)
   }
 
   pub async fn list(&self, key: &str, probe: bool) -> io::Result<Vec<Entry>> {
-    self.validate(key).await?;
+    let validated = self.validate(key).await?;
     let folder = directory(key);
     if !key.is_empty() && self.service != Service::S3 {
-      let dir = self.operator.stat(&folder).await.map_err(error)?;
+      let dir = match validated {
+        Some(meta) => meta,
+        None => self.operator.stat(&folder).await.map_err(error)?,
+      };
       if !dir.mode().is_dir() {
         return Err(invalid("Expected a folder"));
       }
@@ -206,8 +222,7 @@ impl Connection {
   }
 
   pub async fn open(&self, key: &str) -> io::Result<(File, Stamp)> {
-    self.validate(key).await?;
-    let meta = self.operator.stat(key).await.map_err(error)?;
+    let meta = self.file_metadata(key).await?;
     let revision = stamp(&meta)?;
     let tag = meta
       .etag()
@@ -215,7 +230,7 @@ impl Connection {
       .map(str::to_owned);
     Ok((
       File {
-        operator: self.operator.clone(),
+        connection: self.clone(),
         key: key.to_owned(),
         tag,
         revision,
@@ -226,7 +241,7 @@ impl Connection {
 }
 
 pub(super) struct File {
-  operator: Operator,
+  connection: Connection,
   key: String,
   tag: Option<String>,
   revision: Stamp,
@@ -234,11 +249,17 @@ pub(super) struct File {
 
 impl File {
   pub async fn stat(&self) -> io::Result<Stamp> {
-    stamp(&self.operator.stat(&self.key).await.map_err(error)?)
+    stamp(&self.connection.file_metadata(&self.key).await?)
   }
 
   pub async fn read(&self, offset: u64, len: usize) -> io::Result<bytes::Bytes> {
+    // An SFTP range opens the path again. Check the directory entry on
+    // both sides of that read, even if size and modification time match.
+    if self.connection.service == Service::Sftp && self.stat().await? != self.revision {
+      return Err(changed());
+    }
     let mut req = self
+      .connection
       .operator
       .read_with(&self.key)
       .range(offset..offset + len as u64);

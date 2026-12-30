@@ -330,10 +330,12 @@ impl Member {
 }
 impl Ord for Member {
   fn cmp(&self, other: &Self) -> Ordering {
+    // Remote locators own an Arc to their grant. Compare the live grant,
+    // including for delayed preparation after reconnecting the same URI.
     self
       .remote()
-      .map(|r| r.address.as_str())
-      .cmp(&other.remote().map(|r| r.address.as_str()))
+      .map(std::ptr::from_ref)
+      .cmp(&other.remote().map(std::ptr::from_ref))
       .then_with(|| self.name().cmp(other.name()))
   }
 }

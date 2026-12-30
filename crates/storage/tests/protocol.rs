@@ -56,3 +56,36 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
   file.check()?;
   Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the local side of the generated loopback SFTP fixture"]
+fn an_open_reader_must_not_follow_a_swapped_sftp_link() -> io::Result<()> {
+  let addr = Address::parse(&std::env::var("CLIP_REVIEW_TEST_SHARE").unwrap())?;
+  assert!(addr.is_loopback() && addr.service() == Service::Sftp);
+  let dir = tempfile::Builder::new()
+    .prefix("generated-")
+    .tempdir_in(std::env::var_os("CLIP_REVIEW_TEST_SOURCE").unwrap())?;
+  let inner = dir.path().join("granted");
+  std::fs::create_dir(&inner)?;
+  let granted = inner.join("take");
+  let target = dir.path().join("outside");
+  std::fs::write(&granted, b"take")?;
+  std::fs::write(&target, b"else")?;
+  let file = std::fs::File::options().write(true).open(&target)?;
+  file.set_modified(granted.metadata()?.modified()?)?;
+  drop(file);
+  let segment = dir.path().file_name().unwrap().to_str().unwrap();
+  let drive = FileSystem::remote(Address::parse(&format!(
+    "{}/{segment}/granted",
+    addr.as_str()
+  ))?);
+  let (member, version) = drive.stat_blocking("take")?;
+  let reader = member.open_blocking(version)?;
+  std::fs::rename(&granted, inner.join("away"))?;
+  std::os::unix::fs::symlink("../outside", &granted)?;
+  assert!(reader.read_into_at(0, &mut [0; 4]).is_err());
+  assert!(reader.check().is_err());
+  assert!(member.stat().is_err());
+  Ok(())
+}
