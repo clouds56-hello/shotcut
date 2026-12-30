@@ -90,14 +90,17 @@ impl FrameRun {
 const MAX_FRAME_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 
-fn read_bytes(file: &Member, stamp: Stamp) -> Result<Vec<u8>> {
+fn read_bytes(file: &Member, stamp: Stamp, mut current: impl FnMut() -> bool) -> Result<Vec<u8>> {
   ensure!(
     (1..=MAX_FRAME_BYTES).contains(&stamp.len),
     "expected a PNG of at most 256 MiB"
   );
   let input = file.open_blocking(stamp)?;
   let mut bytes = vec![0; stamp.len as usize];
-  input.read_exact_at(&mut bytes, 0)?;
+  for (index, part) in bytes.chunks_mut(review_storage::MAX_READ).enumerate() {
+    ensure!(current(), "render import cancelled");
+    input.read_exact_at(part, (index * review_storage::MAX_READ) as u64)?;
+  }
   input.check_blocking()?;
   ensure!(
     file.stat_blocking()? == stamp,
@@ -155,7 +158,7 @@ pub(crate) fn read_member(
   );
   let bytes = FrameCost::measured(
     &mut cost,
-    || read_bytes(file, stamp),
+    || read_bytes(file, stamp, || true),
     |c, us| c.read_us += us,
   )?;
   let verified = FrameCost::measured(
@@ -185,8 +188,12 @@ pub(crate) fn read_member(
   )
 }
 
-fn read_image(file: &Member, stamp: Stamp) -> Result<(Size, SourceIdentity)> {
-  let bytes = read_bytes(file, stamp)?;
+fn read_image(
+  file: &Member,
+  stamp: Stamp,
+  current: impl FnMut() -> bool,
+) -> Result<(Size, SourceIdentity)> {
+  let bytes = read_bytes(file, stamp, current)?;
   let mut png = png::Decoder::new(Cursor::new(bytes.as_slice())).read_info()?;
   let (width, height) = png.info().size();
   ensure!(
@@ -253,8 +260,8 @@ impl MediaRoot {
       ensure!(current(i), "render import cancelled");
       let locator = name.member(i).context("frame number overflow")?;
       let (file, stamp) = self.resolve_stamped(&locator)?;
-      let (dimensions, identity) =
-        read_image(&file, stamp).with_context(|| format!("check PNG frame '{locator}'"))?;
+      let (dimensions, identity) = read_image(&file, stamp, || current(i))
+        .with_context(|| format!("check PNG frame '{locator}'"))?;
       ensure!(
         size.replace(dimensions).is_none_or(|s| s == dimensions),
         "PNG frame '{locator}' has different dimensions"
@@ -290,7 +297,7 @@ impl MediaRoot {
       let locator = name.member(i).context("frame number overflow")?;
       let check = || -> Result<()> {
         let (file, stamp) = self.resolve_stamped(&locator)?;
-        identity::check(&file, stamp, saved, full)?;
+        identity::check_while(&file, stamp, saved, full, &current)?;
         ensure!(
           self.resolve_stamped(&locator)? == (file, stamp),
           "frame moved while checking"

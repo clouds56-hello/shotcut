@@ -211,6 +211,12 @@ impl Folders {
     root.with_folders(self.paths.clone())
   }
 
+  pub fn rebind(&self, previous: &Self, root: MediaRoot) -> MediaRoot {
+    root.update_folders(self.paths.clone(), |id| {
+      self.project == previous.project && self.same_mapping(previous, id)
+    })
+  }
+
   pub fn identify(&self, path: &Path) -> Option<Id> {
     self
       .paths
@@ -257,10 +263,26 @@ impl Session {
     directory: &Path,
     reference: Option<&Project>,
   ) -> Result<FolderCheck> {
+    self.check_folder_while(token, folder, directory, reference, &|| true)
+  }
+
+  /// A discarded local proposal stops reading originals. Only a later
+  /// confirmation is allowed to change the mapping.
+  pub fn check_folder_while(
+    &self,
+    token: Uuid,
+    folder: &Id,
+    directory: &Path,
+    reference: Option<&Project>,
+    current: &dyn Fn() -> bool,
+  ) -> Result<FolderCheck> {
     let state = self.checked(token)?;
     let known = self.folder_store(state.status.project).load()?;
+    if !current() {
+      return Err(Error::Invalid("Folder check cancelled"));
+    }
     let target = MediaRoot::new(directory)?;
-    Ok(known.check(token, folder, &target, &state.project, reference))
+    known.check(token, folder, &target, &state.project, reference, current)
   }
 
   pub fn connect_folder(
@@ -290,7 +312,7 @@ impl Session {
     }
     let state = self.checked(token)?;
     let known = self.folder_store(state.status.project).load()?;
-    let check = known.check(token, folder, &target, &state.project, reference);
+    let check = known.check(token, folder, &target, &state.project, reference, &|| true)?;
     if check.assigned_to.is_some() {
       return Err(Error::Invalid(
         "directory already connected to another source folder",

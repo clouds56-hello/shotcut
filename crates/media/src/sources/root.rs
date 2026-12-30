@@ -67,14 +67,29 @@ impl MediaRoot {
 
   /// A disconnected folder ID must never fall back to another card
   /// containing a file with the same name.
-  pub fn with_folders(mut self, folders: BTreeMap<Id, PathBuf>) -> Self {
+  pub fn with_folders(self, folders: BTreeMap<Id, PathBuf>) -> Self {
+    self.update_folders(folders, |_| false)
+  }
+
+  /// The host identifies sessions whose account generation survived a
+  /// mapping change. A new address always creates a distinct grant.
+  pub fn update_folders(
+    mut self,
+    folders: BTreeMap<Id, PathBuf>,
+    unchanged: impl Fn(&Id) -> bool,
+  ) -> Self {
     self.labels = std::sync::Arc::new(labels::labels(&self.primary, &folders));
     self.folders = std::sync::Arc::new(
       folders
         .into_iter()
         .filter_map(|(id, path)| {
           let drive = match Address::from_host(&path).ok()? {
-            Some(address) => FileSystem::remote(address),
+            Some(address) => self
+              .folders
+              .get(&id)
+              .filter(|old| unchanged(&id) && old.has_address(&address))
+              .cloned()
+              .unwrap_or_else(|| FileSystem::remote(address)),
             None => FileSystem::native(path),
           };
           Some((id, drive))
@@ -234,5 +249,41 @@ impl MediaRoot {
     }
     paths.sort();
     Ok(paths)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn rebuild_only_changed_grants_without_contacting_offline_accounts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let camera: Id = "camera".parse().unwrap();
+    let looks: Id = "looks".parse().unwrap();
+    let mapping = BTreeMap::from([
+      (camera.clone(), PathBuf::from("s3://sample/camera")),
+      (
+        looks.clone(),
+        PathBuf::from("webdavs://store.example/tables"),
+      ),
+    ]);
+    let root = MediaRoot::new(dir.path())?.with_folders(mapping.clone());
+    let renewed = root
+      .clone()
+      .update_folders(mapping.clone(), |id| id != &looks);
+    let same =
+      |other: &MediaRoot, id: &Id| root.select(Some(id)).same_mapping(&other.select(Some(id)));
+    assert!(same(&renewed, &camera));
+    assert!(!same(&renewed, &looks));
+    let removed = renewed.update_folders(
+      [(camera.clone(), PathBuf::from("s3://sample/changed"))].into(),
+      |_| true,
+    );
+    assert!(!same(&removed, &camera));
+    assert!(!same(&removed, &looks));
+    assert!(removed.select(Some(&looks)).directory().is_err());
+    assert!(root.same_mapping(&removed));
+    Ok(())
   }
 }

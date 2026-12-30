@@ -372,3 +372,70 @@ fn workflow(
   }
   Ok(())
 }
+
+#[test]
+fn cancel_a_large_service_import_and_a_reconnection_check_between_ranges() -> Result<()> {
+  use review_agent::{ImportStep, MediaWrite};
+  use std::sync::atomic::Ordering::SeqCst;
+  let server = storage::Server::start()?;
+  let temp = tempfile::tempdir()?;
+  let base = temp.path();
+  let work = base.join("edit.changes");
+  let project = base.join("cut.review");
+  let history = History::create(&project)?;
+  let state = history
+    .checkout(history.head(&"main".parse().unwrap())?, &work)?
+    .status()?;
+  // A valid PNG header followed by enough data to require several
+  // verification batches. Inspection alone cannot supply a full identity.
+  let source = base.join("poster.png");
+  put(&source, 123)?;
+  let mut data = fs::read(&source)?;
+  data.resize(12 * 1024 * 1024, 0);
+  server.put("雪/poster.png", data);
+  let session = Session {
+    working: Some(work.clone()),
+    project: Some(project),
+    locations: Some(base.join("private")),
+    media_root: Some(base.to_owned()),
+    ..Default::default()
+  };
+  let id = "originals".parse().unwrap();
+  let uri = server.dav();
+  let connected = session.connect_folder(state.token, &id, Uuid::nil(), Path::new(&uri), false)?;
+  let options = MediaWrite {
+    token: state.token,
+    actor: review_store::Actor::Agent,
+    folder_generation: Some(connected.generation),
+    full: true,
+  };
+  let items: Vec<review_agent::ImportItem> = serde_json::from_value(json!([
+    {"folder":"originals","path":"雪/poster.png","id":"poster","name":"Poster"}
+  ]))?;
+  let before = fs::read(&work)?;
+  let stats = server.stats();
+  let mut stopped = false;
+  let cancelled = session.import_media_while(options, &items, |event| {
+    assert!(!stopped);
+    assert_eq!(event, ImportStep::Checking(0));
+    stopped = stats.largest.load(SeqCst) == 1024 * 1024;
+    !stopped
+  });
+  ensure!(stopped && cancelled.is_err());
+  ensure!(stats.ranges.load(SeqCst) < 12);
+  assert!(fs::read(&work)? == before);
+  let imported = session.import_media(options, &items)?;
+  let saved = fs::read(&work)?;
+  let start = stats.ranges.load(SeqCst);
+  stats.gather(4);
+  let check = session.check_folder_while(imported.token, &id, Path::new(&uri), None, &|| {
+    stats.ranges.load(SeqCst) == start
+  });
+  ensure!(check.is_err());
+  assert_eq!(stats.ranges.load(SeqCst) - start, 4);
+  let retry = session.check_folder(imported.token, &id, Path::new(&uri))?;
+  assert_eq!(retry.generation, connected.generation);
+  assert_eq!(retry.working.full, 1);
+  assert!(fs::read(&work)? == saved);
+  Ok(())
+}

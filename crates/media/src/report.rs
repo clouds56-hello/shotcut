@@ -78,6 +78,7 @@ impl MediaRoot {
     saved: Option<&SourceIdentity>,
     full: bool,
     samples: &mut Samples,
+    current: &impl Fn() -> bool,
   ) -> LinkState {
     let result = self.resolve_stamped(path).map(|(_, stamp)| stamp.len);
     let bytes = match result {
@@ -99,7 +100,7 @@ impl MediaRoot {
     }
     match samples
       .entry((self.folder_id().cloned(), path.to_owned(), full))
-      .or_insert_with(|| self.read_identity(path, full).ok())
+      .or_insert_with(|| self.read_identity_while(path, full, current).ok())
     {
       Some(actual) if actual.sample_sha256 != saved.sample_sha256 => LinkState::Different,
       Some(actual) if full && actual.sha256 != saved.sha256 => LinkState::Different,
@@ -121,7 +122,7 @@ impl MediaRoot {
     for (i, saved) in frames.members.iter().enumerate() {
       ensure!(current(), "media scan cancelled");
       let path = name.member(i).context("frame number overflow")?;
-      state = self.file_state(&path, Some(saved), full, samples);
+      state = self.file_state(&path, Some(saved), full, samples, current);
       if state.offline() {
         return Ok((state, Some(path)));
       }
@@ -159,7 +160,7 @@ impl MediaRoot {
         ensure!(current(), "media scan cancelled");
         let file = name.member(i).context("frame number overflow")?;
         loop {
-          if self.file_state(&file, Some(&saved[n]), true, samples) == LinkState::Full {
+          if self.file_state(&file, Some(&saved[n]), true, samples, current) == LinkState::Full {
             n += 1;
             break;
           }
@@ -223,6 +224,7 @@ impl MediaRoot {
             media.identity.as_ref(),
             matches!(media.media, MediaKind::Lut3d { .. }),
             &mut samples,
+            &current,
           ),
           None,
         )
@@ -307,7 +309,7 @@ impl MediaRoot {
         let Some(identity) = samples
           .get(&(self.folder_id().cloned(), path.clone(), full))
           .cloned()
-          .unwrap_or_else(|| self.read_identity(&path, full).ok())
+          .unwrap_or_else(|| self.read_identity_while(&path, full, &current).ok())
         else {
           report.unreadable.push(path);
           continue;
@@ -324,6 +326,7 @@ impl MediaRoot {
         report.available.push(MediaFile { path, bytes });
       }
     }
+    ensure!(current(), "media scan cancelled");
     report.frame_runs = FrameRun::find(report.available.iter().map(|file| file.path.as_str()));
     Ok(report)
   }

@@ -780,7 +780,7 @@ impl Review {
       .as_ref()
       .is_some_and(|r| !changed(&r.project).is_empty());
     self.files.folders_changed(previous, &next);
-    self.root = next.bind(self.root.clone());
+    self.root = next.rebind(previous, self.root.clone());
     self.library.refresh(&self.model.project, &self.root, false);
     self.transport.root = self.root.clone();
     self.preview.update_root(self.root.clone());

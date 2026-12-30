@@ -150,7 +150,8 @@ impl Folders {
     target: &MediaRoot,
     project: &Project,
     reference: Option<&Project>,
-  ) -> FolderCheck {
+    current: &dyn Fn() -> bool,
+  ) -> Result<FolderCheck> {
     let mapped = self.identify(target.primary());
     let mut check = FolderCheck {
       folder: folder.clone(),
@@ -161,26 +162,37 @@ impl Folders {
       working: FolderFiles::default(),
       reference_only: None,
     };
+    let stopped = std::cell::Cell::new(false);
+    let current = || {
+      stopped.set(stopped.get() || !current());
+      !stopped.get()
+    };
     visit(project, reference, Some(folder), |_, id, m, earlier| {
+      if !current() {
+        return;
+      }
       let group = if earlier {
         check.reference_only.get_or_insert_default()
       } else {
         &mut check.working
       };
-      group.verify(id, m, target);
+      group.verify(id, m, target, &current);
     });
-    check
+    if !current() {
+      return Err(Error::Invalid("Folder check cancelled"));
+    }
+    Ok(check)
   }
 }
 
 impl FolderFiles {
-  fn verify(&mut self, id: &Id, media: &Media, target: &MediaRoot) {
+  fn verify(&mut self, id: &Id, media: &Media, target: &MediaRoot, current: &dyn Fn() -> bool) {
     let Some(saved) = &media.identity else {
       self.problems.insert(id.clone(), LinkState::Unverified);
       return;
     };
     let full = saved.sha256.is_some();
-    match target.verify(media, &media.path, full) {
+    match target.verify_while(media, &media.path, full, current) {
       Ok(()) => {
         self.verified += 1;
         self.full += usize::from(full);

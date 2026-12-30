@@ -54,6 +54,28 @@ pub(crate) fn from_bytes(data: &[u8]) -> Result<SourceIdentity> {
 }
 
 pub(crate) fn read(path: &Member, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
+  read_while(path, stamp, full, || true)
+}
+
+fn read_while(
+  path: &Member,
+  stamp: Stamp,
+  full: bool,
+  mut current: impl FnMut() -> bool,
+) -> Result<SourceIdentity> {
+  // Interrupting the visitor drops any pending service ranges without
+  // queuing another batch or returning a partial identity.
+  let mut active = || {
+    if current() {
+      Ok(())
+    } else {
+      Err(io::Error::new(
+        io::ErrorKind::Interrupted,
+        "Media verification cancelled",
+      ))
+    }
+  };
+  active()?;
   let file = path.open_blocking(stamp)?;
   let mut sampled = header(stamp.len);
   let sha256 = if full {
@@ -67,6 +89,7 @@ pub(crate) fn read(path: &Member, stamp: Stamp, full: bool) -> Result<SourceIden
     });
     let sample = windows(stamp.len).collect::<Vec<_>>();
     file.visit_ranges_blocking(ranges, |offset, data| {
+      active()?;
       digest.update(data);
       let end = offset + data.len() as u64;
       for &(start, len) in &sample {
@@ -85,12 +108,14 @@ pub(crate) fn read(path: &Member, stamp: Stamp, full: bool) -> Result<SourceIden
     Some(hex::encode(digest.finalize()))
   } else {
     file.visit_ranges_blocking(windows(stamp.len), |offset, data| {
+      active()?;
       sampled.update(offset.to_le_bytes());
       sampled.update(data);
       Ok(())
     })?;
     None
   };
+  active()?;
   let sample_sha256 = hex::encode(sampled.finalize());
   file.check_blocking()?;
   ensure!(
@@ -118,12 +143,22 @@ pub(crate) fn check(
   reference: &SourceIdentity,
   full: bool,
 ) -> Result<()> {
+  check_while(path, stamp, reference, full, || true)
+}
+
+pub(crate) fn check_while(
+  path: &Member,
+  stamp: Stamp,
+  reference: &SourceIdentity,
+  full: bool,
+  current: impl Fn() -> bool,
+) -> Result<()> {
   ensure!(
     !full || reference.sha256.is_some(),
     "no stored full digest for this source"
   );
   ensure!(stamp.len == reference.bytes, "source byte count changed");
-  let actual = read(path, stamp, full)?;
+  let actual = read_while(path, stamp, full, current)?;
   ensure!(
     actual.sample_sha256 == reference.sample_sha256,
     "source sample differs"
@@ -137,8 +172,17 @@ pub(crate) fn check(
 
 impl crate::MediaRoot {
   pub fn read_identity(&self, locator: &str, full: bool) -> Result<SourceIdentity> {
+    self.read_identity_while(locator, full, || true)
+  }
+
+  pub(crate) fn read_identity_while(
+    &self,
+    locator: &str,
+    full: bool,
+    current: impl Fn() -> bool,
+  ) -> Result<SourceIdentity> {
     let (file, stamp) = self.resolve_stamped(locator)?;
-    let result = read(&file, stamp, full)?;
+    let result = read_while(&file, stamp, full, current)?;
     ensure!(
       (file, stamp) == self.resolve_stamped(locator)?,
       "source moved while checking"
@@ -151,12 +195,23 @@ impl crate::MediaRoot {
   }
 
   pub fn prepare_file(&self, path: &str, full: bool) -> Result<crate::PendingMedia> {
+    self.prepare_file_while(path, full, || true)
+  }
+
+  pub fn prepare_file_while(
+    &self,
+    path: &str,
+    full: bool,
+    mut current: impl FnMut() -> bool,
+  ) -> Result<crate::PendingMedia> {
+    ensure!(current(), "Import cancelled");
     let (file, stamp) = self.resolve_stamped(path)?;
     let media = self.inspect_file(path, &file, stamp)?;
-    let identity = read(
+    let identity = read_while(
       &file,
       stamp,
       full || matches!(media, review_core::MediaKind::Lut3d { .. }),
+      current,
     )?;
     let source = Media {
       folder: self.folder_id().cloned(),
@@ -168,8 +223,19 @@ impl crate::MediaRoot {
   }
 
   pub fn verify(&self, media: &Media, locator: &str, full: bool) -> Result<()> {
+    self.verify_while(media, locator, full, || true)
+  }
+
+  pub fn verify_while(
+    &self,
+    media: &Media,
+    locator: &str,
+    full: bool,
+    current: impl Fn() -> bool,
+  ) -> Result<()> {
+    ensure!(current(), "Media verification cancelled");
     if let review_core::MediaKind::Frames(frames) = &media.media {
-      return self.verify_frames(frames, locator, full, || true);
+      return self.verify_frames(frames, locator, full, current);
     }
     let reference = media
       .identity
@@ -177,7 +243,7 @@ impl crate::MediaRoot {
       .context("no stored identity for this source")?;
     let (file, stamp) = self.resolve_stamped(locator)?;
     let full = full || matches!(media.media, review_core::MediaKind::Lut3d { .. });
-    check(&file, stamp, reference, full)?;
+    check_while(&file, stamp, reference, full, current)?;
     ensure!(
       (file, stamp) == self.resolve_stamped(locator)?,
       "source moved during verification"

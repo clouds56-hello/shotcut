@@ -182,6 +182,12 @@ impl FileSystem {
     matches!(&*self.0, Root::Remote(_))
   }
 
+  /// Address equality is necessary but insufficient for reusing a live
+  /// grant. The host must also confirm the same account generation.
+  pub fn has_address(&self, address: &Address) -> bool {
+    matches!(&*self.0, Root::Remote(remote) if &remote.address == address)
+  }
+
   /// Mapping a service again may select a different account or session
   /// even when its URI is unchanged. Never reuse such a decoder cursor.
   pub fn same_mapping(&self, other: &Self) -> bool {

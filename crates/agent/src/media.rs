@@ -200,12 +200,9 @@ impl Session {
         Some(range) => selected.prepare_frames_while(&item.path, range, |position| {
           accept(ImportStep::Checking(complete + position))
         }),
-        None => {
-          if !accept(ImportStep::Checking(complete)) {
-            return Err(Error::Invalid("Import cancelled"));
-          }
-          selected.prepare_file(&item.path, options.full)
-        }
+        None => selected.prepare_file_while(&item.path, options.full, || {
+          accept(ImportStep::Checking(complete))
+        }),
       }
       .map_err(|err| err.context(format!("Could not import '{}'", item.path)))?;
       complete += item.frames.map_or(1, |range| range.count);
