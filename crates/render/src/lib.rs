@@ -25,6 +25,8 @@ mod video;
 pub use video::VideoMatrix;
 
 use anyhow::{Result, bail};
+#[cfg(windows)]
+pub use gpu::{DecoderFormat, UploadCost};
 pub use gpu::{Download, Gpu, Input, Pixels};
 pub use graph::fitted_gate;
 use graph::{Graph, Pass, Quad};

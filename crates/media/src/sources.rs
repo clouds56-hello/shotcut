@@ -45,6 +45,9 @@ pub struct SourceCost {
   pub shared_tracks: u32,
   pub source_us: u64,
   pub video_us: u64,
+  pub service_checks: u32,
+  /// Time still waiting for the name after decoding a warm service input.
+  pub service_wait_us: u64,
   pub reader: crate::ReaderCost,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub preparation: Option<Preparation>,
@@ -339,7 +342,12 @@ impl Sources {
           && let Some((path, pending)) = root.start_remote_stat(&media.path, stamp)?
         {
           let decoded = self.recorded_input(gpu, sample, &path, stamp, media, &mut stats);
+          let wait = start.map(|_| std::time::Instant::now());
           let current = root.finish_stat(&media.path, pending)?;
+          if let (Some(wait), Some(cost)) = (wait, &mut self.cost) {
+            cost.service_checks += 1;
+            cost.service_wait_us += wait.elapsed().as_micros() as u64;
+          }
           if current == stamp {
             decoded
           } else {

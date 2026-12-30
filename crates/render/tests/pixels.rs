@@ -129,6 +129,58 @@ fn recycling_a_decoder_upload_preserves_prior_frames_and_unaligned_rows() -> Res
   Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn uploading_both_video_planes_retains_color_range_and_held_frames() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let mut cost = UploadCost::default();
+  let mut upload = |width, [y, u, v]: [u8; 3], matrix, full_range| {
+    let size = Size {
+      width,
+      height: 1536,
+    };
+    let count = (size.width * size.height) as usize;
+    let mut data = vec![y; count];
+    data.extend([u, v].repeat(count / 4));
+    renderer.gpu().upload_video(
+      size,
+      &data,
+      DecoderFormat::Nv12 { matrix, full_range },
+      Some(&mut cost),
+    )
+  };
+  let red = upload(2048, [63, 102, 240], VideoMatrix::Bt709, false)?;
+  renderer
+    .gpu()
+    .device
+    .poll(wgpu::PollType::wait_indefinitely())?;
+  let blue = upload(2048, [29, 255, 107], VideoMatrix::Bt601, true)?;
+  let green = upload(2050, [173, 42, 26], VideoMatrix::Bt709, false)?;
+  assert_eq!(cost.staged, 2);
+  assert_eq!(cost.reused, 1);
+  assert_eq!(cost.direct, 1);
+  let picture = Picture {
+    content: image("frame"),
+    size: Size {
+      width: 8,
+      height: 4,
+    },
+    ..room()
+  };
+  for (source, expected) in [
+    (green, [0, 255, 0, 255]),
+    (blue, [0, 0, 255, 255]),
+    (red, [255, 0, 0, 255]),
+  ] {
+    assert!(source.is_planar());
+    let frame = renderer.render(&picture, picture.size, &mut |_, _| Ok(source.clone()))?;
+    for p in renderer.capture(&frame)?.rgba.as_chunks::<4>().0 {
+      near(p, expected);
+    }
+  }
+  Ok(())
+}
+
 #[test]
 fn display_blending_converts_straight_color_at_each_boundary() -> Result<()> {
   let mut renderer = Renderer::new()?;

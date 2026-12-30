@@ -205,6 +205,10 @@ fn measure(root: MediaRoot, layered: bool) -> Result<()> {
   );
   let mut decode = Vec::new();
   let mut upload = Vec::new();
+  #[cfg(windows)]
+  let mut stages: [Vec<f64>; 3] = Default::default();
+  #[cfg(windows)]
+  let mut reused = 0;
   let mut transfer = Vec::new();
   let mut peak = 0;
   let mut planar = 0;
@@ -223,6 +227,17 @@ fn measure(root: MediaRoot, layered: bool) -> Result<()> {
     if i != 0 && i != 120 && decode.len() < 238 {
       decode.push(sample.inputs.reader.read_us as f64 / 1000.);
       upload.push(sample.inputs.reader.import_us as f64 / 1000.);
+      #[cfg(windows)]
+      {
+        let cost = sample.inputs.reader.upload;
+        reused += cost.reused;
+        for (stage, us) in stages
+          .iter_mut()
+          .zip([cost.allocate_us, cost.copy_us, cost.submit_us])
+        {
+          stage.push(us as f64 / 1000.);
+        }
+      }
       transfer.push(sample.presentation.wait_us as f64 / 1000.);
       planar += sample.inputs.planar_inputs;
     }
@@ -259,6 +274,13 @@ fn measure(root: MediaRoot, layered: bool) -> Result<()> {
   );
   stats("decode", decode);
   stats("upload", upload);
+  #[cfg(windows)]
+  {
+    println!("upload buffers reused={reused}");
+    for (label, times) in ["allocate", "copy", "submit"].into_iter().zip(stages) {
+      stats(label, times);
+    }
+  }
   stats("transfer wait", transfer);
   stats("seek", seeks);
   Ok(())

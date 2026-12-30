@@ -3,6 +3,11 @@ use review_core::Size;
 use std::{sync::mpsc, time::Duration};
 use wgpu::{Texture, TextureFormat as Format, TextureUsages as Uses};
 
+#[cfg(windows)]
+mod upload;
+#[cfg(windows)]
+pub use upload::{DecoderFormat, UploadCost};
+
 pub(crate) const LINEAR: Format = Format::Rgba16Float;
 pub(crate) const SRGB: Format = Format::Rgba8UnormSrgb;
 
@@ -113,72 +118,6 @@ impl Gpu {
       #[cfg(windows)]
       upload: Default::default(),
     })
-  }
-
-  /// Recycle one upload allocation per Windows device after the queue
-  /// has consumed it. An immutable frame can remain in the preview cache
-  /// long after the next decoder sample has started uploading.
-  #[cfg(windows)]
-  pub fn upload_bgra(&self, size: Size, pixels: &[u8]) -> Result<Input> {
-    self.check_size(size)?;
-    let row = size.width * 4;
-    let bytes = u64::from(row) * u64::from(size.height);
-    ensure!(bytes == pixels.len() as u64, "unexpected BGRA byte count");
-    let texture = self.texture(
-      size,
-      Format::Bgra8UnormSrgb,
-      Uses::COPY_DST | Uses::TEXTURE_BINDING,
-    )?;
-    let layout = wgpu::TexelCopyBufferLayout {
-      offset: 0,
-      bytes_per_row: Some(row),
-      rows_per_image: None,
-    };
-    if !row.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-      || !(4 << 20..=40 << 20).contains(&bytes)
-      || bytes > self.device.limits().max_buffer_size
-    {
-      self
-        .queue
-        .write_texture(texture.as_image_copy(), pixels, layout, texture.size());
-      return Input::from_srgb(texture);
-    }
-    let slot = self.upload.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let buffer = slot.filter(|b| b.size() == bytes).unwrap_or_else(|| {
-      self.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("decoded BGRA upload"),
-        size: bytes,
-        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: true,
-      })
-    });
-    buffer
-      .slice(..)
-      .get_mapped_range_mut()?
-      .copy_from_slice(pixels);
-    buffer.unmap();
-    let mut encoder = self.device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_texture(
-      wgpu::TexelCopyBufferInfo {
-        buffer: &buffer,
-        layout,
-      },
-      texture.as_image_copy(),
-      texture.size(),
-    );
-    self.queue.submit([encoder.finish()]);
-    let slot = std::sync::Arc::downgrade(&self.upload);
-    let retired = buffer.clone();
-    buffer
-      .slice(..)
-      .map_async(wgpu::MapMode::Write, move |result| {
-        if result.is_ok()
-          && let Some(slot) = slot.upgrade()
-        {
-          *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(retired);
-        }
-      });
-    Input::from_srgb(texture)
   }
 
   pub fn upload(&self, size: Size, rgba: &[u8]) -> Result<Input> {

@@ -251,6 +251,11 @@ fn summary(rows: &[Value]) -> Result<()> {
   let mut skipped = 0;
   let mut painted = 0;
   let mut worker = vec![];
+  let mut service = vec![];
+  #[cfg(windows)]
+  let mut uploads: [Vec<u64>; 3] = Default::default();
+  #[cfg(windows)]
+  let mut reused = 0;
   let mut gpu = 0;
   let mut footprint = 0;
   let mut decoded = 0;
@@ -282,7 +287,25 @@ fn summary(rows: &[Value]) -> Result<()> {
     if let Some(us) = row["timing"]["render_us"].as_u64() {
       worker.push(us)
     }
-    gpu = gpu.max(row["timing"]["inputs"][DEVICE_MEMORY].as_u64().unwrap_or(0));
+    let inputs = &row["timing"]["inputs"];
+    if inputs["service_checks"].as_u64().unwrap_or(0) > 0 {
+      service.push(
+        inputs["service_wait_us"]
+          .as_u64()
+          .context("missing service wait")?,
+      );
+    }
+    #[cfg(windows)]
+    if let Some(upload) = inputs["reader"]["upload"].as_object() {
+      reused += upload["reused"].as_u64().context("missing upload reuse")?;
+      for (times, key) in uploads
+        .iter_mut()
+        .zip(["allocate_us", "copy_us", "submit_us"])
+      {
+        times.push(upload[key].as_u64().context("missing upload timing")?);
+      }
+    }
+    gpu = gpu.max(inputs[DEVICE_MEMORY].as_u64().unwrap_or(0));
   }
   ensure!(painted > 0 && !cut_gaps.is_empty(), "no cut was painted");
   eprintln!(
@@ -302,11 +325,20 @@ fn summary(rows: &[Value]) -> Result<()> {
     (1..4_u64 << 30).contains(&footprint),
     "missing or unbounded hidden monitor memory usage"
   );
-  for (label, mut data) in [
+  let mut timings = vec![
     ("Monitor interval", gaps),
     ("Intervals spanning a cut", cut_gaps),
     ("Worker time of painted frames", worker),
-  ] {
+  ];
+  if !service.is_empty() {
+    timings.push(("Remaining service wait", service));
+  }
+  #[cfg(windows)]
+  {
+    eprintln!("Reused {reused} decoder upload buffers on painted frames.");
+    timings.extend(["Allocation", "Copy", "Submit"].into_iter().zip(uploads));
+  }
+  for (label, mut data) in timings {
     ensure!(!data.is_empty(), "missing {label}");
     data.sort_unstable();
     let p = |n: usize| data[(data.len() * n).div_ceil(100) - 1] as f64 / 1000.;

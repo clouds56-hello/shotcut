@@ -3,7 +3,7 @@
 use crate::native::Handle;
 use anyhow::{Result, ensure};
 use review_core::Size;
-use review_render::{Gpu, Input, VideoMatrix};
+use review_render::{DecoderFormat, Gpu, Input, UploadCost, VideoMatrix};
 use std::ffi::c_void;
 use wgpu::{TextureFormat as Format, TextureUsages as Uses};
 
@@ -109,7 +109,12 @@ impl DecodedBuffer {
     self.planes().bytes as u64
   }
 
-  pub fn sampled_video(&self, gpu: &Gpu, matrix: u32) -> Result<Input> {
+  pub fn sampled_video(
+    &self,
+    gpu: &Gpu,
+    matrix: u32,
+    cost: Option<&mut UploadCost>,
+  ) -> Result<Input> {
     let Planes {
       width,
       height,
@@ -125,56 +130,20 @@ impl DecodedBuffer {
     let count = width as usize * height as usize;
     ensure!(bytes <= count * 4, "invalid decoder allocation");
     // SAFETY: rv_planes reports the exact size of the owned contiguous
-    // array. write_texture copies all bytes before the frame can drop.
+    // array. upload_video copies all bytes before the frame can drop.
     let pixels = unsafe { std::slice::from_raw_parts(data, bytes) };
-    let upload = |format, width, height, stride, data: &[u8]| {
-      let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("decoded video"),
-        size: wgpu::Extent3d {
-          width,
-          height,
-          depth_or_array_layers: 1,
+    let format = match format {
+      BGRA => DecoderFormat::Bgra,
+      NV12 | VIDEO_RANGE => DecoderFormat::Nv12 {
+        matrix: match matrix {
+          709 => VideoMatrix::Bt709,
+          601 => VideoMatrix::Bt601,
+          _ => anyhow::bail!("unknown video matrix"),
         },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: Uses::TEXTURE_BINDING | Uses::COPY_DST,
-        view_formats: &[],
-      });
-      gpu.queue.write_texture(
-        texture.as_image_copy(),
-        data,
-        wgpu::TexelCopyBufferLayout {
-          offset: 0,
-          bytes_per_row: Some(stride),
-          rows_per_image: None,
-        },
-        texture.size(),
-      );
-      texture
+        full_range: format == NV12,
+      },
+      _ => anyhow::bail!("unknown recording format"),
     };
-    if format == BGRA {
-      return gpu.upload_bgra(Size { width, height }, pixels);
-    }
-    ensure!(
-      matches!(format, NV12 | VIDEO_RANGE)
-        && bytes == count * 3 / 2
-        && width.is_multiple_of(2)
-        && height.is_multiple_of(2),
-      "invalid video planes"
-    );
-    let matrix = match matrix {
-      709 => VideoMatrix::Bt709,
-      601 => VideoMatrix::Bt601,
-      _ => anyhow::bail!("unknown video matrix"),
-    };
-    let (luma, chroma) = pixels.split_at(count);
-    Input::from_nv12(
-      upload(Format::R8Unorm, width, height, width, luma),
-      upload(Format::Rg8Unorm, width / 2, height / 2, width, chroma),
-      matrix,
-      format == NV12,
-    )
+    gpu.upload_video(Size { width, height }, pixels, format, cost)
   }
 }

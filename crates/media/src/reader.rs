@@ -35,6 +35,8 @@ pub struct ReaderCost {
   pub decoded: u32,
   pub read_us: u64,
   pub import_us: u64,
+  #[cfg(windows)]
+  pub upload: review_render::UploadCost,
   pub fallbacks: u32,
 }
 
@@ -430,8 +432,20 @@ impl Video {
   fn read_frame(&mut self, gpu: &Gpu, at: Time, stats: &mut Option<ReaderCost>) -> Result<Input> {
     self.select(at, stats)?;
     let current = self.current.as_ref().context("no selected frame")?;
-    let input = timed(stats.as_mut().map(|s| &mut s.import_us), || {
-      current.pixels.sampled_video(gpu, self.info.matrix)
+    #[cfg(windows)]
+    let (import, upload) = match stats {
+      Some(reader) => (Some(&mut reader.import_us), Some(&mut reader.upload)),
+      None => (None, None),
+    };
+    #[cfg(target_os = "macos")]
+    let import = stats.as_mut().map(|s| &mut s.import_us);
+    let input = timed(import, || {
+      current.pixels.sampled_video(
+        gpu,
+        self.info.matrix,
+        #[cfg(windows)]
+        upload,
+      )
     })?;
     Ok(input.oriented(self.info.transform.map(|x| x as f32)))
   }
