@@ -216,6 +216,15 @@ impl OpenFile {
   pub async fn visit_ranges(
     &self,
     ranges: impl IntoIterator<Item = (u64, usize)>,
+    visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
+  ) -> io::Result<()> {
+    self.visit_ranges_while(ranges, || true, visit).await
+  }
+
+  async fn visit_ranges_while(
+    &self,
+    ranges: impl IntoIterator<Item = (u64, usize)>,
+    mut current: impl FnMut() -> bool,
     mut visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
   ) -> io::Result<()> {
     use futures_util::{StreamExt, TryStreamExt, stream};
@@ -223,7 +232,7 @@ impl OpenFile {
       .map(|(offset, len)| async move { self.exact(offset, len).await.map(|data| (offset, data)) })
       .buffered(4);
     futures_util::pin_mut!(requests);
-    while let Some((offset, data)) = requests.try_next().await? {
+    while let Some((offset, data)) = runtime::run_while(requests.try_next(), &mut current).await? {
       visit(offset, &data)?;
     }
     Ok(())
@@ -232,16 +241,29 @@ impl OpenFile {
   pub fn visit_ranges_blocking(
     &self,
     ranges: impl IntoIterator<Item = (u64, usize)>,
+    visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
+  ) -> io::Result<()> {
+    self.visit_ranges_blocking_while(ranges, || true, visit)
+  }
+
+  /// Check the owning import or folder proposal between ranges and
+  /// while waiting for the next service response.
+  pub fn visit_ranges_blocking_while(
+    &self,
+    ranges: impl IntoIterator<Item = (u64, usize)>,
+    mut current: impl FnMut() -> bool,
     mut visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
   ) -> io::Result<()> {
     if !matches!(self.reader.as_ref(), Reader::Native(_)) {
-      return runtime::wait(self.visit_ranges(ranges, visit));
+      return runtime::wait(self.visit_ranges_while(ranges, current, visit));
     }
     let mut buf = Vec::new();
     for (offset, len) in ranges {
+      runtime::still_current(&mut current)?;
       self.require_range(offset, len)?;
       buf.resize(len, 0);
       self.read_exact_at(&mut buf, offset)?;
+      runtime::still_current(&mut current)?;
       visit(offset, &buf)?;
     }
     Ok(())

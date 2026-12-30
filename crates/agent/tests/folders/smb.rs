@@ -427,11 +427,14 @@ fn cancel_a_large_service_import_and_a_reconnection_check_between_ranges() -> Re
   let imported = session.import_media(options, &items)?;
   let saved = fs::read(&work)?;
   let start = stats.ranges.load(SeqCst);
-  stats.gather(4);
+  stats.gather(5);
   let check = session.check_folder_while(imported.token, &id, Path::new(&uri), None, &|| {
-    stats.ranges.load(SeqCst) == start
+    stats.active.load(SeqCst) < 4
   });
+  let waiting = stats.active.load(SeqCst);
+  stats.release();
   ensure!(check.is_err());
+  assert_eq!(waiting, 4);
   assert_eq!(stats.ranges.load(SeqCst) - start, 4);
   let retry = session.check_folder(imported.token, &id, Path::new(&uri))?;
   assert_eq!(retry.generation, connected.generation);

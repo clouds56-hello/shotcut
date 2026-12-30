@@ -63,19 +63,7 @@ fn read_while(
   full: bool,
   mut current: impl FnMut() -> bool,
 ) -> Result<SourceIdentity> {
-  // Interrupting the visitor drops any pending service ranges without
-  // queuing another batch or returning a partial identity.
-  let mut active = || {
-    if current() {
-      Ok(())
-    } else {
-      Err(io::Error::new(
-        io::ErrorKind::Interrupted,
-        "Media verification cancelled",
-      ))
-    }
-  };
-  active()?;
+  ensure!(current(), "Media verification cancelled");
   let file = path.open_blocking(stamp)?;
   let mut sampled = header(stamp.len);
   let sha256 = if full {
@@ -88,8 +76,7 @@ fn read_while(
       (offset, CHUNK.min(stamp.len - offset) as usize)
     });
     let sample = windows(stamp.len).collect::<Vec<_>>();
-    file.visit_ranges_blocking(ranges, |offset, data| {
-      active()?;
+    file.visit_ranges_blocking_while(ranges, &mut current, |offset, data| {
       digest.update(data);
       let end = offset + data.len() as u64;
       for &(start, len) in &sample {
@@ -107,15 +94,14 @@ fn read_while(
     })?;
     Some(hex::encode(digest.finalize()))
   } else {
-    file.visit_ranges_blocking(windows(stamp.len), |offset, data| {
-      active()?;
+    file.visit_ranges_blocking_while(windows(stamp.len), &mut current, |offset, data| {
       sampled.update(offset.to_le_bytes());
       sampled.update(data);
       Ok(())
     })?;
     None
   };
-  active()?;
+  ensure!(current(), "Media verification cancelled");
   let sample_sha256 = hex::encode(sampled.finalize());
   file.check_blocking()?;
   ensure!(

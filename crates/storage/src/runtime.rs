@@ -31,11 +31,11 @@ pub(crate) fn wait<T>(op: impl Future<Output = io::Result<T>>) -> io::Result<T> 
   executor()?.block_on(op)
 }
 
-pub(crate) fn still_current(current: &impl Fn() -> bool) -> io::Result<()> {
+pub(crate) fn still_current(mut current: impl FnMut() -> bool) -> io::Result<()> {
   if !current() {
     return Err(io::Error::new(
       io::ErrorKind::Interrupted,
-      "Folder operation cancelled",
+      "Media operation cancelled",
     ));
   }
   Ok(())
@@ -47,16 +47,21 @@ pub(crate) fn wait_while<T>(
   op: impl Future<Output = io::Result<T>>,
   current: impl Fn() -> bool,
 ) -> io::Result<T> {
-  wait(async {
-    tokio::pin!(op);
-    loop {
-      still_current(&current)?;
-      if let Ok(answer) = tokio::time::timeout(Duration::from_millis(50), op.as_mut()).await {
-        still_current(&current)?;
-        return answer;
-      }
+  wait(run_while(op, current))
+}
+
+pub(crate) async fn run_while<T>(
+  op: impl Future<Output = io::Result<T>>,
+  mut current: impl FnMut() -> bool,
+) -> io::Result<T> {
+  tokio::pin!(op);
+  loop {
+    still_current(&mut current)?;
+    if let Ok(answer) = tokio::time::timeout(Duration::from_millis(50), op.as_mut()).await {
+      still_current(&mut current)?;
+      return answer;
     }
-  })
+  }
 }
 
 pub(crate) async fn network<T>(

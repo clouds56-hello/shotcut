@@ -157,6 +157,45 @@ async fn concurrent_reads_are_bounded_and_cancelled_reads_do_not_strand_slots() 
   Ok(())
 }
 
+#[test]
+fn cancelling_verification_drops_held_ranges_and_never_delivers_a_partial_batch() -> io::Result<()>
+{
+  let server = Server::start()?;
+  server.put("take", vec![1u8; 256]);
+  let drive = FileSystem::remote(Address::parse(&server.dav())?);
+  let (member, revision) = drive.stat_blocking("take")?;
+  let file = member.open_blocking(revision)?;
+  let stats = server.stats();
+  // Four outstanding reads cannot reach the barrier. A replay or a
+  // later batch would release all responses and fail the check.
+  stats.gather(5);
+  let cancel = file.visit_ranges_blocking_while(
+    (0..8).map(|n| (n * 32, 32)),
+    || stats.active.load(SeqCst) < 4,
+    |_, _| panic!("cancelled data must not reach the verifier"),
+  );
+  let held = stats.active.load(SeqCst);
+  let requests = stats.ranges.load(SeqCst);
+  stats.release();
+  assert_eq!(cancel.unwrap_err().kind(), io::ErrorKind::Interrupted);
+  assert_eq!((held, requests), (4, 4));
+  // Let a single response take more than one cancellation interval.
+  // Waiting must not restart that read.
+  stats.delay_ms.store(150, SeqCst);
+  let mut delivered = 0;
+  file.visit_ranges_blocking_while(
+    [(32, 16)],
+    || true,
+    |_, data| {
+      delivered += data.len();
+      Ok(())
+    },
+  )?;
+  assert_eq!(delivered, 16);
+  assert_eq!(stats.ranges.load(SeqCst), 5);
+  Ok(())
+}
+
 #[tokio::test]
 async fn ordered_ranges_overlap_network_waits_and_refuse_partial_verification() -> io::Result<()> {
   let server = Server::start()?;
