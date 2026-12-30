@@ -31,7 +31,7 @@ example, private endpoint and hidden window before asking the running instance t
 Match the saved receipt, working identity, clock and comparison after restart. Release
 the updater lock while supervising the new process.
 
-Treat SMB as a Windows source folder reached through an authenticated UNC path or mapped
+Treat Windows-managed SMB as a folder reached through an authenticated UNC path or mapped
 drive. Resolve it through the existing local folder mapping and identity checks. A project
 stores only a folder ID and relative member names. Never store credentials, automatically
 copy originals, scan unrelated shares or widen the agent's allowed roots. A disconnected
@@ -39,12 +39,13 @@ share must leave the cut open for inspection and allow explicit reconnection.
 An explicitly chosen named share can itself be the source folder. A local volume
 or Windows administrative drive share still requires selecting a subfolder. Show the
 share name locally and keep the host address out of the project and agent responses.
-The Windows folder panel also accepts an SMB address typed locally. Parse the
-same credential-free URI or UNC address as a host folder argument. Never resolve
+The Windows folder panel accepts a network address typed locally. Parse the
+same credential-free service URI or UNC address as a host folder argument. Never resolve
 keystrokes. Only explicit submission starts the background check. Keep the
 address out of the live protocol and saved workspace. Require the existing
-folder confirmation before remembering it. A hidden test can only check a
-loopback directory beneath its private fixture directory.
+folder confirmation before remembering it. A hidden test can check a
+loopback directory beneath its private fixture directory or the exact
+loopback WebDAV, S3, SFTP or signed SMB fixture granted by its launching process.
 Resolve the final Windows file name and identity from the same open handle for
 each frame. A share member can be replaced or redirected while a video reader
 is warm. Keep checking that the resolved target belongs to the granted directory.
@@ -84,8 +85,8 @@ identity checks. It adds no path-based project records.
 The editor must be able to browse a granted folder, import a selection, seek,
 play sound and pictures, read tables, prepare an optional preview and deliver
 from that same folder even when it has no OS path. A camera folder on WebDAV
-or a separately authenticated SMB session currently fails before the browser
-can list it. Staging the recording on disk would violate the source contract.
+or a separately authenticated SMB session must work without mounting
+the service. Staging the recording on disk would violate the source contract.
 
 Give each grant a read-only asynchronous interface for listing children,
 checking metadata and opening a validated member. An open file owns its
@@ -103,8 +104,11 @@ working copy, socket request, error sent to a client, or recovery record.
 The UI and direct agent share folder checking, generation checks and import
 transactions. Keep the existing portable folder ID, relative name and content
 identity across moves between providers. Reconnection invalidates earlier
-work. Reject traversal, links outside a grant, stale reads and replacement
-objects. Losing a source must not create it or publish an incomplete export.
+work. Apply the same identity checks when the two locations use
+different remote protocols. An explicit preview cannot stand in for
+missing members at either location. Reject traversal, links outside a
+grant, stale reads and replacement objects. Losing a source must not
+create it or publish an incomplete export.
 
 Bound read sizes, concurrent calls, waits and in-memory read-ahead. Keep
 network waits off the UI and audio device threads. Synchronous decoder
@@ -112,11 +116,88 @@ callbacks may wait on a decoder worker. Keep persistent preview storage
 explicit. The store, private settings and atomic export publication retain
 their local ownership and durability rules.
 
+The `review-storage` crate owns native and service grants. Keep a shared
+Tokio executor for decoder workers. Native offset reads can use the standard
+file API or the Windows Compio dispatcher. A provider request is limited to
+1 MiB. Cap active service operations at 16, directory operations at three
+and speculative reads at six. Give a directory request 30 seconds and a
+file request 15 seconds, including the time waiting for a slot. Keep at
+most four pages of compressed data per open remote recording, reading
+ahead by two pages after a sequential access. A decoder owns these pages
+until eviction or close. Abandon unused requests on eviction.
+
+Fetch up to four identity windows concurrently and process them in order.
+A full verification feeds both digests during one pass over the bytes.
+A warm decoder may start decoding while the grant checks the current
+name. Discard that picture on a failed check or a revision change and
+verify a replacement before presenting it. Each confirmed service login
+renews the affected folder's session in private settings, even when the
+address is unchanged. Other selections can still refer to their original
+grants. Keep absolute host paths and service addresses outside portable
+member names.
+
+Choose the shortest distinct suffix for local and service folder names
+in the library and media browser. Use at most three decoded directory
+components. Never use an authority as an extra parent. Fall back to
+the folder ID if the names still collide.
+
+Treat directory lengths as hints for browsing. Import, matching and
+delivery still require a fresh lookup and identity checks. Check for
+cancellation between verification ranges and between members. Pressing
+Escape dismisses a proposal immediately. Drop pending service probes and
+listings at the next cancellation check. Also check for cancellation
+while waiting for each batch of verification ranges. Keep polling the
+same requests during a slow response. Native calls may still have to
+return from the operating system. Once a user confirms a mapping, finish
+the transaction under the existing project and folder generation checks.
+
+During signed SMB playback, begin each lookup at the share root and
+enumerate each component again. Retain up to eight parent directory
+handles per connection. Reuse one only when its volume, file ID, length
+and timestamps match the fresh entry in its parent. An entry can confirm
+the current file with the same evidence. Reopen when an ID is absent or
+the entry differs. Never keep directory contents as proof of a live name.
+
+For a slow service, allow one additional name lookup for the next
+picture in the current playback queue. Start it only when the current
+lookup still blocks the worker four milliseconds after decoding. If the
+clock has skipped a picture, only the first remaining request from that
+same queue may adopt the check. Match the live grant, member and expected
+revision. Accept only work still in progress when that request reaches
+the recording. Discard a completed reply and look up the name again.
+An empty or replaced queue abandons the check. Abandon it too if either
+pane fails or the draw is cancelled. Never carry this optimization
+across a pause, a seek, a mapping change or a failed verification.
+Keep it out of export and ordinary inspection.
+
+An upcoming placement that depends on service video can start its cut
+preparation up to 2.8 seconds ahead. Local playback keeps its 0.9 second
+lead. Use the same single worker and the same limits of two readers and
+80 MiB of decoded samples. A cancelled plan can abandon verification
+between ranges and skip opening or priming superseded inputs.
+
+The Windows decoder hands an immutable sample to the compositor. Each
+frame owns its textures. One reusable upload buffer per compositor can
+carry either packed BGRA or both planes of an 8-bit NV12 picture. Return
+it to the pool only after the device has finished the copy. Preserve the
+recording's matrix and range, and only collect detailed transfer times
+during a measurement. On a Windows host with at least eight available
+logical processors, the render worker can share a large copy with at
+most three process-wide helpers. They fill disjoint ranges of the same
+mapped allocation. Join them before unmapping or submitting the frame.
+Keep small transfers and machines without the pool on the serial path.
+
 The frozen V1 tree at `bac5d15` verified sampled windows on seekable files
 and restored embedded copies into a draft folder. Keep V2's existing content
 sampling over seekable reads so the same recording matches after a move.
 Implement the grant, async readers and decoder bridge in V2. No extracted
-copy, V1 draft record or embedded resource store is needed.
+copy, V1 draft record or embedded resource store is needed. The V1
+browser remapped names in its selections and forms after relinking.
+For V2, the same folder ID and member names continue to identify
+the originals after a change of server. Only the host mapping changes.
+
+The V1 Metal implementation transfers LUTs to an Apple compositor.
+The Windows decoder uploads use V2's wgpu device and staging buffer.
 
 ## Picture inputs in shot order
 

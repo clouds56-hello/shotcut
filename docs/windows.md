@@ -127,9 +127,9 @@ preview exists. Only an explicit preview preparation writes a local video
 cache. Imported originals, including audio, remain at their original locations.
 Remote file sizes in the browser come from the latest listing when
 available. An import checks the selected members again. Cancelling a check
-abandons a pending service listing. Large verification jobs check for
-cancellation between ranges. An active read or Windows filesystem call
-can take time to return.
+abandons a pending service listing. Verification jobs also check
+for cancellation while awaiting remote reads. A call into the native
+Windows filesystem may still have to return before cancellation.
 
 An SFTP server can expose only the size and a coarse modification time.
 With such a server a same-size rewrite inside one timestamp interval can
@@ -240,6 +240,25 @@ can use three helpers in addition to the render worker. Smaller transfers
 and unaligned rows take the ordinary path. Check the number of split
 copies before comparing transfer times. The [loopback measurements](plan.md#reading-originals-through-services)
 include both reader and upload costs.
+
+### Measure playback with delayed lookups
+
+To compare queued lookups with the same service latency, run
+the private WebDAV measurement twice. The fixture keeps a generated video
+in memory and adds a delay to metadata and range responses. The switch is
+available only in a test viewer. Check the request count as well as the
+remaining wait and the number of submitted pictures.
+
+```powershell
+$measure = 'measure_sustained_playback_from_delayed_webdav'
+try {
+    $env:CLIP_REVIEW_TEST_SERIAL_LOOKUPS = '1'
+    cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- $measure --ignored --nocapture
+} finally {
+    Remove-Item Env:CLIP_REVIEW_TEST_SERIAL_LOOKUPS -ErrorAction SilentlyContinue
+}
+cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- $measure --ignored --nocapture
+```
 
 The [Rust storage report](storage-ecosystem.md) compares async readers, SMB
 clients and storage providers. It also describes how to repeat the comparison

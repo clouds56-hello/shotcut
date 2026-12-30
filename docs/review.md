@@ -329,6 +329,9 @@ A connected network row shows the service and the number of files linked
 to the working project. A new folder can show zero linked files and still
 contain media to import. If two folders share a name, search by the short
 parent path shown in the list, for example `Left Camera/DCIM/001`.
+Searching keeps the current picture on screen. Select the result in
+the library or **Linked** to inspect that card's original. The inspector
+shows its folder above the relative file name.
 
 New files and candidates come from the selected folder. Issues and Linked cover the entire project. A search can include the folder's local display name or its portable ID. If the drive is missing the existing file status remains visible.
 
@@ -339,6 +342,13 @@ New files and candidates come from the selected folder. Issues and Linked cover 
 To reconnect a drive, click the link beside the folder or use **Reconnect folder** on an offline original. Choose the directory with the same relative layout. Compare **Current** and **Proposed**, then check the number of matching originals. If several cards have the same name, their local labels include a distinguishing parent when possible. Search using that name and a relative path such as `Left/DCIM/001`. Review lists mismatches before changing anything. A missing subset can stay offline if at least one original matches and you choose **Connect matching files**. Unreadable, unverified or different files block the change. Disconnecting only forgets that local mapping. Every working file and saved revision of the project uses the new mapping, including a version currently visible in A.
 
 **Show source folder** on an offline picture or audio waveform brings the affected directory to the top. If A still uses files removed from B, **Only in A** shows how many extra originals the check covers. The matching files shared by both sides count once. Review checks both versions and flags a directory already in use by another card. Changing the comparison cancels an unconfirmed replacement. Reconnecting a card needed only by A leaves the file browser where it was. Choose **Retry originals** if the drive has returned to the same location.
+
+When recordings move between services, select the network icon on the
+existing folder row in Windows. Enter the new address at the level where
+the saved relative paths begin. For example, if a clip was stored as
+`DCIM/001.mp4`, select the directory containing `DCIM`. Review reads the
+new originals for verification. A prepared preview can survive a matching
+move, but cannot verify the move or replace a missing original in an export.
 
 Refresh to retry a restored file without rewriting its locator. Close a candidate comparison with B or Escape. A comparison ends if its source changes. Edits elsewhere keep it in place and apply to both pictures. A relink updates the working file only. Previous revisions keep their own paths and require the matching media to remain available there.
 

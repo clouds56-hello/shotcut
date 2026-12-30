@@ -16,6 +16,20 @@ requires a local copy to decode a movie fails this outcome.
    a video with sound, a still, a PNG sequence and a table. Exercise reopening
    the working copy and a headless process. Keep all addresses and credentials
    out of the edit and live protocol. Do not grant a root from socket input.
+   Give two independent loopback origins different accounts. Inspect only
+   the authentication method, region and presence of a session token.
+   Leave an anonymous request unsigned even with ambient AWS credentials.
+   Reject a redirect before contacting its destination. Connect to a
+   trusted SSH fixture and repeat with an empty private `known_hosts`.
+   Refuse the second login, explain the host key check and leave the
+   trust file empty. Import the same relative name from two service
+   folders named `DCIM`. Distinguish them in the folder list and both
+   searches by their short decoded parents. Do not use a server name as
+   a parent or change a stored locator. Give the two identically named
+   files different colors. Search in both the library and the linked
+   files list. A search must keep the current pane intact until a row is
+   selected. Click each result and check the source ID, monitor pixels,
+   parked sequence time and unchanged working bytes.
 2. Exercise concurrent independent offsets, short reads, EOF, cancellation,
    slow sources, disconnects, malformed listings and invalid names. Reject
    escapes and replacement while a reader is warm. An absent folder stays
@@ -23,19 +37,80 @@ requires a local copy to decode a movie fails this outcome.
    A high-latency service should verify a large original with up to four
    ranges in flight. Feed the digest in the original sampling order and
    compare the sample and the full result against a native file.
+   Browse a hundred new files with two directory listings and no per-file
+   downloads. Replace or remove a listed name before selection. A stale
+   size hint must never authorize an import. Cancel a full verification
+   midway and check that no later batches or project changes follow.
+   Cancel a service probe or directory listing while its response is
+   withheld. Expect prompt cancellation and an immediate retry without
+   waiting for a timeout. Cancellation must not mark the folder offline.
+   Repeat with four verification reads waiting for data. A cancelled
+   verification releases their slots without accepting partial bytes.
+   A single slow response must not produce duplicate requests.
 3. Seek across cuts, compare pixels and sound measurements, apply a LUT,
    prepare an explicit preview and export. Lose the original and refuse a
    same-name substitute or a cached proxy for delivery. Restore the right
    original under a new mapping, preserve the working bytes and token and
    retry. Confirm the same service address after an account change. Expect a
-   new folder generation, reject requests using the prior generation and
-   keep the working token. Late work from a previous mapping must not appear
-   in the monitor.
+   new folder generation from either the reconnect icon or a repeated
+   address in Network folder. Keep the same folder ID, reject requests
+   using the prior generation and keep the working token. Late work from
+   a previous mapping must not appear in the monitor. Keep other accounts
+   and their readers usable when a different folder is added, disconnected
+   or granted again. Disconnect a card used only in the historical pane.
+   Keep a repair link for that pane even when the project directory has a
+   file of the same name. After reconnecting, restore its original pixels
+   without moving either clock or touching the working documents.
+   Remove the entire source from a service while its explicit preview
+   still exists. Try to reconnect the same folder ID to a different
+   protocol on a separate server. Reject one wrong still without
+   changing the mapping. Restore the matching still, accept the move
+   and confirm new range reads, matching graded pixels and local audio
+   measurements. The preview and project documents must stay intact.
+   Take the second server offline and repeat the recovery on disk.
+   With a warm SMB cursor, replace an ancestor directory and then its
+   same-length file. Each lookup must reflect the new object, reject an
+   intervening link or disappearance, and recover after restoration.
 4. Compare native Windows playback and seeking with positioned reads. Measure
    stalls, submissions, peak memory and local writes using isolated fixtures.
    Check the native viewer in a hidden private session, then verify the
    installed build and running viewer separately. Distinguish loopback
-   evidence from testing on a separate NAS.
+   evidence from testing on a separate NAS. Separate authentication, name
+   lookup and sequential throughput. Count prepared readers as well as
+   skipped grid slots. A service may need more lead time for a cut, with
+   the same limits on retained frames, workers and late handoffs.
+5. When a service is still resolving a name after decoding, investigate
+   overlapping the next queued frame's lookup with this wait. Allow at
+   most one additional lookup for a picture already in the queue.
+   If the playhead moves ahead, let the next surviving picture in the
+   same queue adopt the unfinished check. A newly scheduled picture,
+   a different generation or a paused view must start fresh.
+   Hold the current response until two independent checks arrive on
+   a generated service. Verify one request per frame when both match.
+   Repeat with a replacement during the first request and abandon
+   the second. Hold a pending request and change the original after
+   the next draw adopts the request. Verify the new revision without
+   making a duplicate request. Reject any completed answer from an
+   earlier frame. Change a grant at the same address and stop playback.
+   Neither a late frame nor a saved lookup can authorize a different request.
+   Compare the wait and the submission count under the same slow service.
+   Generate the 4K video in a temporary directory. Move its bytes to a
+   WebDAV test server and remove the local directory before granting it.
+   Add 18 ms to metadata requests and 6 ms to range reads. Count both
+   kinds of requests with and without an early lookup. Reject any
+   unbounded range, hidden copy or change to the working documents.
+   Compare an immediate start against waiting for a stall. A prompt reply
+   must neither incur a timer delay nor trigger an additional request.
+6. If file lookups finish while a video texture is still being prepared,
+   distinguish allocation, copying and submission from the decode time.
+   Check 4K frames with and without a color matrix. Compare a tightly
+   packed BGRA image and the two planes of a tagged recording. Verify
+   the old and new pixels after reusing an upload allocation, including
+   unaligned widths, different frame sizes and held pictures. Keep the
+   same preview resolution, color interpretation and local disk use.
+   Read back an upload whose row count is not divisible by four and
+   compare every byte. Compare a single copy with four disjoint copies
+   under sustained playback. Cap the transfer workers across devices.
 
 ## Review and finish material on a Windows host
 
@@ -232,6 +307,126 @@ executables, the Start menu target and the running process. These checks
 used a generated project and Windows authentication on an existing loopback
 share. They did not exercise an external NAS, the effect of a physical
 network outage, or playback through a physical audio device.
+
+### Reading originals through services
+
+A separate loopback run exercised signed SMB and SFTP on a generated
+32 MiB file. The standalone reader requested 256 KiB at a time for
+playback. The last column adds a fresh name check before each request.
+The test used an authenticated Samba server and an isolated SSH server
+on the same host. Their caches and latency differ from a NAS.
+
+| Connection | Login and probe, ms | Name check p50 / p95, ms | Verification, MiB/s | Playback, MiB/s | With lookup, MiB/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Signed SMB | 29 | 7.72 / 11.76 | 478 | 449 | 51 |
+| SFTP | 203 | 8.01 / 10.96 | 35 | 34 | 21 |
+
+During tuning, the same 64-second cut ran on the Windows host with a
+1280 × 720 monitor. The network cases include color and filters. An
+earlier build used a 0.9 second lead for every source. The next build
+also checked SMB names against fresh parent entries and allowed 2.8
+seconds for placements using service video. A prepared reader can still
+finish on a later grid sample. The late column counts those handoffs.
+Cut intervals measure the gap between consecutive GPUI submissions
+spanning a cut.
+
+| Run | Submitted out of 3,840 | Prepared out of 15 | Late | Cut p50 / p95, ms | Peak commitment, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Signed SMB, earlier | 2,130 | 15 | 6 | 38 / 62 | 810 |
+| SFTP, earlier | 1,624 | 1 | 0 | 889 / 1,566 | 744 |
+| Local control | 3,007 | 15 | 5 | 29 / 34 | 792 |
+| Windows SMB | 2,755 | 15 | 1 | 28 / 35 | 791 |
+| Signed SMB | 2,809 | 15 | 4 | 28 / 34 | 811 |
+| SFTP | 2,351 | 15 | 9 | 34 / 41 | 782 |
+
+The control itself fell below the earlier Windows baseline. Host load
+varied across runs. Use these observations to reproduce the problem,
+and repeat measurements on the target machine before choosing an I/O
+strategy. Every completed run checked the final sample, returned to the
+same pixels after a burst of 55 jumps and compared two delayed cut
+pictures with fresh reads. The original working documents stayed intact.
+
+### Windows video transfers during playback
+
+The monitor trace separated copying into mapped GPU memory from opening
+a recording, waiting for a service and submitting the texture. With one
+copy per 4K BGRA picture, the Windows worker spent a median 13.10 ms
+copying local recordings and 13.16 ms copying signed SMB recordings.
+The remaining wait for the SMB name check was 0.01 ms at the 95th
+percentile. Reusing almost every allocation still left 3,122 and
+2,949 submissions respectively. A separate short transfer test missed
+the size of this cost during continuous playback.
+
+In the integrated editor, a comparison on the same host gave the following
+copy times. The [transfer test](../crates/render/tests/transfer.rs) and
+the [playback trace](../crates/app/tests/native/trace/performance.rs)
+measure different workloads. Use the latter to judge playback.
+
+| Transfer strategy | Samples | Copy p50, ms | Copy p95, ms |
+| --- | ---: | ---: | ---: |
+| One contiguous copy | 320 | 10.80 | 14.23 |
+| Sequential 256 KiB chunks | 288 | 9.96 | 11.33 |
+| Two concurrent spans | 288 | 6.65 | 8.43 |
+| Four concurrent spans | 288 | 4.71 | 6.40 |
+
+The editor now uses the render worker and up to three shared helpers
+for large aligned transfers on Windows. The decoder supplies the same
+pixels and a single allocation holds all four ranges. At 4K the tagged
+NV12 path sends both planes in one submission and stays below the 16 MiB
+threshold for parallel copies.
+
+The first four runs with the shared workers used the same generated edit
+and monitor. The wait for a service is the part left after decoding a
+warm recording. The local and Windows SMB rows use synchronous native
+handles on media workers. Their costs are included in the worker column.
+
+| Source | Submitted out of 3,840 | Late cuts | Worker p50 / p95, ms | Copy p50 / p95, ms | Remaining service wait p50 / p95, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local | 3,840 | 0 | 11.14 / 13.50 | 4.16 / 5.00 | — |
+| Windows SMB | 3,840 | 0 | 12.67 / 15.24 | 4.12 / 4.90 | — |
+| Signed SMB | 3,836 | 0 | 12.68 / 15.66 | 4.40 / 5.38 | 0.01 / 2.29 |
+| SFTP | 2,975 | 2 | 19.32 / 36.75 | 1.48 / 1.96 | 10.33 / 23.96 |
+
+All four runs adopted 15 of 15 prepared readers. Peak process
+commitment ranged from 785 to 836 MiB. The slower SFTP playback
+left more time between copies and spent more time checking names.
+The SFTP server was a local test process behind the Windows host's
+loopback interface. These numbers reflect the whole configuration.
+
+### Checking names during a slow read
+
+The [hidden Windows measurement](windows.md#measure-playback-with-delayed-lookups)
+can run with early requests disabled. Both configurations start each
+ordinary service lookup before decoding. In the queued configuration,
+a lookup still blocking four milliseconds after decoding can start one
+more lookup for the next scheduled picture. The following development
+runs used the same cut. To make the delay reproducible, the WebDAV
+fixture added 18 ms to each metadata reply and 6 ms to each range.
+The other two servers used their actual loopback response times.
+
+| Service | Early lookup | Submitted out of 3,840 | Wait p50 / p95, ms | Cut p50 / p95, ms | Late cuts |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Delayed WebDAV | Off | 2,660 | 15.37 / 16.55 | 33.44 / 40.51 | 6 |
+| Delayed WebDAV | On | 3,435 | 7.35 / 13.92 | 28.86 / 38.02 | 2 |
+| Signed SMB | Off | 3,840 | 0.01 / 2.21 | 16.25 / 18.48 | 0 |
+| Signed SMB | On | 3,840 | 0.01 / 2.22 | 17.67 / 18.69 | 0 |
+| SFTP | Off | 2,881 | 7.82 / 21.84 | 26.94 / 34.37 | 4 |
+| SFTP | On | 3,231 | 5.66 / 18.41 | 21.66 / 34.78 | 1 |
+
+WebDAV received 2,807 metadata requests and 1,769 ranges with early
+requests disabled. Checking only the immediately adjacent picture
+lost the benefit whenever the clock skipped it. In one such run
+the server handled 3,966 metadata requests for 3,318 submissions.
+Allowing a surviving entry in the same queue to take the outstanding
+request reduced that count to 3,594, with 1,771 ranges. The worker
+consumed 1,960 of 1,972 early requests for WebDAV and 1,887 of 1,906
+for SFTP. No painted SMB picture triggered an early request.
+
+Every run received all 15 prepared readers. These are GPUI submissions
+on an active development host. The measurements do not count physical
+display refreshes or predict speed on a different network. The longer
+tail for SFTP and the skipped slots on both slower services remain
+visible in the trace.
 
 ### First working cut
 
