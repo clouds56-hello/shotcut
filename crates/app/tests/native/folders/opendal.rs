@@ -3,9 +3,12 @@
 use super::*;
 use crate::storage_fixture as storage;
 
-fn sample() -> Result<Vec<u8>> {
+const ORANGE: [u8; 3] = [243, 110, 9];
+const BLUE: [u8; 3] = [26, 80, 215];
+
+fn sample(color: [u8; 3]) -> Result<Vec<u8>> {
   let mut image = std::io::Cursor::new(Vec::new());
-  image::RgbImage::from_pixel(192, 96, image::Rgb([243u8, 110, 9]))
+  image::RgbImage::from_pixel(192, 96, image::Rgb(color))
     .write_to(&mut image, image::ImageFormat::Png)?;
   Ok(image.into_inner())
 }
@@ -13,7 +16,7 @@ fn sample() -> Result<Vec<u8>> {
 #[test]
 fn connect_and_reopen_a_service_folder_without_exposing_its_address() -> Result<()> {
   let server = storage::Server::start()?;
-  server.put("雪 A/scene.png", sample()?);
+  server.put("雪 A/scene.png", sample(ORANGE)?);
   for uri in [server.dav(), server.s3()] {
     workflow(&uri, Some(server.stats()))?;
   }
@@ -31,7 +34,7 @@ fn enter_and_reopen_an_authenticated_service_folder() -> Result<()> {
   let segment = folder.path().file_name().unwrap().to_str().unwrap();
   let uri = format!("{}/{segment}", address.as_str());
   fs::create_dir(folder.path().join("雪 A"))?;
-  fs::write(folder.path().join("雪 A/scene.png"), sample()?)?;
+  fs::write(folder.path().join("雪 A/scene.png"), sample(ORANGE)?)?;
   workflow(&uri, None)
 }
 
@@ -56,11 +59,11 @@ fn search_different_service_cards_by_their_decoded_parent_directory() -> Result<
   let mut state = invoke(&host, json!({"op":"folders"}))?;
   let token = state["token"].clone();
   let mut items = vec![];
-  for (id, side, uri) in [
-    ("card-a", "Left", server.dav()),
-    ("card-b", "Right", server.s3()),
+  for (id, side, uri, color) in [
+    ("card-a", "Left", server.dav(), ORANGE),
+    ("card-b", "Right", server.s3(), BLUE),
   ] {
-    server.put(&format!("{side} Camera/DCIM/001.png"), sample()?);
+    server.put(&format!("{side} Camera/DCIM/001.png"), sample(color)?);
     host.source_folder = Some(format!("{uri}/{side}%20Camera/DCIM").into());
     state = invoke(
       &host,
@@ -82,10 +85,32 @@ fn search_different_service_cards_by_their_decoded_parent_directory() -> Result<
     app.send(json!({"op":"key_test","key":"cmd-f"}))?;
     app.send(json!({"op":"text_test","text":query}))
   };
-  app.send(json!({"op":"select_source","id":"card-a"}))?;
+  app.send(seek(3, 1))?;
+  app.send(json!({"op":"select_source","id":"card-b"}))?;
+  let parked = app.ready()?;
+  let inspect = |shot: &str, id: &str, color: [u8; 3]| -> Result<()> {
+    let picture = app.capture(shot)?;
+    let view = app.view()?;
+    assert_eq!(view["source"], id);
+    assert_eq!(view["sequence_at"], parked["sequence_at"]);
+    assert_eq!(view["token"], parked["token"]);
+    let matched = picture
+      .pixels()
+      .filter(|p| {
+        p.0
+          .iter()
+          .zip(color)
+          .all(|(v, expected)| v.abs_diff(expected) <= 5)
+      })
+      .count();
+    ensure!(matched > 35_000, "Wrong original in the monitor for {shot}");
+    Ok(())
+  };
   search("left camera/dcim/001")?;
   assert_eq!(app.view()?["library_size"], 1);
-  app.capture("library")?;
+  inspect("library", "card-b", BLUE)?;
+  app.press_control("source-row-card-a")?;
+  inspect("left", "card-a", ORANGE)?;
   app.send(json!({"op":"key_test","key":"escape"}))?;
   app.send(json!({"op":"folder_panel","open":true}))?;
   let folders = app.wait(|v| v["media_files"]["checked"] == true)?;
@@ -96,7 +121,9 @@ fn search_different_service_cards_by_their_decoded_parent_directory() -> Result<
   app.press_control("file-scope-2")?;
   search("right camera/dcim/001")?;
   assert_eq!(app.view()?["media_files"]["matches"], 1);
-  app.capture("linked")?;
+  inspect("linked", "card-a", ORANGE)?;
+  app.press_control("media-row-0")?;
+  inspect("right", "card-b", BLUE)?;
   ensure!(documents(&project)? == before);
   app.quit()
 }
