@@ -131,14 +131,13 @@ impl MediaRoot {
     matches!((self.directory(),other.directory()), (Ok(a),Ok(b)) if a.same_mapping(b))
   }
 
-  fn directory(&self) -> Result<&FileSystem> {
+  fn directory(&self) -> std::io::Result<&FileSystem> {
     match &self.selected {
       Some(id) => self.folders.get(id).ok_or_else(|| {
         std::io::Error::new(
           std::io::ErrorKind::NotFound,
           format!("folder '{id}' is disconnected"),
         )
-        .into()
       }),
       None => Ok(&self.drive),
     }
@@ -177,7 +176,10 @@ impl MediaRoot {
 
   pub(crate) fn resolve_stamped(&self, path: &str) -> Result<(Member, Stamp)> {
     review_storage::member_name(path)?;
-    self.member_result(path, self.directory()?.stat_blocking(path))
+    self.member_result(
+      path,
+      self.directory().and_then(|drive| drive.stat_blocking(path)),
+    )
   }
 
   pub(super) fn start_remote_stat(
@@ -185,7 +187,12 @@ impl MediaRoot {
     path: &str,
     expected: Stamp,
   ) -> Result<Option<(Member, review_storage::PendingStat)>> {
-    self.member_result(path, self.directory()?.start_remote_stat(path, expected))
+    self.member_result(
+      path,
+      self
+        .directory()
+        .and_then(|drive| drive.start_remote_stat(path, expected)),
+    )
   }
 
   pub(super) fn finish_stat(
@@ -273,6 +280,40 @@ impl MediaRoot {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_disconnected_grant_keeps_its_repair_route_even_if_the_primary_has_that_name() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let name = "001.png";
+    std::fs::write(dir.path().join(name), b"another card")?;
+    let root = MediaRoot::new(dir.path())?;
+    let (_, stamp) = root.resolve_stamped(name)?;
+    let folder: Id = "camera".parse().unwrap();
+    let removed = root.select(Some(&folder));
+    let repair = MissingOriginal {
+      folder,
+      path: name.into(),
+    };
+    for error in [
+      removed.resolve_stamped(name).err().unwrap(),
+      removed.start_remote_stat(name, stamp).err().unwrap(),
+    ] {
+      assert_eq!(error.downcast_ref::<MissingOriginal>(), Some(&repair));
+      assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::NotFound
+      );
+    }
+    for invalid in [removed.resolve("../001.png"), root.resolve("missing.png")] {
+      assert!(
+        invalid
+          .unwrap_err()
+          .downcast_ref::<MissingOriginal>()
+          .is_none()
+      );
+    }
+    Ok(())
+  }
 
   #[test]
   fn rebuild_only_changed_grants_without_contacting_offline_accounts() -> Result<()> {
