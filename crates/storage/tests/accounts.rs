@@ -60,6 +60,7 @@ fn service_logins_are_scoped_and_never_follow_redirects() -> io::Result<()> {
   let status = Command::new(std::env::current_exe()?)
     .args([
       "--exact",
+      "--nocapture",
       "service_logins_are_scoped_and_never_follow_redirects",
     ])
     .env(FIXTURE, serde_json::to_string(&uris)?)
@@ -70,6 +71,7 @@ fn service_logins_are_scoped_and_never_follow_redirects() -> io::Result<()> {
     .env("AWS_ACCESS_KEY_ID", "ambient-fixture")
     .env("AWS_SECRET_ACCESS_KEY", "ambient-fixture")
     .env("AWS_SESSION_TOKEN", "ambient-fixture")
+    .stdout(std::process::Stdio::null())
     .status()?;
   assert!(status.success());
   for (server, expected) in [

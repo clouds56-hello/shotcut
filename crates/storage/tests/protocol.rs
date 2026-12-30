@@ -10,6 +10,15 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     Address::parse(&std::env::var("CLIP_REVIEW_TEST_SHARE").expect("Set a loopback fixture"))?;
   assert!(addr.is_loopback() && matches!(addr.service(), Service::Smb | Service::Sftp));
   let smb = addr.service() == Service::Smb;
+  const EMPTY_HOSTS: &str = "CLIP_REVIEW_TEST_UNTRUSTED_SFTP";
+  if std::env::var_os(EMPTY_HOSTS).is_some() {
+    assert!(!smb);
+    let error = FileSystem::remote(addr).check_blocking().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("known_hosts"));
+    assert!(!error.to_string().contains("127.0.0.1"));
+    return Ok(());
+  }
   let source = tempfile::Builder::new().prefix("generated-").tempdir_in(
     std::env::var_os("CLIP_REVIEW_TEST_SOURCE").expect("Set the local side of the fixture"),
   )?;
@@ -114,6 +123,26 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     std::fs::rename(&current, path.join("second"))?;
     std::fs::rename(&saved, &current)?;
     refresh(true)?;
+  } else {
+    // Use a child process so no parallel test can observe another HOME.
+    let home = tempfile::tempdir()?;
+    std::fs::create_dir(home.path().join(".ssh"))?;
+    let known = home.path().join(".ssh/known_hosts");
+    std::fs::write(&known, [])?;
+    let status = std::process::Command::new(std::env::current_exe()?)
+      .args([
+        "--ignored",
+        "--exact",
+        "--nocapture",
+        "seek_concurrently_over_an_authenticated_folder",
+      ])
+      .env(EMPTY_HOSTS, "1")
+      .env("HOME", home.path())
+      .env("USERPROFILE", home.path())
+      .stdout(std::process::Stdio::null())
+      .status()?;
+    assert!(status.success(), "unknown SSH hosts must fail closed");
+    assert!(std::fs::read(known)?.is_empty());
   }
   Ok(())
 }

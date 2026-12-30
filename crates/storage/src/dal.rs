@@ -17,6 +17,11 @@ fn error(err: opendal::Error) -> io::Error {
   match err.kind() {
     ErrorKind::NotFound => missing(),
     ErrorKind::IsADirectory | ErrorKind::NotADirectory => invalid("Unexpected remote file type"),
+    // Translate only the provider's local classification. OpenDAL context
+    // can contain a private host name or path and must stay off the socket.
+    ErrorKind::PermissionDenied if err.message().starts_with("host key verification failed") => {
+      denied("Cannot verify the SSH host key. Check the server identity and OpenSSH known_hosts.")
+    }
     ErrorKind::PermissionDenied => {
       denied("Access denied. Check the account and folder permissions")
     }
