@@ -56,6 +56,10 @@ fn workflow(
   server: Option<&storage::Server>,
 ) -> Result<()> {
   let portable = provider.is_some();
+  let from_s3 = provider
+    .as_deref()
+    .and_then(Path::to_str)
+    .is_some_and(|uri| uri.starts_with("s3+http://"));
   let original = card.join("Camera A");
   let nested = original.join("雪 景");
   fs::create_dir_all(&nested)?;
@@ -236,6 +240,8 @@ fn workflow(
       "localhost",
       "Camera A",
       "smb://",
+      "smb-rs://",
+      "sftp://",
       "127.0.0.1",
       "webdav://",
       "s3+http://",
@@ -337,12 +343,60 @@ fn workflow(
   rejected(&s, frame.clone())?;
   assert!(!home.join("after.png").exists());
   assert_eq!(stored()?, bytes);
+  let generation = if portable {
+    // Restore directly on a different service. Neither the old account
+    // nor the user's optional preview can validate the new location.
+    use std::sync::atomic::Ordering::SeqCst;
+    let replacement = storage::Server::start()?;
+    for (name, data) in paths.iter().zip(&before) {
+      replacement.put(name, data.clone());
+    }
+    let uri = if from_s3 {
+      replacement.dav()
+    } else {
+      replacement.s3()
+    };
+    s.source_folder = Some(uri.into());
+    let request = connect(&saved["token"], &live["generation"]);
+    replacement.put(paths[3], before[2].clone());
+    rejected(&s, request.clone())?;
+    assert_eq!(
+      run(&s, json!({"op":"folders"}))?["generation"],
+      live["generation"]
+    );
+    assert!(frozen == docs()?);
+
+    replacement.put(paths[3], before[3].clone());
+    let moved = run(&s, request.clone())?;
+    assert_ne!(moved["generation"], live["generation"]);
+    assert!(!moved.to_string().contains("127.0.0.1"));
+    rejected(&s, request)?;
+    s.source_folder = None;
+    assert_eq!(run(&s, scan.clone())?, json!(paths));
+    let stats = replacement.stats();
+    let prior = stats.ranges.load(SeqCst);
+    s.output = Some(home.join("moved.png"));
+    run(&s, frame.clone())?;
+    assert!(stats.ranges.load(SeqCst) > prior);
+    assert!(
+      image::open(home.join("before.png"))?.to_rgb8()
+        == image::open(home.join("moved.png"))?.to_rgb8()
+    );
+    assert!(run(&s, levels.clone())? == measured);
+    assert_eq!(stats.unexpected.load(SeqCst), 0);
+    assert_eq!(stored()?, bytes);
+    assert!(frozen == docs()?);
+    s.output = Some(home.join("after.png"));
+    moved["generation"].clone()
+  } else {
+    live["generation"].clone()
+  };
   s.source_folder = Some(if portable {
     relocated.clone()
   } else {
     loopback(&relocated, false)?
   });
-  let reconnect = connect(&saved["token"], &live["generation"]);
+  let reconnect = connect(&saved["token"], &generation);
   put(&relocated.join(paths[3]), 5)?;
   rejected(&s, reconnect.clone())?;
   fs::write(relocated.join(paths[3]), &before[3])?;
