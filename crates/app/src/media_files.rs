@@ -236,7 +236,7 @@ impl MediaFiles {
     let folder = session
       .media_root
       .as_deref()
-      .and_then(Path::file_name)
+      .and_then(review_media::folder_name)
       .unwrap_or_default()
       .to_string_lossy()
       .into_owned();
@@ -370,7 +370,7 @@ impl MediaFiles {
     self.selected.retain(|(folder, _)| {
       folder
         .as_ref()
-        .is_none_or(|id| previous.directory(id) == updated.directory(id))
+        .is_none_or(|id| previous.same_mapping(updated, id))
     });
     self.invalidate();
     self.refreshed_selection();

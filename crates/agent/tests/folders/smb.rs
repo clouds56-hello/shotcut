@@ -139,6 +139,24 @@ fn workflow(
   assert_eq!(check["generation"], json!(Uuid::nil()));
   assert!(!check.to_string().contains("127.0.0.1"));
   let live = run(&s, connect(&token["token"], &json!(Uuid::nil())))?;
+  let live = if portable {
+    // A confirmed service login can select a new account on the same URI.
+    // Stale selections must not carry into that new session.
+    let request = connect(&token["token"], &live["generation"]);
+    let renewed = run(&s, request.clone())?;
+    assert_ne!(renewed["generation"], live["generation"]);
+    rejected(&s, request)?;
+    rejected(
+      &s,
+      json!({
+        "op":"import","token":token["token"],"folder_generation":live["generation"],
+        "items":[{"id":"obsolete","name":"Still","folder":"rushes","path":paths[3]}]
+      }),
+    )?;
+    renewed
+  } else {
+    live
+  };
   assert_eq!(
     run(&s, json!({"op":"folders"}))?["folders"][0]["network"],
     true

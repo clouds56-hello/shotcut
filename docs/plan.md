@@ -24,7 +24,10 @@ requires a local copy to decode a movie fails this outcome.
    prepare an explicit preview and export. Lose the original and refuse a
    same-name substitute or a cached proxy for delivery. Restore the right
    original under a new mapping, preserve the working bytes and token and
-   retry. Late work from a previous mapping must not appear in the monitor.
+   retry. Confirm the same service address after an account change. Expect a
+   new folder generation, reject requests using the prior generation and
+   keep the working token. Late work from a previous mapping must not appear
+   in the monitor.
 4. Compare native Windows playback and seeking with positioned reads. Measure
    stalls, submissions, peak memory and local writes using isolated fixtures.
    Check the native viewer in a hidden private session, then verify the

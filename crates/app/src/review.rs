@@ -769,7 +769,7 @@ impl Review {
             return None;
           };
           let folder = media.folder.as_ref()?;
-          (previous.directory(folder) != next.directory(folder)).then(|| id.clone())
+          (!previous.same_mapping(&next, folder)).then(|| id.clone())
         })
         .collect::<Vec<_>>()
     };

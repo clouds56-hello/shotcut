@@ -47,6 +47,10 @@ pub struct Folders {
   project: Uuid,
   pub generation: Uuid,
   paths: BTreeMap<Id, PathBuf>,
+  // A service may reconnect to the same address using a different account.
+  // Remember which grant changed even if a viewer missed an update.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  sessions: BTreeMap<Id, Uuid>,
 }
 
 mod checks;
@@ -69,6 +73,7 @@ impl FolderStore {
           project: self.project,
           generation: Uuid::nil(),
           paths: BTreeMap::new(),
+          sessions: BTreeMap::new(),
         });
       }
       Err(e) => return Err(e.into()),
@@ -88,6 +93,7 @@ impl FolderStore {
     let saved: Folders = serde_json::from_slice(&fs::read(&path)?)?;
     ensure!(
       saved.project == self.project
+        && saved.sessions.keys().all(|id| saved.paths.contains_key(id))
         && saved
           .paths
           .values()
@@ -160,19 +166,26 @@ impl FolderStore {
       saved.generation == expected,
       "folder locations changed. Check the folder again"
     );
+    let generation = Uuid::new_v4();
     if let Some(path) = path {
       ensure!(
         saved.paths.iter().all(|(k, p)| k == id || *p != path),
         "already connected under a different folder ID"
       );
-      if saved.paths.get(id) == Some(&path) {
-        return Ok(saved);
+      if review_media::RemoteAddress::from_host(&path)?.is_some() {
+        saved.sessions.insert(id.clone(), generation);
+      } else {
+        if saved.paths.get(id) == Some(&path) {
+          return Ok(saved);
+        }
+        saved.sessions.remove(id);
       }
       saved.paths.insert(id.clone(), path);
     } else {
       ensure!(saved.paths.remove(id).is_some(), "folder is not connected");
+      saved.sessions.remove(id);
     }
-    saved.generation = Uuid::new_v4();
+    saved.generation = generation;
     let mut temp = tempfile::NamedTempFile::new_in(&self.dir)?;
     serde_json::to_writer(&mut temp, &saved)?;
     ensure!(
@@ -190,6 +203,9 @@ impl FolderStore {
 impl Folders {
   pub fn directory(&self, id: &Id) -> Option<&Path> {
     self.paths.get(id).map(PathBuf::as_path)
+  }
+  pub fn same_mapping(&self, next: &Self, id: &Id) -> bool {
+    self.directory(id) == next.directory(id) && self.sessions.get(id) == next.sessions.get(id)
   }
   pub fn bind(&self, root: MediaRoot) -> MediaRoot {
     root.with_folders(self.paths.clone())
