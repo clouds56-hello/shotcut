@@ -193,7 +193,14 @@ impl Review {
           format!("Working  {}  ·  Only in A  {}", r.files, r.reference_only)
         }
         Some(r) if !connected => format!("Disconnected  ·  {}", count_label(r.files, "file")),
-        Some(r) if r.network => format!("Network  ·  {}", count_label(r.files, "file")),
+        Some(r) if r.network => {
+          let service = state
+            .locations
+            .directory(&r.id)
+            .and_then(|path| review_media::RemoteAddress::from_host(path).ok().flatten())
+            .map_or("SMB", |address| address.service().name());
+          format!("{service}  ·  {} linked", r.files)
+        }
         Some(r) => count_label(r.files, "file"),
         None => "Project folder".to_owned(),
       };
@@ -366,11 +373,15 @@ impl Review {
     let known = self.folders.locations.directory(&check.folder);
     let collision = known.is_some_and(|dir| !check.current_location && leaf(dir) == next);
     let title = |path: &std::path::Path| {
-      if collision && let Some(parent) = path.parent().and_then(review_media::folder_name) {
-        format!("{}/{}", parent.to_string_lossy(), leaf(path))
-      } else {
-        leaf(path)
+      if collision {
+        if let Ok(Some(address)) = review_media::RemoteAddress::from_host(path) {
+          return address.label_suffix(2).to_owned();
+        }
+        if let Some(parent) = path.parent().and_then(review_media::folder_name) {
+          return format!("{}/{}", parent.to_string_lossy(), leaf(path));
+        }
       }
+      leaf(path)
     };
     let current = if collision {
       title(known.unwrap())

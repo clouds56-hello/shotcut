@@ -218,12 +218,24 @@ impl Address {
     self.loopback
   }
   pub fn label(&self) -> &str {
-    self
-      .prefix
-      .rsplit('/')
-      .find(|s| !s.is_empty())
-      .or_else(|| (!self.container.is_empty()).then_some(self.container.as_str()))
-      .unwrap_or_else(|| self.service.name())
+    self.label_suffix(1)
+  }
+
+  /// Use only directories inside the service. A short path must never
+  /// reveal the server or credential scope to disambiguate its name.
+  pub fn label_suffix(&self, count: usize) -> &str {
+    if !self.prefix.is_empty() {
+      let start = self
+        .prefix
+        .rmatch_indices('/')
+        .nth(count.saturating_sub(1))
+        .map_or(0, |(index, _)| index + 1);
+      &self.prefix[start..]
+    } else if self.container.is_empty() {
+      self.service.name()
+    } else {
+      &self.container
+    }
   }
 
   pub(crate) fn key(&self, member: &str) -> io::Result<String> {

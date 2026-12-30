@@ -36,14 +36,83 @@ fn enter_and_reopen_an_authenticated_service_folder() -> Result<()> {
   workflow(&uri, None)
 }
 
+#[test]
+fn search_different_service_cards_by_their_decoded_parent_directory() -> Result<()> {
+  let server = storage::Server::start()?;
+  let temp = tempfile::tempdir()?;
+  let dir = fixture_path(&temp)?;
+  let out = capture_directory("service-cards")?;
+  let project = dir.join("sample");
+  review_demo::create(&project)?;
+  let mut host = review_agent::Session {
+    working: Some(project.join("take.changes")),
+    project: Some(project.join("first-light.review")),
+    media_root: Some(project.clone()),
+    locations: Some(dir.join("locations")),
+    ..Default::default()
+  };
+  let invoke = |session: &review_agent::Session, request: Value| -> Result<Value> {
+    Ok(session.execute(serde_json::from_value(request)?)?)
+  };
+  let mut state = invoke(&host, json!({"op":"folders"}))?;
+  let token = state["token"].clone();
+  let mut items = vec![];
+  for (id, side, uri) in [
+    ("card-a", "Left", server.dav()),
+    ("card-b", "Right", server.s3()),
+  ] {
+    server.put(&format!("{side} Camera/DCIM/001.png"), sample()?);
+    host.source_folder = Some(format!("{uri}/{side}%20Camera/DCIM").into());
+    state = invoke(
+      &host,
+      json!({
+        "op":"connect_folder","token":token,"folder":id,"generation":state["generation"]
+      }),
+    )?;
+    items.push(json!({"id":id,"folder":id,"name":"Picture","path":"001.png"}));
+  }
+  invoke(
+    &host,
+    json!({
+      "op":"import","token":token,"folder_generation":state["generation"],"items":items
+    }),
+  )?;
+  let before = documents(&project)?;
+  let app = Hidden::open(&dir, &project, 1030, 720, &out)?;
+  let search = |query: &str| -> Result<Value> {
+    app.send(json!({"op":"key_test","key":"cmd-f"}))?;
+    app.send(json!({"op":"text_test","text":query}))
+  };
+  app.send(json!({"op":"select_source","id":"card-a"}))?;
+  search("left camera/dcim/001")?;
+  assert_eq!(app.view()?["library_size"], 1);
+  app.capture("library")?;
+  app.send(json!({"op":"key_test","key":"escape"}))?;
+  app.send(json!({"op":"folder_panel","open":true}))?;
+  let folders = app.wait(|v| v["media_files"]["checked"] == true)?;
+  ensure!(!folders.to_string().contains("127.0.0.1"));
+  app.capture("folders")?;
+  app.press_control("browse-folder-card-b")?;
+  connected(&app, &json!("card-b"))?;
+  app.press_control("file-scope-2")?;
+  search("right camera/dcim/001")?;
+  assert_eq!(app.view()?["media_files"]["matches"], 1);
+  app.capture("linked")?;
+  ensure!(documents(&project)? == before);
+  app.quit()
+}
+
 fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
   let temp = tempfile::tempdir()?;
   let dir = fixture_path(&temp)?;
   let out = capture_directory("service-folder")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
-  let open = || {
+  let open = |empty_home: Option<&std::path::Path>| {
     let mut command = Hidden::command(&out);
+    if let Some(home) = empty_home {
+      command.env("HOME", home).env("USERPROFILE", home);
+    }
     command
       .env("CLIP_REVIEW_TEST_SERVICE", uri)
       .arg("--project")
@@ -53,7 +122,33 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
     Hidden::launch(command, &dir, 1070, 730, &out)
   };
   let before = documents(&project)?;
-  let app = open()?;
+  if uri.starts_with("sftp://") {
+    let home = tempfile::tempdir()?;
+    fs::create_dir(home.path().join(".ssh"))?;
+    let known = home.path().join(".ssh/known_hosts");
+    fs::write(&known, [])?;
+    let visitor = open(Some(home.path()))?;
+    let token = visitor.send(json!({"op":"media_panel","open":true}))?["token"].clone();
+    visitor.wait(|v| v["media_files"]["checked"] == true)?;
+    let start = visitor.click_control("folder-panel")?;
+    visitor.click_control("smb-folder")?;
+    visitor.send(json!({"op":"text_test","text":uri}))?;
+    visitor.press_control("smb-check")?;
+    let denied = visitor.wait(|v| v["folder_panel"]["error"].is_string())?;
+    ensure!(
+      denied["folder_panel"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("known_hosts")
+    );
+    ensure!(!denied.to_string().contains("127.0.0.1"));
+    ensure!(denied["folder_panel"]["generation"] == start["folder_panel"]["generation"]);
+    ensure!(denied["token"] == token && denied["folder_panel"]["check"].is_null());
+    ensure!(fs::read(known)?.is_empty() && documents(&project)? == before);
+    visitor.capture("untrusted")?;
+    visitor.quit()?;
+  }
+  let app = open(None)?;
   let token = app.send(json!({"op":"media_panel","open":true}))?["token"].clone();
   app.wait(|v| v["media_files"]["checked"] == true)?;
   let panel = app.click_control("folder-panel")?;
@@ -148,7 +243,7 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
   ensure!(renewed["folder_panel"]["generation"] != previous["folder_panel"]["generation"]);
   ensure!(renewed["token"] == edit["token"] && documents(&project)? == saved);
   app.quit()?;
-  let reopened = open()?;
+  let reopened = open(None)?;
   let state = reopened.view()?;
   ensure!(state["token"] == edit["token"]);
   let report = reopened.send(json!({"op":"media_report"}))?;

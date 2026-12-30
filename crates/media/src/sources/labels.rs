@@ -9,7 +9,7 @@ use std::{
 
 fn suffix(path: &Path, count: usize) -> Option<String> {
   if let Some(address) = review_storage::Address::from_host(path).ok()? {
-    return Some(address.label().to_owned());
+    return Some(address.label_suffix(count).to_owned());
   }
   let parts: Vec<_> = path
     .ancestors()
@@ -55,6 +55,42 @@ pub(super) fn labels(primary: &Path, folders: &BTreeMap<Id, PathBuf>) -> BTreeMa
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn service_suffixes_use_decoded_folders_and_stop_before_the_host() {
+    let id = |v: &str| v.parse::<Id>().unwrap();
+    let cards = BTreeMap::from([
+      (
+        id("a"),
+        PathBuf::from("webdavs://example.invalid/Left%20Camera/DCIM"),
+      ),
+      (id("b"), PathBuf::from("s3://bucket/Right/DCIM")),
+      (
+        id("c"),
+        PathBuf::from("sftp://example.invalid/Left%20Camera/raw/DCIM"),
+      ),
+      (
+        id("d"),
+        PathBuf::from("smb-rs://example.invalid/share/raw/DCIM"),
+      ),
+      (id("e"), PathBuf::from("sftp://one.invalid/reels")),
+      (id("f"), PathBuf::from("sftp://two.invalid/reels")),
+      (id("g"), PathBuf::from("local/DCIM")),
+    ]);
+    let names = labels(Path::new("project"), &cards);
+    for (key, expected) in [
+      ("a", "Left Camera/DCIM"),
+      ("b", "Right/DCIM"),
+      ("c", "Left Camera/raw/DCIM"),
+      ("d", "raw/DCIM"),
+      ("e", "e · reels"),
+      ("f", "f · reels"),
+      ("g", "local/DCIM"),
+    ] {
+      assert_eq!(names[&id(key)], expected);
+    }
+    assert!(names.values().all(|label| !label.contains("invalid")));
+  }
+
   #[test]
   fn use_the_shortest_distinguishing_suffix_for_file_and_folder_search() {
     let id = |v: &str| v.parse::<Id>().unwrap();
