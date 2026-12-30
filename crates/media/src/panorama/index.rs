@@ -3,7 +3,29 @@
 //! the video payload and the trailing camera log are never buffered.
 use anyhow::{Context, Result, bail, ensure};
 use review_core::Time;
-use std::{fs::File, ops::Range, os::unix::fs::FileExt};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+use std::{fs::File, ops::Range};
+
+#[cfg(windows)]
+trait ReadAt {
+  fn read_exact_at(&self, data: &mut [u8], offset: u64) -> std::io::Result<()>;
+}
+#[cfg(windows)]
+impl ReadAt for File {
+  fn read_exact_at(&self, mut data: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !data.is_empty() {
+      let n = self.seek_read(data, offset)?;
+      if n == 0 {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+      }
+      data = &mut data[n..];
+      offset += n as u64;
+    }
+    Ok(())
+  }
+}
 
 const MOVIE_LIMIT: u64 = 64 * 1024 * 1024;
 const SAMPLE_LIMIT: u32 = 256 * 1024;

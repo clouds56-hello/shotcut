@@ -32,7 +32,57 @@ fn recording(path: &Path, size: &str) -> Result<()> {
 }
 
 #[test]
-fn decode_4k_by_timestamp_in_both_directions_and_present_on_iosurface() -> Result<()> {
+#[cfg(windows)]
+fn held_windows_pictures_outlive_pane_reuse_resizing_and_unaligned_rows() -> Result<()> {
+  use review_media::{MonitorStyle, MonitorTarget};
+  let mut renderer = Renderer::new()?;
+  let display = Display::new(renderer.gpu())?;
+  let mut main = MonitorTarget::default();
+  let mut reference = MonitorTarget::default();
+  let mut present = |pane: &mut MonitorTarget, width: u32, pixel: [u8; 4]| {
+    let size = Size { width, height: 32 };
+    let picture = Picture {
+      shot: "first".parse().unwrap(),
+      target: None,
+      size,
+      at: Time::ZERO,
+      camera: Camera::default(),
+      post: vec![],
+      content: Content::Media {
+        input: Sample {
+          media: "source".parse().unwrap(),
+          clip: None,
+          at: Time::ZERO,
+        },
+        size,
+      },
+    };
+    let rendered = renderer.render(&picture, size, &mut |gpu, _| {
+      gpu.upload(size, &pixel.repeat(width as usize * 32))
+    })?;
+    display.present(renderer.gpu(), &rendered, MonitorStyle::Picture, Some(pane))
+  };
+  let first = present(&mut main, 65, [255, 0, 0, 255])?;
+  let second = present(&mut main, 65, [0, 0, 255, 255])?;
+  let third = present(&mut main, 65, [255; 4])?;
+  let other = present(&mut reference, 65, [0, 255, 0, 255])?;
+  let resized = present(&mut main, 128, [0, 0, 0, 255])?;
+  drop((main, reference));
+  for (image, width, bgra) in [
+    (first, 65, [0, 0, 255, 255]),
+    (second, 65, [255, 0, 0, 255]),
+    (third, 65, [255; 4]),
+    (other, 65, [0, 255, 0, 255]),
+    (resized, 128, [0, 0, 0, 255]),
+  ] {
+    assert_eq!(image.0.dimensions(), (width, 32));
+    assert!(image.0.pixels().all(|p| p.0 == bgra));
+  }
+  Ok(())
+}
+
+#[test]
+fn decode_4k_by_timestamp_in_both_directions_and_present_on_the_monitor() -> Result<()> {
   let dir = tempfile::tempdir()?;
   let path = dir.path().join("sample.mp4");
   recording(&path, "3840x2160")?;

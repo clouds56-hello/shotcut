@@ -248,6 +248,9 @@ pub(in crate::reconcile) fn grade(all: [&Grade; 3], value: &Grade) -> String {
     },
   );
   f.show(|g| g.glow, |v| format!("Glow {v:+}"));
+  f.show(|g| g.grain, |v| format!("Grain {v:+}"));
+  f.show(|g| g.vignette, |v| format!("Vignette {v:+}"));
+  f.show(|g| g.sharpen, |v| format!("Sharpen {v:+}"));
   f.show(|g| g.exposure, |v| format!("{v:+} EV"));
   for (i, name) in ["R", "G", "B"].into_iter().enumerate() {
     f.show(|g| g.slope[i], |v| format!("{name} slope {v}"));

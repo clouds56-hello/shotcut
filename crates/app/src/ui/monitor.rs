@@ -297,6 +297,8 @@ pub(super) fn surface(image: Still, cover: bool) -> impl IntoElement {
 
 #[derive(Default)]
 struct Highlights {
+  #[cfg(feature = "visual-tests")]
+  bounds: Option<crate::review::MonitorBounds>,
   active: Option<(Id, Id)>,
   trail: Option<crate::preview::Trail>,
   point: Option<Point>,
@@ -321,10 +323,19 @@ fn selected_surface(
         hit.set(Some(layout));
       }
       let frame = layout.picture;
-      window.paint_surface(frame, image.surface.buffer());
-      if let Some(event) = paint {
-        event.submit();
+      #[cfg(feature = "visual-tests")]
+      if let Some(record) = highlights.bounds {
+        // Expose only whole visible pixels in the GPUI scene readback.
+        let scale = window.scale_factor();
+        let left = (f32::from(frame.left().max(bounds.left())) * scale).ceil() as u32;
+        let top = (f32::from(frame.top().max(bounds.top())) * scale).ceil() as u32;
+        let right = (f32::from(frame.right().min(bounds.right())) * scale).floor() as u32;
+        let bottom = (f32::from(frame.bottom().min(bounds.bottom())) * scale).floor() as u32;
+        if right > left && bottom > top {
+          record.set(Some([left, top, right - left, bottom - top]));
+        }
       }
+      crate::preview::Paint::submit(paint, || image.paint(window, frame));
       let people = highlights
         .people
         .filter(|_| layout.subject(window.mouse_position()).is_some());
@@ -1395,6 +1406,8 @@ impl Review {
             image,
             align,
             Highlights {
+              #[cfg(feature = "visual-tests")]
+              bounds: Some(self.monitor_bounds[usize::from(reference)].clone()),
               active: selected,
               people: if !reference
                 && zoom.scale == Scale::Fit

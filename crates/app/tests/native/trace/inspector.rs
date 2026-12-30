@@ -5,8 +5,7 @@ use review_core::Time;
 
 fn composition(label: &str) -> Result<(tempfile::TempDir, PathBuf, Hidden)> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let app = Hidden::open(&dir, &project, 1400, 803, &capture_directory(label)?)?;

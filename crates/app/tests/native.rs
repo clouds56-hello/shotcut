@@ -4,14 +4,27 @@
 use anyhow::{Context, Result, bail, ensure};
 use review_agent::transport::call;
 use serde_json::{Value, json};
+#[cfg(windows)]
+#[path = "../../../tools/fixtures/smb.rs"]
+mod smb_fixture;
+
 use std::{
   fs,
-  os::unix::fs::PermissionsExt,
   path::{Path, PathBuf},
   process::{Child, Command},
   thread,
   time::{Duration, Instant},
 };
+
+fn fixture_path(temp: &tempfile::TempDir) -> Result<PathBuf> {
+  let dir = temp.path().canonicalize()?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  }
+  Ok(dir)
+}
 
 struct Hidden {
   child: Child,
@@ -34,7 +47,7 @@ impl Hidden {
     static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let executable = PROGRAM.get_or_init(|| {
       let source = env!("CARGO_BIN_EXE_clip-review-v2");
-      let program = out.join(".test-viewer");
+      let program = out.join(format!(".test-viewer{}", std::env::consts::EXE_SUFFIX));
       if fs::hard_link(source, &program).is_err() {
         fs::copy(source, &program).expect("keep the selected native test executable");
       }
@@ -55,6 +68,11 @@ impl Hidden {
 
   fn launch(mut command: Command, dir: &Path, width: u32, height: u32, out: &Path) -> Result<Self> {
     let socket = dir.join(format!("r{width}"));
+    #[cfg(windows)]
+    {
+      use std::os::windows::process::CommandExt;
+      command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
     let child = command
       .arg("--offscreen")
       .arg("--no-activate")
@@ -71,7 +89,12 @@ impl Hidden {
       out: out.to_path_buf(),
     };
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !app.socket.exists() {
+    // A Windows named pipe has no filesystem node.
+    while if cfg!(windows) {
+      app.view().is_err()
+    } else {
+      !app.socket.exists()
+    } {
       if let Some(status) = app.child.try_wait()? {
         bail!("initialization failed ({status})")
       }
@@ -189,8 +212,7 @@ impl Hidden {
 }
 fn fixture(label: &str, width: u32, height: u32) -> Result<(tempfile::TempDir, PathBuf, Hidden)> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory(label)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -232,8 +254,7 @@ fn red_pixels(image: &image::RgbImage) -> usize {
 #[test]
 fn review_in_one_hidden_monitor_and_follow_agent_changes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("review")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -672,9 +693,11 @@ fn check_offscreen_uses(app: &Hidden, token: &Value) -> Result<()> {
 
 fn capture_directory(label: &str) -> Result<PathBuf> {
   let folder = format!("{label}-{}", uuid::Uuid::new_v4());
-  let out = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../../target/native-checks")
-    .join(&folder);
+  let target = Path::new(env!("CARGO_BIN_EXE_clip-review-v2"))
+    .ancestors()
+    .nth(2)
+    .context("missing target directory")?;
+  let out = target.join("native-checks").join(&folder);
   fs::create_dir_all(&out)?;
   eprintln!("Capture directory: target/native-checks/{folder}");
   Ok(out)
@@ -683,8 +706,7 @@ fn capture_directory(label: &str) -> Result<PathBuf> {
 #[test]
 fn compare_timed_sources_and_audition_only_one_side() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("plots")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

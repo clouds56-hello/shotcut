@@ -11,11 +11,15 @@ use serde::{Deserialize, Serialize};
 use std::{
   collections::{BTreeMap, BTreeSet},
   fs::{self, File},
-  os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
   path::PathBuf,
   sync::Arc,
 };
 use uuid::Uuid;
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 
 mod plan;
 mod recovery;
@@ -211,6 +215,9 @@ struct Record {
 impl Session {
   pub fn proxy_store(&self, project: Uuid) -> ProxyStore {
     let root = self.locations.clone().unwrap_or_else(|| {
+      #[cfg(windows)]
+      return crate::folders::windows_root();
+      #[cfg(unix)]
       std::env::home_dir()
         .expect("a home directory is required for preview copies")
         .join("Library")
@@ -297,7 +304,8 @@ impl Session {
             "recording changed during preview preparation",
           ));
         }
-        let file = File::open(&path)?;
+        let file = File::options().write(true).open(&path)?;
+        #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         file.sync_all()?;
         prepared.insert(

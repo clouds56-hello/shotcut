@@ -223,8 +223,7 @@ fn retain_both_local_times_of_one_recording_during_a_dissolve() -> Result<()> {
 #[test]
 fn follow_nested_film_and_motion_through_preview_visibility() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("frame-layers")?;

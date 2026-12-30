@@ -339,7 +339,7 @@ pub fn encode(
     }
   }
   writer.finish()?;
-  fs::File::open(&target)?.sync_all()?;
+  fs::File::options().write(true).open(&target)?.sync_all()?;
   Ok(PreparedMovie {
     directory: temp,
     destination,

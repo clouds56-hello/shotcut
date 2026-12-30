@@ -1,6 +1,19 @@
 use super::*;
 use crate::folders::Proposal;
 use panels::{detail, section};
+#[cfg(windows)]
+mod network;
+
+fn display_folder(path: &std::path::Path) -> String {
+  let path = path.to_string_lossy();
+  #[cfg(windows)]
+  if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+    return format!(r"\\{unc}");
+  } else if let Some(disk) = path.strip_prefix(r"\\?\") {
+    return disk.to_owned();
+  }
+  path.into_owned()
+}
 
 impl Review {
   pub(super) fn folder_title(&self, folder: Option<&Id>) -> String {
@@ -26,10 +39,13 @@ impl Review {
     let busy = self.folders.progress().is_some() || self.files.editing();
     let label = match &folder {
       Some(id) => format!("Reconnect {} to another folder", self.folder_label(id)),
+      None if cfg!(windows) => "Choose a media folder · Local, mapped drive or SMB path".to_owned(),
       None => "Choose a folder or media files".to_owned(),
     };
     let glyph = if folder.is_some() {
       Icon::Link
+    } else if cfg!(windows) {
+      Icon::Folder
     } else {
       Icon::Import
     };
@@ -49,6 +65,8 @@ impl Review {
   pub(super) fn folder_browser(&self, width: f32, cx: &mut Context<Self>) -> Div {
     let state = &self.folders;
     let confirming = state.proposal.is_some() || state.forget.is_some();
+    #[cfg(windows)]
+    let confirming = confirming || state.address.is_some();
     let header = row()
       .h(px(45.))
       .px_2()
@@ -81,6 +99,22 @@ impl Review {
         )
         .flex_1(),
       )
+      .when(!confirming && cfg!(windows), |s| {
+        let busy = state.progress().is_some() || self.files.editing();
+        s.child(
+          icon(
+            "pick-files",
+            Icon::Import,
+            "Choose media files in one folder",
+            false,
+          )
+          .size(px(26.))
+          .when(busy, |el| el.opacity(0.4).cursor_default())
+          .when(!busy, |el| {
+            el.on_click(cx.listener(|v, _, _, c| v.choose_media(None, false, c)))
+          }),
+        )
+      })
       .when(!confirming, |s| s.child(self.pick_button(cx, 0, None)));
     let mut panel = column()
       .w(px(width))
@@ -95,6 +129,10 @@ impl Review {
     if let Some(error) = state.error.as_ref().or(state.settings_error.as_ref()) {
       panel = panel.child(section().child(detail(error.clone()).text_color(rgb(AMBER))));
     }
+    #[cfg(windows)]
+    if let Some(address) = &state.address {
+      return panel.child(self.network_address(address, cx));
+    }
     if let Some(proposal) = &state.proposal {
       return panel.child(self.confirm_folder(proposal, cx));
     }
@@ -103,8 +141,8 @@ impl Review {
       let token = self.model.status.token;
       return panel.child(section().gap_2()
         .child(strong(format!("Disconnect {name}?"),TEXT,13.))
-        .child(detail("This Mac will forget the location. All working files and revisions will keep their references. Original files stay in place."))
-        .child(clickable("confirm-disconnect","Disconnect this folder on this Mac")
+        .child(detail("This computer will forget the location. All working files and revisions will keep their references. Original files stay in place."))
+        .child(clickable("confirm-disconnect","Disconnect this folder on this computer")
           .h(px(32.)).rounded(px(5.)).gap_2().bg(rgb(RAISED)).hover(|s|s.bg(rgb(HOVER))).justify_center()
           .child(Icon::Unlink.draw(AMBER,16.)).child(strong("Disconnect folder",AMBER,12.))
           .on_click(cx.listener(move|v,_,_,c|{
@@ -123,6 +161,10 @@ impl Review {
       .gap_1();
     let a = self.missing_original(true);
     let b = self.missing_original(false);
+    #[cfg(windows)]
+    {
+      rows = rows.child(self.network_button(None, disabled, cx));
+    }
     let offline = |id: &Id| match (
       a.is_some_and(|m| &m.folder == id),
       b.is_some_and(|m| &m.folder == id),
@@ -151,6 +193,7 @@ impl Review {
           format!("Working  {}  ·  Only in A  {}", r.files, r.reference_only)
         }
         Some(r) if !connected => format!("Disconnected  ·  {}", count_label(r.files, "file")),
+        Some(r) if r.network => format!("Network  ·  {}", count_label(r.files, "file")),
         Some(r) => count_label(r.files, "file"),
         None => "Project folder".to_owned(),
       };
@@ -173,7 +216,7 @@ impl Review {
         }
       });
       let hint = if let Some(dir) = folder.as_ref().and_then(|id| state.locations.directory(id)) {
-        format!("Browse {}", dir.display())
+        format!("Browse {}", display_folder(dir))
       } else if !connected {
         format!("Reconnect {name}")
       } else {
@@ -232,15 +275,25 @@ impl Review {
         .pr_1()
         .rounded(px(6.))
         .when(selected, |s| s.bg(rgb(SELECTED)))
-        .child(browse);
+        .child(self.trace_control(
+          format!(
+            "browse-folder-{}",
+            folder.as_ref().map_or("project", Id::as_str)
+          ),
+          row().flex_1().h_full().min_w_0().child(browse),
+        ));
       if let Some(id) = folder {
+        #[cfg(windows)]
+        if issue.is_some() || row_data.is_some_and(|r| r.network || !r.connected) {
+          item = item.child(self.network_button(Some(id.clone()), disabled, cx));
+        }
         item = item.child(self.pick_button(cx, i, Some(id.clone())));
         if connected {
           item = item.child(
             icon(
               ("disconnect-folder", i),
               Icon::Unlink,
-              format!("Disconnect {} on this Mac", self.folder_label(&id)),
+              format!("Disconnect {} on this computer", self.folder_label(&id)),
               false,
             )
             .size(px(25.))
@@ -261,12 +314,20 @@ impl Review {
       .child(rows)
       .child(section().child(detail(if a.is_some() || b.is_some() {
         "Use the link beside the offline folder to check its new location."
+      } else if cfg!(windows) {
+        "Choose files or a folder above, or enter an SMB address. Windows handles sign-in."
       } else {
         "Choose a folder to browse new files. Issues and linked files cover the whole project."
       })))
   }
 
   pub fn leave_folders(&mut self, w: &mut Window, c: &mut Context<Self>) {
+    #[cfg(windows)]
+    if self.folders.address.is_some() {
+      self.leave_network_address(w, c);
+      c.notify();
+      return;
+    }
     if self.folders.proposal.is_some() || self.folders.forget.is_some() {
       self.folders.reset();
       c.notify();
@@ -278,8 +339,7 @@ impl Review {
   fn folder_choice(&self, p: &Proposal) -> Div {
     let check = &p.check;
     let leaf = |path: &std::path::Path| {
-      path
-        .file_name()
+      review_media::folder_name(path)
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
@@ -295,15 +355,15 @@ impl Review {
             .child(Icon::Folder.draw(MINT, 16.))
             .child(strong(next, TEXT, 14.)),
         )
-        .child(detail(p.directory.display().to_string()))
+        .child(detail(display_folder(&p.directory)))
         .child(detail(
-          "Only this Mac remembers the folder. Originals stay in place.",
+          "Only this computer remembers the folder. Originals stay in place.",
         ));
     }
     let known = self.folders.locations.directory(&check.folder);
     let collision = known.is_some_and(|dir| !check.current_location && leaf(dir) == next);
     let title = |path: &std::path::Path| {
-      if collision && let Some(parent) = path.parent().and_then(std::path::Path::file_name) {
+      if collision && let Some(parent) = path.parent().and_then(review_media::folder_name) {
         format!("{}/{}", parent.to_string_lossy(), leaf(path))
       } else {
         leaf(path)
@@ -364,10 +424,10 @@ impl Review {
     {
       card = card
         .child(txt("Current location", SOFT, 11.))
-        .child(detail(path.display().to_string()))
+        .child(detail(display_folder(path)))
         .child(txt("Proposed location", SOFT, 11.));
     }
-    card.child(detail(p.directory.display().to_string()))
+    card.child(detail(display_folder(&p.directory)))
   }
 
   fn confirm_folder(&self, p: &Proposal, cx: &mut Context<Self>) -> Div {
@@ -417,7 +477,7 @@ impl Review {
     } else if check.current_location {
       Some("The location is unchanged. Retry offline pictures and sound.".to_owned())
     } else if p.reconnect {
-      Some("This location applies to all working copies and revisions on this Mac.".to_owned())
+      Some("This location applies to all working copies and revisions on this computer.".to_owned())
     } else {
       None
     };

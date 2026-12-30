@@ -15,8 +15,7 @@ fn camera(token: &Value, zoom: f64) -> Value {
 #[test]
 fn compare_independent_working_files_and_publish_each_cut() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("alternatives")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -45,7 +44,10 @@ fn compare_independent_working_files_and_publish_each_cut() -> Result<()> {
     project.join("unrelated.changes"),
   )?;
   fs::write(project.join("invalid.changes"), b"no project")?;
+  #[cfg(unix)]
   std::os::unix::fs::symlink(&other, project.join("alias.changes"))?;
+  #[cfg(windows)]
+  std::os::windows::fs::symlink_file(&other, project.join("alias.changes"))?;
 
   let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
   let initial = app.ready()?;

@@ -9,8 +9,7 @@ fn size(width: u32, height: u32) -> Value {
 #[test]
 fn choose_detail_in_an_unfamiliar_cut_with_two_different_frame_sizes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("detail")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

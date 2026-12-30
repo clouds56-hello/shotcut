@@ -56,8 +56,7 @@ fn scrub(app: &Hidden, name: &str, xs: [i32; 3]) -> Result<Value> {
 #[test]
 fn finish_ruler_layer_source_and_pan_at_the_release_position() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let files = || ["first-light.review", "take.changes"].map(|p| fs::read(project.join(p)).unwrap());
@@ -108,8 +107,7 @@ fn finish_ruler_layer_source_and_pan_at_the_release_position() -> Result<()> {
 #[test]
 fn interrupt_a_drag_without_redirecting_the_pointer_or_resuming_another_subject() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("drag-interrupt")?;
@@ -176,8 +174,7 @@ fn interrupt_a_drag_without_redirecting_the_pointer_or_resuming_another_subject(
 #[test]
 fn a_slow_scrub_shows_intermediate_pairs_and_discards_stale_coordinates() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("drag-slow")?;

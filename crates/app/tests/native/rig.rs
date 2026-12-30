@@ -4,8 +4,7 @@ use super::*;
 fn inspect_a_solved_pose_and_retarget_a_playing_camera_without_touching_the_other_view()
 -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("rig")?;
@@ -174,8 +173,7 @@ fn inspect_a_solved_pose_and_retarget_a_playing_camera_without_touching_the_othe
 fn follow_a_point_on_the_clouds_and_restore_the_old_rigid_view() -> Result<()> {
   use review_core::Time;
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("surface")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

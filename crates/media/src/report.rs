@@ -87,7 +87,7 @@ impl MediaRoot {
       Err(e)
         if e
           .downcast_ref::<std::io::Error>()
-          .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+          .is_some_and(crate::location::missing) =>
       {
         return LinkState::Missing;
       }
@@ -274,7 +274,7 @@ impl MediaRoot {
         let Some(io) = e.downcast_ref::<std::io::Error>() else {
           return Err(e);
         };
-        report.folder_problem = Some(if io.kind() == std::io::ErrorKind::NotFound {
+        report.folder_problem = Some(if crate::location::missing(io) {
           LinkState::Missing
         } else {
           LinkState::Unreadable

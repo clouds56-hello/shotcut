@@ -124,8 +124,7 @@ fn compare_the_shot_above_a_missing_scene_at_its_parked_time() -> Result<()> {
 #[test]
 fn return_to_a_filmed_clip_using_its_trim_and_not_the_scene_time() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("back-to-clip")?;

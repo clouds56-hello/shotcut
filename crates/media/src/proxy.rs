@@ -155,7 +155,7 @@ impl ProxyEncoder {
     progress(window.start, 0)?;
     let directory = root.select(media.folder.as_ref());
     let source_path = directory.resolve(&media.path)?;
-    let stamp = Stamp::from(source_path.metadata()?);
+    let stamp = Stamp::path(&source_path)?;
     let source = file_identity(&source_path, false)?;
     if let Some(expected) = &media.identity {
       ensure!(
@@ -209,8 +209,7 @@ impl ProxyEncoder {
     progress(window.end, count)?;
     writer.finish_proxy(Time::new(count, STORAGE_RATE)?)?;
     ensure!(
-      directory.resolve(&media.path)? == source_path
-        && Stamp::from(source_path.metadata()?) == stamp,
+      directory.resolve(&media.path)? == source_path && Stamp::path(&source_path)? == stamp,
       "recording changed while preparing a preview"
     );
     let index = ProxyIndex {

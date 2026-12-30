@@ -1,4 +1,7 @@
 fn main() {
+  if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    windows::build();
+  }
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
     println!("cargo:rerun-if-changed=src/apple.m");
     println!("cargo:rerun-if-changed=src/detect.m");
@@ -25,3 +28,6 @@ fn main() {
     }
   }
 }
+
+#[path = "src/windows/build.rs"]
+mod windows;

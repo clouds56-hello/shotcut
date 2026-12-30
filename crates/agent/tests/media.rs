@@ -10,6 +10,62 @@ fn run(session: &Session, request: Value) -> Value {
 }
 
 #[test]
+fn bypass_an_animated_filter_for_one_measurement_only() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let root = tmp.path().canonicalize()?;
+  let session = Session {
+    project: Some(root.join("sample.review")),
+    working: Some(root.join("take.changes")),
+    media_root: Some(root.clone()),
+    locations: Some(root.join("local")),
+    ..Default::default()
+  };
+  image::RgbaImage::from_pixel(128, 72, image::Rgba([202, 97, 54, 255]))
+    .save(root.join("image.png"))?;
+  let history = run(&session, json!({"op":"init"}));
+  let work = run(
+    &session,
+    json!({"op":"checkout","revision":history["branches"]["main"]}),
+  );
+  let size = json!({"width":128, "height":72});
+  let at = json!({"ticks":1,"scale":2});
+  let first = run(
+    &session,
+    json!({"op":"apply","token":work["token"],"edits":[
+      {"op":"create","id":"plate","name":"Plate","object":{"kind":"media","path":"image.png","media":{"kind":"image","size":size}}},
+      {"op":"create","id":"shot","name":"Shot","object":{"kind":"shot","source":"plate","duration":{"ticks":1,"scale":1},"size":size}},
+      {"op":"create","id":"film","name":"Film","object":{"kind":"sequence","size":size,"frame_duration":{"ticks":1,"scale":24},"shots":[{"id":"a","shot":"shot"}]}}
+    ]}),
+  );
+  let measure = |token: &Value, without: Value| -> Result<Value> {
+    let m = run(
+      &session,
+      json!({"op":"measure_color","from":{"kind":"working","token":token},
+      "sequence":"film","at":at,"without":without}),
+    );
+    anyhow::ensure!(m["report"]["samples"] == 128 * 72, "missing measurements");
+    Ok(m["report"].clone())
+  };
+  let before = measure(&first["token"], Value::Null)?;
+  let changed = run(
+    &session,
+    json!({"op":"apply","token":first["token"],"edits":[
+      {"op":"insert_post","id":"shot","index":0,"effect":{"kind":"grade","id":"evening","grade":{"amount":0.,"exposure":-1.,"vignette":0.45,"grain":0.35}}},
+      {"op":"set_grade_value","id":"shot","pass":"evening","property":"amount","value":1.,"at":at}
+    ]}),
+  );
+  let path = session.working.as_ref().unwrap();
+  let saved = fs::read(path)?;
+  let graded = measure(&changed["token"], Value::Null)?;
+  assert!(graded != before);
+  let off = measure(&changed["token"], json!({"owner":"shot","pass":"evening"}))?;
+  assert!(off == before);
+  assert!(measure(&changed["token"], Value::Null)? == graded);
+  assert!(saved == fs::read(path)?);
+  Ok(())
+}
+
+#[test]
 fn ingest_relink_and_render_exact_states_without_navigation() -> Result<()> {
   let dir = tempfile::tempdir()?;
   let path = dir.path();
@@ -137,7 +193,11 @@ fn report_distinguishes_missing_changed_shared_and_unclaimed_files() -> Result<(
   let mut wrong = fs::read(path.join("b.png"))?;
   wrong[35] ^= 1;
   fs::write(path.join("b.png"), wrong)?;
-  std::os::unix::fs::symlink(path.join("also.png"), path.join("alias.png"))?;
+  #[cfg(unix)]
+  use std::os::unix::fs::symlink;
+  #[cfg(windows)]
+  use std::os::windows::fs::symlink_file as symlink;
+  symlink(path.join("also.png"), path.join("alias.png"))?;
   let inputs = || -> Result<_> {
     Ok((
       fs::read(path.join("cut.review"))?,

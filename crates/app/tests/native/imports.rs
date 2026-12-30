@@ -19,8 +19,7 @@ fn wait_for(app: &Hidden, id: &Value) -> Result<Value> {
 #[test]
 fn live_agent_imports_can_be_resumed_cancelled_and_undone_without_taking_the_view() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("live-import")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

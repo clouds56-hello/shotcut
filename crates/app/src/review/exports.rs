@@ -276,4 +276,28 @@ impl Review {
     );
     Ok(path)
   }
+
+  #[cfg(all(windows, feature = "visual-tests"))]
+  pub(crate) fn check_network_fixture(
+    &self,
+    window: &Window,
+    path: &std::path::Path,
+  ) -> Result<()> {
+    // Derive the only permitted loopback prefix from the private local socket.
+    // Never ask the network to resolve a test-supplied server or path.
+    let dir = self
+      .socket
+      .as_deref()
+      .and_then(std::path::Path::parent)
+      .context("missing fixture directory")?
+      .canonicalize()?;
+    let prefix = crate::smb_fixture::loopback(&dir, false)?;
+    let relative = path
+      .strip_prefix(prefix)
+      .ok()
+      .and_then(std::path::Path::to_str)
+      .context("choose an SMB fixture inside the private socket directory")?;
+    self.fixture_input(window, relative)?;
+    Ok(())
+  }
 }

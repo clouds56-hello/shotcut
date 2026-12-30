@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 pub struct FolderSummary {
   pub id: Id,
   pub connected: bool,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub network: bool,
   pub files: usize,
   pub reference_only: usize,
   #[serde(skip)]
@@ -119,6 +121,9 @@ impl Folders {
     let row = |id: &Id| FolderSummary {
       id: id.clone(),
       connected: self.paths.contains_key(id),
+      network: self
+        .directory(id)
+        .is_some_and(review_media::is_network_folder),
       files: 0,
       reference_only: 0,
       example: None,

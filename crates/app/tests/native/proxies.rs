@@ -21,8 +21,7 @@ fn client(dir: &Path, project: &Path) -> review_agent::Session {
 #[test]
 fn local_previews_follow_the_painted_frame_and_keep_the_selection_intact() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("proxies")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -135,8 +134,7 @@ fn local_previews_follow_the_painted_frame_and_keep_the_selection_intact() -> Re
 #[test]
 fn another_client_can_prepare_damage_and_clear_during_review() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("proxy-sync")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -213,11 +211,13 @@ fn another_client_can_prepare_damage_and_clear_during_review() -> Result<()> {
 
 #[test]
 fn an_interrupted_process_leaves_only_its_own_unpublished_pictures_to_reclaim() -> Result<()> {
-  use std::fs::File;
-  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+  #[cfg(unix)]
+  use std::{
+    fs::File,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+  };
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("proxy-recovery")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -230,15 +230,26 @@ fn an_interrupted_process_leaves_only_its_own_unpublished_pictures_to_reclaim() 
     .join("locations")
     .join("Previews")
     .join(base["project_id"].as_str().unwrap());
-  fs::DirBuilder::new()
-    .recursive(true)
-    .mode(0o700)
-    .create(&home)?;
-  let lock = File::options()
-    .write(true)
-    .create_new(true)
-    .mode(0o600)
-    .open(home.join("index.lock"))?;
+  #[cfg(unix)]
+  let lock = {
+    fs::DirBuilder::new()
+      .recursive(true)
+      .mode(0o700)
+      .create(&home)?;
+    File::options()
+      .mode(0o600)
+      .write(true)
+      .create_new(true)
+      .open(home.join("index.lock"))?
+  };
+  #[cfg(windows)]
+  let lock = {
+    let previews = home.parent().unwrap();
+    for path in [previews.parent().unwrap(), previews, &home] {
+      review_agent::windows::create_private_dir(path)?;
+    }
+    review_agent::windows::lock_file(&home.join("index.lock"))?
+  };
   lock.lock()?;
   // Block just the last step so even a fast machine exits after
   // encoding but before publishing. Nothing other than this fixture
@@ -319,8 +330,7 @@ fn stored_clips_are_scrollable_and_can_be_cleared_from_an_unrelated_view() -> Re
   use review_core::{Edit, Id};
   use review_store::{Actor, WorkingCopy};
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("proxy-storage")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

@@ -943,7 +943,7 @@ Use `{"op":"set_text","id":"route","text":"Last descent"}` inside the next edit 
 
 ### Animate a pass on its own clock
 
-In a simple pass, `sigma`, `stops` and `amount` accept a constant or an object with `keys`. A named grade can include one curve per scalar property. The supported properties are `amount`, `exposure`, `temperature`, `tint`, `shadows`, `highlights`, `glow`, `contrast`, `pivot` and `saturation`. An `amount` curve mixes the entire grade from 0 to 1 on its local clock. The separate `lut.amount` controls the table inside that grade and stays constant. To hold a constant instead, remove that property from `curves` and supply the desired base value.
+In a simple pass, `sigma`, `stops` and `amount` accept a constant or an object with `keys`. A named grade can include one curve per scalar property. The supported properties are `amount`, `exposure`, `temperature`, `tint`, `shadows`, `highlights`, `glow`, `sharpen`, `vignette`, `grain`, `contrast`, `pivot` and `saturation`. An `amount` curve mixes the entire grade from 0 to 1 on its local clock. The separate `lut.amount` controls the table inside that grade and stays constant. To hold a constant instead, remove that property from `curves` and supply the desired base value.
 
 For a shot lasting at least one second, these edits soften the opening and bring the light up before the rest of the stack.
 
@@ -969,6 +969,29 @@ For a shot lasting at least one second, these edits soften the opening and bring
 Each nonempty list uses strictly increasing times through the owner's duration and the same value limits as the constant. A key controls the following interval with `linear`, `hold`, `smooth` or `monotone` easing. End values hold outside the keyed range. The start of a shot is time zero even when another shot uses it through a filmed clip. The parent stack keeps its own clock. Compare `object` with `frame` to inspect authored keys and evaluated controls at a particular moment.
 
 ## Grade a shot and measure the output
+
+Use `set_grade_value` inside a token-checked `apply` to change one property on an
+existing named pass. The other controls, table and keys survive. Omit `at` for a static
+property. For animation, supply a time on the owner's clock from `color_at`. The editor
+inserts a key in time order or changes the value at an existing key while keeping its
+easing. An out-of-range value, unknown ID or missing time on a curve rejects the batch.
+For example, these edits add a vignette to the shared wide shot in the color example and
+fade in grain on the finishing pass.
+
+```json
+[
+  {"op":"set_grade_value","id":"wide","pass":"valley-air","property":"vignette","value":0.35},
+  {"op":"set_grade_value","id":"film","pass":"print","property":"grain","value":0,"at":{"ticks":0,"scale":1}},
+  {"op":"set_grade_value","id":"film","pass":"print","property":"grain","value":0.18,"at":{"ticks":4,"scale":1}}
+]
+```
+
+Inspect the current controls through `view.grade_page`, `view.expanded_grade` and
+`view.grade_uses`. While a slider is held, `view.color_adjustment` gives its
+control name and proposed value. The monitor shows the proposal, while `color_at`,
+measurements and exports continue to use the saved graph. A release saves one
+transaction. A measurement with `without` bypasses even an animated mix on
+that one read. Use `compare_grade` to make the same comparison in the live monitor.
 
 A named `grade` goes into a shot or sequence post list. On the [color example](../README.md#match-the-color-across-a-cut), read `object` for `film` to see the finishing pass and both caption layers. Try the following edits in one `apply` batch. The second adjustment runs after the plate and before the lettering.
 
@@ -1199,6 +1222,10 @@ The reader checks all items, then checks the resolved path and filesystem metada
 
 ### Connect a recording folder
 
+On Windows, a direct `--source-folder` accepts a drive path, an authenticated UNC path,
+or a credential-free SMB URL. A connected UNC mapping has `network: true` in the
+folder summary. See [the Windows examples](windows.md#connect-an-smb-source).
+
 On macOS the default mapping lives under the user's Application Support directory in `Clip Review V2/Folders`, keyed by project ID. Set `--locations DIR` on the native process and the direct agent to use the same private host directory. It must belong to the current user with mode 0700. Choose a directory outside any shared project. The viewer in offscreen mode defaults to a private directory next to its socket.
 
 For a new card, choose an unused ID. To move a card, use its existing ID and point `--source-folder` at the replacement directory. Confirm that its relative paths still agree with the project. The following example assumes a working file and a local directory containing originals.
@@ -1233,7 +1260,7 @@ With a comparison open, supply the same saved input to all three requests. For e
 - In `check_folder`, the top-level counts and problems describe the working state. When needed, the nested `reference_only` object has the same three fields. A file shared by both versions with the same path, identity and digest policy is read once, even if its object ID changed. Two recordings with different identities at the same path must pass independently. The partial-match rule applies to both sets together.
 - `current_location` means the host chose the existing directory. `assigned_to` identifies a different folder already using this directory. This blocks connection even if every file matches. Re-read both selectors and the generation after a change. No check grants permission to skip verification at confirmation.
 
-Use the returned generation as `folder_generation` with `import` and `relink` for external selections. An outdated selection fails even when the working token still matches. Either operation checks again at the time of the write. To verify the saved locator, omit `path` and `folder`. For a candidate, supply its `path` and optional target `folder`. A single-file relink always checks the full digest when saved. A folder move leaves portable locators unchanged and takes effect for every working file and revision on this Mac.
+Use the returned generation as `folder_generation` with `import` and `relink` for external selections. An outdated selection fails even when the working token still matches. Either operation checks again at the time of the write. To verify the saved locator, omit `path` and `folder`. For a candidate, supply its `path` and optional target `folder`. A single-file relink always checks the full digest when saved. A folder move leaves portable locators unchanged and takes effect for every working file and revision on this computer.
 
 ### Make a local video proxy
 
@@ -1263,7 +1290,7 @@ generation=$("$agent" --working "$work" '{"op":"proxies"}' | jq -er .data.genera
 JSON
 ```
 
-The app uses a separate local preview directory per project on this Mac. A custom `--locations` stores the local previews under that private directory as well. A changed project token, folder mapping or cache generation during generation requires a fresh request. No preview action changes project history. The viewer can use a prepared interval anywhere it finds the same original ID, verified recording and time. Audio, direct frame renders, meter readings requested through the editing API and movie exports always use originals.
+The app uses a separate local preview directory per project on this computer. A custom `--locations` stores the local previews under that private directory as well. A changed project token, folder mapping or cache generation during generation requires a fresh request. No preview action changes project history. The viewer can use a prepared interval anywhere it finds the same original ID, verified recording and time. Audio, direct frame renders, meter readings requested through the editing API and movie exports always use originals.
 
 The `selections` map in `proxies` groups the indexed pieces by the clip or shot that requested them, including IDs no longer in this edit. Each entry reports `pieces`, `missing`, `exclusive_bytes` and `shared_bytes`. Clearing one selection releases only its exclusive bytes. A shared file appears in several entries, so use the top-level `bytes` to get the unique total. Add `interrupted_bytes` to `bytes` to obtain the storage overview total. Active jobs and unrelated files are excluded. Use the generation returned with that listing when removing one or more IDs. No navigation or source scan is needed.
 
@@ -1391,7 +1418,7 @@ The recorder is off by default. An active `view.trace` includes the retained pai
 - Each row represents a picture submitted to a GPUI monitor. `at_us` measures time from the start of the trace. Ignore thumbnails and empty monitors, which produce no rows. Split by `reference` to distinguish A from B. Group continuous playback by `playing`, `clock` and `epoch` to separate transport restarts and invalidated requests. `audio` indicates the use of the audio clock. `audio_queued` counts stereo sample frames already scheduled at the device, excluding additional blocks on the decoder thread. `audio_buffering` marks a stopped device clock waiting for resupply. `audio_rebuffers` counts these gaps in the current playback run. The count is also available in `view` until another play or seek begins a new run. During `preparing_playback` the audio sink can fill while it waits for the first picture pair and the next scheduled slot. After 100 ms `video_buffering` marks this startup wait. A 500 ms bound releases the clocks even if the next frame is unavailable. After startup, `video_buffering` indicates a late picture holding a silent clock. `video_rebuffers` counts only these later waits. All three fields appear in `view`. Compare `view.at` with `shown_at` to see the difference between the target and the visible slot. `shown_a_at` and `shown_b_at` give the actual times printed over each picture after alignment. A pane with no displayed picture has no picture time. Keep seeks and loop boundaries out of the count of skipped frames.
 - `target` is the playhead. `visible` is the shared timeline time of the image, including on A when comparing by placement. `slot` and `target_slot` are zero-based indices at `step`. The same `accepted` value may be painted more than once. Count distinct slots per side to measure coverage. Compare consecutive `at_us` values at changes of slot to measure holds. A held source can occupy several timeline slots.
 - `prefetched` indicates a frame taken from the ready queue. `scheduled` includes the rolling window and `buffered` counts future results. `timing` is absent on pictures requested before instrumentation began. It reports microseconds waiting for the worker, rendering the request and waiting after completion until this submission, including planned lookahead. Both panes share one request. Do not add the times twice.
-- `size` gives the rendered monitor dimensions. `refresh` records microseconds between the last two viewer ticks, time past the latest requested wakeup, the duration of the latest tick and the interval from that tick's end to the monitor submission. A tick can occur without a paint. Optional `memory` samples at most four times per second report process resident, physical footprint and compressed bytes together. These quantities overlap.
+- `size` gives the rendered monitor dimensions. `refresh` records microseconds between the last two viewer ticks, time past the latest requested wakeup, the duration of the latest tick and the interval from that tick's end to the monitor submission. Within that interval, `surface_us` measures the GPUI image call, including a Windows texture upload on a cache miss. A tick can occur without a paint. Optional `memory` samples at most four times per second report process resident, physical footprint and compressed bytes together. These quantities overlap.
 - `dispatch` covers all viewer ticks since the last submission on this side, including ticks that did not paint. The first interval starts with the trace. `ticks` and `pulses` count window updates and accepted sound notifications. `turn_wakes` counts ticks triggered by completed Scene turns. `scrub_wakes` counts ticks triggered by a timeline or source drag completing a picture. `seek_wakes` counts ticks from a paused step, jump or exact release frame. One notification can cover multiple results. A scheduled tick can also collect a finished picture. `interval_us`, `late_us` and `tick_us` are maximum values for the interval. `pulse_gap_us` measures the largest gap between reported sound positions. `delivery_us` measures the longest time from measuring a position to handling it, and `pulse_age_us` measures the greatest age of a reading when computing a target. `projected_samples` is the maximum short advance through scheduled sound while waiting for the next notification. It is zero before the clock moves, while refilling or without audio. When looking at a long interval between two distinct pictures, include all repeated paints of the earlier picture.
 
 - `renders` records monitor requests received back from the worker, even if the view has moved on. Match `timing.request` in each paint with `request` in this array. A render with no matching paint may have missed the playhead or still be waiting in the future queue. Compare `queued_us`, `started_us`, `finished_us` and `received_us` relative to trace start. When the immediately preceding task occupied this worker during the wait, `behind.kind` identifies `picture`, `thumbnail`, `strip` or `file`. Its `us` counts only the overlap with this request, excluding earlier tasks and idle time. No file name is recorded. `obsolete` indicates a different view generation at receipt. `cancelled` means the worker observed a newer request and stopped early. The measured costs include any completed work on that pair, even if one pane had already rendered. Neither pane is shown. `failed` indicates a pane returned an error. Records from a previous trace cannot enter a new one.
@@ -1400,11 +1427,16 @@ The recorder is off by default. An active `view.trace` includes the retained pai
 - The optional `timing.inputs.preparation` reports background reads. During playback these are upcoming cuts. A paused two-pane seek can report one independent reference sample. Compare `offered` and `adopted` to count reader reuse. Within that count, `advanced` measures prepared readers continued forward after a missed entry. Each still selects the requested source sample. `elapsed_us` measures background preparation. `ready_us` measures the delay between the last completion and handoff. `video_bytes` counts the retained samples at handoff. The background interval can overlap the main draw. Adding those times would overcount work. An adopted reader can appear again in the active sample count.
 - With exactly one successful video input, `timing.inputs.video_sample` reports `requested` and `selected` on the original recording clock. A held picture can have an earlier presentation timestamp. A verified local preview uses the corresponding original timestamp. The field is absent for multiple video inputs, including two separate monitors.
 - During a Scene turn, `timing.inputs.reused_inputs` counts video inputs drawn again from the observer's window of decoded samples. A repeated input on the other side of a comparison counts too. `projection_bytes` reports bytes retained there, up to 48 MiB across both panes. These inputs can share storage with `video_bytes`. A cache hit uses the same media time with newly evaluated geometry and guides.
-- `timing.inputs` covers synchronous source preparation within that request. Video time includes file and decoder work. Compare `planar_inputs` with `video_inputs` to see how many video samples reached the GPU in two planes. `cold_cursors` counts requests without a nearby advancing cursor. `opened` counts new readers. Of those, `shared_tracks` reused an already checked asset and video track on the same worker. Each reader keeps its own position, decoded buffers and cancellation. `video_bytes` counts the decoded samples retained by these cursors, excluding the decoder's private buffers. `image_bytes` estimates cached images, tables and titles. The optional `metal_bytes` is the device's allocation estimate for this process. It includes other work on the device and can overlap resident memory.
+- `timing.inputs` covers synchronous source preparation within that request. Video time includes file and decoder work. Compare `planar_inputs` with `video_inputs` to see how many video samples reached the GPU in two planes. `cold_cursors` counts requests without a nearby advancing cursor. `opened` counts new readers. Of those, `shared_tracks` reused an already checked asset and video track on the same worker. Each reader keeps its own position, decoded buffers and cancellation. `video_bytes` counts the decoded samples retained by these cursors, excluding the decoder's private buffers. `image_bytes` estimates cached images, tables and titles.
+- On macOS, `metal_bytes` estimates device allocations for this process. On Windows, `gpu_bytes` counts live compositor allocations when the wgpu backend reports them. This excludes the separate GPUI device and unused heap space. Both measures can overlap resident memory.
 
 The trace records submissions to the window. Compositor delays, physical display refresh and work still in flight at trace end need separate measurements. A completed worker request or a lookahead hit alone cannot establish smooth playback.
 
 ## Test the native workflow
+
+The [Windows checks](windows.md#repeat-the-checks) use the same hidden viewer, GPUI
+readback and disposable projects. The private endpoint path selects a user-only local
+named pipe. Use `--socket` with the logical path and wait for `view` to answer.
 
 Use a disposable project or an isolated copy, a private socket and a hidden, inactive GPUI window. Run the viewer with `--offscreen` and a dedicated `--agent-socket` in a build with the `visual-tests` feature. Verify both visibility and activation after launch, navigation, focus requests and playback. Read back the real GPUI scene and inspect rendered content, layout and state transitions. Check the project and working file for unintended writes.
 

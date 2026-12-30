@@ -31,8 +31,7 @@ fn difference(a: &image::RgbImage, b: &image::RgbImage) -> f64 {
 #[test]
 fn inspect_both_halves_of_a_moving_overlap_without_retiming_the_view() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("transitions")?;

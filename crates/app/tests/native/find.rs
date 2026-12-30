@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn find_notes_and_same_named_files_without_redirecting_preview() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   for (folder, src) in [("Card A", "sky.png"), ("Card B", "cabin.png")] {

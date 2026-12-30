@@ -3,10 +3,9 @@ use anyhow::{Context, Result, ensure};
 use review_core::{Media, SourceIdentity};
 use sha2::{Digest, Sha256};
 use std::{
-  fs::{File, Metadata},
+  fs::File,
   io::{self, Read, Seek, SeekFrom},
-  os::unix::fs::MetadataExt,
-  path::Path,
+  path::{Path, PathBuf},
 };
 
 const BLOCK: u64 = 128 * 1024;
@@ -22,14 +21,112 @@ pub(crate) struct Stamp {
   changed: (i64, i64),
 }
 
-impl From<Metadata> for Stamp {
-  fn from(m: Metadata) -> Self {
+impl Stamp {
+  /// Check the object reached by the member name on every frame. For a
+  /// network recording avoid opening it separately to resolve the name,
+  /// identify a regular file and check whether the reader is still valid.
+  pub(crate) fn resolve(path: &Path) -> io::Result<(PathBuf, Self)> {
+    #[cfg(unix)]
+    {
+      let file = path.canonicalize()?;
+      let m = file.metadata()?;
+      if !m.is_file() {
+        return Err(io::Error::other("expected a regular media file"));
+      }
+      Ok((file, Self::metadata(m)))
+    }
+    #[cfg(windows)]
+    {
+      use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+      use windows_sys::Win32::Storage::FileSystem::*;
+      let file = Self::open_attributes(path)?;
+      let raw = file.as_raw_handle();
+      // SAFETY: The handle remains open through the type and name queries.
+      if unsafe { GetFileType(raw) } != FILE_TYPE_DISK {
+        return Err(io::Error::other("expected a disk file"));
+      }
+      let mut buffer = [0u16; 512];
+      let name = |out: &mut [u16]| {
+        // SAFETY: The capacity is in UTF-16 units. A larger result is
+        // the required length including the terminator, never a prefix.
+        let n = unsafe {
+          GetFinalPathNameByHandleW(raw, out.as_mut_ptr(), out.len() as u32, VOLUME_NAME_DOS)
+        };
+        if n == 0 {
+          return Err(io::Error::last_os_error());
+        }
+        Ok(n as usize)
+      };
+      let mut len = name(&mut buffer)?;
+      let mut long;
+      let path = if len >= buffer.len() {
+        long = vec![0; len];
+        len = name(&mut long)?;
+        if len >= long.len() {
+          return Err(io::Error::other("media path changed during lookup"));
+        }
+        &long[..len]
+      } else {
+        &buffer[..len]
+      };
+      let path = std::ffi::OsString::from_wide(path);
+      Ok((path.into(), Self::file(&file)?))
+    }
+  }
+
+  #[cfg(windows)]
+  fn open_attributes(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+    File::options().access_mode(FILE_READ_ATTRIBUTES).open(path)
+  }
+
+  #[cfg(unix)]
+  fn metadata(m: std::fs::Metadata) -> Self {
+    use std::os::unix::fs::MetadataExt;
     Self {
       device: m.dev(),
       inode: m.ino(),
       len: m.len(),
       modified: (m.mtime(), m.mtime_nsec()),
       changed: (m.ctime(), m.ctime_nsec()),
+    }
+  }
+
+  pub(crate) fn path(path: &Path) -> io::Result<Self> {
+    #[cfg(unix)]
+    return Ok(Self::metadata(path.metadata()?));
+    #[cfg(windows)]
+    return Self::file(&Self::open_attributes(path)?);
+  }
+
+  pub(crate) fn file(file: &File) -> io::Result<Self> {
+    #[cfg(unix)]
+    return Ok(Self::metadata(file.metadata()?));
+    #[cfg(windows)]
+    {
+      use std::os::windows::io::AsRawHandle;
+      use windows_sys::Win32::Storage::FileSystem::*;
+      let mut info = BY_HANDLE_FILE_INFORMATION::default();
+      // SAFETY: The file stays open through this synchronous query. A
+      // copied replacement can have identical times and byte length.
+      if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+      }
+      if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        return Err(io::Error::other("expected a regular media file"));
+      }
+      let pair = |hi: u32, lo: u32| (u64::from(hi) << 32) | u64::from(lo);
+      let time = |t: windows_sys::Win32::Foundation::FILETIME| {
+        (pair(t.dwHighDateTime, t.dwLowDateTime) as i64, 0)
+      };
+      Ok(Self {
+        device: info.dwVolumeSerialNumber.into(),
+        inode: pair(info.nFileIndexHigh, info.nFileIndexLow),
+        len: pair(info.nFileSizeHigh, info.nFileSizeLow),
+        modified: time(info.ftLastWriteTime),
+        changed: time(info.ftCreationTime),
+      })
     }
   }
 }
@@ -66,7 +163,7 @@ pub(crate) fn from_bytes(data: &[u8]) -> Result<SourceIdentity> {
 fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
   let mut input = File::open(path)?;
   ensure!(
-    Stamp::from(input.metadata()?) == stamp,
+    Stamp::file(&input)? == stamp,
     "file changed before sampling"
   );
   let sample_sha256 = sample(&mut input, stamp.len)?;
@@ -86,7 +183,7 @@ fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
     None
   };
   ensure!(
-    Stamp::from(input.metadata()?) == stamp && Stamp::from(path.metadata()?) == stamp,
+    Stamp::file(&input)? == stamp && Stamp::path(path)? == stamp,
     "file changed during verification"
   );
   Ok(SourceIdentity {
@@ -100,7 +197,7 @@ fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
 pub fn file_identity(path: &Path, full: bool) -> Result<SourceIdentity> {
   let metadata = path.symlink_metadata()?;
   ensure!(metadata.is_file(), "select an ordinary movie file");
-  read(path, Stamp::from(metadata), full)
+  read(path, Stamp::path(path)?, full)
 }
 
 pub(crate) fn check(
@@ -128,8 +225,8 @@ pub(crate) fn check(
 
 impl crate::MediaRoot {
   pub(crate) fn read_identity(&self, locator: &str, full: bool) -> Result<SourceIdentity> {
-    let file = self.resolve(locator)?;
-    let result = read(&file, Stamp::from(file.metadata()?), full)?;
+    let (file, stamp) = self.resolve_stamped(locator)?;
+    let result = read(&file, stamp, full)?;
     ensure!(
       file == self.resolve(locator)?,
       "source moved while checking"
@@ -142,8 +239,7 @@ impl crate::MediaRoot {
   }
 
   pub fn prepare_file(&self, path: &str, full: bool) -> Result<crate::PendingMedia> {
-    let file = self.resolve(path)?;
-    let stamp = Stamp::from(file.metadata()?);
+    let (file, stamp) = self.resolve_stamped(path)?;
     let media = self.inspect(path)?;
     let identity = read(
       &file,
@@ -167,9 +263,9 @@ impl crate::MediaRoot {
       .identity
       .as_ref()
       .context("no stored identity for this source")?;
-    let file = self.resolve(locator)?;
+    let (file, stamp) = self.resolve_stamped(locator)?;
     let full = full || matches!(media.media, review_core::MediaKind::Lut3d { .. });
-    check(&file, Stamp::from(file.metadata()?), reference, full)?;
+    check(&file, stamp, reference, full)?;
     ensure!(
       file == self.resolve(locator)?,
       "source moved during verification"
@@ -182,6 +278,39 @@ impl crate::MediaRoot {
 mod tests {
   use super::*;
   use std::io::Cursor;
+
+  #[test]
+  #[cfg(windows)]
+  fn resolve_a_long_unicode_member_and_recheck_its_target_on_every_lookup() -> Result<()> {
+    use std::{fs, os::windows::fs::symlink_file};
+    let temp = tempfile::tempdir()?;
+    let base = temp.path().canonicalize()?;
+    let card = base.join("Camera #1");
+    let pieces = (0..6)
+      .map(|i| format!("take-{i}-{}", "雪".repeat(90)))
+      .collect::<Vec<_>>();
+    let folder = pieces.iter().fold(card.clone(), |p, part| p.join(part));
+    fs::create_dir_all(&folder)?;
+    let path = folder.join("plate.png");
+    fs::write(&path, b"first")?;
+    let member = format!("{}/plate.png", pieces.join("/"));
+    let root = crate::MediaRoot::new(&card)?;
+    let (selected, first) = root.resolve_stamped(&member)?;
+    assert_eq!(selected, path.canonicalize()?);
+    assert!(first == Stamp::path(&path)?);
+    fs::rename(&path, folder.join("prior"))?;
+    fs::write(&path, b"other")?;
+    let (_, second) = root.resolve_stamped(&member)?;
+    assert!(second != first && second == Stamp::path(&path)?);
+    fs::rename(&path, folder.join("updated"))?;
+    let outside = base.join("elsewhere");
+    fs::write(&outside, b"other")?;
+    symlink_file(&outside, &path)?;
+    assert!(root.resolve_stamped(&member).is_err());
+    assert!(root.resolve_stamped(&pieces.join("/")).is_err());
+    Ok(())
+  }
+
   struct Counter {
     data: Cursor<Vec<u8>>,
     bytes: u64,
@@ -226,24 +355,32 @@ mod tests {
   }
   #[test]
   fn relocation_and_unsampled_changes_are_distinct() -> Result<()> {
-    use std::os::unix::fs::FileExt;
+    use std::io::Write;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("source");
     let other = dir.path().join("other");
     let file = File::create(&path)?;
     file.set_len(BUDGET * 4)?;
-    let stamp = Stamp::from(path.metadata()?);
+    drop(file);
+    let stamp = Stamp::path(&path)?;
     let previous = read(&path, stamp, true)?;
-    file.write_all_at(&[1], BLOCK + 4)?;
-    let changed = Stamp::from(path.metadata()?);
+    let overwrite = |byte| -> Result<()> {
+      let mut file = File::options().write(true).open(&path)?;
+      file.seek(SeekFrom::Start(BLOCK + 4))?;
+      file.write_all(&[byte])?;
+      file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))?;
+      Ok(())
+    };
+    overwrite(1)?;
+    let changed = Stamp::path(&path)?;
     assert!(read(&path, stamp, false).is_err());
     check(&path, changed, &previous, false)?;
     assert!(check(&path, changed, &previous, true).is_err());
-    file.write_all_at(&[0], BLOCK + 4)?;
+    overwrite(0)?;
     std::fs::rename(&path, &other)?;
     std::fs::write(&path, b"short")?;
-    assert!(check(&path, Stamp::from(path.metadata()?), &previous, false).is_err());
-    check(&other, Stamp::from(other.metadata()?), &previous, true)?;
+    assert!(check(&path, Stamp::path(&path)?, &previous, false).is_err());
+    check(&other, Stamp::path(&other)?, &previous, true)?;
     Ok(())
   }
 }

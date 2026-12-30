@@ -237,6 +237,7 @@ pub(crate) enum Pass {
   },
   Grade {
     size: Size,
+    at: Time,
     input: Option<usize>,
     table: Option<usize>,
     grade: Box<review_core::Grade<Sample>>,
@@ -348,7 +349,7 @@ impl Graph {
   pub fn frame(frame: &Frame, target: Size) -> Result<Self> {
     let mut graph = Self::build(&frame.picture, frame.transition.as_ref(), target)?;
     let picture = graph.passes.len() - 1;
-    graph.finish(picture, frame.size, target, &frame.post)?;
+    graph.finish(picture, frame.size, target, &frame.post, frame.at)?;
     Ok(graph)
   }
 
@@ -430,11 +431,11 @@ impl Graph {
   fn picture(&mut self, picture: &Picture, size: Size) -> Result<usize> {
     if let Content::Panorama { input, water, .. } = &picture.content {
       let image = self.panorama(input, size, picture.camera, *water);
-      return self.finish(image, picture.size, size, &picture.post);
+      return self.finish(image, picture.size, size, &picture.post, picture.at);
     }
     if spatial::is_stage(picture) {
       let input = self.stage(picture, size, None)?;
-      return self.finish(input, picture.size, size, &picture.post);
+      return self.finish(input, picture.size, size, &picture.post, picture.at);
     }
     let mut draws = Vec::new();
     self.walk(
@@ -445,7 +446,7 @@ impl Graph {
       &mut draws,
     )?;
     let input = self.expose(picture, size, draws)?;
-    self.finish(input, picture.size, size, &picture.post)
+    self.finish(input, picture.size, size, &picture.post, picture.at)
   }
 
   fn full(input: usize) -> Draw {
@@ -509,6 +510,7 @@ impl Graph {
     canvas: Size,
     size: Size,
     effects: &[ResolvedEffect],
+    at: Time,
   ) -> Result<usize> {
     ensure!(canvas.width > 0 && canvas.height > 0, "empty post canvas");
     let screen = View {
@@ -526,6 +528,7 @@ impl Graph {
             let table = grade.active_table().map(|l| self.source(&l.source, true));
             input = self.add(Pass::Grade {
               size,
+              at,
               input: Some(input),
               table,
               grade: grade.clone(),
@@ -637,6 +640,7 @@ impl Graph {
         });
         self.add(Pass::Grade {
           size: content.size(),
+          at: Time::ZERO,
           input: None,
           table: Some(table),
           grade,

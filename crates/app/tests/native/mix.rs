@@ -4,8 +4,7 @@ use review_core::Time;
 #[test]
 fn trace_a_pass_and_monitor_the_audible_side_under_live_changes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_mix(&project)?;
   let out = capture_directory("mix")?;

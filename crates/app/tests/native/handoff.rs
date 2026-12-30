@@ -5,8 +5,7 @@ use super::*;
 #[test]
 fn relaunch_opens_the_same_two_panes_without_creating_an_edit() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("handoff")?;
   let project = dir.join("production");
   review_demo::create(&project)?;

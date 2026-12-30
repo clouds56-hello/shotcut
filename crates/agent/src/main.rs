@@ -21,7 +21,7 @@ struct Args {
   /// Trusted local settings directory. Defaults to this user's private app settings.
   #[arg(long)]
   locations: Option<PathBuf>,
-  /// Directory to check or connect. Only accepted in a direct call.
+  /// Direct calls only. On Windows use a local folder, mapped drive, UNC path or smb://host/share/folder.
   #[arg(long)]
   source_folder: Option<PathBuf>,
   /// New PNG or MP4 file. Only accepted in a direct call.
@@ -31,11 +31,11 @@ struct Args {
   #[arg(long, conflicts_with = "output")]
   movie: Option<PathBuf>,
   /// Contact an existing viewer using its private local socket.
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", windows))]
   #[arg(long,conflicts_with_all=["project","working","media_root","output","locations","source_folder","movie"])]
   socket: Option<PathBuf>,
   /// Check whether the installed viewer's private control directory is free.
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", windows))]
   #[arg(long, exclusive = true)]
   check_control: Option<PathBuf>,
   /// One JSON request. Omit to read it from standard input.
@@ -44,7 +44,7 @@ struct Args {
 
 fn main() -> ExitCode {
   let args = Args::parse();
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", windows))]
   if let Some(path) = &args.check_control {
     let status = review_agent::transport::InstalledEndpoint::available(path)
       .map(|available| serde_json::json!({"available":available}))
@@ -61,7 +61,7 @@ fn main() -> ExitCode {
     source_folder: args.source_folder,
   };
   let respond = |request: &[u8]| {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if let Some(path) = &args.socket {
       return review_agent::transport::run(path, request)
         .unwrap_or_else(|e| Response::from(Err(Error::Io(e))));

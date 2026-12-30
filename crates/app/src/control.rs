@@ -814,6 +814,8 @@ pub fn test_input(
             | "shift-p"
             | "cmd-1"
             | "cmd-3"
+            | "cmd-z"
+            | "cmd-shift-z"
             | "tab"
             | "c"
             | "up"
@@ -850,8 +852,8 @@ pub fn test_input(
           .map_or(key.as_str(), |(_, name)| name)
           .to_owned(),
         modifiers: gpui::Modifiers {
-          platform: key.starts_with("cmd-"),
-          control: key.starts_with("ctrl-"),
+          platform: cfg!(target_os = "macos") && key.starts_with("cmd-"),
+          control: key.starts_with("ctrl-") || (cfg!(windows) && key.starts_with("cmd-")),
           shift: key.contains("shift-"),
           ..Default::default()
         },

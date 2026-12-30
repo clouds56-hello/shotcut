@@ -91,7 +91,11 @@ impl Review {
     }
   }
 
-  pub(super) fn history_step(&self, op: Write, cx: &mut Context<Self>) -> Stateful<Div> {
+  pub(in crate::ui::panels) fn history_step(
+    &self,
+    op: Write,
+    cx: &mut Context<Self>,
+  ) -> Stateful<Div> {
     let status = &self.model.status;
     let (key, symbol, available, title) = match op {
       Write::Undo => (
@@ -106,7 +110,7 @@ impl Review {
         status.can_redo,
         "Redo working change    ⇧⌘Z",
       ),
-      Write::Update => unreachable!(),
+      Write::Update | Write::Color => unreachable!(),
     };
     let token = status.token;
     let enabled = available && !self.versions.busy() && self.versions.proposal.is_none();

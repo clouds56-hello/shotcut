@@ -41,6 +41,7 @@ impl Review {
         return;
       }
     }
+    self.cancel_grade_drag();
     // Follow a visible part through reparenting and reorder. A reviewer
     // reading another section must be able to scroll away from it.
     let following = self.following_inspected_layer();
@@ -414,6 +415,10 @@ impl Review {
       })
     } else {
       ensure!(
+        matches!(op, Write::Undo | Write::Redo),
+        "Expected a history step"
+      );
+      ensure!(
         self.versions.proposal.is_none(),
         "Finish reviewing the update before changing the working file"
       );
@@ -471,6 +476,7 @@ impl Review {
             Write::Undo => "Undid one working change.",
             Write::Redo => "Reapplied one working change.",
             Write::Update => "Updated the working file. Publication remains separate.",
+            Write::Color => "Color updated in the working file.",
           }
           .to_owned(),
         );

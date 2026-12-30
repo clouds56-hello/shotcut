@@ -11,7 +11,7 @@ fn suffix(path: &Path, count: usize) -> Option<String> {
   let parts: Vec<_> = path
     .ancestors()
     .take(count)
-    .map(|p| p.file_name()?.to_str())
+    .map(|p| crate::folder_name(p)?.to_str())
     .collect::<Option<_>>()?;
   (!parts.is_empty()).then(|| parts.into_iter().rev().collect::<Vec<_>>().join("/"))
 }

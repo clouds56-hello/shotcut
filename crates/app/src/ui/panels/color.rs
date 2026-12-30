@@ -2,6 +2,9 @@ use super::*;
 use review_core::{Grade, GradeSpace, GradeUse, TableSpace};
 use std::collections::BTreeMap;
 
+mod controls;
+mod looks;
+
 fn rgb_label(channels: [f64; 3]) -> String {
   let [r, g, b] = channels;
   format!("{r:.2}  {g:.2}  {b:.2}")
@@ -96,33 +99,36 @@ impl Review {
       },
     )
     .size(px(24.));
-    let mut head = row()
-      .gap_1()
-      .h(px(25.))
-      .child(title)
-      .when(keyed(Prop::Amount), |row| {
-        row.child(Icon::Curves.draw(if bypass { DIM } else { MINT }, 11.))
-      })
-      .child(
-        mono(
-          if bypass {
-            "Off".into()
-          } else {
-            format!("{:.0}%", grade.amount * 100.)
-          },
-          if bypass { AMBER } else { SOFT },
-          11.,
+    let mut head =
+      row()
+        .gap_1()
+        .h(px(25.))
+        .child(title)
+        .when(keyed(Prop::Amount), |row| {
+          row.child(Icon::Curves.draw(if bypass { DIM } else { MINT }, 11.))
+        })
+        .child(
+          mono(
+            if bypass {
+              "Off".into()
+            } else {
+              format!("{:.0}%", grade.amount * 100.)
+            },
+            if bypass { AMBER } else { SOFT },
+            11.,
+          )
+          .flex_none(),
         )
-        .flex_none(),
-      )
-      .child(self.trace_control(
-        if sequence {
-          "bypass-sequence"
-        } else {
-          "bypass-shot"
-        },
-        div().flex_none().child(eye),
-      ));
+        .child(self.trace_control(
+          if sequence {
+            "bypass-sequence"
+          } else {
+            "bypass-shot"
+          },
+          div().flex_none().child(
+            self.trace_control(format!("bypass-{owner}-{id}"), div().flex_none().child(eye)),
+          ),
+        ));
     if m.can_inspect_color() {
       let available = m.reference.is_none() || m.grade_comparison().is_some();
       let tip = if !available {
@@ -158,6 +164,27 @@ impl Review {
       .child(head);
     if !expanded {
       return body;
+    }
+    if listing {
+      let jump = clickable(
+        icon_id("adjust"),
+        format!("Adjust {id} · Tone, filters and LUT"),
+      )
+      .h(px(23.))
+      .gap_1()
+      .rounded(px(4.))
+      .px(px(5.))
+      .bg(rgb(RAISED))
+      .hover(|b| b.bg(rgb(HOVER)))
+      .child(Icon::Color.draw(MINT, 14.))
+      .child(strong("Tone · Filters · LUT", TEXT, 11.))
+      .child(space())
+      .child(Icon::Down.draw(SOFT, 13.))
+      .on_click(cx.listener(|v, _, _, c| {
+        v.reveal_grade_settings();
+        c.notify();
+      }));
+      body = body.child(self.trace_control("grade-adjust", div().w_full().child(jump)));
     }
     if !authored.curves.is_empty() {
       let key_count = authored.curves.iter().map(|c| c.keys.len()).sum::<usize>();
@@ -208,34 +235,39 @@ impl Review {
     } else if grade.neutral() && authored.curves.is_empty() {
       body = body.child(txt("Neutral", DIM, 11.));
     }
-    if grade.space == GradeSpace::Display {
-      body = body.child(field("Working space", "Display · SDR".to_owned()));
-    }
-    for (name, property, value) in [
-      ("Temperature", Prop::Temperature, grade.temperature),
-      ("Tint", Prop::Tint, grade.tint),
-      ("Shadows", Prop::Shadows, grade.shadows),
-      ("Highlights", Prop::Highlights, grade.highlights),
-      ("Glow", Prop::Glow, grade.glow),
-    ] {
-      if value != 0. || keyed(property) {
-        body = body.child(field(name, format!("{value:+.3}")));
+    if !listing {
+      if grade.space == GradeSpace::Display {
+        body = body.child(field("Working space", "Display · SDR".to_owned()));
       }
-    }
-    if grade.exposure != 0. || keyed(Prop::Exposure) {
-      body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));
-    }
-    if grade.contrast != 1. || keyed(Prop::Contrast) {
-      body = body.child(field("Contrast", format!("{:.0}%", grade.contrast * 100.)));
-    }
-    if grade.saturation != 1. || keyed(Prop::Saturation) {
-      body = body.child(field(
-        "Saturation",
-        format!("{:.0}%", grade.saturation * 100.),
-      ));
-    }
-    if grade.pivot != 0.18 && grade.contrast != 1. || keyed(Prop::Pivot) {
-      body = body.child(field("Pivot", grade.pivot.to_string()));
+      for (name, property, value) in [
+        ("Temperature", Prop::Temperature, grade.temperature),
+        ("Tint", Prop::Tint, grade.tint),
+        ("Shadows", Prop::Shadows, grade.shadows),
+        ("Highlights", Prop::Highlights, grade.highlights),
+        ("Glow", Prop::Glow, grade.glow),
+        ("Grain", Prop::Grain, grade.grain),
+        ("Vignette", Prop::Vignette, grade.vignette),
+        ("Sharpen", Prop::Sharpen, grade.sharpen),
+      ] {
+        if value != 0. || keyed(property) {
+          body = body.child(field(name, format!("{value:+.3}")));
+        }
+      }
+      if grade.exposure != 0. || keyed(Prop::Exposure) {
+        body = body.child(field("Exposure", format!("{:+.2} EV", grade.exposure)));
+      }
+      if grade.contrast != 1. || keyed(Prop::Contrast) {
+        body = body.child(field("Contrast", format!("{:.0}%", grade.contrast * 100.)));
+      }
+      if grade.saturation != 1. || keyed(Prop::Saturation) {
+        body = body.child(field(
+          "Saturation",
+          format!("{:.0}%", grade.saturation * 100.),
+        ));
+      }
+      if grade.pivot != 0.18 && grade.contrast != 1. || keyed(Prop::Pivot) {
+        body = body.child(field("Pivot", grade.pivot.to_string()));
+      }
     }
     for (label, channels, base) in [
       ("Slope", grade.slope, 1.),
@@ -276,6 +308,10 @@ impl Review {
     self.detail_scroll().reveal_section(grade_key(owner, pass));
   }
 
+  pub fn reveal_grade_settings(&self) {
+    self.detail_scroll().reveal_section("grade-settings".into());
+  }
+
   fn grade_path(&self, usage: &GradeUse, index: usize) -> impl IntoElement {
     let m = &self.model;
     let project = self.preview.shown_project(m);
@@ -302,21 +338,74 @@ impl Review {
     icons::hinted(line, (grade_key(&usage.owner, &usage.pass), index), hint)
   }
 
-  pub(super) fn color_details(&self, cx: &mut Context<Self>) -> Div {
+  /// Keep the target and the way back to the pass list visible even
+  /// when the value rails fill the entire scrollable inspector.
+  fn color_heading(&self, uses: &[GradeUse], cx: &mut Context<Self>) -> Div {
+    let m = &self.model;
+    let Some(focus) = self.expanded_grade.as_ref().filter(|target| {
+      self.adding_grade.is_none()
+        && uses
+          .iter()
+          .any(|u| u.owner == target.owner && u.pass == target.pass)
+    }) else {
+      return row().flex_1().child(heading(
+        Icon::Color,
+        if m.reference.is_some() {
+          "Color · B"
+        } else {
+          "Color"
+        },
+      ));
+    };
+    let target = (focus.owner.clone(), focus.pass.clone());
+    let bypass = m.visibility.bypassed.contains(&target);
+    let sequence = m.sequence.as_ref() == Some(&target.0);
+    let shared = self
+      .library
+      .uses(&target.0)
+      .project
+      .filter(|&n| !sequence && n > 1);
+    let name = m.label(&target.0);
+    let mut tip = format!("Back to {} · {name}", target.1);
+    if let Some(count) = shared {
+      tip.push_str(&format!(" · Edits affect all {count} uses"));
+    }
+    if bypass {
+      tip.push_str(" · Bypassed in preview");
+    }
+    let jump = clickable("grade-list", tip)
+      .w_full()
+      .h(px(25.))
+      .rounded(px(4.))
+      .gap_1()
+      .hover(|b| b.bg(rgb(HOVER)))
+      .child(Icon::Back.draw(MINT, 14.))
+      .child(strong(
+        target.1.to_string(),
+        if bypass { SOFT } else { TEXT },
+        12.,
+      ))
+      .when_some(shared, |b, count| {
+        b.child(txt(format!("×{count}"), AMBER, 11.).flex_none())
+      })
+      .when(bypass, |b| b.child(Icon::Hidden.draw(AMBER, 13.)))
+      .when(m.reference.is_some(), |b| {
+        b.child(strong("B", MINT, 11.).flex_none())
+      })
+      .on_click(cx.listener(move |v, _, _, c| {
+        v.reveal_grade(&target.0, &target.1);
+        c.notify();
+      }));
+    self.trace_control("grade-list", row().h(px(31.)).flex_1().child(jump))
+  }
+
+  pub(super) fn color_details(&self, cx: &mut Context<Self>) -> (Div, Div) {
     let m = &self.model;
     let uses = self.shown_grades();
     let groups = groups(uses);
-    let mut head = section().child(
+    let mut head = section().py(px(5.)).child(
       row()
-        .child(heading(
-          Icon::Color,
-          if m.reference.is_some() {
-            "Color · B"
-          } else {
-            "Color"
-          },
-        ))
-        .child(space())
+        .child(self.color_heading(uses, cx))
         .when_some(self.preview.at(), |el, at| {
           el.child(mono(seconds(at), MINT, 11.))
         })
@@ -366,9 +455,13 @@ impl Review {
           ),
         ),
     );
+    let (tools, palette) = self.look_tools(cx);
+    head = head.child(tools);
+    let mut body = column().flex_none().child(palette);
     if self.show_warnings {
-      head = head.child(
+      body = body.child(
         row()
+          .px(px(14.))
           .gap_2()
           .child(strong("Below black", BLUE, 11.))
           .child(strong("Above white", AMBER, 11.)),
@@ -377,7 +470,7 @@ impl Review {
     if let Some((owner, pass)) = m.grade_comparison()
       && !uses.iter().any(|g| (&g.owner, &g.pass) == (owner, pass))
     {
-      head = head.child(txt(self.grade_label(owner, pass, false), AMBER, 11.));
+      body = body.child(section().child(txt(self.grade_label(owner, pass, false), AMBER, 11.)));
     }
     if groups.is_empty() {
       let note = if self.preview.image(false).is_some_and(|f| f.is_ok()) {
@@ -385,12 +478,23 @@ impl Review {
       } else {
         "Waiting for the current picture."
       };
-      head = head.child(detail(note));
+      body = body.child(section().child(detail(note)));
     }
-    let mut body = column().flex_none().child(head);
+    // Keep the list in render order and all comparison buttons together.
+    // Expanding a pass should never push the next pass below a long editor.
+    let mut editor = None;
     let scroll = self.detail_scroll();
     for group in groups {
-      let first = group[0];
+      let first = group
+        .iter()
+        .copied()
+        .find(|usage| {
+          m.source.is_none()
+            && m
+              .inspected_cut()
+              .is_some_and(|cut| usage.placement.as_ref() == Some(&cut.placement))
+        })
+        .unwrap_or(group[0]);
       let (owner, pass) = (&first.owner, &first.pass);
       let Some(grade) = m.project.get(owner).ok().and_then(|e| e.object.grade(pass)) else {
         continue;
@@ -420,10 +524,44 @@ impl Review {
           card = card.child(self.grade_path(usage, index));
         }
       }
+      if self
+        .expanded_grade
+        .as_ref()
+        .is_some_and(|t| (&t.owner, &t.pass) == (owner, pass))
+      {
+        let mut controls = section().py(px(5.)).child(
+          row()
+            .gap_1()
+            .child(if sequence { Icon::Video } else { Icon::Shot }.draw(SOFT, 14.))
+            .child(strong(pass.to_string(), TEXT, 12.))
+            .child(space())
+            .child(txt(m.label(owner), SOFT, 11.)),
+        );
+        if !sequence {
+          controls = controls.child(self.shared_grade_note(owner));
+        }
+        if m
+          .visibility
+          .bypassed
+          .contains(&(owner.clone(), pass.clone()))
+        {
+          controls = controls.child(txt("Bypassed in preview", AMBER, 11.));
+        }
+        let controls = controls.child(self.grade_controls(
+          owner,
+          pass,
+          grade,
+          &grade.sampled(first.at),
+          first.at,
+          cx,
+        ));
+        editor = Some(scroll.section("grade-settings".into(), controls));
+        card = card.bg(rgb(SELECTED));
+      }
       card = card.child(self.grade_row(owner, pass, grade, first.at, cx));
       body = body.child(scroll.section(grade_key(owner, pass), card));
     }
-    body
+    (head, body.children(editor))
   }
 }
 

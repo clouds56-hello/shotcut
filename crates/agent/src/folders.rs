@@ -5,21 +5,34 @@ use anyhow::{Context, ensure};
 use review_core::{Id, Object, Project};
 use review_media::{LinkState, MediaRoot};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
   collections::BTreeMap,
   fs::{self, File},
-  os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
   path::{Path, PathBuf},
 };
 use uuid::Uuid;
 
 pub fn default_locations() -> PathBuf {
+  #[cfg(windows)]
+  return windows_root().join("Folders");
+  #[cfg(unix)]
   std::env::home_dir()
     .expect("a home directory is required for private folder settings")
     .join("Library")
     .join("Application Support")
     .join("Clip Review V2")
     .join("Folders")
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_root() -> PathBuf {
+  std::env::var_os("LOCALAPPDATA")
+    .map(PathBuf::from)
+    .or_else(|| std::env::home_dir().map(|p| p.join("AppData").join("Local")))
+    .expect("a local data folder is required for private settings")
+    .join("Clip Review V2")
 }
 
 #[derive(Clone, Debug)]
@@ -61,11 +74,15 @@ impl FolderStore {
       Err(e) => return Err(e.into()),
     };
     self.check_dir()?;
+    #[cfg(windows)]
+    crate::windows::inspect(&path, false)?;
+    #[cfg(unix)]
     ensure!(
-      attrs.file_type().is_file()
-        && attrs.uid() == rustix::process::geteuid().as_raw()
-        && attrs.mode() & 0o077 == 0
-        && attrs.len() <= 1024 * 1024,
+      attrs.uid() == rustix::process::geteuid().as_raw() && attrs.mode() & 0o077 == 0,
+      "invalid local folder settings owner or permissions"
+    );
+    ensure!(
+      attrs.file_type().is_file() && attrs.len() <= 1024 * 1024,
       "invalid local folder settings file"
     );
     let saved: Folders = serde_json::from_slice(&fs::read(&path)?)?;
@@ -74,14 +91,18 @@ impl FolderStore {
         && saved
           .paths
           .values()
-          .all(|p| p.is_absolute() && p.parent().is_some()),
+          .all(|p| review_media::allowed_source_folder(p)),
       "invalid project folder mapping"
     );
     Ok(saved)
   }
 
   fn check_dir(&self) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    crate::windows::inspect(&self.dir, true)?;
+    #[cfg(unix)]
     let meta = self.dir.symlink_metadata()?;
+    #[cfg(unix)]
     ensure!(
       meta.is_dir()
         && meta.mode() & 0o077 == 0
@@ -91,6 +112,18 @@ impl FolderStore {
     Ok(())
   }
 
+  #[cfg(windows)]
+  fn lockfile(&self) -> anyhow::Result<File> {
+    if self.dir == default_locations() {
+      crate::windows::create_private_dir(&windows_root())?;
+    }
+    crate::windows::create_private_dir(&self.dir)?;
+    Ok(crate::windows::lock_file(
+      &self.path().with_extension("lock"),
+    )?)
+  }
+
+  #[cfg(unix)]
   fn lockfile(&self) -> anyhow::Result<File> {
     fs::DirBuilder::new()
       .recursive(true)
@@ -148,6 +181,7 @@ impl FolderStore {
     );
     temp.as_file().sync_all()?;
     temp.persist(self.path())?;
+    #[cfg(unix)]
     File::open(&self.dir)?.sync_all()?;
     Ok(saved)
   }
@@ -233,13 +267,14 @@ impl Session {
     allow_missing: bool,
     reference: Option<&Project>,
   ) -> Result<Folders> {
-    let directory = directory.canonicalize()?;
-    if directory.parent().is_none() {
-      return Err(Error::Invalid(
-        "select a media folder, not the filesystem root",
-      ));
+    let target = MediaRoot::new(directory)?;
+    let directory = target.primary().to_owned();
+    if !review_media::allowed_source_folder(&directory) {
+      return Err(Error::Invalid("select a media folder or a named share"));
     }
-    let check = self.check_folder_with(token, folder, &directory, reference)?;
+    let state = self.checked(token)?;
+    let known = self.folder_store(state.status.project).load()?;
+    let check = known.check(token, folder, &target, &state.project, reference);
     if check.assigned_to.is_some() {
       return Err(Error::Invalid(
         "directory already connected to another source folder",

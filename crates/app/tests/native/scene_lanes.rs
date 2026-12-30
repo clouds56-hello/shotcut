@@ -17,8 +17,7 @@ fn sampled(v: &Value, id: &str) -> bool {
 #[test]
 fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("scene-lanes")?;
@@ -168,8 +167,7 @@ fn pin_a_scene_across_cuts_and_visit_each_camera_in_a_dissolve() -> Result<()> {
 #[test]
 fn read_a_held_clip_and_its_separate_motion_in_a_small_timeline() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("scene-small")?;
@@ -231,8 +229,7 @@ fn read_a_held_clip_and_its_separate_motion_in_a_small_timeline() -> Result<()> 
 #[test]
 fn follow_a_library_scene_through_a_held_insert_and_preserve_its_use() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("scene-uses")?;
@@ -327,8 +324,7 @@ fn follow_a_library_scene_through_a_held_insert_and_preserve_its_use() -> Result
 #[test]
 fn eyes_stay_on_their_layer_when_depth_crosses_during_a_shot() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("depth-rows")?;
@@ -379,8 +375,7 @@ fn eyes_stay_on_their_layer_when_depth_crosses_during_a_shot() -> Result<()> {
 #[test]
 fn focus_a_skier_in_both_cameras_without_hiding_the_other_rider() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let docs =

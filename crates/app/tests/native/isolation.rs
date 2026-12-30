@@ -21,8 +21,7 @@ fn change(scope: &str, layer: &str, mode: &str) -> Value {
 #[test]
 fn inspect_one_skier_and_restore_every_individual_eye() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("isolation")?;
@@ -133,8 +132,7 @@ fn inspect_one_skier_and_restore_every_individual_eye() -> Result<()> {
 #[test]
 fn compare_membership_while_rebinding_an_actor() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("isolated-sides")?;
@@ -195,8 +193,7 @@ fn compare_membership_while_rebinding_an_actor() -> Result<()> {
 #[test]
 fn keep_an_unmatched_subject_readable_and_drop_a_disappearing_filter() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("actor-small")?;
@@ -283,8 +280,7 @@ fn keep_an_unmatched_subject_readable_and_drop_a_disappearing_filter() -> Result
 #[test]
 fn keep_outer_titles_and_the_other_camera_out_of_a_subject_solo() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("subject")?;

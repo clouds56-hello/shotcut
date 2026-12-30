@@ -25,6 +25,7 @@ pub enum Write {
   Undo,
   Redo,
   Update,
+  Color,
 }
 
 impl Write {
@@ -33,6 +34,7 @@ impl Write {
       Self::Undo => "Undo",
       Self::Redo => "Redo",
       Self::Update => "Update working file",
+      Self::Color => "Adjust color",
     }
   }
 }

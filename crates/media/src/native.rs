@@ -2,7 +2,6 @@ use anyhow::{Context, Result, anyhow, ensure};
 use review_core::Time;
 use std::{
   ffi::{CString, c_void},
-  os::unix::ffi::OsStrExt,
   path::Path,
   ptr::NonNull,
 };
@@ -61,7 +60,17 @@ impl Drop for Handle {
 }
 
 pub fn path_bytes(path: &Path) -> Result<CString> {
-  Ok(CString::new(path.as_os_str().as_bytes())?)
+  #[cfg(unix)]
+  {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(CString::new(path.as_os_str().as_bytes())?)
+  }
+  #[cfg(windows)]
+  {
+    Ok(CString::new(
+      path.to_str().context("invalid Unicode media path")?,
+    )?)
+  }
 }
 
 pub fn failure(message: &[u8; 512]) -> anyhow::Error {

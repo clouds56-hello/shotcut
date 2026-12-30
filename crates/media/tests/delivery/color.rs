@@ -84,6 +84,79 @@ fn a_changed_lattice_is_never_a_relink_suggestion_or_a_cache_hit() -> Result<()>
 }
 
 #[test]
+fn animated_spatial_filters_and_a_lut_reach_the_movie_on_the_same_clock() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path();
+  let (root, p, ..) = table(dir)?;
+  let mut grade = p
+    .get(&id("film"))?
+    .object
+    .grade(&id("print"))
+    .unwrap()
+    .clone();
+  grade.glow = 0.35;
+  grade.sharpen = 0.45;
+  grade.grain = 0.18;
+  let adjust = |at, value| Edit::SetGradeValue {
+    id: id("film"),
+    pass: id("print"),
+    property: GradeProperty::Vignette,
+    at: Some(at),
+    value,
+  };
+  let p = p.edit(&[
+    Edit::SetGrade {
+      id: id("film"),
+      pass: id("print"),
+      grade: Box::new(grade),
+    },
+    adjust(Time::ZERO, 0.),
+    adjust(Time::millis(480), 1.),
+    adjust(Time::millis(960), 0.),
+  ])?;
+  let dest = dir.join("filtered.mp4");
+  let mut engine = Engine::new(root.clone())?;
+  let seq = id("film");
+  let done = export(root, &p, &seq, &dest, false)?;
+  assert_eq!(done.frames, 25);
+  let movie = Command::new("ffmpeg")
+    .args(["-v", "error", "-i"])
+    .arg(&dest)
+    .args(["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+    .output()?;
+  assert!(movie.status.success());
+  let stride = SIZE.width as usize * 4;
+  let bytes = stride * SIZE.height as usize;
+  assert_eq!(movie.stdout.len(), 25 * bytes);
+  // Average short patches to tolerate chroma subsampling and grain compression.
+  let patch = |frame: &[u8], x: usize, y: usize, c: usize| {
+    let mut sum = 0.;
+    for row in y..y + 12 {
+      for col in x..x + 12 {
+        sum += frame[stride * row + 4 * col + c] as f64;
+      }
+    }
+    sum / 144.
+  };
+  let mut edge = Vec::new();
+  for (i, frame) in movie.stdout.chunks_exact(bytes).enumerate() {
+    let expected = engine.pixels(&p, &seq, Time::millis(i as u64 * 40))?;
+    for (x, y) in [(4, 4), (154, 84), (300, 160)] {
+      for c in 0..3 {
+        let delta = (patch(frame, x, y, c) - patch(&expected.rgba, x, y, c)).abs();
+        assert!(
+          delta < 9.,
+          "frame {i}, patch {x},{y}, channel {c}, error {delta}"
+        );
+      }
+    }
+    edge.push(patch(frame, 4, 4, 2));
+  }
+  assert!(edge[0] > edge[12] + 25.);
+  Ok(())
+}
+
+#[test]
 fn a_grade_after_the_cut_reaches_the_encoded_image_exactly_once() -> Result<()> {
   let tmp = tempfile::tempdir()?;
   let dir = tmp.path();

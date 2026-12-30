@@ -53,6 +53,31 @@ fn rename(w: &WorkingCopy, name: &str) -> Result<()> {
 }
 
 #[test]
+fn handoff_returns_to_the_open_filter_without_writing_the_cut() -> Result<()> {
+  let tmp = tempfile::tempdir()?;
+  let dir = tmp.path().canonicalize()?.join("sample");
+  review_demo::create_color(&dir)?;
+  let path = dir.join("current.workspace");
+  let mut view = viewer(&dir)?;
+  view.model.seek(Time::millis(5000));
+  view.panel = Panel::Color;
+  view.expanded_grade = Some(review_core::GradeTarget {
+    owner: id("wide"),
+    pass: id("valley-air"),
+  });
+  view.grade_page = crate::review::color::GradePage::Filters;
+  let original = fs::read(dir.join("take.changes"))?;
+  save_update(&path, &view, Preferences::default(), "abcdef123456")?;
+  let resumed = reopen(&path)?;
+  assert!(resumed.coloring());
+  assert_eq!(resumed.expanded_grade, view.expanded_grade);
+  assert_eq!(resumed.grade_page, view.grade_page);
+  assert_eq!(resumed.model.at, view.model.at);
+  assert!(original == fs::read(dir.join("take.changes"))?);
+  Ok(())
+}
+
+#[test]
 fn handoff_resumes_a_dirty_comparison_and_checks_both_working_identities() -> Result<()> {
   let tmp = tempfile::tempdir()?;
   let dir = tmp.path().canonicalize()?;

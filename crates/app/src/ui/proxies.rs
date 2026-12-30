@@ -161,11 +161,11 @@ impl Review {
         )
       }
     } else if owned {
-      format!("{} on this Mac", byte_count(private))
+      format!("{} on this computer", byte_count(private))
     } else if !has_video {
       "No video in this selection".to_owned()
     } else {
-      format!("Up to {} px · On this Mac", review_media::PROXY_EDGE)
+      format!("Up to {} px · Local", review_media::PROXY_EDGE)
     };
     let mut section = row()
       .gap_1()
@@ -430,7 +430,7 @@ impl Review {
       if p.read_error.is_some() || p.message.is_some() || p.busy() {
         return body;
       }
-      return body.child(txt("No previews stored on this Mac", SOFT, 12.).p_2());
+      return body.child(txt("No local previews stored", SOFT, 12.).p_2());
     }
     let list = gpui::uniform_list(
       "local-storage-owners",

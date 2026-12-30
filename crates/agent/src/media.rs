@@ -295,6 +295,10 @@ impl Session {
         .ok_or(Error::Invalid("unknown grade to bypass"))?
         .clone();
       bypass.amount = 0.;
+      // An authored mix curve otherwise overrides zero during evaluation.
+      bypass
+        .curves
+        .retain(|c| c.property != review_core::GradeProperty::Amount);
       project = project.edit(&[Edit::SetGrade {
         id: grade.owner.clone(),
         pass: grade.pass.clone(),

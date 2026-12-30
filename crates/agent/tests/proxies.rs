@@ -297,13 +297,17 @@ fn reconnect_a_moved_folder_and_repair_only_a_damaged_movie() -> Result<()> {
 
 #[test]
 fn private_storage_never_follows_links_for_read_or_cleanup() -> Result<()> {
+  #[cfg(unix)]
   use std::os::unix::fs::{MetadataExt, symlink};
+  #[cfg(windows)]
+  use std::os::windows::fs::symlink_file as symlink;
   let test = Test::new()?;
   let a = &test.session;
   let docs = test.docs()?;
   let first = test.prepare(&["pass"])?;
   let local = test.storage.join("index.json");
   let movie = test.movies()?.pop().unwrap();
+  #[cfg(unix)]
   for path in [&test.storage, &local, &movie] {
     assert_eq!(path.metadata()?.mode() & 0o077, 0);
   }
@@ -361,6 +365,7 @@ fn direct_frame_and_movie_delivery_do_not_use_the_viewer_pool() -> Result<()> {
   Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn reclaim_an_interrupted_publication_offline_without_unlinking_a_shared_movie() -> Result<()> {
   use std::io::Write;

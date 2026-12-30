@@ -812,12 +812,16 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "cc",
  "clap",
  "futures-lite",
  "gpui",
  "gpui_platform",
+ "hex",
  "image",
  "jiff",
+ "raw-window-handle",
+ "resvg",
  "review-agent",
  "review-core",
  "review-demo",
@@ -826,10 +830,13 @@ dependencies = [
  "review-store",
  "serde",
  "serde_json",
+ "sha2",
  "strum",
  "tempfile",
+ "tiny-skia",
  "unicode-segmentation",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2128,8 +2135,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3085,6 +3090,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "rustc-hash 1.1.0",
+ "spirv",
  "thiserror 2.0.21",
  "unicode-ident",
 ]
@@ -4431,10 +4437,12 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "strum",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4478,6 +4486,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-io-surface",
  "objc2-metal 0.3.2",
+ "percent-encoding",
  "png",
  "pollster 1.0.3",
  "review-core",
@@ -4486,6 +4495,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "wgpu 30.0.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5957,13 +5967,18 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
+ "android_system_properties",
  "arrayvec",
+ "ash",
+ "bit-set 0.10.0",
  "bitflags",
  "block2 0.6.2",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
+ "gpu-allocator",
  "hashbrown 0.17.2",
+ "libc",
  "libloading",
  "log",
  "naga 30.0.2",
@@ -5974,10 +5989,13 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "once_cell",
+ "ordered-float",
  "parking_lot",
  "portable-atomic",
  "portable-atomic-util",
  "profiling",
+ "range-alloc",
  "raw-window-handle",
  "raw-window-metal",
  "renderdoc-sys",
@@ -5986,6 +6004,8 @@ dependencies = [
  "thiserror 2.0.21",
  "wgpu-naga-bridge 30.0.2",
  "wgpu-types 30.0.2",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

@@ -4,13 +4,16 @@ use super::*;
 use review_agent::Session;
 use review_core::Time;
 
+#[cfg(windows)]
+use crate::smb_fixture as smb;
+
 fn direct(session: &Session, req: Value) -> Result<Value> {
   let response = session.respond(&serde_json::to_vec(&req)?);
   ensure!(response.ok, "{:?}", response.error);
   response.data.context("missing response")
 }
 
-fn source(dir: &Path) -> Result<()> {
+fn source(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<review_media::MediaRoot> {
   fs::create_dir(dir)?;
   let generated = Command::new("ffmpeg")
     .args([
@@ -34,14 +37,15 @@ fn source(dir: &Path) -> Result<()> {
       "-crf",
       "20",
     ])
-    .arg(dir.join("pattern.mp4"))
+    .arg(originals.join("pattern.mp4"))
     .status()?;
   ensure!(generated.success(), "generate the temporary UHD pattern");
   let session = Session {
     project: Some(dir.join("first-light.review")),
     working: Some(dir.join("take.changes")),
     media_root: Some(dir.into()),
-    locations: Some(dir.join("private")),
+    locations: Some(dir.parent().unwrap().join("locations")),
+    source_folder: share,
     ..Default::default()
   };
   let first = direct(&session, json!({"op":"init"}))?;
@@ -49,12 +53,27 @@ fn source(dir: &Path) -> Result<()> {
     &session,
     json!({"op":"checkout","revision":first["branches"]["main"]}),
   )?;
-  let imported = direct(
-    &session,
-    json!({"op":"import","token":work["token"],"items":[
-      {"path":"pattern.mp4","id":"film","name":"UHD grid"}
-    ]}),
-  )?;
+  let mut root = review_media::MediaRoot::new(dir)?;
+  let mut import = json!({"op":"import","token":work["token"],"items":[
+    {"path":"pattern.mp4","id":"film","name":"UHD grid"}
+  ]});
+  if let Some(share) = &session.source_folder {
+    let linked = direct(
+      &session,
+      json!({
+        "op":"connect_folder","token":work["token"],"folder":"rushes","generation":uuid::Uuid::nil()
+      }),
+    )?;
+    import["items"][0]["folder"] = json!("rushes");
+    import["folder_generation"] = linked["generation"].clone();
+    let remote = review_media::MediaRoot::new(share)?;
+    ensure!(
+      review_media::is_network_folder(remote.primary()),
+      "expected a network original"
+    );
+    root = root.with_folders([("rushes".parse().unwrap(), remote.primary().to_owned())].into());
+  }
+  let imported = direct(&session, import)?;
   let size = json!({"width":1920,"height":1080});
   let mut edits = vec![];
   for (i, offset) in [0, 211, 77, 168].into_iter().enumerate() {
@@ -72,6 +91,26 @@ fn source(dir: &Path) -> Result<()> {
       "kind":"sequence","size":size,"shots":shots,"frame_duration":{"ticks":1,"scale":60}
     }}),
   );
+  if session.source_folder.is_some() {
+    use review_core::{Edit, Effect, Grade};
+    edits.push(serde_json::to_value(Edit::InsertPost {
+      id: "uhd".parse().unwrap(),
+      index: 0,
+      effect: Box::new(Effect::Grade {
+        id: "finish".parse().unwrap(),
+        grade: Box::new(Grade {
+          exposure: 0.25,
+          temperature: 0.15,
+          saturation: 0.85,
+          vignette: 0.25,
+          sharpen: 0.3,
+          glow: 0.1,
+          grain: 0.15,
+          ..Grade::default()
+        }),
+      }),
+    })?);
+  }
   let edit = direct(
     &session,
     json!({"op":"apply","token":imported["token"],"edits":edits}),
@@ -80,7 +119,7 @@ fn source(dir: &Path) -> Result<()> {
     &session,
     json!({"op":"publish","token":edit["token"],"branch":"main","message":"Inspect UHD cuts"}),
   )?;
-  Ok(())
+  Ok(root)
 }
 
 /// The pattern uses four different entry offsets at exactly 60 fps.
@@ -243,7 +282,7 @@ fn summary(rows: &[Value]) -> Result<()> {
     if let Some(us) = row["timing"]["render_us"].as_u64() {
       worker.push(us)
     }
-    gpu = gpu.max(row["timing"]["inputs"]["metal_bytes"].as_u64().unwrap_or(0));
+    gpu = gpu.max(row["timing"]["inputs"][DEVICE_MEMORY].as_u64().unwrap_or(0));
   }
   ensure!(painted > 0 && !cut_gaps.is_empty(), "no cut was painted");
   eprintln!(
@@ -251,10 +290,17 @@ fn summary(rows: &[Value]) -> Result<()> {
     first.unwrap()
   );
   eprintln!(
-    "Sampled peaks in MiB, process footprint {}, Metal {}, retained decoded frames {}.",
+    "Sampled peaks in MiB, process footprint {}, GPU allocations {}, retained decoded frames {}.",
     footprint / 1048576,
     gpu / 1048576,
     decoded / 1048576
+  );
+  // Without native paint callbacks, the hidden Windows client used to
+  // accumulate two unsubmitted monitor uploads per new picture.
+  #[cfg(windows)]
+  ensure!(
+    (1..4_u64 << 30).contains(&footprint),
+    "missing or unbounded hidden monitor memory usage"
   );
   for (label, mut data) in [
     ("Monitor interval", gaps),
@@ -278,14 +324,52 @@ fn summary(rows: &[Value]) -> Result<()> {
 #[ignore = "generate 4K60 video and play 64 seconds in an optimized, hidden window"]
 fn measure_sustained_playback_across_fifteen_cuts() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
+  sustained(&dir, &dir.join("sample"), None)
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an existing loopback SMB share and generates a temporary 4K60 video"]
+fn measure_sustained_playback_from_smb_with_grade_and_filters() -> Result<()> {
+  let base =
+    std::env::var_os("CLIP_REVIEW_SMB_FIXTURES").context("Set CLIP_REVIEW_SMB_FIXTURES")?;
+  smb::loopback(&PathBuf::from(&base).canonicalize()?, false)?;
+  let temp = tempfile::tempdir_in(base)?;
+  let dir = fixture_path(&temp)?;
+  let originals = dir.join("Camera #1 雪");
+  fs::create_dir(&originals)?;
+  sustained(&dir, &originals, Some(smb::loopback(&originals, true)?))?;
+  ensure!(
+    !dir.join("sample/pattern.mp4").exists(),
+    "unexpected local media copy"
+  );
+  Ok(())
+}
+
+fn sustained(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<()> {
   let project = dir.join("sample");
-  source(&project)?;
-  let out = capture_directory("sustained")?;
+  let network = share.is_some();
+  let root = source(&project, originals, share)?;
+  let out = capture_directory(if network {
+    "sustained-smb"
+  } else {
+    "sustained"
+  })?;
   let read = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
   let before = read();
-  let app = Hidden::open(&dir, &project, 1400, 890, &out)?;
+  let app = Hidden::open(dir, &project, 1400, 890, &out)?;
+  if network {
+    let first = app.ready()?;
+    ensure!(
+      first["grade_uses"][0]["pass"] == "finish",
+      "missing filter pass"
+    );
+    ensure!(
+      first["folder_panel"]["folders"][0]["network"] == true,
+      "missing SMB folder"
+    );
+  }
   app.send(json!({"op":"loop","enabled":false}))?;
   app.send(json!({"op":"start_trace","capacity":16384}))?;
   app.send(json!({"op":"play"}))?;
@@ -334,7 +418,7 @@ fn measure_sustained_playback_across_fifteen_cuts() -> Result<()> {
   assert_eq!(monitor_distance(&known, &returned), 0.);
   assert_eq!(app.ready()?["shown_at"], target["at"]);
   app.quit()?;
-  delayed_pictures(&project)?;
+  delayed_pictures(&project, root)?;
   assert!(read() == before);
   Ok(())
 }
@@ -342,7 +426,7 @@ fn measure_sustained_playback_across_fifteen_cuts() -> Result<()> {
 // Natural playback can hit every entry on a fast machine. Exercise
 // both delayed handoffs independently of the wall clock and compare a
 // full picture with a fresh read at the same original timestamp.
-fn delayed_pictures(dir: &Path) -> Result<()> {
+fn delayed_pictures(dir: &Path, root: review_media::MediaRoot) -> Result<()> {
   let project = review_store::WorkingCopy::open(dir.join("take.changes"))?
     .state()?
     .project;
@@ -350,7 +434,6 @@ fn delayed_pictures(dir: &Path) -> Result<()> {
   let review_core::Object::Media(media) = &project.get(&"film".parse().unwrap())?.object else {
     bail!("missing grid recording")
   };
-  let root = review_media::MediaRoot::new(dir)?;
   let mut engine = review_media::Engine::new(root.clone())?;
   for (cut, offset, step) in [(1440, 168, 6), (2640, 77, 1)] {
     let at = Time::new(cut + step, 60)?;
@@ -386,8 +469,7 @@ fn delayed_pictures(dir: &Path) -> Result<()> {
 #[test]
 fn prepare_a_retimed_selection_during_a_dissolve_without_changing_either_view() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("incoming")?;

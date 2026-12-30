@@ -1,9 +1,15 @@
 //! A native review window over an agent-editable V2 working file.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![recursion_limit = "256"]
 mod alternatives;
 mod control;
 mod folders;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod hidden;
+#[cfg(windows)]
+mod installation;
 mod job;
 mod library;
 mod magnify;
@@ -11,6 +17,9 @@ mod media_files;
 mod model;
 mod preview;
 mod review;
+#[cfg(all(windows, feature = "visual-tests"))]
+#[path = "../../../tools/fixtures/smb.rs"]
+mod smb_fixture;
 mod timeline;
 mod transport;
 mod ui;
@@ -81,23 +90,17 @@ fn launch(mut args: Args) -> Result<()> {
       "pass --working to select a working copy"
     );
     let exe = std::env::current_exe()?;
-    let folder = exe
-      .ancestors()
-      .nth(4)
-      .context("pass --working FILE")?
-      .join("v2");
+    #[cfg(windows)]
+    let bundle = installation::slot(&exe, BUILD)?;
+    #[cfg(not(windows))]
+    let bundle = exe.ancestors().nth(3).context("Missing application")?;
+    let folder = bundle.parent().context("pass --working FILE")?.join("v2");
     let saved = folder.join("current.workspace");
     ensure!(saved.is_file(), "pass --working FILE or --workspace FILE");
-    workspace = Some(saved);
+    workspace = Some(saved.canonicalize()?);
     if args.agent_socket.is_none() {
       if args.locations.is_none() {
-        installation = Some(
-          exe
-            .ancestors()
-            .nth(3)
-            .context("Missing application")?
-            .to_owned(),
-        );
+        installation = Some(bundle.to_owned());
       }
       _endpoint = review_agent::transport::InstalledEndpoint::claim(&folder.join("control"))?;
       args.agent_socket = Some(_endpoint.path().to_owned());
@@ -179,6 +182,10 @@ fn launch(mut args: Args) -> Result<()> {
         ..Default::default()
       };
       let result = cx.open_window(options, move |window, cx| {
+        #[cfg(windows)]
+        if offscreen {
+          hidden::set_client_size(window, requested, cx);
+        }
         cx.new(|cx| state.attach(window, cx))
       });
       cx.spawn(async move |cx| {

@@ -61,6 +61,7 @@ Each grade acts on the preceding two-dimensional image. Resolve each shot's pass
 | Field | Default | Range and meaning |
 | --- | --- | --- |
 | `space` | `linear` | Use `display` for SDR code values |
+| `sharpen` | 0 | 0–1 coverage-weighted local detail |
 | `glow` | 0 | 0–1 highlight diffusion |
 | `exposure` | 0 | −16 to 16 stops |
 | `temperature`, `tint` | 0 | −1 to 1 on the cool to warm and green to magenta axes |
@@ -69,6 +70,8 @@ Each grade acts on the preceding two-dimensional image. Resolve each shot's pass
 | `contrast`, `pivot` | 1 and 0.18 | Multiplier 0–8 around a gray value 0–1 in the working space |
 | `saturation` | 1 | 0–8 relative to Rec. 709 luminance |
 | `lut` | absent | `source` names an imported table. `space` defaults to `srgb` and also accepts `linear`. `amount` blends the lookup from 0 to 1, default 1 |
+| `vignette` | 0 | 0–1 radial attenuation in the owner's frame |
+| `grain` | 0 | 0–1 monochrome display-space grain, seeded by the local clock |
 | `amount` | 1 | 0–1 linear blend of the complete grade against its input |
 
 Controls run in table order. For a signed power, raise the magnitude and restore the sign. The lookup converts to its input transfer, maps the declared domain onto texel centers and clamps coordinates to the lattice. Sample trilinearly in a 3D half-float texture with red varying fastest. Convert the result back to linear before blending. The renderer skips neutral passes. Output can exceed the unit range up to the limits of the intermediate half-float format.
@@ -84,6 +87,31 @@ Import `.cube` files using the usual media workflow. The [reader](../crates/medi
 The [compute pass](../crates/render/src/scopes.wgsl) reads the current scene-linear, premultiplied picture over black before encoding or clipping. Each pixel contributes once to the four distributions, including transparent black. Track fully transparent pixels separately. Count values strictly below zero or above one per channel, then count affected pixels once per limit. A saturated white at exactly one has no high excursion.
 
 Clamp to the display interval, apply the sRGB transfer and bin each channel and its weighted luma (0.2126, 0.7152, 0.0722) at the nearest 8-bit code. Counts are for the rendered RGB picture before codec losses and chroma subsampling. Use the same vertical scale for both monitor plots. Each 64 × 64 tile accumulates into local memory. A reusable 4,132-byte buffer carries the reduced counts back to the CPU. Preview queues this before presentation and collects it after the display submission. No scope readback runs while scopes are hidden. Warning stripes only affect the preview surface.
+
+## Windows media path
+
+The [Windows reader](../crates/media/src/windows/reader.cpp) supplies a seekable
+Windows file handle to FFmpeg. It rejects nested opens by demuxers. Presentation
+time selects the sample across holds and seeks. The decoder skips converting
+preroll and missed playback slots and keeps a bounded history of adjacent times.
+Eligible 8-bit, progressive,
+SDR H.264 and HEVC inputs with a declared 601 or 709 matrix use luma and chroma
+planes. Untagged, alpha and unsupported inputs use the RGB path. Large frames
+use the whole-frame converter with four slice workers. Reuse one aligned upload
+buffer per device once a GPU transfer completes. Each resulting texture has
+independent storage, including when retained for a neighboring frame. The same wgpu
+post passes produce stills, playback and the picture for export.
+
+The GPUI monitor receives BGRA from a reusable transfer target per pane. After
+a hidden layout, request a native paint so the D3D11 renderer retires queued
+atlas uploads even while the window stays invisible and inactive. The
+[D3D11 atlas](../vendor/gpui_renderer_d3d11/README.md) reuses a released
+texture and view only for another dedicated BGRA image of the same dimensions.
+The renderer accounts for idle resources separately from compositor allocations.
+Windows uses DirectWrite for text and XAudio2 for local playback. A hidden
+viewer uses the in-memory sink. The MP4 writer requests the hardware H.264 encoder
+when selected and supports software x264. AAC audio uses the common 48 kHz mix.
+See [Windows setup and verification](windows.md).
 
 ## macOS media path
 

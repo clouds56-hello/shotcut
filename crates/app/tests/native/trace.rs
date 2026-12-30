@@ -2,6 +2,11 @@
 //! functional check. Leave performance thresholds to an optimized build.
 use super::*;
 
+#[cfg(target_os = "macos")]
+const DEVICE_MEMORY: &str = "metal_bytes";
+#[cfg(windows)]
+const DEVICE_MEMORY: &str = "gpu_bytes";
+
 #[path = "trace/inspector.rs"]
 mod inspector;
 #[path = "trace/position.rs"]
@@ -10,8 +15,7 @@ mod position;
 #[test]
 fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("trace")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -117,6 +121,15 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
       .as_u64()
       .is_some_and(|n| n > 0)
   }));
+  for row in paints {
+    let refresh = &row["refresh"];
+    let surface = refresh["surface_us"]
+      .as_u64()
+      .context("missing GPUI transfer time")?;
+    if refresh["interval_us"].as_u64().unwrap() > 0 {
+      ensure!(refresh["paint_us"].as_u64().unwrap() >= surface);
+    }
+  }
   assert!(
     paints
       .iter()
@@ -156,7 +169,7 @@ fn observe_two_monitors_and_keep_only_a_bounded_paint_history() -> Result<()> {
     assert_eq!(end["visible"], seek(4, 1)["at"]);
     assert_eq!(end["target"], end["visible"]);
     assert!(
-      end["timing"]["inputs"]["metal_bytes"]
+      end["timing"]["inputs"][DEVICE_MEMORY]
         .as_u64()
         .is_some_and(|n| n > 0)
     );
@@ -242,8 +255,7 @@ mod performance;
 #[test]
 fn audio_starvation_parks_both_panes_and_a_seek_cancels_the_wait() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let docs = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
@@ -325,8 +337,7 @@ fn audio_starvation_parks_both_panes_and_a_seek_cancels_the_wait() -> Result<()>
 #[test]
 fn a_silent_stall_keeps_the_requested_pair_and_seeks_can_interrupt_it() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("picture-gap")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -391,8 +402,7 @@ fn a_silent_stall_keeps_the_requested_pair_and_seeks_can_interrupt_it() -> Resul
 #[test]
 fn starting_playback_waits_for_the_first_pair_and_can_be_cancelled() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("first-motion")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

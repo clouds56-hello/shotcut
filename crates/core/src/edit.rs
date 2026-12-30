@@ -130,6 +130,14 @@ pub enum Edit {
     pass: Id,
     grade: Box<crate::Grade>,
   },
+  SetGradeValue {
+    id: Id,
+    pass: Id,
+    property: crate::GradeProperty,
+    value: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<crate::Time>,
+  },
   InsertPost {
     id: Id,
     index: usize,
@@ -379,6 +387,17 @@ impl Project {
     }
   }
 
+  fn grade_mut(&mut self, owner: &Id, pass: &Id) -> Result<&mut crate::Grade, Error> {
+    self
+      .post_mut(owner)?
+      .iter_mut()
+      .find_map(|effect| match effect {
+        Effect::Grade { id, grade } if id == pass => Some(grade.as_mut()),
+        _ => None,
+      })
+      .ok_or_else(|| invalid(owner, format!("unknown grade '{pass}'")))
+  }
+
   fn mutable(&mut self, id: &Id) -> Result<&mut Entry, Error> {
     self
       .objects
@@ -618,15 +637,18 @@ impl Project {
         post.insert(*to, pass);
       }
       Edit::SetGrade { id, pass, grade } => {
-        let slot = self
-          .post_mut(id)?
-          .iter_mut()
-          .find_map(|effect| match effect {
-            Effect::Grade { id, grade } if id == pass => Some(grade),
-            _ => None,
-          })
-          .ok_or_else(|| invalid(id, format!("unknown grade '{pass}'")))?;
-        slot.clone_from(grade);
+        self.grade_mut(id, pass)?.clone_from(grade);
+      }
+      Edit::SetGradeValue {
+        id,
+        pass,
+        property,
+        value,
+        at,
+      } => {
+        self
+          .grade_mut(id, pass)?
+          .adjust(id, *property, *value, *at)?;
       }
       Edit::SetTransform { id, layer, .. }
       | Edit::SetLayerControl { id, layer, .. }

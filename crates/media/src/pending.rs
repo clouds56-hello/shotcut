@@ -46,11 +46,7 @@ impl PendingMedia {
       let resolved = self.root.resolve(&path)?;
       ensure!(
         resolved == file
-          && Stamp::from(
-            resolved
-              .metadata()
-              .with_context(|| format!("check source '{path}'"))?
-          ) == stamp,
+          && Stamp::path(&resolved).with_context(|| format!("check source '{path}'"))? == stamp,
         "source '{path}' changed during import"
       );
     }

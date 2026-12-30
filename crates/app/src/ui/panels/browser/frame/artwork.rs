@@ -94,10 +94,10 @@ fn picture(sample: Still, detail: Option<Detail>, overview: bool) -> impl IntoEl
             painted.height * (d.top + d.height * 0.5),
           );
           let magnified = Bounds::new(area.center() - center, painted);
-          window.paint_surface(magnified, sample.surface.buffer());
+          sample.paint(window, magnified);
         }
         _ => {
-          window.paint_surface(frame, sample.surface.buffer());
+          sample.paint(window, frame);
           if let Some(d) = detail {
             window.paint_quad(gpui::outline(
               d.within(frame).dilate(px(1.)),

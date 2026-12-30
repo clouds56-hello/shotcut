@@ -10,6 +10,8 @@ pub(crate) const SRGB: Format = Format::Rgba8UnormSrgb;
 pub struct Gpu {
   pub device: wgpu::Device,
   pub queue: wgpu::Queue,
+  #[cfg(windows)]
+  upload: std::sync::Arc<std::sync::Mutex<Option<wgpu::Buffer>>>,
 }
 
 /// Straight-alpha sRGB inputs are converted once at sampling. Internal
@@ -93,12 +95,90 @@ impl Gpu {
 
   pub(crate) fn new() -> Result<Self> {
     let instance = wgpu::Instance::default();
-    let adapter =
-      pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .context("no available graphics adapter")?;
+    let options = wgpu::RequestAdapterOptions {
+      #[cfg(windows)]
+      // Previews continuously upload decoder planes and return a BGRA
+      // monitor to GPUI. Prefer shared memory on hybrid Windows systems.
+      power_preference: wgpu::PowerPreference::from_env()
+        .unwrap_or(wgpu::PowerPreference::LowPower),
+      ..Default::default()
+    };
+    let adapter = pollster::block_on(instance.request_adapter(&options))
+      .context("no available graphics adapter")?;
     let (device, queue) =
       pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
-    Ok(Self { device, queue })
+    Ok(Self {
+      device,
+      queue,
+      #[cfg(windows)]
+      upload: Default::default(),
+    })
+  }
+
+  /// Recycle one upload allocation per Windows device after the queue
+  /// has consumed it. An immutable frame can remain in the preview cache
+  /// long after the next decoder sample has started uploading.
+  #[cfg(windows)]
+  pub fn upload_bgra(&self, size: Size, pixels: &[u8]) -> Result<Input> {
+    self.check_size(size)?;
+    let row = size.width * 4;
+    let bytes = u64::from(row) * u64::from(size.height);
+    ensure!(bytes == pixels.len() as u64, "unexpected BGRA byte count");
+    let texture = self.texture(
+      size,
+      Format::Bgra8UnormSrgb,
+      Uses::COPY_DST | Uses::TEXTURE_BINDING,
+    )?;
+    let layout = wgpu::TexelCopyBufferLayout {
+      offset: 0,
+      bytes_per_row: Some(row),
+      rows_per_image: None,
+    };
+    if !row.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+      || !(4 << 20..=40 << 20).contains(&bytes)
+      || bytes > self.device.limits().max_buffer_size
+    {
+      self
+        .queue
+        .write_texture(texture.as_image_copy(), pixels, layout, texture.size());
+      return Input::from_srgb(texture);
+    }
+    let slot = self.upload.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let buffer = slot.filter(|b| b.size() == bytes).unwrap_or_else(|| {
+      self.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("decoded BGRA upload"),
+        size: bytes,
+        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
+      })
+    });
+    buffer
+      .slice(..)
+      .get_mapped_range_mut()?
+      .copy_from_slice(pixels);
+    buffer.unmap();
+    let mut encoder = self.device.create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_texture(
+      wgpu::TexelCopyBufferInfo {
+        buffer: &buffer,
+        layout,
+      },
+      texture.as_image_copy(),
+      texture.size(),
+    );
+    self.queue.submit([encoder.finish()]);
+    let slot = std::sync::Arc::downgrade(&self.upload);
+    let retired = buffer.clone();
+    buffer
+      .slice(..)
+      .map_async(wgpu::MapMode::Write, move |result| {
+        if result.is_ok()
+          && let Some(slot) = slot.upgrade()
+        {
+          *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(retired);
+        }
+      });
+    Input::from_srgb(texture)
   }
 
   pub fn upload(&self, size: Size, rgba: &[u8]) -> Result<Input> {
@@ -202,7 +282,7 @@ impl Gpu {
     })
   }
 
-  pub(crate) fn download<'a>(
+  pub fn download<'a>(
     &'a self,
     encoder: wgpu::CommandEncoder,
     buffer: &'a wgpu::Buffer,
@@ -223,7 +303,7 @@ impl Gpu {
   }
 }
 
-pub(crate) struct Download<'a> {
+pub struct Download<'a> {
   gpu: &'a Gpu,
   buffer: &'a wgpu::Buffer,
   submission: wgpu::SubmissionIndex,

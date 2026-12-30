@@ -10,6 +10,9 @@ use uuid::Uuid;
 
 mod collaboration;
 mod folders;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod windows;
 pub use folders::{
   FolderCheck, FolderFiles, FolderStore, FolderSummary, Folders, default_locations,
 };
@@ -31,7 +34,7 @@ pub use proxies::{
 mod response;
 pub use media::{ImportItem, ImportStep, MediaWrite};
 pub use review_store::Origin;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod transport;
 pub use response::{Error, Response};
 

@@ -1,7 +1,8 @@
+use super::Stream;
+#[cfg(target_os = "macos")]
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
   io::{self, Read, Write},
-  os::unix::net::UnixStream,
   time::{Duration, Instant},
 };
 
@@ -14,7 +15,8 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 
 // Poll only when an operation would block. Resetting SO_RCVTIMEO during
 // a multi-part response can fail on Darwin even with unread bytes queued.
-fn wait_ready(stream: &UnixStream, flags: PollFlags, deadline: Instant) -> io::Result<()> {
+#[cfg(target_os = "macos")]
+fn wait_ready(stream: &Stream, flags: PollFlags, deadline: Instant) -> io::Result<()> {
   let mut fds = [PollFd::new(stream, flags)];
   loop {
     let timeout = Timespec::try_from(remaining(deadline)?).map_err(io::Error::other)?;
@@ -27,7 +29,7 @@ fn wait_ready(stream: &UnixStream, flags: PollFlags, deadline: Instant) -> io::R
 }
 
 pub(super) fn read_message(
-  stream: &mut UnixStream,
+  stream: &mut Stream,
   limit: usize,
   deadline: Instant,
 ) -> io::Result<Vec<u8>> {
@@ -39,7 +41,10 @@ pub(super) fn read_message(
       Ok(0) => return Err(io::Error::other("Expected a newline after JSON.")),
       Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
       Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+        #[cfg(target_os = "macos")]
         wait_ready(stream, PollFlags::IN, deadline)?;
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(1));
         continue;
       }
       result => result?,
@@ -60,7 +65,7 @@ pub(super) fn read_message(
 }
 
 pub(super) fn write_message(
-  stream: &mut UnixStream,
+  stream: &mut Stream,
   mut bytes: &[u8],
   deadline: Instant,
 ) -> io::Result<()> {
@@ -70,7 +75,10 @@ pub(super) fn write_message(
       Ok(0) => return Err(io::Error::other("Socket closed while writing JSON.")),
       Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
       Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-        wait_ready(stream, PollFlags::OUT, deadline)?
+        #[cfg(target_os = "macos")]
+        wait_ready(stream, PollFlags::OUT, deadline)?;
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(1));
       }
       Ok(count) => bytes = &bytes[count..],
       Err(error) => return Err(error),

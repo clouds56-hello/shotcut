@@ -77,7 +77,7 @@ fn strong(label: impl Into<SharedString>, color: u32, points: f32) -> Div {
   txt(label, color, points).font_weight(FontWeight::SEMIBOLD)
 }
 fn mono(label: impl Into<SharedString>, color: u32, points: f32) -> Div {
-  txt(label, color, points).font_family("Menlo")
+  txt(label, color, points).font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
 }
 fn card(label: impl Into<SharedString>, color: u32, bg: u32) -> Div {
   strong(label, color, 10.)
@@ -330,7 +330,11 @@ impl Review {
 
   fn keyboard(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let key = event.keystroke.key.as_str();
-    let cmd = event.keystroke.modifiers.platform;
+    if key == "escape" && self.cancel_grade_drag() {
+      cx.notify();
+      return;
+    }
+    let cmd = event.keystroke.modifiers.secondary(cx) && !event.keystroke.modifiers.alt;
     let shift_only = event.keystroke.modifiers.shift
       && !event.keystroke.modifiers.alt
       && !event.keystroke.modifiers.control;
@@ -371,18 +375,27 @@ impl Review {
       window.remove_window();
       return;
     }
+    #[cfg(windows)]
+    if self
+      .folders
+      .address
+      .as_ref()
+      .is_some_and(|address| address.input.read(cx).focus.is_focused(window))
+    {
+      return;
+    }
     if self.comment_focused(window, cx)
       || ((!self.cinema || (cmd && key == "f")) && self.find_key(key, cmd, window, cx))
     {
       return;
     }
     if cmd
-      && key == "z"
-      && self.history_open()
+      && (key == "z" || (cfg!(windows) && key == "y"))
+      && (self.history_open() || self.coloring())
       && self.inspector_visible()
       && self.model.reference.is_none()
     {
-      let redo = event.keystroke.modifiers.shift;
+      let redo = event.keystroke.modifiers.shift || key == "y";
       if !self.versions.busy()
         && if redo {
           self.model.status.can_redo
@@ -401,7 +414,7 @@ impl Review {
     }
     if key == "tab"
       && event.keystroke.modifiers.control
-      && !cmd
+      && !event.keystroke.modifiers.platform
       && !event.keystroke.modifiers.alt
       && let Some(action) = self.cycle_sequence(event.keystroke.modifiers.shift)
     {
@@ -613,6 +626,12 @@ impl Review {
 
 impl Render for Review {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    #[cfg(windows)]
+    if self.folders.address.is_some()
+      && !(self.library_visible() && self.files.open && self.folders.open)
+    {
+      self.leave_network_address(window, cx);
+    }
     if self.sequence_menu
       && self.library.sequences.len() + usize::from(self.model.reference_only()) <= 4
     {
@@ -632,6 +651,10 @@ impl Render for Review {
     }
     self.inspector_thumbnails.begin_frame();
     self.overlay_thumbnails.begin_frame();
+    #[cfg(feature = "visual-tests")]
+    for monitor in &self.monitor_bounds {
+      monitor.set(None);
+    }
     if self.image_zoom.scale != crate::magnify::Scale::Fit && !self.can_zoom_monitor() {
       self.image_zoom = Default::default();
       self.cancel_pan();

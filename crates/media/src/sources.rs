@@ -52,7 +52,9 @@ pub struct SourceCost {
   pub image_bytes: u64,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub frames: Option<crate::FrameCost>,
-  pub metal_bytes: Option<u64>,
+  /// The native Metal estimate or live wgpu allocator usage on Windows.
+  #[cfg_attr(target_os = "macos", serde(rename = "metal_bytes"))]
+  pub gpu_bytes: Option<u64>,
 }
 
 mod labels;
@@ -83,7 +85,11 @@ pub struct MediaRoot {
 
 impl MediaRoot {
   pub fn new(root: impl AsRef<Path>) -> Result<Self> {
-    let root = root.as_ref().canonicalize()?;
+    let root = crate::location::folder(root.as_ref())?.canonicalize()?;
+    Self::resolved(root)
+  }
+
+  fn resolved(root: PathBuf) -> Result<Self> {
     ensure!(root.is_dir(), "media root must be a directory");
     Ok(Self {
       primary: root,
@@ -96,10 +102,10 @@ impl MediaRoot {
   /// A saved location can be temporarily unmounted. Preserve its identity
   /// and let the other attached cards continue to supply their sources.
   pub fn configured(root: impl AsRef<Path>) -> Result<Self> {
-    let path = root.as_ref();
+    let path = crate::location::folder(root.as_ref())?;
     match path.canonicalize() {
-      Ok(dir) => Self::new(dir),
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self {
+      Ok(dir) => Self::resolved(dir),
+      Err(e) if crate::location::missing(&e) => Ok(Self {
         primary: std::path::absolute(path)?,
         folders: Default::default(),
         labels: Default::default(),
@@ -150,11 +156,15 @@ impl MediaRoot {
   }
 
   pub fn resolve(&self, path: &str) -> Result<PathBuf> {
+    self.resolve_stamped(path).map(|(file, _)| file)
+  }
+
+  pub(crate) fn resolve_stamped(&self, path: &str) -> Result<(PathBuf, Stamp)> {
     self.resolve_path(path).map_err(|err| {
       if let Some(folder) = &self.selected
         && err
           .downcast_ref::<std::io::Error>()
-          .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+          .is_some_and(crate::location::missing)
       {
         err.context(MissingOriginal {
           folder: folder.clone(),
@@ -166,7 +176,7 @@ impl MediaRoot {
     })
   }
 
-  fn resolve_path(&self, path: &str) -> Result<PathBuf> {
+  fn resolve_path(&self, path: &str) -> Result<(PathBuf, Stamp)> {
     ensure!(
       !path.chars().any(char::is_control)
         && !path.contains([':', '\\'])
@@ -174,21 +184,19 @@ impl MediaRoot {
       "expected a relative media path"
     );
     let dir = self.directory()?;
-    let file = dir
-      .join(path)
-      .canonicalize()
-      .with_context(|| format!("missing media '{path}'"))?;
+    let (file, stamp) =
+      Stamp::resolve(&dir.join(path)).with_context(|| format!("missing media '{path}'"))?;
     ensure!(
-      file.starts_with(dir) && file.is_file(),
+      file.starts_with(dir),
       "expected a file inside the media root"
     );
-    Ok(file)
+    Ok((file, stamp))
   }
 
   pub fn inspect(&self, path: &str) -> Result<MediaKind> {
-    let file = self.resolve(path)?;
+    let (file, stamp) = self.resolve_stamped(path)?;
     if crate::is_cube_path(Path::new(path)) {
-      let table = crate::cube::Cube::open(&file, Stamp::from(file.metadata()?))?;
+      let table = crate::cube::Cube::open(&file, stamp)?;
       return Ok(MediaKind::Lut3d { cube: table.info });
     }
     if let Ok((width, height)) = image::image_dimensions(&file) {
@@ -219,6 +227,15 @@ impl MediaRoot {
           continue;
         }
         let kind = entry.file_type()?;
+        #[cfg(windows)]
+        {
+          use std::os::windows::fs::MetadataExt;
+          use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+          // Directory junctions can be ordinary directories to FileType.
+          if entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            continue;
+          }
+        }
         if kind.is_dir() {
           pending.push(entry.path());
           continue;
@@ -231,7 +248,7 @@ impl MediaRoot {
           continue;
         };
         if supported_file(&path) {
-          paths.push(s.to_string());
+          paths.push(s.replace(std::path::MAIN_SEPARATOR, "/"));
           ensure!(paths.len() <= 100_000, "select a smaller media root");
         }
       }
@@ -434,7 +451,7 @@ impl Sources {
     cost.video_bytes = self.videos.iter().map(|v| v.source.retained_bytes()).sum();
     cost.image_bytes = self.image_bytes();
     self.frame_storage(&mut cost.frames);
-    cost.metal_bytes = crate::surface::device_bytes(gpu);
+    cost.gpu_bytes = crate::surface::device_bytes(gpu);
     Some(cost)
   }
 
@@ -479,11 +496,10 @@ impl Sources {
     } else {
       media
     };
-    let path = self
+    let (path, stamp) = self
       .root
       .select(media.folder.as_ref())
-      .resolve(&media.path)?;
-    let stamp = Stamp::from(path.metadata()?);
+      .resolve_stamped(&media.path)?;
     match media.media {
       MediaKind::Image { .. } | MediaKind::Lut3d { .. } => {
         self.texture(gpu, media, path, stamp, reads)

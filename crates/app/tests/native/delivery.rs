@@ -26,8 +26,7 @@ fn difference(a: &image::RgbImage, b: &image::RgbImage, left: bool) -> f64 {
 #[test]
 fn replay_a_movie_with_a_live_grade_and_a_missing_sequence() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_color(&project)?;
   let out = capture_directory("exports")?;

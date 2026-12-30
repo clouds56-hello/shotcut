@@ -25,7 +25,7 @@ mod video;
 pub use video::VideoMatrix;
 
 use anyhow::{Result, bail};
-pub use gpu::{Gpu, Input, Pixels};
+pub use gpu::{Download, Gpu, Input, Pixels};
 pub use graph::fitted_gate;
 use graph::{Graph, Pass, Quad};
 use pipeline::Pipeline;
@@ -291,6 +291,7 @@ impl Renderer {
               *horizontal,
             ),
             Pass::Grade {
+              at,
               input,
               table,
               grade,
@@ -301,7 +302,7 @@ impl Renderer {
               texture,
               input.map(get),
               table.map(get),
-              grade,
+              (grade, *at),
             )?,
             Pass::Post { input, effect, .. } => self.compose.draw(
               &self.gpu,

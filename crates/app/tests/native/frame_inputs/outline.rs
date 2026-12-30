@@ -32,8 +32,7 @@ pub(super) fn setup(
   height: u32,
 ) -> Result<(tempfile::TempDir, PathBuf, Hidden)> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory(label)?;

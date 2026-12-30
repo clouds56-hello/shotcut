@@ -8,8 +8,7 @@ fn scene_fixture(
   create: fn(&Path) -> Result<()>,
 ) -> Result<(tempfile::TempDir, Hidden)> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   create(&project)?;
   let out = capture_directory(label)?;

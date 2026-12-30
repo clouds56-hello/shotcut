@@ -1,4 +1,4 @@
-//! Native search and comment fields. GPUI's platform input uses UTF-16, while shaping
+//! Native text fields. GPUI's platform input uses UTF-16, while shaping
 //! uses byte offsets. Keyboard movement and deletion operate on graphemes.
 mod layout;
 use super::*;
@@ -23,6 +23,7 @@ struct Buffer {
   caret: usize,
   marked: Option<Range<usize>>,
   multiline: bool,
+  address: bool,
   refused: bool,
 }
 
@@ -67,6 +68,13 @@ impl Buffer {
       .map(|r| self.bytes(r))
       .or(self.marked.take())
       .unwrap_or_else(|| self.selection());
+    if self.address {
+      self.refused =
+        text.chars().any(char::is_control) || self.text.len() - range.len() + text.len() > 4096;
+      if self.refused {
+        return;
+      }
+    }
     let mut insertion: String = text
       .chars()
       .take(8193)
@@ -192,6 +200,13 @@ impl Field {
     field
   }
 
+  #[cfg(windows)]
+  pub fn address(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    let mut field = Self::new(String::new(), "smb://server/share", window, cx);
+    field.value.address = true;
+    field
+  }
+
   pub fn marked(&self) -> bool {
     self.value.marked.is_some()
   }
@@ -231,7 +246,13 @@ impl Field {
       self.preferred_x = None;
     }
     let range = self.value.selection();
-    match (mods.platform, key) {
+    let command = mods.secondary(cx) && !mods.alt;
+    let word = if cfg!(windows) {
+      mods.control
+    } else {
+      mods.alt
+    };
+    match (command, key) {
       (true, "a" | "f") => self.value.select(0..self.value.text.len()),
       (true, "x" | "c") if !range.is_empty() => {
         cx.write_to_clipboard(ClipboardItem::new_string(self.text()[range].to_owned()));
@@ -248,7 +269,7 @@ impl Field {
         if range.is_empty() {
           self
             .value
-            .move_to(key == "delete", true, mods.platform, mods.alt);
+            .move_to(key == "delete", true, mods.platform, word);
         }
         self.replace_text_in_range(None, "", window, cx);
       }
@@ -256,14 +277,14 @@ impl Field {
         matches!(key, "right" | "end"),
         mods.shift,
         mods.platform || matches!(key, "home" | "end"),
-        mods.alt,
+        word,
       ),
       (false, "up" | "down") if self.value.multiline => self.vertical(key == "down", mods.shift),
       (true, "enter") if self.value.multiline => cx.emit(Event::Submit),
       (false, "enter") if self.value.multiline => {
         self.replace_text_in_range(None, "\n", window, cx)
       }
-      (false, "tab") if self.value.multiline => cx.emit(Event::Blur),
+      (false, "tab") if self.value.multiline || self.value.address => cx.emit(Event::Blur),
       (false, "enter" | "tab") => cx.emit(Event::Submit),
       (false, "escape") => cx.emit(Event::Cancel),
       _ => return,

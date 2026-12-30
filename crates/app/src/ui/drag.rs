@@ -5,6 +5,7 @@ use crate::magnify::Pan;
 use gpui::{MouseMoveEvent, MouseUpEvent, Point};
 
 pub(crate) enum Drag {
+  Grade(Box<crate::review::color::GradeDrag>),
   Orbit {
     start: Point<Pixels>,
     yaw: f64,
@@ -117,6 +118,11 @@ impl Review {
     match self.drag {
       None => {}
       Some(Drag::Scrub { .. }) => self.scrub_to(position.x, w, c),
+      Some(Drag::Grade(ref mut drag)) => {
+        if drag.move_to(f32::from(position.x)) {
+          c.notify();
+        }
+      }
       Some(Drag::Look {
         start,
         center,
@@ -209,6 +215,10 @@ impl Review {
   }
 
   fn finish_drag(&mut self, c: &mut Context<Self>) {
+    if self.cancel_grade_drag() {
+      c.notify();
+      return;
+    }
     if let Some(Drag::Scrub { resume, .. }) = self.drag.take() {
       if resume {
         self.play();
@@ -237,6 +247,10 @@ impl Review {
     c: &mut Context<Self>,
   ) {
     self.move_drag(e.position, w, c);
+    if self.grade_drag().is_some() {
+      self.commit_grade_drag(c);
+      return;
+    }
     if let Some(Drag::Look {
       view,
       pick: Some(id),

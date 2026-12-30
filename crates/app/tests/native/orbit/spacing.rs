@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn temporary_layer_spacing_survives_review_without_changing_the_film() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("layer-spacing")?;

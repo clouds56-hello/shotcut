@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(windows)]
+#[path = "folders/smb.rs"]
+mod smb;
+
 fn choose(app: &Hidden, folder: &Value, files: &[&str]) -> Result<Value> {
   app.send(json!({"op":"choose_folder_test","folder":folder,"paths":files}))?;
   app.wait(|v| v["folder_panel"]["progress"].is_null() && !v["folder_panel"]["check"].is_null())
@@ -17,8 +21,7 @@ fn connected(app: &Hidden, folder: &Value) -> Result<Value> {
 #[test]
 fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("folders")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -284,8 +287,7 @@ fn review_external_originals_and_recover_a_card_in_place() -> Result<()> {
 #[test]
 fn tell_three_identically_named_camera_directories_apart() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("camera-roots")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -368,8 +370,7 @@ fn tell_three_identically_named_camera_directories_apart() -> Result<()> {
 #[test]
 fn find_the_missing_original_from_a_picture_or_waveform() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("offline-monitor")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -447,8 +448,7 @@ fn find_the_missing_original_from_a_picture_or_waveform() -> Result<()> {
 #[test]
 fn reconnect_names_the_broken_frame_on_each_side_without_changing_the_cut() -> Result<()> {
   let temp = tempfile::tempdir()?;
-  let dir = temp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&temp)?;
   let out = capture_directory("render-folders")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

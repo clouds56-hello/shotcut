@@ -102,7 +102,7 @@ fn read_bytes(file: &Path, expected: Option<(Stamp, u64)>) -> Result<(Vec<u8>, S
     meta.is_file() && (1..=MAX_FRAME_BYTES).contains(&len),
     "expected a PNG of at most 256 MiB"
   );
-  let stamp = Stamp::from(meta);
+  let stamp = Stamp::file(&input)?;
   if let Some((observed, bytes)) = expected {
     ensure!(
       observed == stamp && bytes == len,
@@ -112,10 +112,7 @@ fn read_bytes(file: &Path, expected: Option<(Stamp, u64)>) -> Result<(Vec<u8>, S
   let mut bytes = Vec::with_capacity(len as usize);
   input.take(len + 1).read_to_end(&mut bytes)?;
   ensure!(bytes.len() as u64 == len, "frame changed while reading");
-  ensure!(
-    Stamp::from(file.metadata()?) == stamp,
-    "frame changed while reading"
-  );
+  ensure!(Stamp::path(file)? == stamp, "frame changed while reading");
   Ok((bytes, stamp))
 }
 
@@ -302,7 +299,7 @@ impl MediaRoot {
       let locator = name.member(i).context("frame number overflow")?;
       let check = || -> Result<()> {
         let file = self.resolve(&locator)?;
-        identity::check(&file, Stamp::from(file.metadata()?), saved, full)?;
+        identity::check(&file, Stamp::path(&file)?, saved, full)?;
         ensure!(
           self.resolve(&locator)? == file,
           "frame moved while checking"

@@ -84,17 +84,22 @@ pub enum GradeProperty {
   Shadows,
   Highlights,
   Glow,
+  Grain,
+  Vignette,
+  Sharpen,
   Contrast,
   Pivot,
   Saturation,
 }
 
 impl GradeProperty {
-  fn range(self) -> std::ops::RangeInclusive<f64> {
+  pub fn range(self) -> std::ops::RangeInclusive<f64> {
     match self {
       Self::Exposure => -16.0..=16.,
       Self::Temperature | Self::Tint | Self::Shadows | Self::Highlights => -1.0..=1.,
-      Self::Amount | Self::Glow | Self::Pivot => 0.0..=1.,
+      Self::Amount | Self::Glow | Self::Grain | Self::Vignette | Self::Sharpen | Self::Pivot => {
+        0.0..=1.
+      }
       Self::Contrast | Self::Saturation => 0.0..=8.,
     }
   }
@@ -124,6 +129,12 @@ pub struct Grade<T = Id> {
   pub highlights: f64,
   #[serde(default, skip_serializing_if = "inactive")]
   pub glow: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub grain: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub vignette: f64,
+  #[serde(default, skip_serializing_if = "inactive")]
+  pub sharpen: f64,
   #[serde(default = "full")]
   pub amount: f64,
   #[serde(default)]
@@ -156,6 +167,9 @@ impl<T> Default for Grade<T> {
       shadows: 0.,
       highlights: 0.,
       glow: 0.,
+      grain: 0.,
+      vignette: 0.,
+      sharpen: 0.,
       slope: neutral(),
       offset: [0.; 3],
       power: neutral(),
@@ -168,22 +182,28 @@ impl<T> Default for Grade<T> {
 }
 
 impl<T> Grade<T> {
+  fn setting(&mut self, property: GradeProperty) -> &mut f64 {
+    match property {
+      GradeProperty::Amount => &mut self.amount,
+      GradeProperty::Exposure => &mut self.exposure,
+      GradeProperty::Temperature => &mut self.temperature,
+      GradeProperty::Tint => &mut self.tint,
+      GradeProperty::Shadows => &mut self.shadows,
+      GradeProperty::Highlights => &mut self.highlights,
+      GradeProperty::Glow => &mut self.glow,
+      GradeProperty::Grain => &mut self.grain,
+      GradeProperty::Vignette => &mut self.vignette,
+      GradeProperty::Sharpen => &mut self.sharpen,
+      GradeProperty::Contrast => &mut self.contrast,
+      GradeProperty::Pivot => &mut self.pivot,
+      GradeProperty::Saturation => &mut self.saturation,
+    }
+  }
+
   fn apply_curves(&mut self, curves: &[GradeCurve], at: Time) {
     for c in curves {
-      let value = match c.property {
-        GradeProperty::Amount => &mut self.amount,
-        GradeProperty::Exposure => &mut self.exposure,
-        GradeProperty::Temperature => &mut self.temperature,
-        GradeProperty::Tint => &mut self.tint,
-        GradeProperty::Shadows => &mut self.shadows,
-        GradeProperty::Highlights => &mut self.highlights,
-        GradeProperty::Glow => &mut self.glow,
-        GradeProperty::Contrast => &mut self.contrast,
-        GradeProperty::Pivot => &mut self.pivot,
-        GradeProperty::Saturation => &mut self.saturation,
-      };
       if let Some(sample) = Key::sample(&c.keys, at) {
-        *value = sample;
+        *self.setting(c.property) = sample;
       }
     }
   }
@@ -225,6 +245,9 @@ impl<T> Grade<T> {
         && self.shadows == 0.
         && self.highlights == 0.
         && self.glow == 0.
+        && self.grain == 0.
+        && self.vignette == 0.
+        && self.sharpen == 0.
         && self.slope == neutral()
         && self.offset == [0.; 3]
         && self.power == neutral()
@@ -235,6 +258,55 @@ impl<T> Grade<T> {
 }
 
 impl Grade {
+  /// A timed change upserts one key on this owner's clock. Keep the
+  /// previous segment's interpolation when splitting it at a new time.
+  pub(crate) fn adjust(
+    &mut self,
+    owner: &Id,
+    property: GradeProperty,
+    value: f64,
+    at: Option<Time>,
+  ) -> Result<(), Error> {
+    if !property.range().contains(&value) {
+      return Err(invalid(owner, format!("{property:?} is out of range")));
+    }
+    let curve = self.curves.iter_mut().find(|c| c.property == property);
+    let Some(at) = at else {
+      if curve.is_some() {
+        return Err(invalid(
+          owner,
+          "A keyed grade adjustment needs a local time",
+        ));
+      }
+      *self.setting(property) = value;
+      return Ok(());
+    };
+    let mut key = Key {
+      at,
+      value,
+      easing: Default::default(),
+    };
+    if let Some(curve) = curve {
+      let mut keys = curve.keys.to_vec();
+      match keys.binary_search_by_key(&at, |k| k.at) {
+        Ok(i) => keys[i].value = value,
+        Err(i) => {
+          if i > 0 {
+            key.easing = keys[i - 1].easing;
+          }
+          keys.insert(i, key);
+        }
+      }
+      curve.keys = keys.into();
+    } else {
+      self.curves.push(GradeCurve {
+        property,
+        keys: [key].into(),
+      });
+    }
+    Ok(())
+  }
+
   pub fn sampled(&self, at: Time) -> Self {
     self.sample_with(at, Clone::clone)
   }
@@ -258,6 +330,9 @@ impl Grade {
       shadows: self.shadows,
       highlights: self.highlights,
       glow: self.glow,
+      grain: self.grain,
+      vignette: self.vignette,
+      sharpen: self.sharpen,
       slope: self.slope,
       offset: self.offset,
       power: self.power,
@@ -306,6 +381,9 @@ impl Grade {
         GradeProperty::Highlights.range(),
       ),
       ("glow", self.glow, GradeProperty::Glow.range()),
+      ("grain", self.grain, GradeProperty::Grain.range()),
+      ("vignette", self.vignette, GradeProperty::Vignette.range()),
+      ("sharpen", self.sharpen, GradeProperty::Sharpen.range()),
       ("contrast", self.contrast, GradeProperty::Contrast.range()),
       ("pivot", self.pivot, GradeProperty::Pivot.range()),
       (

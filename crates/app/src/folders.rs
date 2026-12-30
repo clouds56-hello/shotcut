@@ -1,4 +1,4 @@
-//! The system picker grants a local folder. The application still asks
+//! The picker or a locally entered SMB address grants a folder. The application asks
 //! before remembering that folder or changing which originals it supplies.
 use crate::{media_files::Group, model::Model, review::Review};
 use anyhow::{Context as _, Result, ensure};
@@ -7,7 +7,7 @@ use review_agent::{FolderCheck, FolderSummary, Folders, Session};
 use review_core::{Id, Project};
 use serde_json::{Value, json};
 use std::{
-  path::{Path, PathBuf},
+  path::PathBuf,
   sync::{
     Arc,
     mpsc::{self, Receiver, TryRecvError},
@@ -22,6 +22,12 @@ pub struct Proposal {
   pub check: FolderCheck,
   pub reconnect: bool,
   pub reference: Option<Arc<Project>>,
+}
+
+#[cfg(windows)]
+pub struct NetworkAddress {
+  pub folder: Option<Id>,
+  pub input: gpui::Entity<crate::ui::field::Field>,
 }
 
 pub struct Browse {
@@ -47,6 +53,8 @@ struct Job {
 
 pub struct Panel {
   pub open: bool,
+  #[cfg(windows)]
+  pub address: Option<NetworkAddress>,
   pub locations: Folders,
   pub rows: Vec<FolderSummary>,
   reference: Option<Arc<Project>>,
@@ -62,6 +70,8 @@ impl Panel {
   pub fn new(locations: Folders, project: &Project) -> Self {
     let mut panel = Self {
       open: false,
+      #[cfg(windows)]
+      address: None,
       rows: vec![],
       reference: None,
       locations,
@@ -137,11 +147,15 @@ impl Panel {
     self
       .locations
       .directory(id)
-      .and_then(Path::file_name)
+      .and_then(review_media::folder_name)
       .map_or_else(|| id.to_string(), |s| s.to_string_lossy().into_owned())
   }
 
   pub fn reset(&mut self) {
+    #[cfg(windows)]
+    {
+      self.address = None;
+    }
     self.proposal = None;
     self.forget = None;
     self.error = None;
@@ -185,6 +199,49 @@ impl Panel {
     folder: Option<Id>,
     paths: Vec<PathBuf>,
   ) -> Result<()> {
+    self.check_selection(session, token, folder, move |reconnect| {
+      chosen_folder(&paths, reconnect)
+    })
+  }
+
+  #[cfg(windows)]
+  pub fn cancel_network(&mut self) {
+    if self.address.is_some() {
+      // This read-only job cannot change a mapping. Ignore a late result
+      // if the panel has already been dismissed.
+      self.job = None;
+      self.reset();
+    }
+  }
+
+  #[cfg(windows)]
+  pub fn check_network(&mut self, session: Session, token: Uuid, location: PathBuf) -> Result<()> {
+    let address = self
+      .address
+      .take()
+      .context("Enter the network address again")?;
+    let result = self.check_selection(session, token, address.folder.clone(), move |_| {
+      let root = review_media::MediaRoot::new(location)
+        .context("Cannot open this SMB folder. Check the address and Windows sign-in.")?;
+      let folder = root.primary();
+      ensure!(
+        review_media::allowed_source_folder(folder),
+        "Choose a named share or a subfolder"
+      );
+      Ok((folder.to_owned(), vec![]))
+    });
+    // Keep the entered location local while checking so a failed address can be corrected.
+    self.address = Some(address);
+    result
+  }
+
+  fn check_selection(
+    &mut self,
+    session: Session,
+    token: Uuid,
+    folder: Option<Id>,
+    select: impl FnOnce(bool) -> Result<(PathBuf, Vec<String>)> + Send + 'static,
+  ) -> Result<()> {
     let known = self.locations.clone();
     let reconnect = folder.is_some();
     let reference = if reconnect {
@@ -194,7 +251,7 @@ impl Panel {
     };
     self.open = true;
     self.start("Checking originals…", move || {
-      let (directory, files) = chosen_folder(&paths, reconnect)?;
+      let (directory, files) = select(reconnect)?;
       if !reconnect {
         let primary = session
           .media_root
@@ -310,26 +367,34 @@ fn chosen_folder(paths: &[PathBuf], reconnect: bool) -> Result<(PathBuf, Vec<Str
     parent
   };
   ensure!(
-    directory.parent().is_some(),
-    "Choose a media folder below the filesystem root"
+    review_media::allowed_source_folder(&directory),
+    "Choose a media folder or a named share"
   );
   Ok((directory, files))
 }
 
 impl Review {
   pub fn choose_folder(&mut self, folder: Option<Id>, cx: &mut Context<Self>) {
+    self.choose_media(folder, true, cx);
+  }
+
+  pub fn choose_media(&mut self, folder: Option<Id>, directories: bool, cx: &mut Context<Self>) {
     if self.offscreen || self.folders.progress().is_some() || self.files.editing() {
       return;
     }
     let reconnect = folder.is_some();
     let document = self.model.status.id;
+    // The native Windows dialog cannot pick files and folders together.
+    let files = !reconnect && (!cfg!(windows) || !directories);
     let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
-      files: !reconnect,
-      directories: true,
-      multiple: !reconnect,
+      files,
+      directories,
+      multiple: files,
       prompt: Some(
         if reconnect {
           "Check replacement folder"
+        } else if !files {
+          "Choose media folder"
         } else {
           "Choose media"
         }

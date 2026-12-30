@@ -1,18 +1,25 @@
-use crate::surface::{BGRA, Buffer, MonitorTarget, NV12, PreviewSurface};
+use crate::surface::{Buffer, MonitorTarget, PreviewSurface};
+#[cfg(target_os = "macos")]
+use {
+  crate::surface::{BGRA, NV12},
+  std::time::Duration,
+};
+#[cfg(windows)]
+#[path = "windows/display.rs"]
+mod windows;
 use anyhow::{Result, bail};
 use review_render::{Gpu, Rendered};
-use std::{
-  sync::Mutex,
-  time::{Duration, Instant},
-};
+use std::{sync::Mutex, time::Instant};
 use wgpu::TextureFormat as Format;
+#[cfg(windows)]
+use windows::Transfer;
 
 /// Worker wall time producing completed monitor surfaces for one request.
 /// The final wait can include composition and earlier work on the queue.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct PresentationCost {
   pub surfaces: u32,
-  /// Acquisitions through Core Video, including the initial allocation.
+  /// Acquisitions from a pane pool, including the initial allocation.
   pub pooled_surfaces: u32,
   /// Time getting storage, included in submit_us.
   pub acquire_us: u64,
@@ -28,16 +35,25 @@ pub enum MonitorStyle {
   Warnings,
 }
 
-/// Convert a finished linear picture to an IOSurface-backed video frame.
+/// Convert a finished linear picture to a native monitor frame.
 /// Keep the device and conversion on the render worker.
 pub struct Display {
   measuring: Option<Mutex<PresentationCost>>,
+  #[cfg(windows)]
+  transfer: Transfer,
+  #[cfg(target_os = "macos")]
   luma: wgpu::RenderPipeline,
+  #[cfg(target_os = "macos")]
   warning_luma: wgpu::RenderPipeline,
+  #[cfg(target_os = "macos")]
   warning_chroma: wgpu::RenderPipeline,
+  #[cfg(target_os = "macos")]
   chroma: wgpu::RenderPipeline,
+  #[cfg(target_os = "macos")]
   movie: wgpu::RenderPipeline,
+  #[cfg(target_os = "macos")]
   inspected_luma: wgpu::RenderPipeline,
+  #[cfg(target_os = "macos")]
   inspected_chroma: wgpu::RenderPipeline,
 }
 
@@ -75,12 +91,21 @@ impl Display {
     };
     let result = Self {
       measuring: None,
+      #[cfg(windows)]
+      transfer: Transfer::new(pipeline),
+      #[cfg(target_os = "macos")]
       luma: pipeline(Format::R8Unorm, "luma"),
+      #[cfg(target_os = "macos")]
       warning_luma: pipeline(Format::R8Unorm, "warning_luma"),
+      #[cfg(target_os = "macos")]
       warning_chroma: pipeline(Format::Rg8Unorm, "warning_chroma"),
+      #[cfg(target_os = "macos")]
       chroma: pipeline(Format::Rg8Unorm, "chroma"),
+      #[cfg(target_os = "macos")]
       inspected_luma: pipeline(Format::R8Unorm, "inspected_luma"),
+      #[cfg(target_os = "macos")]
       inspected_chroma: pipeline(Format::Rg8Unorm, "inspected_chroma"),
+      #[cfg(target_os = "macos")]
       movie: pipeline(Format::Bgra8UnormSrgb, "movie"),
     };
     if let Some(error) = pollster::block_on(errors.pop()) {
@@ -111,6 +136,7 @@ impl Display {
 
   /// Pass the same target for consecutive pictures of one pane. Still
   /// thumbnails use independent storage for their longer lifetimes.
+  #[cfg(target_os = "macos")]
   pub fn present(
     &self,
     gpu: &Gpu,
@@ -131,12 +157,14 @@ impl Display {
       .map(PreviewSurface)
   }
 
+  #[cfg(target_os = "macos")]
   pub(crate) fn movie(&self, gpu: &Gpu, frame: &Rendered) -> Result<Buffer> {
     self.convert(gpu, frame, &[&self.movie], || {
       Ok((Buffer::create(frame.size, BGRA)?, false))
     })
   }
 
+  #[cfg(target_os = "macos")]
   fn convert(
     &self,
     gpu: &Gpu,
@@ -201,7 +229,7 @@ impl Display {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
   use super::*;
   use objc2_core_video::*;

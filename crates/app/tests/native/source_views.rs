@@ -14,8 +14,7 @@ fn path_ready(v: &Value) -> bool {
 #[test]
 fn inspect_the_lens_inside_a_saved_range_and_return_to_the_parked_orbit() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("filmed-views")?;
@@ -142,8 +141,7 @@ fn inspect_the_lens_inside_a_saved_range_and_return_to_the_parked_orbit() -> Res
 #[test]
 fn compare_trimmed_films_while_changing_view_and_previewing_a_suggested_crop() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("view-compare")?;
@@ -238,8 +236,7 @@ fn compare_trimmed_films_while_changing_view_and_previewing_a_suggested_crop() -
 #[test]
 fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("view-replaced")?;
@@ -356,8 +353,7 @@ fn keep_an_earlier_recording_flat_beside_a_retimed_filming() -> Result<()> {
 #[test]
 fn step_between_retained_inputs_and_visit_the_right_placement() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("retained-input")?;

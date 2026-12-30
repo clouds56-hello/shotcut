@@ -85,6 +85,50 @@ fn near(actual: &[u8], expected: [u8; 4]) {
   );
 }
 
+#[cfg(windows)]
+#[test]
+fn recycling_a_decoder_upload_preserves_prior_frames_and_unaligned_rows() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let upload = |width, pixel: [u8; 4]| {
+    renderer.gpu().upload_bgra(
+      Size {
+        width,
+        height: 1024,
+      },
+      &pixel.repeat(width as usize * 1024),
+    )
+  };
+  let red = upload(1024, [0, 0, 255, 255])?;
+  let green = upload(1024, [0, 255, 0, 255])?;
+  renderer
+    .gpu()
+    .device
+    .poll(wgpu::PollType::wait_indefinitely())?;
+  let blue = upload(1024, [255, 0, 0, 255])?;
+  let odd = upload(1025, [0, 128, 255, 255])?;
+  let picture = Picture {
+    content: image("frame"),
+    size: Size {
+      width: 8,
+      height: 4,
+    },
+    ..room()
+  };
+  for (source, expected) in [
+    (blue, [0, 0, 255, 255]),
+    (odd, [255, 128, 0, 255]),
+    (red, [255, 0, 0, 255]),
+    (green, [0, 255, 0, 255]),
+  ] {
+    let frame = renderer.render(&picture, picture.size, &mut |_, _| Ok(source.clone()))?;
+    let captured = renderer.capture(&frame)?;
+    for p in captured.rgba.as_chunks::<4>().0 {
+      near(p, expected);
+    }
+  }
+  Ok(())
+}
+
 #[test]
 fn display_blending_converts_straight_color_at_each_boundary() -> Result<()> {
   let mut renderer = Renderer::new()?;

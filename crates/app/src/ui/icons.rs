@@ -10,6 +10,8 @@ pub(super) enum Icon {
   Reply,
   Pin,
   Folder,
+  #[cfg(windows)]
+  Network,
   Find,
   Filter,
   Plus,
@@ -140,6 +142,10 @@ impl Icon {
       Self::Minus => glyph!("M4 10h12"),
       Self::Filter => glyph!("M2 4h16l-6.5 7v5l-3 1.5V11z"),
       Self::Find => glyph!("M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M13 13l5 5"),
+      #[cfg(windows)]
+      Self::Network => {
+        glyph!("M3 2.5h14v5H3zM3 7.5v5h14v-5M6 5h1M6 10h1M10 12.5v5M3 17h14M3 16v2M17 16v2")
+      }
       Self::Close => glyph!("M5 5l10 10M15 5L5 15"),
       Self::SelectAll => glyph!("M6 2h12v12H6z M9 8l2 2 4-5 M2 6v12h12"),
       Self::Folder => glyph!("M2 4h6l2 2h8v10H2z M2 9h16"),
@@ -273,6 +279,20 @@ impl Render for Tip {
   }
 }
 
+fn shortcut_hint(name: SharedString) -> SharedString {
+  #[cfg(windows)]
+  if let Some((action, keys)) = name.rsplit_once("    ")
+    && keys.contains(['⌘', '⌃', '⇧', '⌥'])
+  {
+    let keys = keys
+      .replace(['⌘', '⌃'], "Ctrl+")
+      .replace('⇧', "Shift+")
+      .replace('⌥', "Alt+");
+    return format!("{action}    {keys}").into();
+  }
+  name
+}
+
 /// GPUI keeps both pending presses and hover text by element identity.
 /// A clock can change between down and up. Give just the hint a new
 /// lifetime while keeping its control and the original press intact.
@@ -281,7 +301,7 @@ pub(super) fn hinted(
   id: impl Into<ElementId>,
   name: impl Into<SharedString>,
 ) -> Stateful<Div> {
-  let name = name.into();
+  let name = shortcut_hint(name.into());
   element.id(id).child(
     div()
       .absolute()
@@ -302,7 +322,7 @@ pub(super) fn menu_trigger(
   name: impl Into<SharedString>,
   open: bool,
 ) -> Stateful<Div> {
-  let name = name.into();
+  let name = shortcut_hint(name.into());
   let label = name.split("    ").next().unwrap_or(&name).to_string();
   let trigger = if open {
     div().id(id)

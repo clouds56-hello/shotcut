@@ -94,6 +94,67 @@ fn trilinear_lookup_samples_rgb_axes_at_texel_centers_and_honors_the_domain() ->
 }
 
 #[test]
+fn filters_preserve_coverage_and_grain_follows_the_local_clock() -> Result<()> {
+  let mut renderer = Renderer::new()?;
+  let gray = [160u8, 160, 160, 141].repeat(32);
+  let mut draw = |grade: Grade<Sample>, at: Time, data: &[u8]| -> Result<Pixels> {
+    let mut p = picture(vec![correction(grade)]);
+    p.at = at;
+    let rendered = renderer.render(&p, p.size, &mut |gpu, _| gpu.upload(p.size, data))?;
+    renderer.capture(&rendered)
+  };
+  let vignette = Grade {
+    vignette: 1.,
+    ..Default::default()
+  };
+  let edges = draw(vignette.clone(), Time::ZERO, &gray)?;
+  near(edges.pixel(4, 2), [160, 160, 160, 141]);
+  assert!(edges.pixel(0, 0)[0] < 135);
+  assert_eq!(edges.pixel(0, 0), edges.pixel(7, 3));
+  let off = draw(
+    Grade {
+      amount: 0.,
+      ..vignette
+    },
+    Time::ZERO,
+    &gray,
+  )?;
+  near(off.pixel(0, 0), [160, 160, 160, 141]);
+  let grain = Grade {
+    grain: 1.,
+    ..Default::default()
+  };
+  let one = draw(grain.clone(), Time::ZERO, &gray)?;
+  let two = draw(grain.clone(), Time::millis(50), &gray)?;
+  let again = draw(grain, Time::ZERO, &gray)?;
+  assert!(one.rgba == again.rgba && one.rgba != two.rgba);
+  for p in one.rgba.as_chunks::<4>().0 {
+    assert!(p[0] == p[1] && p[1] == p[2] && p[3] == 141);
+  }
+  let mut stepped = gray;
+  for (i, pixel) in stepped.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    if i % 8 >= 4 {
+      pixel[..3].fill(100);
+    }
+  }
+  let sharpen = Grade {
+    sharpen: 0.7,
+    ..Default::default()
+  };
+  let sharp = draw(sharpen.clone(), Time::ZERO, &stepped)?;
+  assert!(sharp.pixel(3, 1)[0] > 160 && sharp.pixel(4, 1)[0] < 100);
+  for (i, pixel) in stepped.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    if i % 8 >= 4 {
+      pixel.copy_from_slice(&[255, 0, 255, 0]);
+    }
+  }
+  let hidden = draw(sharpen, Time::ZERO, &stepped)?;
+  near(hidden.pixel(3, 1), [160, 160, 160, 141]);
+  near(hidden.pixel(4, 1), [0, 0, 0, 0]);
+  Ok(())
+}
+
+#[test]
 fn grade_unassociated_color_then_mix_back_in_linear_light() -> Result<()> {
   let mut renderer = Renderer::new()?;
   let data = lattice(2, |r, _, _| [r * 0.5, 0.5, 0.25, 1.]);

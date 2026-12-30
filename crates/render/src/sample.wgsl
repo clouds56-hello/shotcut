@@ -44,7 +44,13 @@ fn read_input(uv:vec2<f32>, straight:f32) -> vec4<f32> {
   // Premultiply before interpolating a transparent edge. Otherwise hidden
   // colors in transparent pixels bleed into the visible foreground.
   let size=textureDimensions(image);
-  let xy=uv*vec2<f32>(size)-0.5;
+  // Interpolating a full-size quad can miss a texel center by a few
+  // floating-point units on D3D and Vulkan. Do not give a transparent
+  // neighbor a sliver of coverage when copying an aligned drawing.
+  let raw=uv*vec2<f32>(size)-0.5;
+  let center=round(raw);
+  let tolerance=min(vec2<f32>(0.001),vec2<f32>(size)*2.4e-7);
+  let xy=select(raw,center,abs(raw-center)<=tolerance);
   let a=vec2<i32>(floor(xy));
   let t=fract(xy);
   let last=vec2<i32>(size)-1;

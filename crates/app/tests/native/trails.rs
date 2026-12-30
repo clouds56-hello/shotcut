@@ -21,8 +21,7 @@ fn settled(v: &Value) -> bool {
 #[test]
 fn follow_a_part_and_its_camera_under_independent_observers() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("paths")?;
@@ -129,8 +128,7 @@ fn follow_a_part_and_its_camera_under_independent_observers() -> Result<()> {
 #[test]
 fn a_live_tracking_change_only_moves_the_working_lens() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("path-update")?;
@@ -223,8 +221,7 @@ fn a_live_tracking_change_only_moves_the_working_lens() -> Result<()> {
 #[test]
 fn an_animated_sheet_and_the_camera_share_the_same_material_point() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("path-grid")?;
@@ -263,8 +260,7 @@ fn an_animated_sheet_and_the_camera_share_the_same_material_point() -> Result<()
 #[test]
 fn a_world_trail_has_no_lens_in_the_asset_and_keeps_the_shots_own_clock() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_spatial(&project)?;
   let out = capture_directory("path-space")?;
@@ -307,8 +303,7 @@ fn a_world_trail_has_no_lens_in_the_asset_and_keeps_the_shots_own_clock() -> Res
 #[test]
 fn between_sparse_marks_the_reading_belongs_to_the_presented_picture() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("path-sparse")?;
@@ -371,8 +366,7 @@ fn between_sparse_marks_the_reading_belongs_to_the_presented_picture() -> Result
 #[test]
 fn the_scene_stays_fixed_as_the_camera_travels_across_a_soloed_plate() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("path-overview")?;

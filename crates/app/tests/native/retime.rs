@@ -10,8 +10,7 @@ fn follow(app: &Hidden, key: &str) -> Result<Value> {
 #[test]
 fn follow_a_held_window_to_its_original_while_the_other_three_keep_playing() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("retime")?;

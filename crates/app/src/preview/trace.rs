@@ -130,6 +130,8 @@ struct Refresh {
   tick_us: u64,
   /// From the end of this tick up to submission of this monitor.
   paint_us: u64,
+  /// Time in the platform image call, included in paint_us after a tick.
+  surface_us: u64,
 }
 
 /// Keep the worst interval since the preceding submission of *this* pane.
@@ -356,12 +358,18 @@ pub(crate) struct Paint {
 }
 
 impl Paint {
-  pub fn submit(self) {
-    if let Some(screen) = self.screen {
-      screen.set(Some((self.epoch, self.at)));
+  pub fn submit(event: Option<Self>, draw: impl FnOnce()) {
+    let start = event
+      .as_ref()
+      .and_then(|p| p.trace.as_ref())
+      .map(|_| Instant::now());
+    draw();
+    let Some(event) = event else { return };
+    if let Some(screen) = event.screen {
+      screen.set(Some((event.epoch, event.at)));
     }
-    if let Some(trace) = self.trace {
-      trace.submit();
+    if let (Some(trace), Some(start)) = (event.trace, start) {
+      trace.submit(start);
     }
   }
 }
@@ -375,12 +383,13 @@ struct TracePaint {
 impl TracePaint {
   /// This is the submission to the window, before any platform compositor
   /// or physical display latency. Thumbnails never own a paint ticket.
-  pub fn submit(mut self) {
+  pub fn submit(mut self, start: Instant) {
     let now = Instant::now();
     let mut entry = self.recorder.borrow_mut();
     let Some(log) = entry.as_mut() else { return };
     self.frame.at_us = micros(now.duration_since(log.start));
     self.frame.refresh = log.refresh;
+    self.frame.refresh.surface_us = micros(now.duration_since(start));
     self.frame.dispatch = std::mem::take(&mut log.pending[usize::from(self.frame.reference)]);
     if let Some((_, end)) = log.last_tick {
       self.frame.refresh.paint_us = micros(now.duration_since(end));
@@ -434,6 +443,7 @@ impl Preview {
       late_us: micros(started.saturating_duration_since(deadline)),
       tick_us: micros(end.duration_since(started)),
       paint_us: 0,
+      surface_us: 0,
     };
     for pane in &mut log.pending {
       pane.observe(log.refresh, timing, wake);

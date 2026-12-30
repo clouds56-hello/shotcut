@@ -1,7 +1,8 @@
 //! On-demand observations on the source clock. Track people independently
 //! of the mount and distinguish a skier's path from the camera's motion.
+#[cfg(target_os = "macos")]
 use crate::native::failure;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use review_core::{Size, Time};
 use review_render::Pixels;
 mod analysis;
@@ -20,6 +21,7 @@ fn delta(from: f64, to: f64) -> f64 {
   (to - from + 180.).rem_euclid(360.) - 180.
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 struct Body {
@@ -29,6 +31,7 @@ struct Body {
   height: f32,
   score: f32,
 }
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
   fn rv_detect_people(
     bytes: *const u8,
@@ -64,11 +67,13 @@ const SIZE: Size = Size {
 const PITCH: f64 = -13.;
 const FOV: f64 = 105.;
 
+#[cfg_attr(windows, allow(dead_code))] // The native detector reads the selected gate.
 enum Scan {
   Sector { detailed: bool },
   Close { pitch: f64, fov: f64 },
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn ray(x: f64, y: f64, pitch: f64, fov: f64) -> [f64; 2] {
   // Both detection gates have the same aspect ratio.
   let f = 2. * (fov.to_radians() / 2.).tan();
@@ -82,6 +87,7 @@ fn ray(x: f64, y: f64, pitch: f64, fov: f64) -> [f64; 2] {
   ]
 }
 
+#[cfg(target_os = "macos")]
 fn garment(pixels: &Pixels, b: Body) -> [u8; 3] {
   let mut samples = vec![];
   for i in -3..=3 {
@@ -98,6 +104,12 @@ fn garment(pixels: &Pixels, b: Body) -> [u8; 3] {
   })
 }
 
+#[cfg(windows)]
+fn detect(_: &Pixels, _: f64, _: Scan) -> Result<Vec<Detection>> {
+  anyhow::bail!("New panorama person detections require Apple Vision")
+}
+
+#[cfg(target_os = "macos")]
 fn detect(pixels: &Pixels, heading: f64, scan: Scan) -> Result<Vec<Detection>> {
   let (size, pitch, fov, detail) = match scan {
     Scan::Sector { detailed } => (SIZE, PITCH, FOV, i32::from(detailed)),
@@ -106,7 +118,7 @@ fn detect(pixels: &Pixels, heading: f64, scan: Scan) -> Result<Vec<Detection>> {
   let ray = |x, y| ray(x, y, pitch, fov);
   let mut bodies = [Body::default(); 64];
   let mut error = [0; 512];
-  ensure!(
+  anyhow::ensure!(
     pixels.size == size && pixels.rgba.len() == (size.width * size.height * 4) as usize,
     "invalid tracking image"
   );

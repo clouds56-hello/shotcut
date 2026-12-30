@@ -7,9 +7,9 @@ struct Grade {
   tone: vec4<f32>, // contrast, pivot, LUT amount, use sRGB
   low_edge: vec4<f32>,
   scale_chart: vec4<f32>,
-  output_size: vec4<f32>, // width, height, display controls, reserved
-  gains: vec4<f32>, // exposure and white balance
-  tones: vec4<f32>, // shadows and highlights
+  output_size: vec4<f32>, // width, height, display controls, grain seed
+  gains: vec4<f32>, // exposure and white balance, sharpen
+  tones: vec4<f32>, // shadows, highlights, vignette, grain
 }
 @group(0) @binding(0) var picture:texture_2d<f32>;
 @group(0) @binding(1) var lut:texture_3d<f32>;
@@ -48,8 +48,22 @@ fn bloom(v:vec3<f32>,uv:vec2<f32>)->vec3<f32>{
   return v+max(vec3(1.)-v,vec3(0.))*halo*(0.70*g.slope_glow.w*smoothstep(0.37,0.95,luma));
 }
 
+fn noise(pixel:vec2<u32>)->f32{
+  var h=pixel.x*1597334677u ^ pixel.y*3812015801u ^ u32(g.output_size.w)*2798796415u;
+  h^=h>>16u;
+  h*=0x7feb352du;
+  h^=h>>15u;
+  h*=0x846ca68bu;
+  h^=h>>16u;
+  return f32(h&0xffffu)/65535.-0.5;
+}
+
 fn correct(input:vec3<f32>,uv:vec2<f32>)->vec3<f32>{
   var rgb=working(input);
+  if g.gains.w>0. && g.scale_chart.w==0. {
+    let near=neighborhood(uv,1./g.output_size.xy);
+    if near.a>0. { rgb+=0.85*g.gains.w*(rgb-working(near.rgb/near.a)); }
+  }
   if g.slope_glow.w>0. && g.scale_chart.w==0. { rgb=bloom(rgb,uv); }
   rgb*=g.gains.xyz;
   let light=dot(rgb,vec3(0.2126,0.7152,0.0722));
@@ -73,6 +87,18 @@ fn correct(input:vec3<f32>,uv:vec2<f32>)->vec3<f32>{
     var looked=textureSampleLevel(lut,trilinear,uvw,0.).rgb;
     if g.tone.w>0. { looked=decode(looked); }
     v=mix(v,looked,g.tone.z);
+  }
+  if g.tones.z>0. && g.scale_chart.w==0. {
+    let r=uv*2.-1.;
+    v*=1.-0.78*g.tones.z*smoothstep(0.17,2.,dot(r,r));
+  }
+  if g.tones.w>0. && g.scale_chart.w==0. {
+    // One luminance perturbation in display space. Fade at the endpoints
+    // to keep neutral black and white stable without clipping HDR values.
+    let code=encode(v);
+    let lightness=dot(code,vec3(0.2126,0.7152,0.0722));
+    let weight=smoothstep(0.,0.12,min(lightness,1.-lightness));
+    v=decode(code+vec3(weight*0.1*g.tones.w*noise(vec2<u32>(uv*g.output_size.xy))));
   }
   return mix(input,v,g.offset_amount.w);
 }

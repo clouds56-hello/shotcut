@@ -23,8 +23,7 @@ fn pane(image: &image::RgbImage, left: bool) -> image::RgbImage {
 #[test]
 fn compare_resolve_and_undo_a_film_update_after_both_writers_advance() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("update")?;
   let project = dir.join("sample");
   review_demo::create_spatial(&project)?;

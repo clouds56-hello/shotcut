@@ -405,6 +405,58 @@ fn video_file(path: &Path, input: &str, options: &[&str]) -> Result<()> {
 }
 
 #[test]
+#[cfg(windows)]
+fn skip_packing_late_pictures_without_losing_their_neighbors_or_lookahead() -> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().join("late.mp4");
+  video_file(
+    &path,
+    "testsrc2=size=320x180:rate=30:duration=1",
+    &[
+      "-vf",
+      "select='not(eq(n,8)+eq(n,9))'",
+      "-fps_mode",
+      "vfr",
+      "-c:v",
+      "libx264",
+      "-bf",
+      "2",
+    ],
+  )?;
+  let at = |i| Time::new(i, 30).unwrap();
+  let size = Size {
+    width: 320,
+    height: 180,
+  };
+  let mut r = Renderer::new()?;
+  let mut v = Video::open(&path)?;
+  assert_eq!(v.info.matrix, 0);
+  v.prime(at(0))?;
+  assert_eq!(v.frame_times().unwrap().next, Some(at(1)));
+  let mut stats = Some(ReaderCost::default());
+  v.measured_frame(r.gpu(), at(5), &mut stats)?;
+  assert_eq!(stats.unwrap().decoded, 5);
+  let earlier = v.frame_times_at(at(3)).unwrap();
+  assert_eq!((earlier.previous, earlier.next), (Some(at(2)), Some(at(4))));
+  v.measured_frame(r.gpu(), at(9), &mut stats)?;
+  let info = v.frame_times().unwrap();
+  assert_eq!(
+    (info.current, info.previous, info.next),
+    (at(7), Some(at(6)), Some(at(10)))
+  );
+  assert_eq!(stats.unwrap().decoded, 8);
+  assert_eq!(v.next_sample_time()?, Some(at(10)));
+  for slot in [9, 10, 19, 4] {
+    let mut fresh = Video::open(&path)?;
+    let actual = image(&mut v, &mut r, at(slot), size)?;
+    let expected = image(&mut fresh, &mut r, at(slot), size)?;
+    assert_eq!(v.selected_time(), fresh.selected_time());
+    assert!(actual.rgba == expected.rgba, "different picture at {slot}");
+  }
+  Ok(())
+}
+
+#[test]
 fn keep_alpha_and_unsupported_color_descriptions_on_the_system_path() -> Result<()> {
   let dir = tempfile::tempdir()?;
   let mut r = Renderer::new()?;

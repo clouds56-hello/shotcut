@@ -149,8 +149,7 @@ fn read_contributing_placements_through_a_dissolve_and_a_wipe() -> Result<()> {
 #[test]
 fn use_the_film_clock_inside_a_trim_and_no_lens_on_its_raw_stage() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let bytes = documents(&project)?;

@@ -6,11 +6,36 @@ Start with the [architecture](docs/architecture.md), [delivery plan and acceptan
 
 ## Versions
 
-The local Git tag `v1` preserves the last V1 tree. The original branch and installed V1 application remain usable. This branch develops V2 in the same repository. It has its own project format, working files and application bundle. No V1 file migration is required.
+The local Git tag `v1` preserves the last V1 tree. In clones without that tag,
+inspect `0f8504c^`, the parent of the clean V2 tree. The original branch and
+installed V1 application remain usable. V2 has its own project format, working
+files and installation. No V1 file migration is required.
 
-Keep projects, test captures and installations under the ignored `local/` directory. Reference external originals in place through [source folders](docs/agent.md#connect-a-recording-folder). Use synthetic inputs for automated checks.
+Keep local projects, test captures and installations out of Git. Use the ignored
+`local/` directory on macOS and the [per-user Windows installation](docs/windows.md)
+on Windows. Reference external originals in place through
+[source folders](docs/agent.md#connect-a-recording-folder). Use synthetic inputs
+for automated checks.
 
 ## Open the editor
+
+### Windows
+
+From the repository root on the Windows host, use the x64 MSVC Rust toolchain, the
+Windows SDK and a shared FFmpeg development installation. Run the following command
+in PowerShell to build, check and open Clip Review V2 without taking focus.
+
+```powershell
+cargo run --locked --release -p clip-review-v2 --example review-windows -- --wait
+```
+
+The [Windows guide](docs/windows.md) covers setup, an isolated production check,
+the private agent, SMB folders and disk use. The first launch opens an editable
+color example. Use **Ctrl+O** to switch working files. In **Color**, add a look to
+the shot or the sequence. [Adjust its filters](docs/review.md#edit-color-and-filters)
+or apply a table imported from the media browser.
+
+### macOS
 
 The local build targets macOS with Metal, Rust and the Xcode toolchain. After validating a clean commit, run `bash tools/review-macos.sh`. It installs the latest build, verifies it in a hidden session and opens `local/Clip Review V2.app` without requesting focus. An open viewer on the same build keeps its process. On first launch the monitor shows a shot in the editable First Light project. Press Space to play, 1–3 to change views, B to compare and Command-O to open another working file. See [Native review](docs/review.md) for controls and the distinction between observing and editing.
 

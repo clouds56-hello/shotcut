@@ -1,4 +1,6 @@
 use super::*;
+#[path = "color/edit.rs"]
+mod edit;
 
 fn monitor_patch_delta(a: &image::RgbImage, b: &image::RgbImage, x: f32) -> f64 {
   let mut total = 0.;
@@ -19,8 +21,7 @@ fn monitor_patch_delta(a: &image::RgbImage, b: &image::RgbImage, x: f32) -> f64 
 #[test]
 fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_color(&project)?;
   let out = capture_directory("color")?;
@@ -220,8 +221,7 @@ fn follow_a_table_and_compare_a_single_live_pass_without_touching_history() -> R
 #[test]
 fn compare_a_filmed_input_without_changing_the_parked_camera() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_color(&project)?;
   let docs =
@@ -286,8 +286,7 @@ fn compare_a_filmed_input_without_changing_the_parked_camera() -> Result<()> {
 #[test]
 fn follow_a_keyed_grade_mix_through_a_trim_and_a_temporary_bypass() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_color(&project)?;
   let out = capture_directory("grade-mix")?;

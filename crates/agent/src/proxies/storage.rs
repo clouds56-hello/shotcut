@@ -4,8 +4,12 @@ use std::io::{BufReader, ErrorKind, Read, Write};
 // The bound applies to all sample clocks together. The private manifest
 // contains no file names and is never part of the project.
 const LIMIT: u64 = 128 * 1024 * 1024;
+#[cfg(windows)]
+const NOFOLLOW: u32 = windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+#[cfg(unix)]
 const NOFOLLOW: i32 = rustix::fs::OFlags::NOFOLLOW.bits() as i32;
 
+#[cfg(unix)]
 fn private(m: &fs::Metadata) -> bool {
   m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0
 }
@@ -36,6 +40,19 @@ impl ProxyStore {
   }
   fn movie_stamp(&self, id: Uuid) -> Option<MovieStamp> {
     let meta = self.movie(id).symlink_metadata().ok()?;
+    #[cfg(windows)]
+    {
+      use std::os::windows::fs::MetadataExt;
+      let (device, inode) = crate::windows::inspect(&self.movie(id), false).ok()?;
+      Some(MovieStamp {
+        device,
+        inode,
+        bytes: meta.len(),
+        changed: meta.last_write_time() as i64,
+        nanos: meta.creation_time() as i64,
+      })
+    }
+    #[cfg(unix)]
     (meta.is_file() && private(&meta) && meta.nlink() == 1).then(|| MovieStamp {
       device: meta.dev(),
       inode: meta.ino(),
@@ -47,22 +64,50 @@ impl ProxyStore {
 
   pub fn stamp(&self) -> Option<ProxyStamp> {
     let directory = self.dir.symlink_metadata().ok()?;
-    let index = self
-      .manifest()
-      .symlink_metadata()
-      .ok()
-      .map(|m| (m.ino(), m.len(), m.ctime(), m.ctime_nsec()));
-    Some(ProxyStamp(
-      index,
-      directory.ino(),
-      directory.mtime(),
-      directory.mtime_nsec(),
-    ))
+    #[cfg(windows)]
+    {
+      use std::os::windows::fs::MetadataExt;
+      let index = self
+        .manifest()
+        .symlink_metadata()
+        .ok()
+        .map(|m| (m.creation_time(), m.len(), m.last_write_time() as i64, 0));
+      Some(ProxyStamp(
+        index,
+        directory.creation_time(),
+        directory.last_write_time() as i64,
+        0,
+      ))
+    }
+    #[cfg(unix)]
+    {
+      let index = self
+        .manifest()
+        .symlink_metadata()
+        .ok()
+        .map(|m| (m.ino(), m.len(), m.ctime(), m.ctime_nsec()));
+      Some(ProxyStamp(
+        index,
+        directory.ino(),
+        directory.mtime(),
+        directory.mtime_nsec(),
+      ))
+    }
   }
 
   pub(super) fn directory(&self, create: bool) -> anyhow::Result<bool> {
-    for dir in [self.dir.parent().unwrap(), &self.dir] {
+    let previews = self.dir.parent().unwrap();
+    // An explicit Windows locations folder also holds the mapping lock.
+    // Preparing a preview can be the first operation to create this root.
+    #[cfg(windows)]
+    let directories = [previews.parent().unwrap(), previews, &self.dir];
+    #[cfg(unix)]
+    let directories = [previews, &self.dir];
+    for dir in directories {
       if create {
+        #[cfg(windows)]
+        crate::windows::create_private_dir(dir)?;
+        #[cfg(unix)]
         fs::DirBuilder::new()
           .recursive(true)
           .mode(0o700)
@@ -72,6 +117,12 @@ impl ProxyStore {
         Err(e) if e.kind() == ErrorKind::NotFound && !create => return Ok(false),
         result => result?,
       };
+      #[cfg(windows)]
+      {
+        ensure!(m.is_dir(), "expected a local preview directory");
+        crate::windows::inspect(dir, true)?;
+      }
+      #[cfg(unix)]
       ensure!(
         m.is_dir() && private(&m),
         "expected a private local preview directory"
@@ -100,6 +151,12 @@ impl ProxyStore {
       .custom_flags(NOFOLLOW)
       .open(path)?;
     let meta = file.metadata()?;
+    #[cfg(windows)]
+    {
+      crate::windows::check(&file, false)?;
+      ensure!(meta.len() <= LIMIT, "invalid local preview index");
+    }
+    #[cfg(unix)]
     ensure!(
       private(&meta) && meta.is_file() && meta.nlink() == 1 && meta.len() <= LIMIT,
       "invalid local preview index"
@@ -172,6 +229,9 @@ impl ProxyStore {
 
   pub(super) fn guard(&self, generation: Uuid) -> anyhow::Result<(File, Manifest)> {
     self.directory(true)?;
+    #[cfg(windows)]
+    let file = crate::windows::lock_file(&self.dir.join("index.lock"))?;
+    #[cfg(unix)]
     let file = File::options()
       .write(true)
       .create(true)
@@ -179,7 +239,9 @@ impl ProxyStore {
       .mode(0o600)
       .custom_flags(NOFOLLOW)
       .open(self.dir.join("index.lock"))?;
+    #[cfg(unix)]
     let meta = file.metadata()?;
+    #[cfg(unix)]
     ensure!(
       meta.is_file() && private(&meta) && meta.nlink() == 1,
       "invalid preview lock"
@@ -206,11 +268,10 @@ impl ProxyStore {
     next.movies.retain(|_, record| !record.owners.is_empty());
     let publishing = self.publishing_job(&next, previous, staged)?;
     let index_path = publishing.path().join("next.json");
-    let mut index = File::options()
-      .write(true)
-      .create_new(true)
-      .mode(0o600)
-      .open(&index_path)?;
+    let mut options = File::options();
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut index = options.write(true).create_new(true).open(&index_path)?;
     {
       let mut writer = std::io::BufWriter::new(&mut index);
       serde_json::to_writer(&mut writer, &next)?;
@@ -221,18 +282,28 @@ impl ProxyStore {
       "Preview index is full. Clear some selections."
     );
     index.sync_all()?;
+    drop(index);
     let mut created = vec![];
     let mut publish = || -> anyhow::Result<ProxySummary> {
       for (&id, from) in staged {
         let to = self.movie(id);
-        rustix::fs::renameat_with(
-          rustix::fs::CWD,
-          from,
-          rustix::fs::CWD,
-          &to,
-          rustix::fs::RenameFlags::NOREPLACE,
-        )?;
-        created.push(to);
+        #[cfg(windows)]
+        {
+          fs::hard_link(from, &to)?;
+          created.push(to);
+          fs::remove_file(from)?;
+        }
+        #[cfg(unix)]
+        {
+          rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            from,
+            rustix::fs::CWD,
+            &to,
+            rustix::fs::RenameFlags::NOREPLACE,
+          )?;
+          created.push(to);
+        }
       }
       let summary = self.local(&next)?.summary;
       fs::rename(&index_path, self.manifest())?;
@@ -261,6 +332,7 @@ impl ProxyStore {
         return Err(e).context("Preview removed from index but failed to reclaim disk space");
       }
     }
+    #[cfg(unix)]
     File::open(&self.dir)?.sync_all()?;
     result
   }

@@ -31,8 +31,7 @@ fn scan(app: &Hidden) -> Result<Value> {
 #[test]
 fn select_one_render_and_step_the_original_and_a_trimmed_range() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("render-input")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

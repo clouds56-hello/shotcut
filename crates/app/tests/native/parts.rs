@@ -39,8 +39,7 @@ fn listed(v: &Value, layer: &str) -> bool {
 #[test]
 fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("parts")?;
@@ -161,8 +160,7 @@ fn follow_a_shared_role_to_one_rider_without_changing_the_movie() -> Result<()> 
 #[test]
 fn track_a_reparented_part_during_playback_without_taking_over_scroll() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_motion(&project)?;
   let out = capture_directory("parts-compact")?;

@@ -1,11 +1,18 @@
+#[cfg(target_os = "macos")]
+use crate::surface::Buffer;
+#[cfg(windows)]
+use crate::surface::DecodedBuffer as Buffer;
 use crate::{
   native::{Handle, Stamp, failure, path_bytes},
   panorama::Recording,
-  surface::Buffer,
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::CFRetained;
-use objc2_core_video::CVPixelBuffer;
+#[cfg(target_os = "macos")]
+use objc2_core_video::CVPixelBuffer as NativeFrame;
+#[cfg(windows)]
+type NativeFrame = c_void;
 use review_core::{MediaKind, Size, Time};
 use review_render::{Gpu, Input};
 use std::{
@@ -76,8 +83,9 @@ unsafe extern "C" {
   fn rv_seek(handle: *mut c_void, at: Stamp, pixel_format: u32, message: *mut u8) -> i32;
   fn rv_next(
     handle: *mut c_void,
+    #[cfg(windows)] through: Stamp,
     pts: *mut Stamp,
-    buffer: *mut *mut CVPixelBuffer,
+    buffer: *mut *mut NativeFrame,
     message: *mut u8,
   ) -> i32;
 }
@@ -200,7 +208,9 @@ impl Video {
     })
   }
 
-  fn decode(&mut self, stats: &mut Option<ReaderCost>) -> Result<Option<Decoded>> {
+  fn decode(&mut self, _through: Time, stats: &mut Option<ReaderCost>) -> Result<Option<Decoded>> {
+    #[cfg(windows)]
+    let through = Stamp::seek_hint(_through)?;
     let mut pts = Stamp::default();
     let mut raw = ptr::null_mut();
     let mut message = [0; 512];
@@ -209,6 +219,8 @@ impl Video {
     let result = timed(stats.as_mut().map(|s| &mut s.read_us), || unsafe {
       rv_next(
         self.handle.0.as_ptr(),
+        #[cfg(windows)]
+        through,
         &mut pts,
         &mut raw,
         message.as_mut_ptr(),
@@ -221,9 +233,12 @@ impl Video {
       return Err(failure(&message));
     }
     let ptr = NonNull::new(raw).context("video frame is missing")?;
+    #[cfg(target_os = "macos")]
     let pixels = Buffer(unsafe { CFRetained::from_raw(ptr) });
+    #[cfg(windows)]
+    let pixels = Buffer(Handle(ptr));
     if let Some(cost) = stats {
-      cost.decoded += 1;
+      cost.decoded += result as u32;
     }
     Ok(Some(Decoded {
       at: pts.time()?,
@@ -258,7 +273,7 @@ impl Video {
     {
       return Err(failure(&message));
     }
-    self.current = self.decode(stats)?;
+    self.current = self.decode(Time::ZERO, stats)?;
     Ok(())
   }
 
@@ -379,7 +394,7 @@ impl Video {
     // the first newer sample for the next frame without presenting it early.
     while self.current.as_ref().is_some_and(|c| c.at < at) && !self.ended {
       if self.next.is_none() {
-        self.next = self.decode(stats)?;
+        self.next = self.decode(at, stats)?;
         self.ended = self.next.is_none();
       }
       if self.next.as_ref().is_none_or(|n| n.at > at) {
@@ -417,7 +432,7 @@ impl Video {
   pub(crate) fn next_sample_time(&mut self) -> Result<Option<Time>> {
     let at = self.selected_time().context("no selected video sample")?;
     if self.next.is_none() && !self.ended {
-      self.next = self.decode(&mut None)?;
+      self.next = self.decode(Time::ZERO, &mut None)?;
       self.ended = self.next.is_none();
     }
     ensure!(

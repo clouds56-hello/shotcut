@@ -5,8 +5,7 @@ use super::*;
 #[test]
 fn change_project_in_place_and_reject_stale_or_external_opens() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("open-working")?;
   let a = dir.join("first");
   let b = dir.join("second");
@@ -45,7 +44,10 @@ fn change_project_in_place_and_reject_stale_or_external_opens() -> Result<()> {
       .send(open("second", other.token, original.token))
       .is_err()
   );
+  #[cfg(unix)]
   std::os::unix::fs::symlink(&b, dir.join("alias"))?;
+  #[cfg(windows)]
+  std::os::windows::fs::symlink_dir(&b, dir.join("alias"))?;
   for request in [
     open("alias", original.token, other.token),
     open("second", original.token, original.id),

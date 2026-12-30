@@ -3,7 +3,7 @@
 use super::Review;
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
-use std::{path::Path, process::Command};
+use std::path::Path;
 use uuid::Uuid;
 
 pub(crate) fn verify_bundle(bundle: &Path, replacement: &str) -> Result<()> {
@@ -11,12 +11,21 @@ pub(crate) fn verify_bundle(bundle: &Path, replacement: &str) -> Result<()> {
     (12..=64).contains(&replacement.len())
       && replacement.bytes().all(|c| c.is_ascii_hexdigit())
       && replacement != crate::BUILD,
-    "Expected a different clean build"
+    "Expected a different local build"
   );
   ensure!(
     bundle.is_dir() && !bundle.is_symlink(),
     "Missing local installation"
   );
+  #[cfg(windows)]
+  return crate::installation::verify(bundle, replacement);
+  #[cfg(not(windows))]
+  verify_signature(bundle, replacement)
+}
+
+#[cfg(not(windows))]
+fn verify_signature(bundle: &Path, replacement: &str) -> Result<()> {
+  use std::process::Command;
   let info = Command::new("/usr/bin/plutil")
     .args(["-convert", "json", "-o", "-"])
     .arg(bundle.join("Contents/Info.plist"))
@@ -49,7 +58,7 @@ impl Review {
     replacement: &str,
     token: Uuid,
   ) -> Result<Value> {
-    // The private socket worker has verified the signed bundle. Recheck
+    // The private control worker has verified the replacement. Recheck
     // the live window and working token after that potentially slow step.
     ensure!(
       self.update_instance.is_some(),
@@ -86,7 +95,7 @@ impl Review {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
   use super::*;
   use serde_json::json;

@@ -23,7 +23,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-mod color;
+pub(crate) mod color;
 pub(crate) mod crossings;
 pub mod discussion;
 mod exports;
@@ -55,6 +55,9 @@ enum Origin {
   Displayed,
 }
 
+#[cfg(feature = "visual-tests")]
+pub(crate) type MonitorBounds = std::rc::Rc<std::cell::Cell<Option<[u32; 4]>>>;
+
 pub struct Review {
   work: review_store::WorkingCopy,
   pub versions: crate::versions::Versions,
@@ -66,6 +69,8 @@ pub struct Review {
   pub folders: crate::folders::Panel,
   pub find: Option<gpui::Entity<crate::ui::field::Field>>,
   pub inspector_thumbnails: crate::ui::VisibleThumbnails,
+  #[cfg(feature = "visual-tests")]
+  pub monitor_bounds: [MonitorBounds; 2],
   pub overlay_thumbnails: crate::ui::VisibleThumbnails,
   pub overlay_scroll: gpui::UniformListScrollHandle,
   pub scene_scroll: gpui::UniformListScrollHandle,
@@ -105,6 +110,8 @@ pub struct Review {
   pub show_warnings: bool,
   pub scopes_open: bool,
   pub expanded_grade: Option<control::GradeTarget>,
+  pub grade_page: color::GradePage,
+  pub adding_grade: Option<review_core::Id>,
   pub error: Option<String>,
   pub document_error: Option<String>,
   pub drag: Option<crate::ui::Drag>,
@@ -231,6 +238,8 @@ impl Review {
       find: None,
       alternatives,
       inspector_thumbnails: Default::default(),
+      #[cfg(feature = "visual-tests")]
+      monitor_bounds: Default::default(),
       overlay_thumbnails: Default::default(),
       overlay_scroll: Default::default(),
       scene_scroll: Default::default(),
@@ -273,6 +282,8 @@ impl Review {
       scopes_open: false,
       show_warnings: false,
       expanded_grade: None,
+      grade_page: Default::default(),
+      adding_grade: None,
       error: None,
       document_error: None,
       drag: None,
@@ -288,6 +299,15 @@ impl Review {
     if let Some((settings, proposal)) = resumed {
       view.versions.proposal = proposal;
       view.panel = settings.panel;
+      view.expanded_grade = settings
+        .expanded_grade
+        .filter(|target| view.validate_grade(target).is_ok());
+      view.grade_page = settings.grade_page;
+      if view.coloring()
+        && let Some(target) = &view.expanded_grade
+      {
+        view.reveal_grade(&target.owner, &target.pass);
+      }
       view.cinema = settings.cinema;
       view.library.resume(settings.browsing);
       view.library.reconcile(&mut view.model);
@@ -454,6 +474,8 @@ impl Review {
             .update(|window, cx| {
               window.refresh();
               window.draw(cx).clear(cx);
+              #[cfg(windows)]
+              crate::hidden::request_paint(window);
             })
             .is_err()
         {
@@ -808,6 +830,7 @@ impl Review {
             "The project or folder settings changed. Check the folder again."
           );
           if return_to_files {
+            self.folders.reset();
             self.folders.proposal = Some(proposal);
           }
           None
@@ -1024,6 +1047,7 @@ impl Review {
     }
     // Receive both sides before making a playback decision on this tick.
     changed |= self.preview.poll(&self.model, self.transport.playing());
+    changed |= self.poll_grade_drag(window);
     let was_buffering = (self.transport.buffering, self.transport.video_buffering);
     if let Some(at) = self.transport.position(
       self.model.current(),
@@ -1417,7 +1441,7 @@ impl Review {
       "frame_member":p.shown_member(m,false),"reference_member":p.shown_member(m,true),
       "sample_at":p.source_times(m).map(|s|s.current),"pending_steps":self.pending_steps,
       "held_token":p.held_token(),
-      "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy(),"shown_at":p.at(),"shown_a_at":p.shown_time(m,true),"shown_b_at":p.shown_time(m,false),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
+      "ready":p.ready(m) && self.pending_steps==0 && !self.versions.busy() && !self.grade_drag().is_some_and(color::GradeDrag::pending),"shown_at":p.at(),"shown_a_at":p.shown_time(m,true),"shown_b_at":p.shown_time(m,false),"latency_ms":p.latency_ms(),"presented":p.presented,"prefetched":p.hits,"buffered":p.buffered(),"pending":p.pending,
       "tiles":p.thumbs.len(),"strip":p.strip.len(),"reference_strip":p.strip.keys().filter(|t|t.reference).count(),"zoom":self.model.viewport.zoom,"timeline_start":self.model.viewport.start,"waveform":self.waveform.data.len(),"waveform_pending":self.waveform.pending()||self.source_wave.pending()||self.reference_wave.pending(),
       "source_waveform":self.source_wave.data.len(),"reference_waveform":self.reference_wave.data.len(),
       "audition":m.audio_pair().then_some(self.audition),
@@ -1431,7 +1455,9 @@ impl Review {
       "clip_view":m.suggestion().map(|_|m.clip_view),
       "color_warnings":p.warnings,
       "color_scopes":{"enabled":p.scopes,"a":self.scope_status(true),"b":self.scope_status(false)},
-      "color_panel":!self.cinema&&self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),"grade_uses":self.shown_grades(),
+      "color_panel":!self.cinema&&self.coloring(),"expanded_grade":self.expanded_grade.as_ref().map(|g|(&g.owner,&g.pass)),
+      "color_adjustment":self.grade_drag().map(|drag|json!({"control":drag.name,"value":drag.value})),
+      "grade_page":self.grade_page,"grade_uses":self.shown_grades(),
       "mixer":self.mix_status(),"audio_warning":t.warning,"error":error.or(self.document_error.as_ref()).or(self.error.as_ref()),
       "comparison_error":comparison_error,"sides":if m.reference.is_some() && (plot || p.at().is_some() || a_gap.is_some()){2}else{1},
     });
@@ -1471,6 +1497,7 @@ impl Review {
     }
     #[cfg(feature = "visual-tests")]
     if self.offscreen {
+      status["monitor_bounds"] = json!(self.monitor_bounds.each_ref().map(|bounds| bounds.get()));
       status["inspector_rows"] = self.inspector_thumbnails.status(p);
       status["curve_reading"] = json!(self.curve_reading());
       status["overlay_rows"] = self.overlay_thumbnails.status(p);
@@ -1603,6 +1630,24 @@ impl Review {
   ) -> Result<Option<control::Reply>> {
     use Action::*;
     let payload = |data| Some(control::Reply::Data(data));
+    if matches!(
+      action,
+      Seek { .. }
+        | Step { .. }
+        | Play {}
+        | Mode { .. }
+        | SelectShot { .. }
+        | SelectSequence { .. }
+        | SelectSource { .. }
+        | InspectTransition { .. }
+        | ColorPanel { .. }
+        | PreviewGrade { .. }
+        | CompareGrade { .. }
+        | ResetPreview {}
+    ) && self.cancel_grade_drag()
+    {
+      cx.notify();
+    }
     if matches!(
       action,
       LayerDetails { .. }
@@ -2368,6 +2413,7 @@ impl Review {
         self.scopes_open = enabled;
       }
       ColorPanel { open, focus } => {
+        self.adding_grade = None;
         if open {
           ensure!(
             self.model.can_inspect_color(),
@@ -2966,8 +3012,10 @@ impl Review {
               && self.reading_comments()
               && f.read(cx).focus.is_focused(window)
           })
-          .or(self.find.as_ref())
-          .context("no field")?;
+          .or(self.find.as_ref());
+        #[cfg(windows)]
+        let field = field.or(self.folders.address.as_ref().map(|address| &address.input));
+        let field = field.context("no field")?;
         ensure!(
           field.read(cx).focus.is_focused(window),
           "field is not focused"

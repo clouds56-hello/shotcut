@@ -2,6 +2,83 @@
 
 This document records design decisions. The [plan](plan.md) tracks implementation and verification separately.
 
+## Native Windows review
+
+Run the same GPUI editor, agent and working copy on the Windows host. The platform boundary
+owns device selection, frame transfer, local codecs, audio output, private control transport
+and launch. Use the existing wgpu scene and ordered post passes for both the monitor and
+delivery. Retain exact presentation times on seeks, bound decoded frames and reuse readers
+on forward playback. Measure the transfer cost and queue behavior on the host. Keep build
+products and optional local previews separate from the user's originals.
+
+The window renderer owns its D3D11 textures. Keep large images immutable while
+their atlas keys are live. After removing the final key, retire the resource
+into a small per-device pool. Match size and format, write every pixel and
+issue a new atlas entry before drawing it again. Invalidate the pool on
+device loss. Keep the native frame, layout, sampling and readback unchanged.
+The V1 compositor reused equal-size Metal surfaces by role. V2 uses the same
+size requirement at the final release of a GPUI image key. The small
+[D3D11 change](../vendor/gpui_renderer_d3d11/README.md) belongs in the renderer
+because the application cannot access that lifetime or the immediate context.
+Include the local renderer and its shaders in the Windows install fingerprint.
+
+Windows holds a running executable open. Install an immutable directory per source build
+under the user's local application data. Keep the workspace and the private control lease
+in the neighboring V2 data directory. Only a verified sibling in that slot can receive
+an update. Check ownership, regular files and both executable hashes. This is a local
+integrity check for a development install. Test the production binaries with a disposable
+example, private endpoint and hidden window before asking the running instance to exit.
+Match the saved receipt, working identity, clock and comparison after restart. Release
+the updater lock while supervising the new process.
+
+Treat SMB as a Windows source folder reached through an authenticated UNC path or mapped
+drive. Resolve it through the existing local folder mapping and identity checks. A project
+stores only a folder ID and relative member names. Never store credentials, automatically
+copy originals, scan unrelated shares or widen the agent's allowed roots. A disconnected
+share must leave the cut open for inspection and allow explicit reconnection.
+An explicitly chosen named share can itself be the source folder. A local volume
+or Windows administrative drive share still requires selecting a subfolder. Show the
+share name locally and keep the host address out of the project and agent responses.
+The Windows folder panel also accepts an SMB address typed locally. Parse the
+same credential-free URI or UNC address as a host folder argument. Never resolve
+keystrokes. Only explicit submission starts the background check. Keep the
+address out of the live protocol and saved workspace. Require the existing
+folder confirmation before remembering it. A hidden test can only check a
+loopback directory beneath its private fixture directory.
+Resolve the final Windows file name and identity from the same open handle for
+each frame. A share member can be replaced or redirected while a video reader
+is warm. Keep checking that the resolved target belongs to the granted directory.
+Preparing the first local preview must create private settings even if there
+has never been a folder connection on that machine.
+
+Edit grades and filters at a stable shot or sequence pass through the same validated
+transaction used by the agent. Keep order, keyed values and other passes intact. Comparing
+or bypassing a pass in the monitor remains local. While dragging a color control,
+preview the same edit against an isolated project value. Keep the view's actual
+project, clip thumbnails and history unchanged. Bind a release to the original
+token, owner, pass, clock and placement. Cancel obsolete drags and show the
+current committed picture. Save, undo, reload and export must all
+resolve the same authored result.
+
+The Color panel edits the named grade at the inspected shot or on the entire sequence.
+An individual adjustment addresses the owner, pass and property. A keyed adjustment uses
+the owner's local clock. Omitting that time on an animated channel must fail. Adding a
+look stores its editable values, including a stable table media ID where applicable.
+The effect order includes overlays. A move across a title changes what receives the look.
+Grain repeats at the same local time, including after a seek. Spatial effects use the
+current output canvas, preserve alpha and leave table inspection charts alone.
+
+The frozen V1 release tree at `bac5d15` supplied the radial falloff, integer noise and
+neighborhood sharpen algorithms. Adapt them in WGSL to the V2 premultiplied render graph.
+V1's slider measured its rail on press and tracked the pointer through release.
+Keep those coordinates for V2's window-wide gesture. The preview worker can skip
+intermediate positions, while the editor transaction uses the last coordinate.
+The old Metal compositor, filter records, media path rules, macOS process launcher and
+socket implementation do not cross the platform boundary.
+V1 selected individual files with a system picker and used a separate draft
+resource store. The SMB field uses V2's local text input, folder grants and
+identity checks. It adds no path-based project records.
+
 ## Picture inputs in shot order
 
 The project browser lists shot definitions, including cameras used to turn a scene into an input. Sequence order lists each placement. Give the Shots collection a direct route to the current sequence. A placement summary describes the whole duration using the same trimmed clocks as local preview preparation. It follows enabled layers, filmed clips, material textures and finishing overlays, including inputs absent at the playhead. Count distinct input objects by type. A still drawing or model can animate. Occlusion, review visibility and transient file availability do not change the authored dependency graph.

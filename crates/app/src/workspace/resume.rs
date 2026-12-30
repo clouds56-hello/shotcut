@@ -17,6 +17,10 @@ use uuid::Uuid;
 pub struct Presentation {
   pub panel: Panel,
   #[serde(default)]
+  pub expanded_grade: Option<review_core::GradeTarget>,
+  #[serde(default)]
+  pub grade_page: crate::review::color::GradePage,
+  #[serde(default)]
   pub cinema: bool,
   #[serde(default)]
   pub discussion: crate::review::discussion::Reading,
@@ -125,6 +129,8 @@ impl Resume {
       choices: proposal.map(Proposal::resolutions).unwrap_or_default(),
       presentation: Presentation {
         panel: view.panel,
+        expanded_grade: view.expanded_grade.clone(),
+        grade_page: view.grade_page,
         cinema: view.cinema,
         discussion: view.comments.resume(),
         browsing: view.library.browsing(),
@@ -151,6 +157,8 @@ impl Resume {
       doc.resumed = Some((
         Presentation {
           panel,
+          expanded_grade: None,
+          grade_page: Default::default(),
           cinema: false,
           discussion: self.presentation.discussion,
           browsing: self.presentation.browsing,

@@ -2,7 +2,13 @@ use anyhow::{Result, ensure};
 use review_agent::Session;
 use review_store::History;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{fs, path::Path};
+
+#[cfg(windows)]
+#[path = "folders/smb.rs"]
+mod smb;
 
 fn run(session: &Session, op: Value) -> Result<Value> {
   let response = session.respond(&serde_json::to_vec(&op)?);
@@ -177,6 +183,7 @@ fn reconnect_two_cuts_and_history_without_copying_or_rewriting_sources() -> Resu
   )?;
   let frame = image::open(still)?.to_rgb8();
   assert!(frame.get_pixel(8, 5)[0].abs_diff(209) <= 2);
+  #[cfg(unix)]
   assert_eq!(local.metadata()?.permissions().mode() & 0o077, 0);
   let disconnect = json!({"op":"disconnect_folder","token":saved["token"],"generation":current["generation"],"folder":"card-a"});
   run(&session, disconnect.clone())?;

@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn follow_type_from_a_shot_to_an_animated_scene_and_an_overlay_across_the_join() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("finishing")?;
@@ -161,8 +160,7 @@ fn follow_type_from_a_shot_to_an_animated_scene_and_an_overlay_across_the_join()
 fn only_visible_overlay_lanes_request_their_own_retimed_inputs() -> Result<()> {
   use review_core::Time;
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_composition(&project)?;
   let out = capture_directory("overlays")?;

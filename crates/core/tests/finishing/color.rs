@@ -115,6 +115,73 @@ fn follow_a_static_table_through_a_join_a_nested_clip_and_the_final_pass() -> Re
 }
 
 #[test]
+fn change_one_named_setting_without_replacing_the_table_or_other_keys() -> Result<(), Error> {
+  let base = project();
+  let set = |property: &str, value: f64| {
+    json!({
+      "op":"set_grade_value","id":"first","pass":"sky","property":property,"value":value
+    })
+  };
+  let key = |second, value| {
+    let mut edit = set("grain", value);
+    edit["at"] = json!(Time::seconds(second));
+    edit
+  };
+  let changed = base.edit(&batch(json!([
+    set("sharpen", 0.3),
+    set("vignette", 0.75),
+    key(2, 0.8),
+    key(0, 0.),
+    key(1, 0.5),
+    key(1, 0.4)
+  ])))?;
+  let owner = id("first");
+  let pass = id("sky");
+  let grade = changed.get(&owner)?.object.grade(&pass).unwrap();
+  let old = base.get(&owner)?.object.grade(&pass).unwrap();
+  assert_eq!(old.lut, grade.lut);
+  assert_eq!(old.exposure, grade.exposure);
+  assert_eq!(grade.curves[0].keys.len(), 3);
+  assert_eq!(grade.sampled(Time::millis(500)).grain, 0.2);
+  assert_eq!(grade.sharpen, 0.3);
+  assert_eq!(grade.vignette, 0.75);
+  let summary = base.reconcile(&changed, &base, &[])?;
+  let labels = summary.changes[0].working.as_deref().unwrap();
+  for label in ["Sharpen", "Vignette", "Grain"] {
+    assert!(labels.contains(label), "{labels}");
+  }
+  let mut missing = set("exposure", 0.1);
+  missing["pass"] = json!("removed");
+  for invalid in [
+    key(100, 0.),
+    set("grain", 0.),
+    key(0, -1.),
+    set("vignette", 1.1),
+    set("sharpen", -0.1),
+    missing,
+  ] {
+    assert!(
+      changed
+        .edit(&batch(json!([set("tint", 0.2), invalid])))
+        .is_err()
+    );
+    assert_eq!(changed.get(&owner)?.object.grade(&pass).unwrap().tint, 0.);
+  }
+  let repeated = changed.frame(&id("film"), Time::millis(2700))?;
+  let occurrences = repeated
+    .grade_uses()
+    .into_iter()
+    .filter(|usage| usage.pass == pass)
+    .collect::<Vec<_>>();
+  assert_eq!(occurrences.len(), 2);
+  assert_ne!(
+    grade.sampled(occurrences[0].at).grain,
+    grade.sampled(occurrences[1].at).grain
+  );
+  Ok(())
+}
+
+#[test]
 fn a_named_grade_survives_reordering_and_explains_only_changed_controls() -> Result<(), Error> {
   let p = project();
   let film = id("film");

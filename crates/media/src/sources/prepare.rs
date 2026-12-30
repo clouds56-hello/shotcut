@@ -73,8 +73,10 @@ impl MediaRoot {
   /// synchronous error path in charge when the input actually appears.
   pub fn prepare_video(&self, media: &Media, at: Time, measure: bool) -> Result<PreparedVideo> {
     let start = measure.then(Instant::now);
-    let path = self.select(media.folder.as_ref()).resolve(&media.path)?;
-    Self::prepare_path(path, media, at, start)
+    let (path, stamp) = self
+      .select(media.folder.as_ref())
+      .resolve_stamped(&media.path)?;
+    Self::prepare_path(path, stamp, media, at, start)
   }
 
   /// A local movie reader is primed at a private ordinal. The viewer
@@ -88,8 +90,9 @@ impl MediaRoot {
     measure: bool,
   ) -> Result<PreparedVideo> {
     let start = measure.then(Instant::now);
-    let original = self.select(media.folder.as_ref()).resolve(&media.path)?;
-    let stamp = Stamp::from(original.metadata()?);
+    let (original, stamp) = self
+      .select(media.folder.as_ref())
+      .resolve_stamped(&media.path)?;
     crate::identity::check(&original, stamp, &file.index.source, false)?;
     let (slot, _) = file
       .index
@@ -99,19 +102,24 @@ impl MediaRoot {
       file.path.symlink_metadata()?.is_file(),
       "invalid preview file"
     );
-    let mut prepared =
-      Self::prepare_path(file.path.clone(), &file.index.movie_media()?, slot, start)?;
+    let mut prepared = Self::prepare_path(
+      file.path.clone(),
+      Stamp::path(&file.path)?,
+      &file.index.movie_media()?,
+      slot,
+      start,
+    )?;
     prepared.original = Some((original, stamp, file.index.source.clone()));
     Ok(prepared)
   }
 
   fn prepare_path(
     path: PathBuf,
+    stamp: Stamp,
     media: &Media,
     at: Time,
     start: Option<Instant>,
   ) -> Result<PreparedVideo> {
-    let stamp = Stamp::from(path.metadata()?);
     verify(&path, stamp, media)?;
     let mut source = Video::open(&path)?;
     ensure!(source.kind()? == media.media, "video description changed");
@@ -124,7 +132,7 @@ impl MediaRoot {
     );
     source.prime(at)?;
     ensure!(
-      Stamp::from(path.metadata()?) == stamp,
+      Stamp::path(&path)? == stamp,
       "video changed while preparing it"
     );
     let measured = start.map(|t| {

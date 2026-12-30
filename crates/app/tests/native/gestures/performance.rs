@@ -6,8 +6,7 @@ use super::*;
 #[ignore = "measure forward and reverse scrubs in a hidden optimized viewer"]
 fn measure_continuous_scrubs() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let files = || ["first-light.review", "take.changes"].map(|p| fs::read(project.join(p)).unwrap());

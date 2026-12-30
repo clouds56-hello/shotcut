@@ -3,7 +3,10 @@ use crate::{
   surface::Buffer,
 };
 use anyhow::{Result, ensure};
-use objc2_core_video::CVPixelBuffer;
+#[cfg(target_os = "macos")]
+use objc2_core_video::CVPixelBuffer as NativeFrame;
+#[cfg(windows)]
+type NativeFrame = u8;
 use review_core::{Size, Time};
 use std::{
   ffi::{c_char, c_void},
@@ -33,7 +36,7 @@ unsafe extern "C" {
   ) -> *mut c_void;
   fn rv_write_frame(
     writer: *mut c_void,
-    buffer: *const CVPixelBuffer,
+    buffer: *const NativeFrame,
     at: Stamp,
     message: *mut u8,
   ) -> i32;
@@ -94,6 +97,8 @@ impl Clocks {
 pub(crate) struct Writer {
   handle: Handle,
   end: Option<Stamp>,
+  #[cfg(windows)]
+  frame_bytes: usize,
 }
 
 impl Writer {
@@ -157,6 +162,8 @@ impl Writer {
     Ok(Self {
       handle: Handle(NonNull::new(raw).ok_or_else(|| failure(&message))?),
       end,
+      #[cfg(windows)]
+      frame_bytes: size.width as usize * size.height as usize * 4,
     })
   }
 
@@ -180,12 +187,21 @@ impl Writer {
   }
 
   pub fn frame(&mut self, buffer: &Buffer, at: Time) -> Result<()> {
+    #[cfg(windows)]
+    ensure!(
+      buffer.0.len() == self.frame_bytes,
+      "incorrect movie frame size"
+    );
     let mut message = [0; 512];
-    // SAFETY: Core Video retains the completed frame for the encoder.
+    // SAFETY: Core Video retains the completed frame. The Windows
+    // encoder consumes the supplied BGRA bytes before returning.
     if unsafe {
       rv_write_frame(
         self.handle.0.as_ptr(),
+        #[cfg(target_os = "macos")]
         &*buffer.0,
+        #[cfg(windows)]
+        buffer.0.as_ptr(),
         at.try_into()?,
         message.as_mut_ptr(),
       )

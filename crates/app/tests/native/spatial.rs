@@ -133,8 +133,7 @@ fn inspect_a_posed_model_and_relight_the_same_frame_without_editing_the_asset() 
 #[test]
 fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create_spatial(&project)?;
   let out = capture_directory("spatial")?;
@@ -329,8 +328,7 @@ fn inspect_the_set_then_relight_the_lift_while_crossing_a_cut() -> Result<()> {
 #[test]
 fn inspect_crossing_glass_under_live_opacity_edits_and_camera_changes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("glass")?;

@@ -1,5 +1,5 @@
-//! Measure an actual preview worker up to the handoff of a completed
-//! IOSurface. There is no UI, display refresh, pixel readback or file export.
+//! Measure a preview worker up to the handoff of a native monitor frame.
+//! Excludes UI, display refresh and file export. Use --tagged for BT.709.
 use anyhow::{Result, ensure};
 use review_core::*;
 use review_media::{Engine, MediaRoot};
@@ -24,29 +24,40 @@ fn create(name: &str, object: Object) -> Edit {
 }
 
 fn fixture(dir: &Path) -> Result<MediaRoot> {
-  let status = Command::new("ffmpeg")
-    .args([
-      "-v",
-      "error",
-      "-f",
-      "lavfi",
-      "-i",
-      "testsrc2=size=3840x2160:rate=60:duration=4",
-      "-c:v",
-      "libx264",
-      "-threads",
-      "4",
-      "-pix_fmt",
-      "yuv420p",
-      "-g",
-      "60",
-      "-preset",
-      "ultrafast",
-      "-crf",
-      "20",
-    ])
-    .arg(dir.join("source.mp4"))
-    .status()?;
+  let mut source = Command::new("ffmpeg");
+  source.args([
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=3840x2160:rate=60:duration=4",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "4",
+    "-pix_fmt",
+    "yuv420p",
+    "-g",
+    "60",
+    "-preset",
+    "ultrafast",
+    "-crf",
+    "20",
+  ]);
+  if std::env::args().any(|s| s == "--tagged") {
+    source.args([
+      "-colorspace",
+      "bt709",
+      "-color_trc",
+      "bt709",
+      "-color_primaries",
+      "bt709",
+      "-color_range",
+      "tv",
+    ]);
+  }
+  let status = source.arg(dir.join("source.mp4")).status()?;
   ensure!(status.success(), "could not generate the test pattern");
   image::RgbaImage::from_fn(512, 512, |x, y| {
     let dx = x as f32 - 256.;
@@ -187,13 +198,35 @@ fn measure(root: MediaRoot, layered: bool) -> Result<()> {
   let start = Instant::now();
   let mut engine = Engine::new(root)?;
   let setup = start.elapsed().as_secs_f64() * 1000.;
+  let adapter = engine.renderer.gpu().device.adapter_info();
+  println!(
+    "adapter {:?} via {:?}",
+    adapter.device_type, adapter.backend
+  );
+  let mut decode = Vec::new();
+  let mut upload = Vec::new();
+  let mut transfer = Vec::new();
+  let mut peak = 0;
+  let mut planar = 0;
   let mut present = |i: u64| -> Result<f64> {
+    engine.start_measurement();
     let start = Instant::now();
     let frame = project.frame(&seq, Time::new(i, 60)?)?;
     let rendered = engine.render(&project, &frame, HD)?;
     let surface = engine.display.preview(engine.renderer.gpu(), &rendered)?;
     std::hint::black_box(surface);
-    Ok(start.elapsed().as_secs_f64() * 1000.)
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let sample = engine.finish_measurement().unwrap();
+    if let Some(memory) = review_media::process_memory() {
+      peak = peak.max(memory.resident);
+    }
+    if i != 0 && i != 120 && decode.len() < 238 {
+      decode.push(sample.inputs.reader.read_us as f64 / 1000.);
+      upload.push(sample.inputs.reader.import_us as f64 / 1000.);
+      transfer.push(sample.presentation.wait_us as f64 / 1000.);
+      planar += sample.inputs.planar_inputs;
+    }
+    Ok(elapsed)
   };
   let first = present(0)?;
   let mut continuous = vec![];
@@ -220,6 +253,13 @@ fn measure(root: MediaRoot, layered: bool) -> Result<()> {
     engine.renderer.target_allocations()
   );
   stats("continuous", continuous);
+  println!(
+    "continuous planar_inputs={planar} peak_resident_mib={}",
+    peak >> 20
+  );
+  stats("decode", decode);
+  stats("upload", upload);
+  stats("transfer wait", transfer);
   stats("seek", seeks);
   Ok(())
 }

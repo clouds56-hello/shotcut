@@ -31,8 +31,7 @@ fn check_pose(v: &Value) {
 #[test]
 fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("slow-orbit")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -179,8 +178,7 @@ fn a_slow_orbit_keeps_the_picture_and_guides_then_catches_the_pointer() -> Resul
 #[test]
 fn both_panes_keep_turning_and_playing_together() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("orbit-pair")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -257,12 +255,16 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
       .filter(|p| p["surfaces"] == 2)
       .collect::<Vec<_>>();
     assert!(pairs.iter().any(|p| p["pooled_surfaces"] == 2));
-    // More than two complete pairs can be retained for playback.
+    // The window can hold more than two pairs of IOSurfaces. Windows
+    // copies into independent GPUI images before reusing both targets.
+    #[cfg(target_os = "macos")]
     assert!(
       pairs
         .iter()
         .any(|p| p["pooled_surfaces"].as_u64().unwrap() < 2)
     );
+    #[cfg(windows)]
+    assert!(pairs.iter().all(|p| p["pooled_surfaces"] == 2));
   }
   app.capture("turned")?;
   app.quit()
@@ -271,8 +273,7 @@ fn both_panes_keep_turning_and_playing_together() -> Result<()> {
 #[test]
 fn a_delayed_turn_does_not_follow_the_viewer_into_another_working_file() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("switch-orbit")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

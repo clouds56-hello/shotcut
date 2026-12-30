@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn select_the_visible_layer_and_keep_orbit_gestures_separate() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("scene-selection")?;

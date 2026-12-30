@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn lost_position_updates_do_not_park_a_healthy_pair_or_outlive_a_seek() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let docs = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());
@@ -98,8 +97,7 @@ fn lost_position_updates_do_not_park_a_healthy_pair_or_outlive_a_seek() -> Resul
 #[test]
 fn a_short_final_buffer_can_stop_or_loop_and_drops_the_old_estimate() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let docs = || ["first-light.review", "take.changes"].map(|n| fs::read(project.join(n)).unwrap());

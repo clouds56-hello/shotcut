@@ -102,7 +102,7 @@ impl Grading {
     output: &wgpu::Texture,
     picture: Option<&Input>,
     table: Option<&Input>,
-    grade: &Grade<Sample>,
+    (grade, at): (&Grade<Sample>, review_core::Time),
   ) -> Result<()> {
     ensure!(
       table.is_some() == grade.active_table().is_some(),
@@ -138,6 +138,10 @@ impl Grading {
         (grade.exposure + offset * 2.2).exp2()
       }
     });
+    // Time is a reduced fraction. Derive an exactly representable seed
+    // from that local time, independent of presentation or seek order.
+    let ticks = at.ticks();
+    let phase = ((ticks ^ (ticks >> 32)) as u32).wrapping_mul(0x9e37_79b9) ^ at.scale();
     let params = [
       vector(grade.slope, grade.glow),
       vector(grade.offset, grade.amount),
@@ -154,10 +158,15 @@ impl Grading {
         output.width() as f32,
         output.height() as f32,
         f32::from(display),
-        0.,
+        (phase & 0x00ff_ffff) as f32,
       ],
-      vector(gains, 0.),
-      [grade.shadows as f32, grade.highlights as f32, 0., 0.],
+      vector(gains, grade.sharpen),
+      [
+        grade.shadows as f32,
+        grade.highlights as f32,
+        grade.vignette as f32,
+        grade.grain as f32,
+      ],
     ];
     let buffer = gpu
       .device

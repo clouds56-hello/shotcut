@@ -40,12 +40,12 @@ impl Cube {
   pub(crate) fn open(path: &Path, stamp: Stamp) -> Result<Self> {
     let file = File::open(path)?;
     ensure!(
-      file.metadata()?.len() <= MAX_BYTES && stamp == Stamp::from(file.metadata()?),
+      file.metadata()?.len() <= MAX_BYTES && stamp == Stamp::file(&file)?,
       "expected a stable color table up to 32 MiB"
     );
     let cube = Self::read(&file)?;
     ensure!(
-      stamp == Stamp::from(file.metadata()?) && stamp == Stamp::from(path.metadata()?),
+      stamp == Stamp::file(&file)? && stamp == Stamp::path(path)?,
       "color table changed while reading"
     );
     Ok(cube)

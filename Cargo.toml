@@ -1,6 +1,11 @@
 [workspace]
 members = ["crates/*"]
+exclude = ["vendor/gpui_renderer_d3d11"]
 resolver = "3"
+
+[patch.crates-io]
+# GPUI 0.3 allocates a new D3D texture for every video frame.
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 
 [workspace.package]
 edition = "2024"

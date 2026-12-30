@@ -12,8 +12,7 @@ fn settled(app: &Hidden) -> Result<Value> {
 #[test]
 fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("locate")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -186,8 +185,7 @@ fn locate_missing_sources_and_restore_their_pictures_and_sound() -> Result<()> {
 #[test]
 fn import_mixed_files_with_a_single_human_transaction() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("import")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;

@@ -5,8 +5,7 @@ use super::*;
 #[test]
 fn compare_the_order_without_stretching_a_shorter_or_silent_edit() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("comparison")?;
   let project = dir.join("sample");
   review_demo::create_spatial(&project)?;
@@ -173,8 +172,7 @@ fn click_destination(app: &Hidden) -> Result<()> {
 #[test]
 fn a_removed_sequence_plays_from_history_and_restores_the_live_bookmark() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("earlier-film")?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
@@ -244,8 +242,7 @@ fn a_removed_sequence_plays_from_history_and_restores_the_live_bookmark() -> Res
 #[test]
 fn a_hard_cut_moved_into_a_dissolve_has_two_distinct_links() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("reorder")?;
   let project = dir.join("sample");
   review_demo::create_spatial(&project)?;
@@ -333,8 +330,7 @@ fn a_hard_cut_moved_into_a_dissolve_has_two_distinct_links() -> Result<()> {
 #[test]
 fn independent_edits_open_at_one_time_and_keep_explicit_alignment() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let out = capture_directory("independent-cuts")?;
   let project = dir.join("sample");
   review_demo::create_spatial(&project)?;
@@ -376,8 +372,7 @@ fn independent_edits_open_at_one_time_and_keep_explicit_alignment() -> Result<()
 #[test]
 fn history_follows_each_film_and_keeps_shared_and_unused_inputs_reachable() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("history-films")?;

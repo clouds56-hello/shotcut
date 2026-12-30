@@ -2,7 +2,113 @@
 //! reference render skips the chosen pass. No detached revision is needed.
 use super::*;
 use crate::model::{Alignment, Mode, Reference, ReferenceSource};
-use review_core::Id;
+use crate::versions::{Loaded, Write};
+use review_core::{Edit, GradeTarget, Id};
+
+mod drag;
+pub(crate) use drag::GradeDrag;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradePage {
+  #[default]
+  Tone,
+  Filters,
+  Table,
+}
+
+/// Bind a native operation to the working picture it describes. The
+/// working token alone cannot guard a seek or a change of dissolve side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColorFrame {
+  token: uuid::Uuid,
+  source: Option<Id>,
+  placement: Option<Id>,
+  at: Time,
+  expanded: Option<GradeTarget>,
+  pub shot: Option<Id>,
+  pub sequence: Option<Id>,
+}
+
+impl Review {
+  pub fn color_frame(&self) -> ColorFrame {
+    let m = &self.model;
+    let cut = m.inspected_cut().filter(|_| m.source.is_none());
+    ColorFrame {
+      token: m.status.token,
+      source: m.source.clone(),
+      placement: cut.map(|c| c.placement.clone()),
+      at: m.current(),
+      expanded: self.expanded_grade.clone(),
+      shot: cut.map(|c| c.shot.clone()).or_else(|| {
+        m.project
+          .filmed_input(m.source.as_ref()?)
+          .map(|film| film.id.clone())
+      }),
+      sequence: m.sequence.clone().filter(|_| m.source.is_none()),
+    }
+  }
+
+  pub fn color_wait(&self) -> Option<&'static str> {
+    if self.versions.busy() || self.files.editing() || self.opening {
+      Some("Waiting for the working file…")
+    } else if self.versions.proposal.is_some()
+      || (self.model.reference.is_some() && self.model.grade_comparison().is_none())
+    {
+      Some("Finish the comparison before editing color")
+    } else if self.transport.playing() || self.drag.is_some() && self.grade_drag().is_none() {
+      Some("Pause to adjust color")
+    } else if self.grade_drag().is_none()
+      && (self.preview.current_slot() != Some(self.model.current())
+        || self.preview.shown_time(&self.model, false).is_none())
+    {
+      Some("Waiting for the current picture")
+    } else {
+      None
+    }
+  }
+
+  pub fn edit_color(
+    &mut self,
+    expected: &ColorFrame,
+    edits: Vec<Edit>,
+    expand: Option<(GradeTarget, GradePage)>,
+    cx: &mut Context<Self>,
+  ) {
+    if let Err(error) = self.submit_color(expected, edits, expand) {
+      self.versions.error = Some(error.to_string());
+    }
+    cx.notify();
+  }
+
+  fn submit_color(
+    &mut self,
+    expected: &ColorFrame,
+    edits: Vec<Edit>,
+    expand: Option<(GradeTarget, GradePage)>,
+  ) -> Result<()> {
+    ensure!(
+      self.coloring() && self.model.can_inspect_color() && &self.color_frame() == expected,
+      "The picture changed. Check the current grade."
+    );
+    if let Some(reason) = self.color_wait() {
+      anyhow::bail!("{reason}");
+    }
+    let token = expected.token;
+    let work = self.work.clone();
+    self.versions.start(Some(Write::Color), move || {
+      let snapshot = work.apply(token, review_store::Actor::Human, &edits)?;
+      Ok(Loaded::Written(Box::new(snapshot), Write::Color))
+    })?;
+    self.adding_grade = None;
+    if let Some((target, page)) = expand {
+      self.reveal_grade_settings();
+      self.expanded_grade = Some(target);
+      self.grade_page = page;
+    }
+    Ok(())
+  }
+}
 
 impl Review {
   pub(super) fn compare_grade(&mut self, owner: Id, pass: Id) -> Result<()> {
@@ -133,6 +239,8 @@ impl Review {
     self.model.set_view_mode(Mode::Camera)?;
     self.panel = Panel::Color;
     self.show_inspector = true;
+    self.adding_grade = None;
+    self.grade_page = GradePage::Tone;
     if let Some(control::GradeTarget { owner, pass }) = &focus {
       self.reveal_grade(owner, pass);
     }

@@ -58,7 +58,7 @@ impl Sources {
     let (input, selected) = self.movie_input(
       gpu,
       &file.path,
-      Stamp::from(metadata),
+      Stamp::path(&file.path)?,
       &media,
       MovieTime::Proxy(slot),
       stats,

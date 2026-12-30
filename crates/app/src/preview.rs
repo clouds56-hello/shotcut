@@ -1,5 +1,5 @@
 //! Latest-frame scheduling. Thumbnail work yields at every picture. The
-//! render worker owns one Metal device and sends retained surfaces to GPUI.
+//! render worker owns one GPU device and sends retained surfaces to GPUI.
 use crate::{
   model::{self, CameraPair, Mode, Model, Visibility},
   transport::Subject,
@@ -87,9 +87,44 @@ pub struct Still {
   pub solo: Option<model::SoloFrame>,
   pub color: Option<ColorReading>,
   pub timing: Option<FrameTimes>,
-  pub surface: PreviewSurface,
+  surface: Surface,
   pub size: Size,
   pub overlay: Overlay,
+}
+
+#[derive(Clone)]
+struct Surface(
+  #[cfg(target_os = "macos")] PreviewSurface,
+  #[cfg(windows)] Arc<gpui::RenderImage>,
+);
+
+impl From<PreviewSurface> for Surface {
+  fn from(surface: PreviewSurface) -> Self {
+    #[cfg(target_os = "macos")]
+    return Self(surface);
+    #[cfg(windows)]
+    Self(Arc::new(gpui::RenderImage::new([image::Frame::new(
+      surface.0,
+    )])))
+  }
+}
+
+impl Still {
+  pub fn paint(&self, window: &mut gpui::Window, bounds: gpui::Bounds<gpui::Pixels>) {
+    #[cfg(target_os = "macos")]
+    window.paint_surface(bounds, self.surface.0.buffer());
+    #[cfg(windows)]
+    if let Err(error) = window.paint_image(
+      bounds,
+      bounds,
+      Default::default(),
+      self.surface.0.clone(),
+      0,
+      false,
+    ) {
+      eprintln!("Cannot display preview: {error}");
+    }
+  }
 }
 
 mod cameras;
@@ -393,7 +428,7 @@ impl Request {
           ))),
           color,
           timing: None,
-          surface,
+          surface: surface.into(),
           size: rendered.size,
           overlay: Overlay::None,
         });
@@ -550,7 +585,7 @@ impl Request {
       ))),
       color,
       timing,
-      surface,
+      surface: surface.into(),
       size: frame.size,
       overlay,
     })
@@ -778,7 +813,10 @@ fn thumbnail(
         inputs: engine.preview_inputs(),
         color: None,
         timing: None,
-        surface: engine.display.preview(engine.renderer.gpu(), &rendered)?,
+        surface: engine
+          .display
+          .preview(engine.renderer.gpu(), &rendered)?
+          .into(),
         size,
         overlay: Overlay::None,
       },
@@ -812,7 +850,7 @@ fn thumbnail(
       inputs: engine.preview_inputs(),
       color: None,
       timing: None,
-      surface,
+      surface: surface.into(),
       size,
       overlay: Overlay::None,
     },
@@ -1104,6 +1142,7 @@ fn run(
 
 pub struct Preview {
   pub quality: Quality,
+  pub color_draft: bool,
   trace: trace::Trace,
   pub scopes: bool,
   pub warnings: bool,
@@ -1171,6 +1210,7 @@ impl Preview {
       scrub_in_flight: false,
       trace: Default::default(),
       quality: Quality::default(),
+      color_draft: false,
       scopes: false,
       warnings: false,
       scheduled: Default::default(),
@@ -1238,6 +1278,7 @@ impl Preview {
 
   fn advance_epoch(&mut self) {
     self.epoch += 1;
+    self.color_draft = false;
     self.active_epoch.store(self.epoch, Ordering::Relaxed);
     self.orbit = Orbit::default();
     self.scrub_in_flight = false;
@@ -1257,14 +1298,28 @@ impl Preview {
       } else {
         Demand::Parked
       },
+      None,
     );
+  }
+
+  /// Only the parked monitor pair uses the proposed graph. Thumbnail,
+  /// audio and export jobs continue to read the actual working project.
+  pub fn preview_color(&mut self, m: &Model, edit: &review_core::Edit) -> Result<()> {
+    let graph = m.project.edit(std::slice::from_ref(edit))?;
+    self.schedule(
+      m,
+      FrameChange::Refresh,
+      Demand::Parked,
+      Some(Arc::new(graph)),
+    );
+    Ok(())
   }
 
   /// Leave one complete pair in flight. The model already contains
   /// the latest pointer position, including a reversal in direction.
   pub fn scrub(&mut self, m: &Model) {
     if !self.scrub_in_flight {
-      self.schedule(m, FrameChange::Continue, Demand::Scrub);
+      self.schedule(m, FrameChange::Continue, Demand::Scrub, None);
     }
   }
 
@@ -1274,7 +1329,13 @@ impl Preview {
     }
   }
 
-  fn schedule(&mut self, m: &Model, change: FrameChange, demand: Demand) {
+  fn schedule(
+    &mut self,
+    m: &Model,
+    change: FrameChange,
+    demand: Demand,
+    draft: Option<Arc<Project>>,
+  ) {
     let now = m.current();
     let playing = demand == Demand::Playback;
     let leaving_scrub = std::mem::take(&mut self.scrub_in_flight);
@@ -1316,6 +1377,9 @@ impl Preview {
       }
     }
     self.target = now;
+    if draft.is_some() {
+      self.color_draft = true;
+    }
     if self.orbit.rendering {
       // Poll will sample the newest pose and time after the in-flight
       // pair arrives. Cancelling here can starve every frame of a drag.
@@ -1388,9 +1452,15 @@ impl Preview {
           start: Instant::now(),
           subject: subject.clone(),
           at,
-          project: m.project.clone(),
+          project: draft.as_ref().unwrap_or(&m.project).clone(),
           performance: m.driving_layer().cloned(),
-          reference: m.reference.as_ref().map(|r| r.project.clone()),
+          reference: m.reference.as_ref().map(|r| {
+            if m.grade_comparison().is_some() {
+              draft.as_ref().unwrap_or(&r.project).clone()
+            } else {
+              r.project.clone()
+            }
+          }),
           alignment: m.alignment,
           clip_view: m.clip_view,
           camera_pair: m.camera_pair(),

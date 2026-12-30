@@ -2,7 +2,12 @@
 //! outside the UI thread. A new client only needs a path and the protocol.
 mod imports;
 #[allow(unsafe_code)]
+#[cfg_attr(windows, path = "transport/pipe.rs")]
 mod socket;
+#[cfg(windows)]
+use socket::Stream;
+#[cfg(target_os = "macos")]
+use std::os::unix::net::UnixStream as Stream;
 mod wire;
 pub use imports::run;
 pub use socket::InstalledEndpoint;
@@ -10,7 +15,6 @@ pub use socket::InstalledEndpoint;
 use crate::{Error, MAX_REQUEST, Response};
 use std::{
   io,
-  os::unix::net::UnixStream,
   path::Path,
   sync::{
     Arc,
@@ -120,6 +124,9 @@ impl Server {
                 }
               }
               Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+              Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(8))
+              }
               Err(_) => thread::sleep(Duration::from_millis(20)),
             }
           }
@@ -135,9 +142,12 @@ impl Drop for Server {
   }
 }
 
-fn receive(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
-  socket::check_peer(stream)?;
-  stream.set_nonblocking(true)?;
+fn receive(stream: &mut Stream) -> io::Result<Vec<u8>> {
+  #[cfg(target_os = "macos")]
+  {
+    socket::check_peer(stream)?;
+    stream.set_nonblocking(true)?;
+  }
   wire::read_message(stream, MAX_REQUEST, Instant::now() + Duration::from_secs(2))
 }
 

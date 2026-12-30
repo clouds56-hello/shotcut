@@ -2,8 +2,10 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod cube;
 pub use cube::supported as is_cube_path;
+mod memory;
+#[cfg_attr(windows, path = "windows/surface.rs")]
 mod surface;
-pub use surface::{Memory, process_memory};
+pub use memory::{Memory, process_memory};
 pub use surface::{MonitorTarget, PreviewSurface};
 mod display;
 pub use display::{Display, MonitorStyle, PresentationCost};
@@ -20,6 +22,10 @@ mod pending;
 pub use pending::PendingMedia;
 mod identity;
 pub use identity::file_identity;
+mod location;
+#[cfg(windows)]
+pub use location::smb_folder;
+pub use location::{allowed_source_folder, folder_name, is_network_folder};
 mod report;
 pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod proxy;

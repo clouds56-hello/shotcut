@@ -142,7 +142,7 @@ impl<'a> Reads<'a> {
           c.decode_us += answer.cost.decode_us;
         }
         ensure!(
-          Stamp::from(path.metadata()?) == stamp,
+          Stamp::path(path)? == stamp,
           "PNG frame changed before upload"
         );
         return answer.image;
@@ -186,15 +186,14 @@ impl Sources {
       let Some((_, still)) = media.frame_member(at) else {
         continue;
       };
-      let Ok(file) = self.root.select(still.folder.as_ref()).resolve(&still.path) else {
+      let Ok((file, stamp)) = self
+        .root
+        .select(still.folder.as_ref())
+        .resolve_stamped(&still.path)
+      else {
         continue;
       };
-      let Ok(meta) = file.metadata() else { continue };
-      let key = Key {
-        file,
-        stamp: Stamp::from(meta),
-        still,
-      };
+      let key = Key { file, stamp, still };
       if self
         .images
         .get(&key.file)

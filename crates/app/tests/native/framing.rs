@@ -8,8 +8,7 @@ fn key(app: &Hidden, key: &str) -> Result<Value> {
 #[test]
 fn follow_a_proposal_then_film_a_copy_without_altering_the_source() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("framing")?;
@@ -195,8 +194,7 @@ pub(super) fn repeated_camera() -> Value {
 #[test]
 fn review_camera_keys_on_both_sides_of_a_join_without_editing() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("camera-keys")?;

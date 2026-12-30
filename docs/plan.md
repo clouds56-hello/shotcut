@@ -4,6 +4,64 @@
 
 An agent can edit a project through code. A person can see the results in the native editor, understand the source and motion of any shot, try an alternative and return to earlier work. Either can work without interrupting the other. The first implementation must exercise genuine editing, persistence and evaluation together.
 
+## Review and finish material on a Windows host
+
+The user should be able to open the native V2 editor on Windows, review an edit using
+originals on SMB, adjust color and filters and deliver the same picture. Keep disk usage
+small and leave any existing installation, projects and source recordings intact.
+
+1. Build on the host and open a generated cut with a private agent. Check hidden and
+   inactive test windows, picture readback, playback, reverse seeks, a cut and A/B.
+   Measure first frame, steady playback, seeking, memory and disk use. Recheck after
+   tuning. Verify the installed build and the working session independently.
+2. Connect a share as a source folder. Check a nested Unicode path, multiple media
+   types, repeated use, import, reopen, loss and reconnection. Reject an escape or
+   mismatched file. Verify no credentials, host paths, implicit downloads, project
+   edits on reconnect or extra folder access through the live agent.
+   Accept both an ordinary share root and a folder within a share. Keep local drive
+   roots and administrative share roots out of the browser. Exercise a remote table
+   in the native monitor, lose the connection and recover the same graded frame.
+   From the Windows folder list, type or paste an SMB URL or UNC folder without
+   mapping a drive. Verify no access on typing, cancel, malformed input or a
+   credential-bearing URL. Check before remembering the location. Show an offline
+   error with a way to retry. Refuse hidden requests outside the private fixture
+   directory. Neither the address nor any failed input belongs in status or history.
+   Check that opening and exporting from SMB do not prepare local copies.
+   Explicitly prepare one interval. Reconnect the original under a new UNC
+   location and reuse that interval. Clear it and account for the released
+   bytes. Move only the original video while leaving the table, still and proxy
+   available. A movie export must fail without publishing a partial file or
+   leaking the address. Restore the video and retry the same export. A proxy
+   must never silently supply delivery when the share is offline.
+3. Grade a shot and combine it with a filter before or after an overlay. Compare on
+   and off, change an individual setting, undo, redo and reopen. Exercise an invalid
+   change, a stale target and a shared shot. Check rendered pixels, the monitor,
+   exported frames and the unchanged working token after review-only actions.
+
+A blank or stale picture, timing drift, a foreground test, an inaccessible working
+viewer, an unbounded cache, or a saved result that differs from the edit fails review.
+Record any unverified host, share or codec behavior separately from the checks run.
+
+The Windows launcher must reject changed binaries, linked update paths and a different
+live owner. Check an isolated launch with no user files and a verified working launch
+without activation. Reinstalling the same build should leave a running session alone.
+Check a lost update acknowledgement, a busy owner and a saved comparison with an
+unpublished edit. A second working window or a forced exit fails the handoff.
+
+On an ungraded picture, add a neutral correction, then choose a warm, cool or monochrome
+look and adjust its mix. Combine grain, sharpen, vignette and glow. Recheck a partial-alpha
+edge, a constant center, two animation times, the same frame after a seek and an ordered
+overlay. Follow an imported table. A keyed adjustment must preserve other keys, channels
+and the table. An edit on a shared shot must affect its other uses and be identified as
+shared before the change. Undo, redo and A/B should all be reachable from Color.
+
+Drag an exposure, filter or LUT strength rail. The entered value and picture
+should respond while the button is held, including in a before/after comparison.
+Keep working bytes and the history token unchanged during the gesture. Use the
+actual release coordinate and write one undoable edit. Escape, lost capture,
+changing the inspected picture and a concurrent edit must discard the temporary
+adjustment. An old gesture must never change a different frame or pass.
+
 ## Inspect an assembly in a crowded sidebar
 
 Open a layered scene from a shot and a set of solids from the library. Reach a part before the list of lamps, follow its shape and return to that instance. Jump to motion or lighting and back, including with a tall expanded layer and a short window. Keep the original drawing workflow for flat rigs. Verify the same selection, source time, preview switches and documents after navigation. A section jump must never reorder the stack or track the playhead as it moves.
@@ -75,6 +133,72 @@ The frozen Git tag is the source for selective extraction. The [reuse policy](..
 ## Verification record
 
 The following checks describe the current implementation. Other entries in the delivery sequence are planned work. A completed implementation stage does not close the user-owned product polish goal.
+
+### Windows playback and handoff
+
+The [Windows workflow](windows.md) includes a private launch check and two
+64-second playback measurements. The second one reads the UHD recording from
+an existing loopback SMB share and combines a color correction with glow,
+sharpening, grain and a vignette. Check all incoming timestamps at the fifteen
+cuts. After a sequence of rapid seeks, compare the settled monitor and two
+delayed handoffs with fresh reads. The trace counts GPUI picture submissions.
+It cannot measure a physical display or the latency of a separate file server.
+If submission pauses with buffered pictures, separate time inside the GPUI
+image call from layout, dispatch and rendering on the worker. Repeat on
+local media and a loopback share before attributing a stall to network reads.
+Report gaps even when no source reader or cut was late.
+An independent D3D11 loop also stalled when creating, uploading and flushing a
+new texture on each tick. Compare against reusing the same size on that device.
+Exercise release, same-size reuse, a held picture, a resize, different formats,
+the idle byte limit and device replacement. Compare actual monitor pixels after
+rapid seeks, a cut, A/B and magnification. Reuse must not keep old keys valid,
+cross devices, retain an unbounded number of sizes or alter any stored edit.
+
+On one hybrid Windows host, a generated 4K60 local clip in the standard
+1280 × 720 preview submitted all 3,840 timeline slots. All 15 cuts used their
+prepared readers on time. Median and 95th percentile worker times were 8.50
+and 9.85 ms. Peak sampled process commitment during playback was 827 MiB.
+The original hidden run accumulated 11.3 GiB of pending graphics work and
+submitted 1,364 slots. These results describe a release build with an idle
+compiler. Use them as a baseline when comparing the two adapters.
+
+Repeating the run revealed periodic delays inside GPUI. In two runs before
+recycling D3D11 image textures, local playback skipped 80 and 47 slots and
+SMB playback skipped 66 and 54. The longest measured GPUI image calls in the
+last pair took 79 and 81 ms. All incoming readers were ready at every cut.
+With recycling, two consecutive local and loopback SMB pairs each submitted
+all 3,840 slots on all four runs. All 60 cuts used prepared frames. Peak
+process commitment ranged from 811 to 834 MiB. Worker times in milliseconds
+and peak GPUI image times were as follows.
+
+| 64-second run | Worker median | Worker p95 | Longest image call | Submitted |
+| --- | ---: | ---: | ---: | ---: |
+| Local 1 | 8.86 | 10.29 | 6.66 | 3,840 |
+| SMB with effects 1 | 10.29 | 11.72 | 9.86 | 3,840 |
+| Local 2 | 9.76 | 12.20 | 11.32 | 3,840 |
+| SMB with effects 2 | 12.61 | 15.80 | 16.81 | 3,840 |
+
+Frame delivery was uneven in places. The second SMB trace included a
+57.78 ms interval between submissions. Inspect the trace alongside the
+submission count before judging smoothness. These are observations on one
+host with generated material. Repeat on the intended display and server.
+
+The same host passed 583 release workspace tests, the optional SMB folder
+test, five D3D11 tests and both launcher checks. The 196 other native checks
+ran with private endpoints and hidden windows, including entry of an SMB
+address, reconnection of a missing LUT and cancellation of a live grade
+against a concurrent edit. An exported grade was checked on 25 independently
+decoded frames. Local preview storage stayed empty during ordinary import,
+playback and export. Preparing five frames, moving the original and clearing
+that interval returned storage use to zero. A disconnected export failed
+even with the local interval present.
+
+The installed example resumed on the same working copy, sequence and time
+through a build replacement. A separate check matched both installed
+executables, the Start menu target and the running process. These checks
+used a generated project and Windows authentication on an existing loopback
+share. They did not exercise an external NAS, the effect of a physical
+network outage, or playback through a physical audio device.
 
 ### First working cut
 

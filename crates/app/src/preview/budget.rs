@@ -93,6 +93,9 @@ impl Screen {
 }
 
 fn bytes(size: Size) -> u64 {
+  if cfg!(windows) {
+    return u64::from(size.width) * u64::from(size.height) * 4;
+  }
   // Estimate separate full-size Y and interleaved half-resolution UV
   // planes, rounding row bytes and height for padded video storage.
   let stride = u64::from(size.width).next_multiple_of(128);
@@ -138,8 +141,8 @@ mod tests {
       (1, 1, 1),
     ] {
       let step = Time::new(ticks, scale).unwrap();
-      assert_eq!(count(step, hd), count_at_rate);
-      assert_eq!(count(step, both), count_at_rate);
+      assert_eq!(count(step, hd), count_at_rate.min(SURFACE_BYTES / hd));
+      assert_eq!(count(step, both), count_at_rate.min(SURFACE_BYTES / both));
     }
     for side in [720, 1280, 1920, 2160, 3840, 8192] {
       let cost = bytes(Size {

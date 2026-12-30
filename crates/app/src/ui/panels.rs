@@ -715,7 +715,7 @@ impl Review {
         },
       ));
     }
-    let frame = column()
+    let mut frame = column()
       .w(px(width))
       .flex_none()
       .bg(rgb(PANEL))
@@ -738,7 +738,9 @@ impl Review {
         window.is_window_hovered() && scroll.handle.bounds().contains(&window.mouse_position());
     }
     let (key, body) = if self.coloring() {
-      (self.detail_key(), self.color_details(cx))
+      let (tools, body) = self.color_details(cx);
+      frame = frame.child(tools);
+      (self.detail_key(), body)
     } else if self.mixing() {
       (SharedString::from("mix-panel-scroll"), self.mix_details(cx))
     } else if self.history_open() {

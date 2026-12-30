@@ -3,6 +3,7 @@
 //! explicit receipt can authorize reclaiming those particular files.
 //! The live writer holds its directory lock until the transaction ends.
 use super::*;
+#[cfg(unix)]
 use rustix::fs::{Mode, OFlags};
 use std::io::{Read, Write};
 
@@ -30,13 +31,29 @@ struct Identity {
 }
 
 impl Identity {
-  fn of(m: &fs::Metadata) -> Self {
-    Self {
-      dev: m.dev(),
-      ino: m.ino(),
-      size: m.len(),
-      mtime: m.mtime(),
-      nanos: m.mtime_nsec(),
+  fn of(path: &std::path::Path, m: &fs::Metadata) -> anyhow::Result<Self> {
+    #[cfg(windows)]
+    {
+      use std::os::windows::fs::MetadataExt;
+      let (dev, ino) = crate::windows::inspect(path, false)?;
+      Ok(Self {
+        dev,
+        ino,
+        size: m.len(),
+        mtime: m.last_write_time() as i64,
+        nanos: m.creation_time() as i64,
+      })
+    }
+    #[cfg(unix)]
+    {
+      let _ = path;
+      Ok(Self {
+        dev: m.dev(),
+        ino: m.ino(),
+        size: m.len(),
+        mtime: m.mtime(),
+        nanos: m.mtime_nsec(),
+      })
     }
   }
 }
@@ -54,8 +71,8 @@ struct Receipt {
 }
 
 pub(super) struct JobDir {
-  temp: tempfile::TempDir,
   _lease: File,
+  temp: tempfile::TempDir,
 }
 
 impl JobDir {
@@ -70,11 +87,13 @@ impl JobDir {
   ) -> anyhow::Result<Self> {
     let job = Uuid::new_v4();
     let prefix = format!("{PREFIX}{job}-");
-    let temp = tempfile::Builder::new()
-      .prefix(&prefix)
-      .permissions(fs::Permissions::from_mode(0o700))
-      .tempdir_in(&store.dir)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o700));
+    let temp = builder.prefix(&prefix).tempdir_in(&store.dir)?;
+    #[cfg(unix)]
     let lease = File::open(temp.path())?;
+    #[cfg(unix)]
     lease.try_lock()?;
     let receipt = Receipt {
       project: store.project,
@@ -88,13 +107,21 @@ impl JobDir {
       bytes.len() as u64 <= MAX_RECEIPT,
       "too many preview files in one job"
     );
-    let mut f = File::options()
+    let mut options = File::options();
+    #[cfg(unix)]
+    options.mode(0o600);
+    // Windows locks the receipt with an exclusive open for the full job.
+    #[cfg(windows)]
+    options.share_mode(0);
+    let mut f = options
       .write(true)
       .create_new(true)
-      .mode(0o600)
       .open(temp.path().join(RECEIPT))?;
     f.write_all(&bytes)?;
     f.sync_all()?;
+    #[cfg(windows)]
+    let lease = f;
+    #[cfg(unix)]
     lease.sync_all()?;
     Ok(Self {
       temp,
@@ -135,7 +162,7 @@ impl ProxyStore {
   ) -> anyhow::Result<JobDir> {
     let mut files = BTreeMap::new();
     for (&id, from) in staged {
-      files.insert(id, Identity::of(&from.symlink_metadata()?));
+      files.insert(id, Identity::of(from, &from.symlink_metadata()?)?);
     }
     for &id in previous
       .movies
@@ -143,7 +170,10 @@ impl ProxyStore {
       .filter(|id| !next.movies.contains_key(id))
     {
       if self.present(id).is_some() {
-        files.insert(id, Identity::of(&self.movie(id).symlink_metadata()?));
+        files.insert(
+          id,
+          Identity::of(&self.movie(id), &self.movie(id).symlink_metadata()?)?,
+        );
       }
     }
     JobDir::begin(self, true, BTreeSet::new(), files)
@@ -154,6 +184,8 @@ struct Abandoned {
   entry: InterruptedJob,
   dir: PathBuf,
   lease: File,
+  #[cfg(windows)]
+  directory_id: (u64, u64),
   /// Only exact names from the receipt, held until the caller decides.
   files: Vec<(PathBuf, Identity)>,
 }
@@ -163,6 +195,9 @@ fn exists_as(path: &std::path::Path, private_file: bool) -> anyhow::Result<Optio
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
     other => other?,
   };
+  #[cfg(windows)]
+  let _ = private_file;
+  #[cfg(unix)]
   ensure!(
     m.is_file()
       && m.nlink() == 1
@@ -170,39 +205,58 @@ fn exists_as(path: &std::path::Path, private_file: bool) -> anyhow::Result<Optio
       && (!private_file || m.mode() & 0o077 == 0),
     "Unrecognized preview file"
   );
-  Ok(Some(Identity::of(&m)))
+  Ok(Some(Identity::of(path, &m)?))
 }
 
 impl Abandoned {
   fn inspect(store: &ProxyStore, manifest: &Manifest, dir: PathBuf) -> anyhow::Result<Self> {
-    let lease = File::from(rustix::fs::open(
-      &dir,
-      OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW_ANY | OFlags::CLOEXEC,
-      Mode::empty(),
-    )?);
-    let m = lease.metadata()?;
-    ensure!(
-      m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0,
-      "Unknown job owner"
-    );
-    lease.try_lock()?;
     let mut buf = vec![];
-    let file = File::from(rustix::fs::openat(
-      &lease,
-      RECEIPT,
-      OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-      Mode::empty(),
-    )?);
-    let meta = file.metadata()?;
-    ensure!(
-      meta.is_file()
-        && meta.nlink() == 1
-        && meta.len() <= MAX_RECEIPT
-        && meta.uid() == m.uid()
-        && meta.mode() & 0o077 == 0,
-      "Invalid job record"
-    );
-    file.take(MAX_RECEIPT + 1).read_to_end(&mut buf)?;
+    #[cfg(windows)]
+    let directory_id = crate::windows::inspect(&dir, true)?;
+    #[cfg(windows)]
+    let lease = {
+      use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+      let file = File::options()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir.join(RECEIPT))?;
+      crate::windows::check(&file, false)?;
+      ensure!(file.metadata()?.len() <= MAX_RECEIPT, "Invalid job record");
+      (&file).take(MAX_RECEIPT + 1).read_to_end(&mut buf)?;
+      file
+    };
+    #[cfg(unix)]
+    let lease = {
+      let lease = File::from(rustix::fs::open(
+        &dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW_ANY | OFlags::CLOEXEC,
+        Mode::empty(),
+      )?);
+      let m = lease.metadata()?;
+      ensure!(
+        m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0,
+        "Unknown job owner"
+      );
+      lease.try_lock()?;
+      let file = File::from(rustix::fs::openat(
+        &lease,
+        RECEIPT,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+      )?);
+      let meta = file.metadata()?;
+      ensure!(
+        meta.is_file()
+          && meta.nlink() == 1
+          && meta.len() <= MAX_RECEIPT
+          && meta.uid() == m.uid()
+          && meta.mode() & 0o077 == 0,
+        "Invalid job record"
+      );
+      file.take(MAX_RECEIPT + 1).read_to_end(&mut buf)?;
+      lease
+    };
     let data: Receipt = serde_json::from_slice(&buf)?;
     let prefix = format!("{PREFIX}{}-", data.job);
     ensure!(
@@ -263,18 +317,28 @@ impl Abandoned {
         movies,
       },
       dir,
+      #[cfg(windows)]
+      directory_id,
       lease,
       files,
     })
   }
 
   fn reclaim(self) -> anyhow::Result<()> {
-    let m = self.lease.metadata()?;
-    let current = self.dir.symlink_metadata()?;
+    #[cfg(windows)]
     ensure!(
-      current.is_dir() && current.dev() == m.dev() && current.ino() == m.ino(),
+      crate::windows::inspect(&self.dir, true)? == self.directory_id,
       "Preview job moved"
     );
+    #[cfg(unix)]
+    {
+      let m = self.lease.metadata()?;
+      let current = self.dir.symlink_metadata()?;
+      ensure!(
+        current.is_dir() && current.dev() == m.dev() && current.ino() == m.ino(),
+        "Preview job moved"
+      );
+    }
     for (path, expected) in self.files {
       ensure!(
         exists_as(&path, false)?.as_ref() == Some(&expected),
@@ -282,6 +346,12 @@ impl Abandoned {
       );
       fs::remove_file(path)?;
     }
+    #[cfg(windows)]
+    {
+      drop(self.lease);
+      fs::remove_file(self.dir.join(RECEIPT))?;
+    }
+    #[cfg(unix)]
     rustix::fs::unlinkat(&self.lease, RECEIPT, rustix::fs::AtFlags::empty())?;
     fs::remove_dir(self.dir)?;
     Ok(())
@@ -340,7 +410,10 @@ impl ProxyStore {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(unix)]
   use std::os::unix::fs::symlink;
+  #[cfg(windows)]
+  use std::os::windows::fs::symlink_file as symlink;
 
   fn store(root: &tempfile::TempDir) -> anyhow::Result<ProxyStore> {
     let project = Uuid::new_v4();
@@ -348,6 +421,7 @@ mod tests {
       dir: root
         .path()
         .canonicalize()?
+        .join("settings")
         .join("previews")
         .join(project.to_string()),
       project,
@@ -358,9 +432,30 @@ mod tests {
   fn publish(store: &ProxyStore, id: Uuid) -> anyhow::Result<JobDir> {
     let path = store.movie(id);
     fs::write(&path, b"take")?;
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let files = BTreeMap::from([(id, Identity::of(&path.metadata()?))]);
+    let files = BTreeMap::from([(id, Identity::of(&path, &path.metadata()?)?)]);
     JobDir::begin(store, true, BTreeSet::new(), files)
+  }
+
+  #[test]
+  #[cfg(windows)]
+  fn preparing_before_the_first_folder_connection_keeps_the_settings_root_private()
+  -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().canonicalize()?.join("settings");
+    let session = Session {
+      locations: Some(path.clone()),
+      ..Session::default()
+    };
+    let project = Uuid::new_v4();
+    let local = session.proxy_store(project);
+    assert!(!local.directory(false)? && !path.exists());
+    local.directory(true)?;
+    let identity = crate::windows::inspect(&path, true)?;
+    let _guard = crate::folders::FolderStore::new(path.clone(), project).guard(Uuid::nil())?;
+    assert_eq!(identity, crate::windows::inspect(&path, true)?);
+    Ok(())
   }
 
   #[test]
@@ -392,6 +487,7 @@ mod tests {
     let document = store.movie(first);
     fs::rename(&document, document.with_extension("old"))?;
     fs::write(&document, b"next")?;
+    #[cfg(unix)]
     fs::set_permissions(&document, fs::Permissions::from_mode(0o600))?;
     assert!(store.load()?.summary.interrupted.is_empty());
     assert_eq!(fs::read(&document)?, b"next");

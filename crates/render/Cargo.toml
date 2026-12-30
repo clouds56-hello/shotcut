@@ -13,3 +13,6 @@ wgpu.workspace = true
 bytemuck.workspace = true
 half.workspace = true
 pollster.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["vulkan", "dx12"] }

@@ -25,8 +25,7 @@ fn clips(app: &Hidden, expected: usize) -> Result<Value> {
 #[test]
 fn shortlist_follows_a_cut_and_keeps_the_top_take_and_monitor() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("shortlist")?;
@@ -159,8 +158,7 @@ fn shortlist_follows_a_cut_and_keeps_the_top_take_and_monitor() -> Result<()> {
 #[test]
 fn small_library_choices_distinguish_an_unrated_input_from_zero() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("compact-filters")?;
@@ -214,8 +212,7 @@ fn small_library_choices_distinguish_an_unrated_input_from_zero() -> Result<()> 
 #[test]
 fn recording_selections_work_without_placements_and_follow_trim_changes() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("recording-clips")?;
@@ -286,8 +283,7 @@ fn recording_selections_work_without_placements_and_follow_trim_changes() -> Res
 #[test]
 fn unfiltered_rows_follow_the_selected_cut_without_hiding_unused_trims() -> Result<()> {
   let tmp = tempfile::tempdir()?;
-  let dir = tmp.path().canonicalize()?;
-  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+  let dir = fixture_path(&tmp)?;
   let project = dir.join("sample");
   review_demo::create(&project)?;
   let out = capture_directory("row-uses")?;

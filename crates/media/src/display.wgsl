@@ -55,3 +55,15 @@ fn uv(p:vec4<f32>,checker:bool,warnings:bool)->vec2<f32>{
   // The BGRA render target performs its own sRGB encoding.
   return vec4<f32>(textureLoad(picture,vec2<i32>(p.xy),0).rgb,1.);
 }
+
+@fragment fn picture_bgra(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
+  return vec4<f32>(rgb(vec2<i32>(p.xy),false,false),1.);
+}
+
+@fragment fn checked_bgra(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
+  return vec4<f32>(rgb(vec2<i32>(p.xy),true,false),1.);
+}
+
+@fragment fn warnings_bgra(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32>{
+  return vec4<f32>(rgb(vec2<i32>(p.xy),false,true),1.);
+}

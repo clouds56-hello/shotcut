@@ -85,6 +85,27 @@ mod tests {
   }
 
   #[test]
+  fn replaying_the_same_caption_keeps_its_coverage() -> Result<()> {
+    let id = "caption".parse().unwrap();
+    let mut caption = Title {
+      text: "West".to_owned(),
+      size: Size {
+        width: 320,
+        height: 180,
+      },
+      font_size: 44.,
+      tracking: 0.,
+      ..title()
+    };
+    let before = rgba(&id, &caption)?;
+    caption.text = "East".to_owned();
+    assert!(rgba(&id, &caption)? != before);
+    caption.text = "West".to_owned();
+    assert!(rgba(&id, &caption)? == before);
+    Ok(())
+  }
+
+  #[test]
   fn two_complete_lines_fit_align_and_keep_straight_coverage() -> Result<()> {
     let id = "words".parse().unwrap();
     let mut t = title();
