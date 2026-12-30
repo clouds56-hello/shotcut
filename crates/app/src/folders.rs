@@ -258,22 +258,22 @@ impl Panel {
     select: impl FnOnce(bool) -> Result<(PathBuf, Vec<String>)> + Send + 'static,
   ) -> Result<()> {
     let known = self.locations.clone();
-    let reconnect = folder.is_some();
-    let reference = if reconnect {
-      self.reference.clone()
-    } else {
-      None
-    };
+    let reference = self.reference.clone();
     self.open = true;
     self.start("Checking originals…", move |current| {
-      let (directory, files) = select(reconnect)?;
-      if !reconnect {
+      let (directory, files) = select(folder.is_some())?;
+      let mut folder = folder;
+      if folder.is_none() {
         let primary = session
           .media_root
           .as_deref()
           .is_some_and(|root| root == directory);
         let mapped = known.identify(&directory);
-        if primary || mapped.is_some() {
+        // Entering a saved service address can mean the account was
+        // changed. Offer a verified reconnect on the same folder ID.
+        if mapped.is_some() && review_media::RemoteAddress::from_host(&directory)?.is_some() {
+          folder = mapped;
+        } else if primary || mapped.is_some() {
           return Ok(Change::Browse(Browse {
             folder: mapped,
             files,
@@ -281,6 +281,8 @@ impl Panel {
           }));
         }
       }
+      let reconnect = folder.is_some();
+      let reference = reference.filter(|_| reconnect);
       let id = folder.unwrap_or_else(Folders::new_id);
       let check =
         session.check_folder_while(token, &id, &directory, reference.as_deref(), current)?;

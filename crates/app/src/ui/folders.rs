@@ -477,6 +477,10 @@ impl Review {
       Some(
         "This folder cannot supply the originals. The current location stays unchanged.".to_owned(),
       )
+    } else if check.current_location
+      && review_media::RemoteAddress::from_host(&p.directory).is_ok_and(|a| a.is_some())
+    {
+      Some("Reconnect with the current account and retry this folder’s originals.".to_owned())
     } else if check.current_location {
       Some("The location is unchanged. Retry offline pictures and sound.".to_owned())
     } else if p.reconnect {

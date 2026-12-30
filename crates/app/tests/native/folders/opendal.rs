@@ -109,6 +109,18 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
     ensure!(!bytes.windows(9).any(|s| s == b"127.0.0.1"));
   }
   let previous = app.click_control("folder-panel")?;
+  // Pasting a known address must check the account again and use the
+  // original ID. Dismissing that proposal cannot change the generation.
+  app.click_control("smb-folder")?;
+  app.send(json!({"op":"text_test","text":uri}))?;
+  key("enter")?;
+  let duplicate = app.wait(|v| v["folder_panel"]["check"]["verified"] == 1)?;
+  ensure!(duplicate["folder_panel"]["check"]["folder"] == *id);
+  ensure!(duplicate["folder_panel"]["check"]["current_location"] == true);
+  ensure!(duplicate["folder_panel"]["generation"] == previous["folder_panel"]["generation"]);
+  app.capture("same-address")?;
+  key("escape")?;
+  app.wait(|v| v["folder_panel"]["check"].is_null())?;
   let reconnect = format!("smb-reconnect-{}", id.as_str().unwrap());
   if let Some(stats) = stats {
     use std::sync::atomic::Ordering::SeqCst;
