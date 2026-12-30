@@ -99,6 +99,18 @@ impl MediaRoot {
     self
   }
 
+  /// Planning a cut must never log into a service or resolve a path.
+  pub fn has_services(&self) -> bool {
+    self.drive.is_remote() || self.folders.values().any(FileSystem::is_remote)
+  }
+
+  pub fn on_service(&self, folder: Option<&Id>) -> bool {
+    folder.map_or_else(
+      || self.drive.is_remote(),
+      |id| self.folders.get(id).is_some_and(FileSystem::is_remote),
+    )
+  }
+
   pub fn folder_id(&self) -> Option<&Id> {
     self.selected.as_ref()
   }

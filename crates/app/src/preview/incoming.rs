@@ -18,6 +18,9 @@ use seams::Seams;
 type Read = Box<dyn FnOnce() + Send>;
 
 const LEAD_MS: u64 = 900;
+// Service logins, verification and keyframe seeks can take longer than
+// one second. Start one existing plan earlier, with the same byte limit.
+const SERVICE_LEAD_MS: u64 = 2800;
 
 struct Plan {
   project: Arc<Project>,
@@ -51,6 +54,7 @@ pub(super) struct Incoming {
   worker: Option<SyncSender<Read>>,
   pending: Option<Pending>,
   seams: Option<Seams>,
+  service_cut: Option<(u64, Id, bool)>,
 }
 
 // First grid sample of the incoming picture. At an exact dissolve
@@ -119,11 +123,14 @@ impl Plan {
         continue;
       }
       attempts += 1;
+      let current = || !self.cancelled.load(Ordering::Relaxed);
       let prepared = match proxy {
         Some(file) => self
           .root
-          .prepare_proxy(media, file, sample.at, self.measure),
-        None => self.root.prepare_video(media, sample.at, self.measure),
+          .prepare_proxy_while(media, file, sample.at, self.measure, current),
+        None => self
+          .root
+          .prepare_video_while(media, sample.at, self.measure, current),
       };
       let Ok(prepared) = prepared else {
         continue;
@@ -168,6 +175,7 @@ impl Incoming {
 
   pub(super) fn cancel(&mut self) {
     self.seams = None;
+    self.service_cut = None;
     self.pending = None;
   }
 
@@ -194,6 +202,31 @@ impl Incoming {
     } else {
       Vec::new()
     }
+  }
+
+  fn needs_service(
+    &mut self,
+    epoch: u64,
+    project: &Project,
+    sequence: &Id,
+    cut: &Cut,
+    root: &MediaRoot,
+  ) -> bool {
+    if let Some((pending, placement, service)) = &self.service_cut
+      && *pending == epoch
+      && placement == &cut.placement
+    {
+      return *service;
+    }
+    // Inspect actual recording routes once per placement. An unrelated
+    // remote folder or a remote still does not change local playback.
+    let service = root.has_services() && project.recording_routes(sequence, cut).is_ok_and(|routes| {
+      routes.iter().any(|(id, _)| {
+        matches!(project.get(id).map(|e| &e.object), Ok(Object::Media(m)) if root.on_service(m.folder.as_ref()))
+      })
+    });
+    self.service_cut = Some((epoch, cut.placement.clone(), service));
+    service
   }
 
   pub(super) fn schedule(
@@ -246,7 +279,10 @@ impl Incoming {
     let Ok(lead) = due.sample_since(job.at) else {
       return;
     };
-    if lead > Time::millis(LEAD_MS) || lead < Time::millis(80) {
+    if lead < Time::millis(80)
+      || lead > Time::millis(SERVICE_LEAD_MS)
+      || (lead > Time::millis(LEAD_MS) && !self.needs_service(job.epoch, project, id, cut, root))
+    {
       return;
     }
     let Ok(local) = due.sample_since(cut.span.start) else {
@@ -286,6 +322,67 @@ impl Incoming {
 mod tests {
   use super::*;
   use review_core::{Blend, Easing, Span, Transition};
+
+  #[test]
+  fn only_a_placement_that_uses_a_service_video_needs_extra_lead() -> anyhow::Result<()> {
+    use review_core::{Edit, Media, Size};
+    let dir = tempfile::tempdir()?;
+    let camera: Id = "camera".parse().unwrap();
+    let sequence: Id = "film".parse().unwrap();
+    let local = MediaRoot::new(dir.path())?.with_folders(
+      [
+        (camera.clone(), dir.path().canonicalize()?),
+        ("unused".parse().unwrap(), "s3://sample/tables".into()),
+      ]
+      .into(),
+    );
+    let service = local
+      .clone()
+      .with_folders([(camera.clone(), "s3://sample/video".into())].into());
+    let size = Size {
+      width: 320,
+      height: 180,
+    };
+    let duration = Time::seconds(4);
+    let cut = Cut {
+      shot: "take".parse().unwrap(),
+      placement: "next".parse().unwrap(),
+      span: Span {
+        start: duration,
+        duration,
+      },
+      transition: None,
+    };
+    let project = Project::default().edit(&[
+      Edit::Create {
+        id: "video".parse().unwrap(),
+        name: "Recording".into(),
+        object: Object::Media(Media {
+          folder: Some(camera),
+          path: "camera.mp4".into(),
+          media: MediaKind::Video {
+            size,
+            duration,
+            has_audio: false,
+          },
+          identity: None,
+        }),
+      },
+      Edit::Create {
+        id: cut.shot.clone(),
+        name: "Next shot".into(),
+        object: serde_json::from_value(serde_json::json!({
+          "kind":"shot","source":"video","size":size,"duration":duration
+        }))?,
+      },
+    ])?;
+    let mut incoming = Incoming::default();
+    assert!(!incoming.needs_service(1, &project, &sequence, &cut, &local));
+    assert!(incoming.needs_service(2, &project, &sequence, &cut, &service));
+    incoming.cancel();
+    assert!(!incoming.needs_service(2, &project, &sequence, &cut, &local));
+    Ok(())
+  }
 
   #[test]
   fn prepare_the_first_visible_input_on_the_sequence_grid() {

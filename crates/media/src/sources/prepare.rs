@@ -70,11 +70,22 @@ impl MediaRoot {
   /// Speculative reads are optional. Failures here leave the normal
   /// synchronous error path in charge when the input actually appears.
   pub fn prepare_video(&self, media: &Media, at: Time, measure: bool) -> Result<PreparedVideo> {
+    self.prepare_video_while(media, at, measure, || true)
+  }
+
+  pub fn prepare_video_while(
+    &self,
+    media: &Media,
+    at: Time,
+    measure: bool,
+    current: impl Fn() -> bool,
+  ) -> Result<PreparedVideo> {
+    ensure!(current(), "cut superseded");
     let start = measure.then(Instant::now);
     let (path, stamp) = self
       .select(media.folder.as_ref())
       .resolve_stamped(&media.path)?;
-    Self::prepare_path(path, stamp, media, at, start)
+    Self::prepare_path(path, stamp, media, at, start, current)
   }
 
   /// A local movie reader is primed at a private ordinal. The viewer
@@ -87,11 +98,23 @@ impl MediaRoot {
     at: Time,
     measure: bool,
   ) -> Result<PreparedVideo> {
+    self.prepare_proxy_while(media, file, at, measure, || true)
+  }
+
+  pub fn prepare_proxy_while(
+    &self,
+    media: &Media,
+    file: &crate::ProxyFile,
+    at: Time,
+    measure: bool,
+    current: impl Fn() -> bool,
+  ) -> Result<PreparedVideo> {
+    ensure!(current(), "cut superseded");
     let start = measure.then(Instant::now);
     let (original, stamp) = self
       .select(media.folder.as_ref())
       .resolve_stamped(&media.path)?;
-    crate::identity::check(&original, stamp, &file.index.source, false)?;
+    crate::identity::check_while(&original, stamp, &file.index.source, false, &current)?;
     let (slot, _) = file
       .index
       .sample(at)
@@ -101,7 +124,14 @@ impl MediaRoot {
       "invalid preview file"
     );
     let (proxy, version) = Member::resolve(&file.path)?;
-    let mut prepared = Self::prepare_path(proxy, version, &file.index.movie_media()?, slot, start)?;
+    let mut prepared = Self::prepare_path(
+      proxy,
+      version,
+      &file.index.movie_media()?,
+      slot,
+      start,
+      current,
+    )?;
     prepared.original = Some((original, stamp, file.index.source.clone()));
     Ok(prepared)
   }
@@ -112,8 +142,10 @@ impl MediaRoot {
     media: &Media,
     at: Time,
     start: Option<Instant>,
+    current: impl Fn() -> bool,
   ) -> Result<PreparedVideo> {
-    verify(&path, stamp, media)?;
+    verify(&path, stamp, media, &current)?;
+    ensure!(current(), "cut superseded");
     let mut source = Video::open_member(&path, stamp)?;
     ensure!(source.kind()? == media.media, "video description changed");
     let MediaKind::Video { size, .. } = media.media else {
@@ -123,7 +155,9 @@ impl MediaRoot {
       PreparedVideo::supported(size),
       "skip speculative decoding above 4K"
     );
+    ensure!(current(), "cut superseded");
     source.prime(at)?;
+    ensure!(current(), "cut superseded");
     ensure!(
       path.stat_blocking()? == stamp,
       "video changed while preparing it"

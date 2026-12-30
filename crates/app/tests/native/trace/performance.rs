@@ -407,7 +407,14 @@ fn sustained(dir: &Path, originals: &Path, share: Option<PathBuf>) -> Result<()>
     if v["playing"] == false {
       break;
     }
-    ensure!(Instant::now() < deadline, "transport stalled");
+    if Instant::now() >= deadline {
+      let partial = app.send(json!({"op":"finish_trace"}))?;
+      fs::write(out.join("partial.json"), serde_json::to_vec(&partial)?)?;
+      if let Some(rows) = partial["paints"].as_array() {
+        summary(rows)?;
+      }
+      bail!("transport stalled at {}", v["shown_at"]);
+    }
   }
   let end = app.ready()?;
   assert_eq!(end["shown_at"], seek(3839, 60)["at"]);

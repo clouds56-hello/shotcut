@@ -120,14 +120,15 @@ impl<T> Cached<T> {
   }
 }
 
-fn verify(path: &Member, stamp: Stamp, media: &Media) -> Result<()> {
+fn verify(path: &Member, stamp: Stamp, media: &Media, current: impl Fn() -> bool) -> Result<()> {
   if let Some(reference) = &media.identity {
-    check(
+    crate::identity::check_while(
       path,
       stamp,
       reference,
       matches!(media.media, MediaKind::Lut3d { .. })
         || (matches!(media.media, MediaKind::Image { .. }) && reference.sha256.is_some()),
+      current,
     )
     .with_context(|| format!("mismatched media '{}'", media.path))?;
   }
@@ -447,7 +448,7 @@ impl Sources {
           sibling
         } else {
           if matching.is_none() {
-            verify(path, stamp, media)?;
+            verify(path, stamp, media, || true)?;
           }
           let video = Video::open_member(path, stamp)?;
           let detected = video.kind()?;

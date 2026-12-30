@@ -41,7 +41,7 @@ impl Sources {
     }
     self.images.remove(&path);
     if !member {
-      verify(&path, stamp, media)?;
+      verify(&path, stamp, media, || true)?;
     }
     let input = match media.media {
       MediaKind::Image { size } => {
