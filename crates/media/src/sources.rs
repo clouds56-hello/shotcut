@@ -5,6 +5,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use review_core::{Id, Media, MediaKind, Object, Project, Sample, Size, Title};
 use review_render::{Gpu, Input};
+use review_storage::Member;
 use std::{
   collections::{BTreeMap, VecDeque},
   path::{Path, PathBuf},
@@ -73,190 +74,8 @@ impl std::fmt::Display for MissingOriginal {
   }
 }
 
-/// A local root is separate from the authored file. Resolve symlinks and
-/// reject paths that escape that root before contacting a decoder.
-#[derive(Clone)]
-pub struct MediaRoot {
-  primary: PathBuf,
-  folders: std::sync::Arc<BTreeMap<Id, PathBuf>>,
-  labels: std::sync::Arc<BTreeMap<Id, String>>,
-  selected: Option<Id>,
-}
-
-impl MediaRoot {
-  pub fn new(root: impl AsRef<Path>) -> Result<Self> {
-    let root = crate::location::folder(root.as_ref())?.canonicalize()?;
-    Self::resolved(root)
-  }
-
-  fn resolved(root: PathBuf) -> Result<Self> {
-    ensure!(root.is_dir(), "media root must be a directory");
-    Ok(Self {
-      primary: root,
-      folders: Default::default(),
-      labels: Default::default(),
-      selected: None,
-    })
-  }
-
-  /// A saved location can be temporarily unmounted. Preserve its identity
-  /// and let the other attached cards continue to supply their sources.
-  pub fn configured(root: impl AsRef<Path>) -> Result<Self> {
-    let path = crate::location::folder(root.as_ref())?;
-    match path.canonicalize() {
-      Ok(dir) => Self::resolved(dir),
-      Err(e) if crate::location::missing(&e) => Ok(Self {
-        primary: std::path::absolute(path)?,
-        folders: Default::default(),
-        labels: Default::default(),
-        selected: None,
-      }),
-      Err(e) => Err(e.into()),
-    }
-  }
-
-  pub fn primary(&self) -> &Path {
-    &self.primary
-  }
-
-  pub fn folder_label(&self, folder: &Id) -> Option<&str> {
-    self.labels.get(folder).map(String::as_str)
-  }
-
-  /// Local paths are host configuration. An unresolved folder ID must never
-  /// fall back to another card containing a file with the same name.
-  pub fn with_folders(mut self, folders: BTreeMap<Id, PathBuf>) -> Self {
-    self.labels = std::sync::Arc::new(labels::labels(&self.primary, &folders));
-    self.folders = std::sync::Arc::new(folders);
-    self
-  }
-
-  pub fn folder_id(&self) -> Option<&Id> {
-    self.selected.as_ref()
-  }
-
-  pub fn select(&self, folder: Option<&Id>) -> Self {
-    Self {
-      selected: folder.cloned(),
-      ..self.clone()
-    }
-  }
-
-  fn directory(&self) -> Result<&Path> {
-    match &self.selected {
-      Some(id) => self.folders.get(id).map(PathBuf::as_path).ok_or_else(|| {
-        std::io::Error::new(
-          std::io::ErrorKind::NotFound,
-          format!("folder '{id}' is disconnected"),
-        )
-        .into()
-      }),
-      None => Ok(&self.primary),
-    }
-  }
-
-  pub fn resolve(&self, path: &str) -> Result<PathBuf> {
-    self.resolve_stamped(path).map(|(file, _)| file)
-  }
-
-  pub(crate) fn resolve_stamped(&self, path: &str) -> Result<(PathBuf, Stamp)> {
-    self.resolve_path(path).map_err(|err| {
-      if let Some(folder) = &self.selected
-        && err
-          .downcast_ref::<std::io::Error>()
-          .is_some_and(crate::location::missing)
-      {
-        err.context(MissingOriginal {
-          folder: folder.clone(),
-          path: path.to_owned(),
-        })
-      } else {
-        err
-      }
-    })
-  }
-
-  fn resolve_path(&self, path: &str) -> Result<(PathBuf, Stamp)> {
-    ensure!(
-      !path.chars().any(char::is_control)
-        && !path.contains([':', '\\'])
-        && path.split('/').all(|s| !matches!(s, "" | "." | "..")),
-      "expected a relative media path"
-    );
-    let dir = self.directory()?;
-    let (file, stamp) =
-      Stamp::resolve(&dir.join(path)).with_context(|| format!("missing media '{path}'"))?;
-    ensure!(
-      file.starts_with(dir),
-      "expected a file inside the media root"
-    );
-    Ok((file, stamp))
-  }
-
-  pub fn inspect(&self, path: &str) -> Result<MediaKind> {
-    let (file, stamp) = self.resolve_stamped(path)?;
-    if crate::is_cube_path(Path::new(path)) {
-      let table = crate::cube::Cube::open(&file, stamp)?;
-      return Ok(MediaKind::Lut3d { cube: table.info });
-    }
-    if let Ok((width, height)) = image::image_dimensions(&file) {
-      return Ok(MediaKind::Image {
-        size: Size { width, height },
-      });
-    }
-    Video::open(&file)?.kind()
-  }
-
-  pub fn scan(&self) -> Result<Vec<String>> {
-    self.scan_while(|| true)
-  }
-
-  pub(crate) fn scan_while(&self, current: impl Fn() -> bool) -> Result<Vec<String>> {
-    let root = self.directory()?;
-    ensure!(
-      root.canonicalize()? == root,
-      "folder location changed. Reconnect it first"
-    );
-    let mut pending = vec![root.to_path_buf()];
-    let mut paths = vec![];
-    while let Some(dir) = pending.pop() {
-      for entry in std::fs::read_dir(dir)? {
-        ensure!(current(), "media scan cancelled");
-        let entry = entry?;
-        if entry.file_name().as_encoded_bytes().first() == Some(&b'.') {
-          continue;
-        }
-        let kind = entry.file_type()?;
-        #[cfg(windows)]
-        {
-          use std::os::windows::fs::MetadataExt;
-          use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-          // Directory junctions can be ordinary directories to FileType.
-          if entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            continue;
-          }
-        }
-        if kind.is_dir() {
-          pending.push(entry.path());
-          continue;
-        }
-        if !kind.is_file() {
-          continue;
-        }
-        let path = entry.path();
-        let Some(s) = path.strip_prefix(root)?.to_str() else {
-          continue;
-        };
-        if supported_file(&path) {
-          paths.push(s.replace(std::path::MAIN_SEPARATOR, "/"));
-          ensure!(paths.len() <= 100_000, "select a smaller media root");
-        }
-      }
-    }
-    paths.sort();
-    Ok(paths)
-  }
-}
+mod root;
+pub use root::MediaRoot;
 
 /// Shared by the native picker and recursive discovery.
 pub fn supported_file(path: &Path) -> bool {
@@ -301,7 +120,7 @@ impl<T> Cached<T> {
   }
 }
 
-fn verify(path: &Path, stamp: Stamp, media: &Media) -> Result<()> {
+fn verify(path: &Member, stamp: Stamp, media: &Media) -> Result<()> {
   if let Some(reference) = &media.identity {
     check(
       path,
@@ -322,7 +141,7 @@ const VIDEO_LIMIT: usize = 4;
 pub struct Sources {
   root: MediaRoot,
   readers: reads::Workers,
-  images: BTreeMap<PathBuf, Cached<images::Texture>>,
+  images: BTreeMap<Member, Cached<images::Texture>>,
   /// A/B can show two wordings under one ID. Index the small cache by
   /// recency and compare complete text and style before reusing a texture.
   titles: BTreeMap<u64, (Title, Input)>,
@@ -362,7 +181,7 @@ impl Sources {
     let same = |m: &Media| {
       let old = self.root.select(m.folder.as_ref());
       let new = root.select(m.folder.as_ref());
-      old.directory().ok() == new.directory().ok()
+      old.same_mapping(&new)
     };
     self.images.retain(|_, entry| same(&entry.media));
     self.videos.retain(|entry| same(&entry.media));
@@ -547,7 +366,7 @@ impl Sources {
 
   fn video(
     &mut self,
-    path: &Path,
+    path: &Member,
     stamp: Stamp,
     media: &Media,
     at: review_core::Time,
@@ -608,7 +427,7 @@ impl Sources {
           if matching.is_none() {
             verify(path, stamp, media)?;
           }
-          let video = Video::open(path)?;
+          let video = Video::open_member(path, stamp)?;
           let detected = video.kind()?;
           if matches!(media.media, MediaKind::Panorama { .. })
             || matches!(detected, MediaKind::Panorama { .. })

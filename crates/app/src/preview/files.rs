@@ -2,7 +2,7 @@
 //! an ID in the open project, and their surfaces leave with the visible rows.
 use super::*;
 use review_core::{Edit, Media, MediaKind, Object};
-use review_media::{SAMPLE_RATE, Video};
+use review_media::SAMPLE_RATE;
 
 pub enum FileSample {
   Picture(Still, Box<MediaKind>),
@@ -23,7 +23,7 @@ impl FileSample {
       let count = duration
         .units_ceil(SAMPLE_RATE)?
         .clamp(1, u64::from(SAMPLE_RATE)) as u32;
-      let mut reader = Video::open(&root.resolve(path)?)?;
+      let mut reader = root.open_video(path)?;
       let samples = reader.audio(0, count)?;
       let bins = samples
         .chunks(samples.len().div_ceil(48).max(1))

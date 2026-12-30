@@ -3,7 +3,7 @@ use crate::surface::Buffer;
 #[cfg(windows)]
 use crate::surface::DecodedBuffer as Buffer;
 use crate::{
-  native::{Handle, Stamp, failure, path_bytes},
+  native::{Handle, Stamp, failure},
   panorama::Recording,
 };
 use anyhow::{Context, Result, ensure};
@@ -13,10 +13,13 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer as NativeFrame;
 #[cfg(windows)]
 type NativeFrame = c_void;
+#[cfg(target_os = "macos")]
+use crate::native::path_bytes;
 use review_core::{MediaKind, Size, Time};
 use review_render::{Gpu, Input};
+use review_storage::{Member, OpenFile};
 use std::{
-  ffi::{c_char, c_void},
+  ffi::c_void,
   path::Path,
   ptr::{self, NonNull},
   sync::Arc,
@@ -57,6 +60,30 @@ struct Info {
   proxy_eligible: u32,
 }
 
+#[cfg(windows)]
+#[repr(C)]
+struct MediaInput {
+  context: *const c_void,
+  length: i64,
+  read_at: unsafe extern "C" fn(*const c_void, u64, *mut u8, i32) -> i32,
+}
+
+#[cfg(windows)]
+unsafe extern "C" fn read_at(context: *const c_void, offset: u64, data: *mut u8, size: i32) -> i32 {
+  if context.is_null() || data.is_null() || size <= 0 {
+    return -1;
+  }
+  // SAFETY: The descriptor passed at open refers to the Arc retained by
+  // every Video, including siblings. AVIO lends a writable buffer for this
+  // callback only. No I/O operation keeps that buffer after the return.
+  let file = unsafe { &*context.cast::<OpenFile>() };
+  let out = unsafe { std::slice::from_raw_parts_mut(data, size as usize) };
+  std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    file.read_into_at(offset, out).map_or(-1, |n| n as i32)
+  }))
+  .unwrap_or(-1)
+}
+
 unsafe extern "C" {
   fn rv_read_audio(
     handle: *mut c_void,
@@ -67,7 +94,8 @@ unsafe extern "C" {
   ) -> i32;
   fn rv_source_cursor(handle: *mut c_void) -> *mut c_void;
   fn rv_source_open(
-    path: *const c_char,
+    #[cfg(windows)] input: *const MediaInput,
+    #[cfg(target_os = "macos")] path: *const std::ffi::c_char,
     panorama: u32,
     info: *mut Info,
     front: *mut *mut c_void,
@@ -108,7 +136,9 @@ struct Decoded {
 /// A reader owns a presentation-order cursor and one lookahead frame. It
 /// never stores a list of decoded pictures proportional to the file length.
 pub struct Video {
+  // Drop the decoder before releasing the file its callbacks borrow.
   handle: Handle,
+  input: Arc<OpenFile>,
   info: Info,
   current: Option<Decoded>,
   next: Option<Decoded>,
@@ -124,17 +154,42 @@ struct Pair {
 
 impl Video {
   pub fn open(path: &Path) -> Result<Self> {
-    let panorama = path
+    let (file, stamp) = Member::resolve(path)?;
+    Self::open_member(&file, stamp)
+  }
+
+  pub(crate) fn open_member(file: &Member, stamp: review_storage::Stamp) -> Result<Self> {
+    let input = Arc::new(file.open_blocking(stamp)?);
+    let panorama = file
+      .name()
       .extension()
       .is_some_and(|ext| ext.eq_ignore_ascii_case("osv"));
-    let name = path_bytes(path)?;
+    #[cfg(windows)]
+    let descriptor = MediaInput {
+      context: Arc::as_ptr(&input).cast(),
+      length: input
+        .len()
+        .try_into()
+        .context("Media exceeds the decoder offset range")?,
+      read_at,
+    };
+    #[cfg(target_os = "macos")]
+    let name = path_bytes(
+      file
+        .local_path()
+        .context("This recording needs a mounted folder on macOS")?,
+    )?;
     let mut front = ptr::null_mut();
     let mut info = Info::default();
     let mut message = [0; 512];
-    // SAFETY: The path and writable output slots live through this call.
+    // SAFETY: Native code copies the descriptor on open and retains only
+    // the shared input pointer. Output slots live through the call.
     // A successful open transfers one retained source for each video eye.
     let raw = unsafe {
       rv_source_open(
+        #[cfg(windows)]
+        &descriptor,
+        #[cfg(target_os = "macos")]
         name.as_ptr(),
         panorama as u32,
         &mut info,
@@ -145,10 +200,14 @@ impl Video {
     let handle = Handle(NonNull::new(raw).ok_or_else(|| failure(&message))?);
     let front = NonNull::new(front).map(Handle);
     let duration = info.duration.time()?;
-    let mut video = Self::empty(handle, info);
+    let mut video = Self::empty(handle, info, input.clone());
     if panorama {
-      let front = Self::empty(front.context("missing OSV front lens")?, info);
-      let recording = Arc::new(Recording::open(path, duration)?);
+      let front = Self::empty(
+        front.context("missing OSV front lens")?,
+        info,
+        input.clone(),
+      );
+      let recording = Arc::new(Recording::from_file((*input).clone(), duration)?);
       video.pair = Some(Box::new(Pair { front, recording }));
     }
     Ok(video)
@@ -160,7 +219,7 @@ impl Video {
     // SAFETY: The source is alive on its owning worker. A successful
     // call transfers one newly retained source with no active reader.
     let raw = unsafe { rv_source_cursor(self.handle.0.as_ptr()) };
-    let mut copy = Self::empty(Handle(NonNull::new(raw)?), self.info);
+    let mut copy = Self::empty(Handle(NonNull::new(raw)?), self.info, self.input.clone());
     if let Some(pair) = &self.pair {
       copy.pair = Some(Box::new(Pair {
         front: pair.front.sibling()?,
@@ -170,9 +229,10 @@ impl Video {
     Some(copy)
   }
 
-  fn empty(handle: Handle, info: Info) -> Self {
+  fn empty(handle: Handle, info: Info, input: Arc<OpenFile>) -> Self {
     Self {
       handle,
+      input,
       info,
       current: None,
       next: None,

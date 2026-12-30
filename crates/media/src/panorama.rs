@@ -6,7 +6,8 @@ mod telemetry;
 use anyhow::{Context, Result};
 use review_core::Time;
 use review_render::{Capture, HeadingFilter};
-use std::{fs::File, path::Path, sync::Mutex};
+use review_storage::OpenFile;
+use std::sync::Mutex;
 
 #[derive(Clone, Copy)]
 struct Pose {
@@ -15,7 +16,7 @@ struct Pose {
 }
 
 pub(crate) struct Recording {
-  file: File,
+  file: OpenFile,
   index: index::Index,
   first: Capture,
   motion_start: Option<u64>,
@@ -26,8 +27,13 @@ pub(crate) struct Recording {
 }
 
 impl Recording {
-  pub fn open(path: &Path, duration: Time) -> Result<Self> {
-    let file = File::open(path)?;
+  #[cfg(test)]
+  pub fn open(path: &std::path::Path, duration: Time) -> Result<Self> {
+    let (member, stamp) = review_storage::Member::resolve(path)?;
+    Self::from_file(member.open_blocking(stamp)?, duration)
+  }
+
+  pub fn from_file(file: OpenFile, duration: Time) -> Result<Self> {
     let index = index::Index::open(&file, duration)?;
     let packet = index.packet(&file, 0)?;
     let [rear, front] = telemetry::optics(&packet)?;

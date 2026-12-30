@@ -4,7 +4,6 @@ use crate::identity::Stamp;
 use anyhow::{Context, Result, bail, ensure};
 use review_core::CubeInfo;
 use std::{
-  fs::File,
   io::{BufRead, BufReader, Read},
   path::Path,
 };
@@ -37,17 +36,15 @@ fn numbers<'a, const N: usize>(mut tokens: impl Iterator<Item = &'a str>) -> Res
 }
 
 impl Cube {
-  pub(crate) fn open(path: &Path, stamp: Stamp) -> Result<Self> {
-    let file = File::open(path)?;
+  pub(crate) fn open(path: &review_storage::Member, stamp: Stamp) -> Result<Self> {
+    let file = path.open_blocking(stamp)?;
     ensure!(
-      file.metadata()?.len() <= MAX_BYTES && stamp == Stamp::file(&file)?,
+      file.len() <= MAX_BYTES,
       "expected a stable color table up to 32 MiB"
     );
-    let cube = Self::read(&file)?;
-    ensure!(
-      stamp == Stamp::file(&file)? && stamp == Stamp::path(path)?,
-      "color table changed while reading"
-    );
+    let cube = Self::read(file.cursor())?;
+    file.check()?;
+    ensure!(stamp == path.stat()?, "color table changed while reading");
     Ok(cube)
   }
 

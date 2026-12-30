@@ -1,5 +1,4 @@
 #include "codec.h"
-#include <windows.h>
 #include <array>
 
 namespace review {
@@ -24,11 +23,17 @@ struct Sample final : Handle {
   ~Sample() { av_buffer_unref(&buffer); }
 };
 
-// The only permitted input is the already resolved Windows file. Supplying
-// AVIO directly enables long UNC names, forbids nested playlist opens and
-// lets an editor reconnect a source while an older reader is winding down.
+// The Rust owner keeps the exact validated file alive for each decoder.
+// Independent audio, video and lens cursors never change a shared offset.
+struct MediaInput {
+  const void *context;
+  int64_t length;
+  int (*read_at)(const void *, uint64_t, uint8_t *, int);
+};
+
 struct Input {
-  HANDLE file = INVALID_HANDLE_VALUE;
+  MediaInput file{};
+  int64_t position = 0;
   AVIOContext *io = nullptr;
   AVFormatContext *format = nullptr;
   ~Input() {
@@ -37,33 +42,32 @@ struct Input {
       av_freep(&io->buffer);
       avio_context_free(&io);
     }
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
   }
   static int read(void *opaque, uint8_t *data, int size) {
-    DWORD n = 0;
-    if (!ReadFile(static_cast<Input *>(opaque)->file, data, size, &n, nullptr))
+    auto &cursor = *static_cast<Input *>(opaque);
+    if (cursor.position >= cursor.file.length) return AVERROR_EOF;
+    int n = cursor.file.read_at(cursor.file.context, cursor.position, data, size);
+    if (n <= 0 || n > size || n > cursor.file.length - cursor.position)
       return AVERROR(EIO);
-    return n ? static_cast<int>(n) : AVERROR_EOF;
+    cursor.position += n;
+    return n;
   }
   static int64_t seek(void *opaque, int64_t offset, int flags) {
-    HANDLE file = static_cast<Input *>(opaque)->file;
-    LARGE_INTEGER pos{}, out{};
-    pos.QuadPart = offset;
-    if (flags & AVSEEK_SIZE) return GetFileSizeEx(file, &out) ? out.QuadPart : AVERROR(EIO);
-    int origin = flags & ~AVSEEK_FORCE;
-    if (origin < SEEK_SET || origin > SEEK_END) return AVERROR(EINVAL);
-    return SetFilePointerEx(file, pos, &out, origin) ? out.QuadPart : AVERROR(EIO);
+    auto &cursor = *static_cast<Input *>(opaque);
+    if (flags & AVSEEK_SIZE) return cursor.file.length;
+    int64_t base = 0;
+    switch (flags & ~AVSEEK_FORCE) {
+      case SEEK_SET: break;
+      case SEEK_CUR: base = cursor.position; break;
+      case SEEK_END: base = cursor.file.length; break;
+      default: return AVERROR(EINVAL);
+    }
+    if (offset < -base || offset > INT64_MAX - base) return AVERROR(EINVAL);
+    return cursor.position = base + offset;
   }
-  void open(const char *path) {
+  void open(const MediaInput &input) {
     quiet_codecs();
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, nullptr, 0);
-    require(n > 0, "Invalid Unicode media path");
-    std::vector<wchar_t> wide(n);
-    require(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide.data(), n) != 0,
-            "Invalid Unicode media path");
-    file = CreateFileW(wide.data(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    require(file != INVALID_HANDLE_VALUE && GetFileType(file) == FILE_TYPE_DISK, "Cannot read media file");
+    file = input;
     constexpr int size = 256 * 1024;
     auto *data = static_cast<uint8_t *>(av_malloc(size));
     require(data, "Cannot allocate media input");
@@ -145,7 +149,6 @@ struct Decoder {
 };
 
 struct Source final : Handle {
-  std::string path;
   Decoder decoder;
   std::unique_ptr<Decoder> soundtrack;
   AVStream *video = nullptr, *audio = nullptr;
@@ -161,10 +164,9 @@ struct Source final : Handle {
   // Retain timestamps for the observer's rolling window and lookahead.
   std::array<Point, 64> times{};
 
-  void open(const char *name, unsigned which) {
-    path = name;
+  void open(const MediaInput &input, unsigned which) {
     eye = which;
-    decoder.input.open(name);
+    decoder.input.open(input);
     AVFormatContext *fmt = decoder.input.format;
     unsigned index = 0;
     for (unsigned i = 0; i < fmt->nb_streams; ++i) {
@@ -393,16 +395,16 @@ struct Source final : Handle {
 };
 } // namespace
 
-extern "C" void *rv_source_open(const char *path, uint32_t panorama, Info *info,
+extern "C" void *rv_source_open(const MediaInput *file, uint32_t panorama, Info *info,
                                  void **front, char *message) {
   return guarded<void *>(message, nullptr, [&] {
     auto source = std::make_unique<Source>();
-    source->open(path, 0);
+    source->open(*file, 0);
     source->describe(*info, panorama != 0);
     if (panorama) {
       auto other = std::make_unique<Source>();
       Info lens{};
-      other->open(path, 1);
+      other->open(*file, 1);
       other->describe(lens, true);
       require(info->video && lens.width == info->width &&
               av_compare_ts(lens.duration.ticks, {1, lens.duration.scale},
@@ -417,7 +419,7 @@ extern "C" void *rv_source_open(const char *path, uint32_t panorama, Info *info,
 extern "C" void *rv_source_cursor(Source *source) {
   return guarded<void *>(nullptr, nullptr, [&] {
     auto other = std::make_unique<Source>();
-    other->open(source->path.c_str(), source->eye);
+    other->open(source->decoder.input.file, source->eye);
     return other.release();
   });
 }
@@ -446,7 +448,7 @@ extern "C" int rv_read_audio(Source *source, int64_t start, uint32_t count, floa
     // Audio seeks must not disturb an independently held video cursor.
     if (source->video && !source->soundtrack) {
       auto audio = std::make_unique<Decoder>();
-      audio->input.open(source->path.c_str());
+      audio->input.open(source->decoder.input.file);
       source->soundtrack = std::move(audio);
     }
     Decoder &reader = source->soundtrack ? *source->soundtrack : source->decoder;

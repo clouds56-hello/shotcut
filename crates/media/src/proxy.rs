@@ -1,8 +1,7 @@
 //! A local preview movie contains one independently addressable video
 //! frame per original sample. Its storage clock never enters the edit.
 use crate::{
-  Display, FrameTimes, MediaRoot, Video, file_identity, identity::Stamp, preview_size,
-  writer::Writer,
+  Display, FrameTimes, MediaRoot, Video, file_identity, identity, preview_size, writer::Writer,
 };
 use anyhow::{Context, Result, ensure};
 use review_core::{Id, MediaKind, Object, Project, SampleWindow, Size, SourceIdentity, Time};
@@ -154,16 +153,15 @@ impl ProxyEncoder {
     );
     progress(window.start, 0)?;
     let directory = root.select(media.folder.as_ref());
-    let source_path = directory.resolve(&media.path)?;
-    let stamp = Stamp::path(&source_path)?;
-    let source = file_identity(&source_path, false)?;
+    let (source_path, stamp) = directory.resolve_stamped(&media.path)?;
+    let source = identity::read(&source_path, stamp, false)?;
     if let Some(expected) = &media.identity {
       ensure!(
         expected.bytes == source.bytes && expected.sample_sha256 == source.sample_sha256,
         "recording changed"
       );
     }
-    let mut reader = Video::open(&source_path)?;
+    let mut reader = Video::open_member(&source_path, stamp)?;
     ensure!(reader.kind()? == media.media, "recording format changed");
     ensure!(
       reader.proxy_eligible(),
@@ -209,7 +207,7 @@ impl ProxyEncoder {
     progress(window.end, count)?;
     writer.finish_proxy(Time::new(count, STORAGE_RATE)?)?;
     ensure!(
-      directory.resolve(&media.path)? == source_path && Stamp::path(&source_path)? == stamp,
+      directory.resolve_stamped(&media.path)? == (source_path, stamp),
       "recording changed while preparing a preview"
     );
     let index = ProxyIndex {

@@ -28,14 +28,11 @@ fn source<'a>(
   project: &'a Project,
   root: &MediaRoot,
   id: &Id,
-) -> anyhow::Result<(&'a review_core::Media, PathBuf)> {
+) -> anyhow::Result<(&'a review_core::Media, MediaRoot)> {
   let Object::Media(media) = &project.get(id)?.object else {
     anyhow::bail!("expected a recording")
   };
-  Ok((
-    media,
-    root.select(media.folder.as_ref()).resolve(&media.path)?,
-  ))
+  Ok((media, root.select(media.folder.as_ref())))
 }
 
 pub(super) fn verify(
@@ -44,9 +41,9 @@ pub(super) fn verify(
   originals: &BTreeMap<Id, SourceIdentity>,
 ) -> anyhow::Result<()> {
   for (id, original) in originals {
-    let (_, path) = source(project, root, id)?;
+    let (media, directory) = source(project, root, id)?;
     ensure!(
-      *original == file_identity(&path, false)?,
+      *original == directory.read_identity(&media.path, false)?,
       "Recording changed. Prepare the selection again."
     );
   }
@@ -114,14 +111,14 @@ impl ProxyStore {
     let mut originals = BTreeMap::new();
     let mut damaged = BTreeSet::new();
     for (id, owners) in requests {
-      let (media, path) = source(project, root, &id)?;
-      let identity = file_identity(&path, false)?;
+      let (media, directory) = source(project, root, &id)?;
+      let identity = directory.read_identity(&media.path, false)?;
       if let Some(expected) = &media.identity
         && (expected.bytes != identity.bytes || expected.sample_sha256 != identity.sample_sha256)
       {
         return Err(Error::Invalid("recording changed since import"));
       }
-      let reader = Video::open(&path)?;
+      let reader = directory.open_video(&media.path)?;
       if reader.kind()? != media.media {
         return Err(Error::Invalid("recording format changed"));
       }

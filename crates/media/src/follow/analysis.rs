@@ -1,5 +1,5 @@
 use super::{Detection, FOV, Observation, PITCH, SIZE, delta, detect, framing, travel};
-use crate::{MediaRoot, Video};
+use crate::MediaRoot;
 use anyhow::{Context, Result, ensure};
 use review_core::{
   Camera, Horizon, Id, MediaKind, Object, Panorama, PanoramaTracking, Picture, Project, Projection,
@@ -91,7 +91,7 @@ pub fn analyze_panorama(
   );
   let root = root.select(input.folder.as_ref());
   root.verify(input, &input.path, false)?;
-  let mut video = Video::open(&root.resolve(&input.path)?)?;
+  let mut video = root.open_video(&input.path)?;
   ensure!(
     video.kind()?.same_panorama_format(&input.media),
     "panorama description changed, inspect the source again"

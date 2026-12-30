@@ -9,7 +9,7 @@ pub(crate) struct LocalPreviews {
   pub files: ProxyFiles,
   pub counts: PreviewInputs,
   pub timing: Option<FrameTimes>,
-  pub(super) verified: BTreeMap<PathBuf, (Stamp, review_core::SourceIdentity)>,
+  pub(super) verified: BTreeMap<Member, (Stamp, review_core::SourceIdentity)>,
   pub(super) broken: BTreeMap<PathBuf, Stamp>,
 }
 
@@ -29,7 +29,7 @@ impl Sources {
     &mut self,
     gpu: &Gpu,
     file: &ProxyFile,
-    path: &Path,
+    path: &Member,
     stamp: Stamp,
     at: Time,
     stats: &mut Option<ReaderCost>,
@@ -49,20 +49,15 @@ impl Sources {
       self
         .proxies
         .verified
-        .insert(path.to_path_buf(), (stamp, index.source.clone()));
+        .insert(path.clone(), (stamp, index.source.clone()));
     }
     let (slot, timing) = index.sample(at).context("no preview sample")?;
     let metadata = file.path.symlink_metadata()?;
     ensure!(metadata.is_file(), "expected ordinary preview movie");
     let media = index.movie_media()?;
-    let (input, selected) = self.movie_input(
-      gpu,
-      &file.path,
-      Stamp::path(&file.path)?,
-      &media,
-      MovieTime::Proxy(slot),
-      stats,
-    )?;
+    let (proxy, version) = Member::resolve(&file.path)?;
+    let (input, selected) =
+      self.movie_input(gpu, &proxy, version, &media, MovieTime::Proxy(slot), stats)?;
     ensure!(selected == slot, "preview sample missing");
     self.proxies.timing = Some(timing);
     Ok((input, timing.current))
@@ -72,7 +67,7 @@ impl Sources {
     &mut self,
     gpu: &Gpu,
     sample: &Sample,
-    path: &Path,
+    path: &Member,
     stamp: Stamp,
     media: &Media,
     stats: &mut Option<ReaderCost>,

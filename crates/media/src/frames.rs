@@ -6,13 +6,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use review_core::{FrameSequence, Media, MediaKind, NumberedPng, Size, SourceIdentity, Time};
+use review_storage::Member;
 use serde::{Deserialize, Serialize};
-use std::{
-  collections::BTreeSet,
-  fs::File,
-  io::{Cursor, Read},
-  path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, io::Cursor};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -94,26 +90,17 @@ impl FrameRun {
 const MAX_FRAME_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 
-fn read_bytes(file: &Path, expected: Option<(Stamp, u64)>) -> Result<(Vec<u8>, Stamp)> {
-  let input = File::open(file)?;
-  let meta = input.metadata()?;
-  let len = meta.len();
+fn read_bytes(file: &Member, stamp: Stamp) -> Result<Vec<u8>> {
   ensure!(
-    meta.is_file() && (1..=MAX_FRAME_BYTES).contains(&len),
+    (1..=MAX_FRAME_BYTES).contains(&stamp.len),
     "expected a PNG of at most 256 MiB"
   );
-  let stamp = Stamp::file(&input)?;
-  if let Some((observed, bytes)) = expected {
-    ensure!(
-      observed == stamp && bytes == len,
-      "PNG frame changed before reading"
-    );
-  }
-  let mut bytes = Vec::with_capacity(len as usize);
-  input.take(len + 1).read_to_end(&mut bytes)?;
-  ensure!(bytes.len() as u64 == len, "frame changed while reading");
-  ensure!(Stamp::path(file)? == stamp, "frame changed while reading");
-  Ok((bytes, stamp))
+  let input = file.open_blocking(stamp)?;
+  let mut bytes = vec![0; stamp.len as usize];
+  input.read_exact_at(&mut bytes, 0)?;
+  input.check()?;
+  ensure!(file.stat()? == stamp, "frame changed while reading");
+  Ok(bytes)
 }
 
 /// Numbered PNG work performed inside the source worker. Texture
@@ -153,15 +140,19 @@ impl FrameCost {
 /// Decode the exact bytes that matched the chosen member. Reopening the
 /// original between verification and upload can mix two renders in A/B.
 pub(crate) fn read_member(
-  file: &Path,
+  file: &Member,
   stamp: Stamp,
   media: &Media,
   mut cost: Option<&mut FrameCost>,
 ) -> Result<image::RgbaImage> {
   let expected = media.identity.as_ref().context("frame without identity")?;
-  let (bytes, observed) = FrameCost::measured(
+  ensure!(
+    stamp.len == expected.bytes,
+    "PNG frame changed before reading"
+  );
+  let bytes = FrameCost::measured(
     &mut cost,
-    || read_bytes(file, Some((stamp, expected.bytes))),
+    || read_bytes(file, stamp),
     |c, us| c.read_us += us,
   )?;
   let verified = FrameCost::measured(
@@ -172,10 +163,7 @@ pub(crate) fn read_member(
       c.verify_us += us;
     },
   )?;
-  ensure!(
-    observed == stamp && *expected == verified,
-    "PNG frame content changed"
-  );
+  ensure!(*expected == verified, "PNG frame content changed");
   FrameCost::measured(
     &mut cost,
     || {
@@ -194,8 +182,8 @@ pub(crate) fn read_member(
   )
 }
 
-fn read_image(file: &Path) -> Result<(Size, SourceIdentity, Stamp)> {
-  let (bytes, stamp) = read_bytes(file, None)?;
+fn read_image(file: &Member, stamp: Stamp) -> Result<(Size, SourceIdentity)> {
+  let bytes = read_bytes(file, stamp)?;
   let mut png = png::Decoder::new(Cursor::new(bytes.as_slice())).read_info()?;
   let (width, height) = png.info().size();
   ensure!(
@@ -208,7 +196,7 @@ fn read_image(file: &Path) -> Result<(Size, SourceIdentity, Stamp)> {
   );
   while png.next_row()?.is_some() {}
   png.finish()?;
-  Ok((Size { width, height }, identity::from_bytes(&bytes)?, stamp))
+  Ok((Size { width, height }, identity::from_bytes(&bytes)?))
 }
 
 /// Only the portable failing member is exposed to a folder proposal.
@@ -256,14 +244,14 @@ impl MediaRoot {
     );
     range.frame_duration.times(range.count as u64)?;
     let mut members = vec![];
-    let mut checked: Vec<(PathBuf, Stamp)> = vec![];
+    let mut checked: Vec<(Member, Stamp)> = vec![];
     let mut size = None;
     for i in 0..range.count {
       ensure!(current(i), "render import cancelled");
       let locator = name.member(i).context("frame number overflow")?;
-      let file = self.resolve(&locator)?;
-      let (dimensions, identity, stamp) =
-        read_image(&file).with_context(|| format!("check PNG frame '{locator}'"))?;
+      let (file, stamp) = self.resolve_stamped(&locator)?;
+      let (dimensions, identity) =
+        read_image(&file, stamp).with_context(|| format!("check PNG frame '{locator}'"))?;
       ensure!(
         size.replace(dimensions).is_none_or(|s| s == dimensions),
         "PNG frame '{locator}' has different dimensions"
@@ -298,10 +286,10 @@ impl MediaRoot {
       ensure!(current(), "media scan cancelled");
       let locator = name.member(i).context("frame number overflow")?;
       let check = || -> Result<()> {
-        let file = self.resolve(&locator)?;
-        identity::check(&file, Stamp::path(&file)?, saved, full)?;
+        let (file, stamp) = self.resolve_stamped(&locator)?;
+        identity::check(&file, stamp, saved, full)?;
         ensure!(
-          self.resolve(&locator)? == file,
+          self.resolve_stamped(&locator)? == (file, stamp),
           "frame moved while checking"
         );
         Ok(())

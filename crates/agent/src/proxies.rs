@@ -4,9 +4,7 @@
 use crate::{Error, Result, Session};
 use anyhow::{Context, ensure};
 use review_core::{Id, Object, Project, SampleWindow, SourceIdentity, Time};
-use review_media::{
-  MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles, ProxyIndex, Video, file_identity,
-};
+use review_media::{MediaRoot, ProxyEncoder, ProxyFile, ProxyFiles, ProxyIndex, file_identity};
 use serde::{Deserialize, Serialize};
 use std::{
   collections::{BTreeMap, BTreeSet},

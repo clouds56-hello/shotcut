@@ -79,9 +79,7 @@ impl MediaRoot {
     full: bool,
     samples: &mut Samples,
   ) -> LinkState {
-    let result = self
-      .resolve(path)
-      .and_then(|file| Ok(file.metadata()?.len()));
+    let result = self.resolve_stamped(path).map(|(_, stamp)| stamp.len);
     let bytes = match result {
       Ok(bytes) => bytes,
       Err(e)
@@ -299,10 +297,7 @@ impl MediaRoot {
     }
     for path in paths {
       ensure!(current(), "media scan cancelled");
-      let Ok(bytes) = self
-        .resolve(&path)
-        .and_then(|file| Ok(file.metadata()?.len()))
-      else {
+      let Ok(bytes) = self.resolve_stamped(&path).map(|(_, stamp)| stamp.len) else {
         report.unreadable.push(path);
         continue;
       };

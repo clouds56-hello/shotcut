@@ -31,7 +31,7 @@ impl Search {
     };
     let root = root.select(input.folder.as_ref());
     root.verify(input, &input.path, false)?;
-    let video = Video::open(&root.resolve(&input.path)?)?;
+    let video = root.open_video(&input.path)?;
     ensure!(
       video.kind()?.same_panorama_format(&input.media),
       "panorama description changed, inspect the source again"

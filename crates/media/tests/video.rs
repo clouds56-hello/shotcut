@@ -4,6 +4,10 @@ use review_media::{Display, Video};
 use review_render::Renderer;
 use std::{path::Path, process::Command};
 
+#[cfg(windows)]
+#[path = "video/service.rs"]
+mod service;
+
 fn recording(path: &Path, size: &str) -> Result<()> {
   let filter = format!(
     "color=c=red:s={size}:r=10:d=0.5[r];color=c=blue:s={size}:r=10:d=0.5[b];[r][b]concat=n=2:v=1:a=0"

@@ -1,5 +1,5 @@
 //! Resolve explicit host folder arguments only. Media members never enter
-//! this parser. Windows owns authentication, mounting and network I/O.
+//! this parser. Windows owns authentication for ordinary SMB paths.
 use anyhow::Result;
 use std::{borrow::Cow, io, path::Path};
 
@@ -48,16 +48,25 @@ fn share_name(path: &Path) -> Option<&std::ffi::OsStr> {
 }
 
 pub fn is_network_folder(path: &Path) -> bool {
-  share_name(path).is_some()
+  share_name(path).is_some() || matches!(review_storage::Address::from_host(path), Ok(Some(_)))
 }
 
 /// A share is a named directory. Never infer a host name as its parent
 /// label, even when two servers have a share with the same name.
 pub fn folder_name(path: &Path) -> Option<&std::ffi::OsStr> {
-  path.file_name().or_else(|| share_name(path))
+  match review_storage::Address::from_host(path) {
+    Ok(Some(address)) => Some(std::ffi::OsStr::new(address.service().name())),
+    Ok(None) => path.file_name().or_else(|| share_name(path)),
+    Err(_) => None,
+  }
 }
 
 pub fn allowed_source_folder(path: &Path) -> bool {
+  match review_storage::Address::from_host(path) {
+    Ok(Some(address)) => return path.to_str() == Some(address.as_str()),
+    Err(_) => return false,
+    Ok(None) => (),
+  }
   if !path.is_absolute() {
     return false;
   }
@@ -94,7 +103,19 @@ pub(crate) fn missing(error: &io::Error) -> bool {
       return true;
     }
   }
-  error.kind() == io::ErrorKind::NotFound
+  matches!(
+    error.kind(),
+    io::ErrorKind::NotFound | io::ErrorKind::NotConnected | io::ErrorKind::TimedOut
+  )
+}
+
+/// Only an explicit host action can choose a provider and authority.
+#[cfg(windows)]
+pub fn network_folder(input: &str) -> Result<std::path::PathBuf> {
+  if let Some(address) = review_storage::Address::from_host(Path::new(input))? {
+    return Ok(address.as_str().into());
+  }
+  smb_folder(input)
 }
 
 /// Parse locally entered share addresses without any filesystem access.

@@ -3,17 +3,18 @@
 use crate::{MediaRoot, identity::Stamp};
 use anyhow::{Context, Result, ensure};
 use review_core::{Media, MediaKind, NumberedPng};
-use std::{borrow::Cow, path::PathBuf};
+use review_storage::Member;
+use std::borrow::Cow;
 
 #[must_use = "finish the file checks before committing the import"]
 pub struct PendingMedia {
   root: MediaRoot,
   media: Media,
-  files: Vec<(PathBuf, Stamp)>,
+  files: Vec<(Member, Stamp)>,
 }
 
 impl PendingMedia {
-  pub(crate) fn new(root: &MediaRoot, media: Media, files: Vec<(PathBuf, Stamp)>) -> Self {
+  pub(crate) fn new(root: &MediaRoot, media: Media, files: Vec<(Member, Stamp)>) -> Self {
     Self {
       root: root.clone(),
       media,
@@ -43,10 +44,9 @@ impl PendingMedia {
         Some(first) => Cow::Owned(first.member(i).context("frame number overflow")?),
         None => Cow::Borrowed(self.media.path.as_str()),
       };
-      let resolved = self.root.resolve(&path)?;
+      let resolved = self.root.resolve_stamped(&path)?;
       ensure!(
-        resolved == file
-          && Stamp::path(&resolved).with_context(|| format!("check source '{path}'"))? == stamp,
+        resolved == (file, stamp),
         "source '{path}' changed during import"
       );
     }

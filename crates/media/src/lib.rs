@@ -1,4 +1,4 @@
-//! Local media decoding and native presentation of rendered frames.
+//! Granted media decoding and native presentation of rendered frames.
 #![deny(unsafe_op_in_unsafe_fn)]
 mod cube;
 pub use cube::supported as is_cube_path;
@@ -23,9 +23,10 @@ pub use pending::PendingMedia;
 mod identity;
 pub use identity::file_identity;
 mod location;
-#[cfg(windows)]
-pub use location::smb_folder;
 pub use location::{allowed_source_folder, folder_name, is_network_folder};
+#[cfg(windows)]
+pub use location::{network_folder, smb_folder};
+pub use review_storage::Address as RemoteAddress;
 mod report;
 pub use report::{Link, LinkState, MediaFile, MediaReport};
 mod proxy;

@@ -3,29 +3,8 @@
 //! the video payload and the trailing camera log are never buffered.
 use anyhow::{Context, Result, bail, ensure};
 use review_core::Time;
-#[cfg(unix)]
-use std::os::unix::fs::FileExt;
-use std::{fs::File, ops::Range};
-
-#[cfg(windows)]
-trait ReadAt {
-  fn read_exact_at(&self, data: &mut [u8], offset: u64) -> std::io::Result<()>;
-}
-#[cfg(windows)]
-impl ReadAt for File {
-  fn read_exact_at(&self, mut data: &mut [u8], mut offset: u64) -> std::io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    while !data.is_empty() {
-      let n = self.seek_read(data, offset)?;
-      if n == 0 {
-        return Err(std::io::ErrorKind::UnexpectedEof.into());
-      }
-      data = &mut data[n..];
-      offset += n as u64;
-    }
-    Ok(())
-  }
-}
+use review_storage::OpenFile;
+use std::ops::Range;
 
 const MOVIE_LIMIT: u64 = 64 * 1024 * 1024;
 const SAMPLE_LIMIT: u32 = 256 * 1024;
@@ -78,9 +57,9 @@ struct Movie {
 }
 
 impl Movie {
-  fn read(file: &File) -> Result<Self> {
+  fn read(file: &OpenFile) -> Result<Self> {
     let mut pos = 0;
-    let end = file.metadata()?.len();
+    let end = file.len();
     let mut tables = Vec::new();
     let mut payloads = Vec::new();
     let mut boxes = 0;
@@ -145,7 +124,7 @@ pub(super) struct Index {
 }
 
 impl Index {
-  pub fn open(file: &File, duration: Time) -> Result<Self> {
+  pub fn open(file: &OpenFile, duration: Time) -> Result<Self> {
     let movie = Movie::read(file)?;
     let (table, scale) = movie.metadata()?;
     let sizes = child(table, b"stsz")?;
@@ -240,7 +219,7 @@ impl Index {
     );
     Ok(usize::try_from(frame)?)
   }
-  pub fn packet(&self, file: &File, frame: usize) -> Result<Vec<u8>> {
+  pub fn packet(&self, file: &OpenFile, frame: usize) -> Result<Vec<u8>> {
     let &(offset, size) = self
       .samples
       .get(frame)

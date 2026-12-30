@@ -49,11 +49,10 @@ impl Pool {
       if media.identity.is_some() {
         root.verify(media, &media.path, false)?;
       }
-      let path = root.resolve(&media.path)?;
       if self.open.len() >= OPEN_SOURCES {
         self.open.pop_back();
       }
-      (id.clone(), Video::open(&path)?)
+      (id.clone(), root.open_video(&media.path)?)
     };
     self.open.push_front(entry);
     Ok(&mut self.open.front_mut().unwrap().1)

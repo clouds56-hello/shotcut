@@ -1,135 +1,17 @@
 //! V1's bounded sampler, isolated from the old project and media layouts.
 use anyhow::{Context, Result, ensure};
 use review_core::{Media, SourceIdentity};
+use review_storage::Member;
+pub(crate) use review_storage::Stamp;
 use sha2::{Digest, Sha256};
 use std::{
-  fs::File,
   io::{self, Read, Seek, SeekFrom},
-  path::{Path, PathBuf},
+  path::Path,
 };
 
 const BLOCK: u64 = 128 * 1024;
 const WINDOWS: u64 = 16;
 const BUDGET: u64 = BLOCK * WINDOWS;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Stamp {
-  device: u64,
-  inode: u64,
-  len: u64,
-  modified: (i64, i64),
-  changed: (i64, i64),
-}
-
-impl Stamp {
-  /// Check the object reached by the member name on every frame. For a
-  /// network recording avoid opening it separately to resolve the name,
-  /// identify a regular file and check whether the reader is still valid.
-  pub(crate) fn resolve(path: &Path) -> io::Result<(PathBuf, Self)> {
-    #[cfg(unix)]
-    {
-      let file = path.canonicalize()?;
-      let m = file.metadata()?;
-      if !m.is_file() {
-        return Err(io::Error::other("expected a regular media file"));
-      }
-      Ok((file, Self::metadata(m)))
-    }
-    #[cfg(windows)]
-    {
-      use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
-      use windows_sys::Win32::Storage::FileSystem::*;
-      let file = Self::open_attributes(path)?;
-      let raw = file.as_raw_handle();
-      // SAFETY: The handle remains open through the type and name queries.
-      if unsafe { GetFileType(raw) } != FILE_TYPE_DISK {
-        return Err(io::Error::other("expected a disk file"));
-      }
-      let mut buffer = [0u16; 512];
-      let name = |out: &mut [u16]| {
-        // SAFETY: The capacity is in UTF-16 units. A larger result is
-        // the required length including the terminator, never a prefix.
-        let n = unsafe {
-          GetFinalPathNameByHandleW(raw, out.as_mut_ptr(), out.len() as u32, VOLUME_NAME_DOS)
-        };
-        if n == 0 {
-          return Err(io::Error::last_os_error());
-        }
-        Ok(n as usize)
-      };
-      let mut len = name(&mut buffer)?;
-      let mut long;
-      let path = if len >= buffer.len() {
-        long = vec![0; len];
-        len = name(&mut long)?;
-        if len >= long.len() {
-          return Err(io::Error::other("media path changed during lookup"));
-        }
-        &long[..len]
-      } else {
-        &buffer[..len]
-      };
-      let path = std::ffi::OsString::from_wide(path);
-      Ok((path.into(), Self::file(&file)?))
-    }
-  }
-
-  #[cfg(windows)]
-  fn open_attributes(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
-    File::options().access_mode(FILE_READ_ATTRIBUTES).open(path)
-  }
-
-  #[cfg(unix)]
-  fn metadata(m: std::fs::Metadata) -> Self {
-    use std::os::unix::fs::MetadataExt;
-    Self {
-      device: m.dev(),
-      inode: m.ino(),
-      len: m.len(),
-      modified: (m.mtime(), m.mtime_nsec()),
-      changed: (m.ctime(), m.ctime_nsec()),
-    }
-  }
-
-  pub(crate) fn path(path: &Path) -> io::Result<Self> {
-    #[cfg(unix)]
-    return Ok(Self::metadata(path.metadata()?));
-    #[cfg(windows)]
-    return Self::file(&Self::open_attributes(path)?);
-  }
-
-  pub(crate) fn file(file: &File) -> io::Result<Self> {
-    #[cfg(unix)]
-    return Ok(Self::metadata(file.metadata()?));
-    #[cfg(windows)]
-    {
-      use std::os::windows::io::AsRawHandle;
-      use windows_sys::Win32::Storage::FileSystem::*;
-      let mut info = BY_HANDLE_FILE_INFORMATION::default();
-      // SAFETY: The file stays open through this synchronous query. A
-      // copied replacement can have identical times and byte length.
-      if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(io::Error::last_os_error());
-      }
-      if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-        return Err(io::Error::other("expected a regular media file"));
-      }
-      let pair = |hi: u32, lo: u32| (u64::from(hi) << 32) | u64::from(lo);
-      let time = |t: windows_sys::Win32::Foundation::FILETIME| {
-        (pair(t.dwHighDateTime, t.dwLowDateTime) as i64, 0)
-      };
-      Ok(Self {
-        device: info.dwVolumeSerialNumber.into(),
-        inode: pair(info.nFileIndexHigh, info.nFileIndexLow),
-        len: pair(info.nFileSizeHigh, info.nFileSizeLow),
-        modified: time(info.ftLastWriteTime),
-        changed: time(info.ftCreationTime),
-      })
-    }
-  }
-}
 
 fn sample(source: &mut (impl Read + Seek), bytes: u64) -> io::Result<String> {
   let mut digest = Sha256::new();
@@ -160,12 +42,9 @@ pub(crate) fn from_bytes(data: &[u8]) -> Result<SourceIdentity> {
   })
 }
 
-fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
-  let mut input = File::open(path)?;
-  ensure!(
-    Stamp::file(&input)? == stamp,
-    "file changed before sampling"
-  );
+pub(crate) fn read(path: &Member, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
+  let file = path.open_blocking(stamp)?;
+  let mut input = file.cursor();
   let sample_sha256 = sample(&mut input, stamp.len)?;
   let sha256 = if full {
     input.rewind()?;
@@ -182,10 +61,8 @@ fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
   } else {
     None
   };
-  ensure!(
-    Stamp::file(&input)? == stamp && Stamp::path(path)? == stamp,
-    "file changed during verification"
-  );
+  file.check()?;
+  ensure!(path.stat()? == stamp, "file changed during verification");
   Ok(SourceIdentity {
     bytes: stamp.len,
     sample_sha256,
@@ -197,11 +74,12 @@ fn read(path: &Path, stamp: Stamp, full: bool) -> Result<SourceIdentity> {
 pub fn file_identity(path: &Path, full: bool) -> Result<SourceIdentity> {
   let metadata = path.symlink_metadata()?;
   ensure!(metadata.is_file(), "select an ordinary movie file");
-  read(path, Stamp::path(path)?, full)
+  let (file, stamp) = Member::resolve(path)?;
+  read(&file, stamp, full)
 }
 
 pub(crate) fn check(
-  path: &Path,
+  path: &Member,
   stamp: Stamp,
   reference: &SourceIdentity,
   full: bool,
@@ -224,11 +102,11 @@ pub(crate) fn check(
 }
 
 impl crate::MediaRoot {
-  pub(crate) fn read_identity(&self, locator: &str, full: bool) -> Result<SourceIdentity> {
+  pub fn read_identity(&self, locator: &str, full: bool) -> Result<SourceIdentity> {
     let (file, stamp) = self.resolve_stamped(locator)?;
     let result = read(&file, stamp, full)?;
     ensure!(
-      file == self.resolve(locator)?,
+      (file, stamp) == self.resolve_stamped(locator)?,
       "source moved while checking"
     );
     Ok(result)
@@ -240,7 +118,7 @@ impl crate::MediaRoot {
 
   pub fn prepare_file(&self, path: &str, full: bool) -> Result<crate::PendingMedia> {
     let (file, stamp) = self.resolve_stamped(path)?;
-    let media = self.inspect(path)?;
+    let media = self.inspect_file(path, &file, stamp)?;
     let identity = read(
       &file,
       stamp,
@@ -267,7 +145,7 @@ impl crate::MediaRoot {
     let full = full || matches!(media.media, review_core::MediaKind::Lut3d { .. });
     check(&file, stamp, reference, full)?;
     ensure!(
-      file == self.resolve(locator)?,
+      (file, stamp) == self.resolve_stamped(locator)?,
       "source moved during verification"
     );
     Ok(())
@@ -277,7 +155,7 @@ impl crate::MediaRoot {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::io::Cursor;
+  use std::{fs::File, io::Cursor};
 
   #[test]
   #[cfg(windows)]
@@ -296,7 +174,7 @@ mod tests {
     let member = format!("{}/plate.png", pieces.join("/"));
     let root = crate::MediaRoot::new(&card)?;
     let (selected, first) = root.resolve_stamped(&member)?;
-    assert_eq!(selected, path.canonicalize()?);
+    assert_eq!(selected.local_path(), Some(path.canonicalize()?.as_path()));
     assert!(first == Stamp::path(&path)?);
     fs::rename(&path, folder.join("prior"))?;
     fs::write(&path, b"other")?;
@@ -362,8 +240,8 @@ mod tests {
     let file = File::create(&path)?;
     file.set_len(BUDGET * 4)?;
     drop(file);
-    let stamp = Stamp::path(&path)?;
-    let previous = read(&path, stamp, true)?;
+    let (member, stamp) = Member::resolve(&path)?;
+    let previous = read(&member, stamp, true)?;
     let overwrite = |byte| -> Result<()> {
       let mut file = File::options().write(true).open(&path)?;
       file.seek(SeekFrom::Start(BLOCK + 4))?;
@@ -373,14 +251,15 @@ mod tests {
     };
     overwrite(1)?;
     let changed = Stamp::path(&path)?;
-    assert!(read(&path, stamp, false).is_err());
-    check(&path, changed, &previous, false)?;
-    assert!(check(&path, changed, &previous, true).is_err());
+    assert!(read(&member, stamp, false).is_err());
+    check(&member, changed, &previous, false)?;
+    assert!(check(&member, changed, &previous, true).is_err());
     overwrite(0)?;
     std::fs::rename(&path, &other)?;
     std::fs::write(&path, b"short")?;
-    assert!(check(&path, Stamp::path(&path)?, &previous, false).is_err());
-    check(&other, Stamp::path(&other)?, &previous, true)?;
+    assert!(check(&member, Stamp::path(&path)?, &previous, false).is_err());
+    let (moved, stamp) = Member::resolve(&other)?;
+    check(&moved, stamp, &previous, true)?;
     Ok(())
   }
 }

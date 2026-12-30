@@ -8,6 +8,9 @@ use std::{
 };
 
 fn suffix(path: &Path, count: usize) -> Option<String> {
+  if let Some(address) = review_storage::Address::from_host(path).ok()? {
+    return Some(address.label().to_owned());
+  }
   let parts: Vec<_> = path
     .ancestors()
     .take(count)

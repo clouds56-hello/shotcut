@@ -5,8 +5,8 @@ use super::{Sources, Stamp};
 use crate::FrameCost;
 use anyhow::{Result, ensure};
 use review_core::{Media, MediaKind, Object, Project, Sample};
+use review_storage::Member;
 use std::{
-  path::{Path, PathBuf},
   sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
   time::Duration,
 };
@@ -15,14 +15,14 @@ const SLOTS: usize = 3;
 const SLOT_BYTES: u64 = 32 * 1024 * 1024;
 
 struct Key {
-  file: PathBuf,
+  file: Member,
   stamp: Stamp,
   still: Media,
 }
 
 impl Key {
-  fn reusable(&self, path: &Path, stamp: Stamp, still: &Media) -> bool {
-    self.file == path && self.stamp == stamp && &self.still == still
+  fn reusable(&self, path: &Member, stamp: Stamp, still: &Media) -> bool {
+    &self.file == path && self.stamp == stamp && &self.still == still
   }
 
   fn reservation(&self) -> Option<u64> {
@@ -40,7 +40,7 @@ impl Key {
 
 struct Work {
   still: Media,
-  file: PathBuf,
+  file: Member,
   stamp: Stamp,
   measure: bool,
   reply: SyncSender<Answer>,
@@ -110,7 +110,7 @@ impl<'a> Reads<'a> {
 
   pub(super) fn pixels(
     &mut self,
-    path: &Path,
+    path: &Member,
     stamp: Stamp,
     media: &Media,
     mut cost: Option<&mut FrameCost>,
@@ -141,10 +141,7 @@ impl<'a> Reads<'a> {
           c.verify_us += answer.cost.verify_us;
           c.decode_us += answer.cost.decode_us;
         }
-        ensure!(
-          Stamp::path(path)? == stamp,
-          "PNG frame changed before upload"
-        );
+        ensure!(path.stat()? == stamp, "PNG frame changed before upload");
         return answer.image;
       }
     }

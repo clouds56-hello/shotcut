@@ -6,7 +6,7 @@ use crate::FrameCost;
 use anyhow::{Context, Result, ensure};
 use review_core::{Id, Media, MediaKind, Title};
 use review_render::{Gpu, Input};
-use std::path::PathBuf;
+use review_storage::Member;
 
 const IMAGE_BUDGET: u64 = 512 * 1024 * 1024;
 const FRAME_BUDGET: u64 = 80 * 1024 * 1024;
@@ -22,7 +22,7 @@ impl Sources {
     &mut self,
     gpu: &Gpu,
     media: &Media,
-    path: PathBuf,
+    path: Member,
     stamp: Stamp,
     reads: &mut super::reads::Reads<'_>,
   ) -> Result<Input> {
@@ -64,11 +64,18 @@ impl Sources {
             .pixels(&path, stamp, media, cost.as_deref_mut())
             .with_context(|| format!("mismatched PNG frame '{}'", media.path))?
         } else {
+          use image::ImageDecoder;
+          let file = path.open_blocking(stamp)?;
+          let decoder = image::ImageReader::new(std::io::BufReader::new(file.cursor()))
+            .with_guessed_format()?
+            .into_decoder()?;
           ensure!(
-            image::image_dimensions(&path)? == (size.width, size.height),
+            decoder.dimensions() == (size.width, size.height),
             "image size differs from project"
           );
-          image::open(&path)?.into_rgba8()
+          let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+          file.check()?;
+          pixels
         };
         ensure!(
           rgba.dimensions() == (size.width, size.height),

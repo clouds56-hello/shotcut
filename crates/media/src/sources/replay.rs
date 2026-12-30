@@ -6,7 +6,8 @@ use crate::{ReaderCost, Video, reader::timed};
 use anyhow::{Context, Result, ensure};
 use review_core::Time;
 use review_render::{Gpu, Input};
-use std::{collections::VecDeque, path::Path};
+use review_storage::Member;
+use std::collections::VecDeque;
 
 const MAX_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_INPUTS: usize = 32;
@@ -157,7 +158,7 @@ impl Sources {
   pub(super) fn movie_input(
     &mut self,
     gpu: &Gpu,
-    path: &Path,
+    path: &Member,
     stamp: Stamp,
     media: &Media,
     time: MovieTime,

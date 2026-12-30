@@ -5,10 +5,8 @@ use super::{Cached, MediaRoot, Sources, Stamp, verify};
 use crate::Video;
 use anyhow::{Result, ensure};
 use review_core::{Media, MediaKind, Time};
-use std::{
-  path::{Path, PathBuf},
-  time::Instant,
-};
+use review_storage::Member;
+use std::time::Instant;
 
 /// Cost outside the render worker. Excludes AVFoundation's private buffers.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -22,11 +20,11 @@ pub struct Preparation {
 }
 
 pub struct PreparedVideo {
-  path: PathBuf,
+  path: Member,
   item: Cached<Video>,
   at: Time,
   may_advance: bool,
-  original: Option<(PathBuf, Stamp, review_core::SourceIdentity)>,
+  original: Option<(Member, Stamp, review_core::SourceIdentity)>,
   measured: Option<(Instant, u64)>,
 }
 
@@ -102,26 +100,21 @@ impl MediaRoot {
       file.path.symlink_metadata()?.is_file(),
       "invalid preview file"
     );
-    let mut prepared = Self::prepare_path(
-      file.path.clone(),
-      Stamp::path(&file.path)?,
-      &file.index.movie_media()?,
-      slot,
-      start,
-    )?;
+    let (proxy, version) = Member::resolve(&file.path)?;
+    let mut prepared = Self::prepare_path(proxy, version, &file.index.movie_media()?, slot, start)?;
     prepared.original = Some((original, stamp, file.index.source.clone()));
     Ok(prepared)
   }
 
   fn prepare_path(
-    path: PathBuf,
+    path: Member,
     stamp: Stamp,
     media: &Media,
     at: Time,
     start: Option<Instant>,
   ) -> Result<PreparedVideo> {
     verify(&path, stamp, media)?;
-    let mut source = Video::open(&path)?;
+    let mut source = Video::open_member(&path, stamp)?;
     ensure!(source.kind()? == media.media, "video description changed");
     let MediaKind::Video { size, .. } = media.media else {
       anyhow::bail!("expected video")
@@ -131,10 +124,7 @@ impl MediaRoot {
       "skip speculative decoding above 4K"
     );
     source.prime(at)?;
-    ensure!(
-      Stamp::path(&path)? == stamp,
-      "video changed while preparing it"
-    );
+    ensure!(path.stat()? == stamp, "video changed while preparing it");
     let measured = start.map(|t| {
       let finished = Instant::now();
       (finished, finished.duration_since(t).as_micros() as u64)
@@ -185,7 +175,7 @@ impl Sources {
 
   pub(super) fn prepared_reader(
     &mut self,
-    path: &Path,
+    path: &Member,
     stamp: Stamp,
     media: &Media,
     at: Time,
@@ -197,7 +187,7 @@ impl Sources {
       .prepared
       .iter()
       .enumerate()
-      .filter(|(_, p)| p.path == path && p.item.matches(media, stamp))
+      .filter(|(_, p)| &p.path == path && p.item.matches(media, stamp))
       .filter(|(_, p)| {
         p.at == at
           || (p.may_advance
