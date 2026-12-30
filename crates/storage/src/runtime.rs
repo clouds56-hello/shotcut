@@ -31,6 +31,34 @@ pub(crate) fn wait<T>(op: impl Future<Output = io::Result<T>>) -> io::Result<T> 
   executor()?.block_on(op)
 }
 
+pub(crate) fn still_current(current: &impl Fn() -> bool) -> io::Result<()> {
+  if !current() {
+    return Err(io::Error::new(
+      io::ErrorKind::Interrupted,
+      "Folder operation cancelled",
+    ));
+  }
+  Ok(())
+}
+
+// Keep polling the same future so a slow service sees just one request.
+// Dropping the operation on cancellation also frees its network permits.
+pub(crate) fn wait_while<T>(
+  op: impl Future<Output = io::Result<T>>,
+  current: impl Fn() -> bool,
+) -> io::Result<T> {
+  wait(async {
+    tokio::pin!(op);
+    loop {
+      still_current(&current)?;
+      if let Ok(answer) = tokio::time::timeout(Duration::from_millis(50), op.as_mut()).await {
+        still_current(&current)?;
+        return answer;
+      }
+    }
+  })
+}
+
 pub(crate) async fn network<T>(
   browse: bool,
   op: impl Future<Output = io::Result<T>>,

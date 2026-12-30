@@ -119,13 +119,12 @@ impl Remote {
         e.kind(),
         io::ErrorKind::NotConnected | io::ErrorKind::TimedOut
       )
-    }) {
-      let mut slot = self.session.lock().await;
-      if let (Some(prev), Some(now)) = (used, &*slot)
-        && Arc::ptr_eq(&prev, now)
-      {
-        *slot = None;
-      }
+    }) && let Some(prev) = used
+      // Never wait beyond this operation's deadline for another login.
+      && let Ok(mut slot) = self.session.try_lock()
+      && slot.as_ref().is_some_and(|now| Arc::ptr_eq(&prev, now))
+    {
+      *slot = None;
     }
     result
   }
@@ -223,7 +222,11 @@ impl FileSystem {
     }
   }
   pub fn check_blocking(&self) -> io::Result<()> {
-    runtime::wait(self.check())
+    self.check_blocking_while(|| true)
+  }
+
+  pub fn check_blocking_while(&self, current: impl Fn() -> bool) -> io::Result<()> {
+    runtime::wait_while(self.check(), current)
   }
 
   pub async fn list(&self, dir: &str) -> io::Result<Vec<Entry>> {
@@ -233,19 +236,27 @@ impl FileSystem {
     match &*self.0 {
       Root::Native(root) => {
         let (root, dir) = (root.clone(), dir.to_owned());
-        runtime::blocking(move || native::list(&root, &dir)).await
+        runtime::blocking(move || native::list(&root, &dir, || true)).await
       }
       Root::Remote(remote) => remote.list(dir, false).await,
     }
   }
 
   pub fn list_blocking(&self, dir: &str) -> io::Result<Vec<Entry>> {
+    self.list_blocking_while(dir, || true)
+  }
+
+  pub fn list_blocking_while(
+    &self,
+    dir: &str,
+    current: impl Fn() -> bool,
+  ) -> io::Result<Vec<Entry>> {
     if !dir.is_empty() {
       member_name(dir)?;
     }
     match &*self.0 {
-      Root::Native(root) => native::list(root, dir),
-      Root::Remote(_) => runtime::wait(self.list(dir)),
+      Root::Native(root) => native::list(root, dir, current),
+      Root::Remote(_) => runtime::wait_while(self.list(dir), current),
     }
   }
 

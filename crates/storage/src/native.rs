@@ -13,7 +13,8 @@ pub(super) fn resolve(root: &Path, path: &str) -> io::Result<(PathBuf, Stamp)> {
   Ok((file, stamp))
 }
 
-pub(super) fn list(root: &Path, path: &str) -> io::Result<Vec<Entry>> {
+pub(super) fn list(root: &Path, path: &str, current: impl Fn() -> bool) -> io::Result<Vec<Entry>> {
+  crate::runtime::still_current(&current)?;
   let dir = if path.is_empty() {
     root.to_owned()
   } else {
@@ -24,6 +25,7 @@ pub(super) fn list(root: &Path, path: &str) -> io::Result<Vec<Entry>> {
   }
   let mut names = Vec::new();
   for entry in std::fs::read_dir(&dir)? {
+    crate::runtime::still_current(&current)?;
     let entry = entry?;
     let Ok(name) = entry.file_name().into_string() else {
       continue;

@@ -43,6 +43,8 @@ pub struct Stats {
   pub delay_ms: AtomicUsize,
   pub active: AtomicUsize,
   pub peak: AtomicUsize,
+  pub hold_listings: AtomicBool,
+  pub held: AtomicUsize,
   pub ignore_range: AtomicBool,
   pub wrong_offset: AtomicBool,
   pub stale_tag: AtomicBool,
@@ -276,6 +278,12 @@ impl State {
     let key = key.strip_prefix("bucket/").unwrap_or(&key);
     let s3 = method == "GET" && query.contains("list-type=2");
     if method == "PROPFIND" || s3 {
+      if self.stats.hold_listings.load(SeqCst) {
+        self.stats.held.fetch_add(1, SeqCst);
+        let result = self.stats.arrive();
+        self.stats.held.fetch_sub(1, SeqCst);
+        result?;
+      }
       let prefix = if s3 {
         query
           .split('&')

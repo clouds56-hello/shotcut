@@ -68,6 +68,24 @@ fn cursors_are_independent_and_replacement_invalidates_a_stamp() -> io::Result<(
 }
 
 #[test]
+fn cancel_native_enumeration_between_entries_without_returning_a_partial_list() -> io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let root = dir.path().canonicalize()?;
+  for name in ["one", "two", "three"] {
+    fs::write(root.join(name), [])?;
+  }
+  let drive = FileSystem::native(root);
+  let checks = std::cell::Cell::new(0);
+  let result = drive.list_blocking_while("", || {
+    checks.set(checks.get() + 1);
+    checks.get() < 3
+  });
+  assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+  assert_eq!(drive.list_blocking("")?.len(), 3);
+  Ok(())
+}
+
+#[test]
 fn missing_members_and_escapes_are_not_created_or_listed() -> io::Result<()> {
   let dir = tempfile::tempdir()?;
   let root = dir.path().canonicalize()?.join("card");

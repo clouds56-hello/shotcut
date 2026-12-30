@@ -53,6 +53,43 @@ async fn webdav_and_s3_check_list_and_read_only_conditional_ranges() -> io::Resu
 }
 
 #[test]
+fn cancel_a_probe_or_listing_while_the_provider_withholds_its_response() -> io::Result<()> {
+  for s3 in [false, true] {
+    for probe in [false, true] {
+      let server = Server::start()?;
+      server.put("sample.png", vec![1, 2]);
+      let uri = if s3 { server.s3() } else { server.dav() };
+      let drive = FileSystem::remote(Address::parse(&uri)?);
+      let stats = server.stats();
+      let check = |current: &dyn Fn() -> bool| {
+        if probe {
+          drive.check_blocking_while(current)
+        } else {
+          drive.list_blocking_while("", current).map(drop)
+        }
+      };
+      assert_eq!(
+        check(&|| false).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+      );
+      assert_eq!(stats.requests.load(SeqCst), 0);
+      stats.hold_listings.store(true, SeqCst);
+      stats.gather(2);
+      let cancelled = check(&|| stats.held.load(SeqCst) == 0);
+      // Retry on the same grant before releasing the request we abandoned.
+      stats.hold_listings.store(false, SeqCst);
+      let retry = drive.list_blocking("");
+      let held = stats.held.load(SeqCst);
+      stats.release();
+      assert_eq!(cancelled.unwrap_err().kind(), io::ErrorKind::Interrupted);
+      assert_eq!(held, 1);
+      assert_eq!(retry?[0].name, "sample.png");
+    }
+  }
+  Ok(())
+}
+
+#[test]
 fn sync_bridge_buffers_small_reads_and_refuses_wrong_ranges_and_escapes() -> io::Result<()> {
   let server = Server::start()?;
   server.put("take.bin", vec![9u8; MAX_READ * 2]);

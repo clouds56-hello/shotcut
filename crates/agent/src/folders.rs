@@ -281,7 +281,7 @@ impl Session {
     if !current() {
       return Err(Error::Invalid("Folder check cancelled"));
     }
-    let target = MediaRoot::new(directory)?;
+    let target = MediaRoot::new_while(directory, current)?;
     known.check(token, folder, &target, &state.project, reference, current)
   }
 

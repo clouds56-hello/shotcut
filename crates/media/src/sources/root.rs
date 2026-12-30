@@ -14,9 +14,14 @@ pub struct MediaRoot {
 
 impl MediaRoot {
   pub fn new(root: impl AsRef<Path>) -> Result<Self> {
+    Self::new_while(root, || true)
+  }
+
+  pub fn new_while(root: impl AsRef<Path>, current: impl Fn() -> bool) -> Result<Self> {
+    ensure!(current(), "folder check cancelled");
     if let Some(address) = Address::from_host(root.as_ref())? {
       let grant = Self::remote(address);
-      grant.drive.check_blocking()?;
+      grant.drive.check_blocking_while(current)?;
       return Ok(grant);
     }
     let root = crate::location::folder(root.as_ref())?.canonicalize()?;
@@ -239,7 +244,7 @@ impl MediaRoot {
     let mut seen = 0;
     while let Some(dir) = pending.pop() {
       ensure!(current(), "media scan cancelled");
-      for entry in drive.list_blocking(&dir)? {
+      for entry in drive.list_blocking_while(&dir, &current)? {
         ensure!(current(), "media scan cancelled");
         seen += 1;
         ensure!(seen <= 100_000, "select a smaller media root");

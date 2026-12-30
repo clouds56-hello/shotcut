@@ -274,6 +274,9 @@ impl MediaRoot {
         let Some(io) = e.downcast_ref::<std::io::Error>() else {
           return Err(e);
         };
+        if io.kind() == std::io::ErrorKind::Interrupted {
+          return Err(e);
+        }
         report.folder_problem = Some(if crate::location::missing(io) {
           LinkState::Missing
         } else {
