@@ -1,0 +1,340 @@
+//! A read-only filesystem for granted originals. Only the host constructs
+//! a grant. Members can never select a provider or override its authority.
+#![deny(unsafe_op_in_unsafe_fn)]
+mod address;
+mod credentials;
+mod dal;
+mod file;
+mod native;
+mod runtime;
+mod smb;
+mod stamp;
+#[cfg(windows)]
+mod windows;
+
+pub use address::{Address, Service, member_name};
+pub use file::{Cursor, MAX_READ, OpenFile};
+pub use stamp::Stamp;
+use std::{
+  cmp::Ordering,
+  io,
+  path::{Path, PathBuf},
+  sync::Arc,
+};
+
+const ENTRY_LIMIT: usize = 100_000;
+fn invalid(detail: &'static str) -> io::Error {
+  io::Error::new(io::ErrorKind::InvalidInput, detail)
+}
+fn denied(detail: &'static str) -> io::Error {
+  io::Error::new(io::ErrorKind::PermissionDenied, detail)
+}
+fn missing() -> io::Error {
+  io::Error::new(io::ErrorKind::NotFound, "Source not found")
+}
+fn changed() -> io::Error {
+  io::Error::new(
+    io::ErrorKind::InvalidData,
+    "The original changed during the read",
+  )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+  pub name: String,
+  pub directory: bool,
+}
+
+impl Entry {
+  fn push(entries: &mut Vec<Self>, name: &str, directory: bool) -> io::Result<()> {
+    address::remote_part(name)?;
+    if entries.len() >= ENTRY_LIMIT {
+      return Err(invalid("Select a smaller media root"));
+    }
+    entries.push(Self {
+      name: name.to_owned(),
+      directory,
+    });
+    Ok(())
+  }
+}
+
+enum Session {
+  Dal(dal::Connection),
+  Smb(Arc<smb::Connection>),
+}
+
+struct Remote {
+  address: Address,
+  session: tokio::sync::Mutex<Option<Arc<Session>>>,
+}
+
+impl Remote {
+  async fn session(&self) -> io::Result<Arc<Session>> {
+    let mut slot = self.session.lock().await;
+    if let Some(session) = &*slot {
+      return Ok(session.clone());
+    }
+    let address = self.address.clone();
+    let login = runtime::blocking(move || credentials::login(&address)).await?;
+    let session = Arc::new(if self.address.service == Service::Smb {
+      Session::Smb(Arc::new(
+        smb::Connection::connect(&self.address, login).await?,
+      ))
+    } else {
+      Session::Dal(dal::Connection::new(&self.address, login)?)
+    });
+    *slot = Some(session.clone());
+    Ok(session)
+  }
+
+  async fn run<T>(
+    &self,
+    browse: bool,
+    op: impl AsyncFnOnce(&Session) -> io::Result<T>,
+  ) -> io::Result<T> {
+    let mut used = None;
+    let result = runtime::network(browse, async {
+      let session = self.session().await?;
+      used = Some(session.clone());
+      op(&session).await
+    })
+    .await;
+    // Do not replay reads against a different handle. A later open can
+    // reconnect, subject to the same source identity checks.
+    if result.as_ref().is_err_and(|e| {
+      matches!(
+        e.kind(),
+        io::ErrorKind::NotConnected | io::ErrorKind::TimedOut
+      )
+    }) {
+      let mut slot = self.session.lock().await;
+      if let (Some(prev), Some(now)) = (used, &*slot)
+        && Arc::ptr_eq(&prev, now)
+      {
+        *slot = None;
+      }
+    }
+    result
+  }
+
+  async fn list(&self, dir: &str, probe: bool) -> io::Result<Vec<Entry>> {
+    let key = self.address.key(dir)?;
+    self
+      .run(true, async |session| match session {
+        Session::Dal(dal) => dal.list(&key, probe).await,
+        Session::Smb(smb) => smb.list(&key, probe).await,
+      })
+      .await
+  }
+
+  async fn open(&self, name: &str) -> io::Result<OpenFile> {
+    let key = self.address.key(name)?;
+    self
+      .run(false, async |session| match session {
+        Session::Dal(dal) => {
+          let (reader, stamp) = dal.open(&key).await?;
+          Ok(OpenFile::new(file::Reader::Dal(reader), stamp))
+        }
+        Session::Smb(smb) => {
+          let (reader, stamp) = smb.open(&key).await?;
+          Ok(OpenFile::new(file::Reader::Smb(reader), stamp))
+        }
+      })
+      .await
+  }
+}
+
+/// Native roots are canonical host mappings. Constructing an offline grant
+/// never resolves a server or opens a file.
+#[derive(Clone)]
+pub struct FileSystem(Arc<Root>);
+enum Root {
+  Native(PathBuf),
+  Remote(Remote),
+}
+
+impl FileSystem {
+  pub fn native(canonical_root: PathBuf) -> Self {
+    Self(Arc::new(Root::Native(canonical_root)))
+  }
+
+  pub fn remote(address: Address) -> Self {
+    Self(Arc::new(Root::Remote(Remote {
+      address,
+      session: Default::default(),
+    })))
+  }
+
+  pub fn is_remote(&self) -> bool {
+    matches!(&*self.0, Root::Remote(_))
+  }
+
+  pub async fn check(&self) -> io::Result<()> {
+    match &*self.0 {
+      Root::Native(dir) => {
+        let dir = dir.clone();
+        runtime::blocking(move || {
+          if !dir.metadata()?.is_dir() || dir.canonicalize()? != dir {
+            return Err(denied("Folder changed"));
+          }
+          Ok(())
+        })
+        .await
+      }
+      Root::Remote(remote) => remote.list("", true).await.map(drop),
+    }
+  }
+  pub fn check_blocking(&self) -> io::Result<()> {
+    runtime::wait(self.check())
+  }
+
+  pub async fn list(&self, dir: &str) -> io::Result<Vec<Entry>> {
+    if !dir.is_empty() {
+      member_name(dir)?;
+    }
+    match &*self.0 {
+      Root::Native(root) => {
+        let (root, dir) = (root.clone(), dir.to_owned());
+        runtime::blocking(move || native::list(&root, &dir)).await
+      }
+      Root::Remote(remote) => remote.list(dir, false).await,
+    }
+  }
+
+  pub fn list_blocking(&self, dir: &str) -> io::Result<Vec<Entry>> {
+    if !dir.is_empty() {
+      member_name(dir)?;
+    }
+    match &*self.0 {
+      Root::Native(root) => native::list(root, dir),
+      Root::Remote(_) => runtime::wait(self.list(dir)),
+    }
+  }
+
+  pub async fn stat(&self, path: &str) -> io::Result<(Member, Stamp)> {
+    member_name(path)?;
+    match &*self.0 {
+      Root::Native(root) => {
+        let (root, path) = (root.clone(), path.to_owned());
+        let (path, stamp) = runtime::blocking(move || native::resolve(&root, &path)).await?;
+        Ok((Member::native(path), stamp))
+      }
+      Root::Remote(remote) => {
+        let member = Member(Location::Remote(self.clone(), path.to_owned()));
+        Ok((member, remote.open(path).await?.stamp()))
+      }
+    }
+  }
+
+  pub fn stat_blocking(&self, path: &str) -> io::Result<(Member, Stamp)> {
+    member_name(path)?;
+    match &*self.0 {
+      Root::Native(root) => {
+        let (path, stamp) = native::resolve(root, path)?;
+        Ok((Member::native(path), stamp))
+      }
+      Root::Remote(_) => runtime::wait(self.stat(path)),
+    }
+  }
+
+  pub async fn open(&self, path: &str) -> io::Result<OpenFile> {
+    member_name(path)?;
+    match &*self.0 {
+      Root::Native(_) => {
+        let (file, stamp) = self.stat(path).await?;
+        file.open(stamp).await
+      }
+      Root::Remote(remote) => remote.open(path).await,
+    }
+  }
+}
+
+/// A validated locator retained by candidates and decoder caches. It
+/// contains no open handles, even for imports of long image sequences.
+#[derive(Clone)]
+pub struct Member(Location);
+#[derive(Clone)]
+enum Location {
+  Native(PathBuf),
+  Remote(FileSystem, String),
+}
+
+impl Member {
+  fn native(path: PathBuf) -> Self {
+    Self(Location::Native(path))
+  }
+  /// Open the local side of an explicit host operation, such as a generated
+  /// preview or exported movie. Original names must go through a grant.
+  pub fn resolve(path: &Path) -> io::Result<(Self, Stamp)> {
+    let (path, stamp) = Stamp::resolve(path)?;
+    Ok((Self::native(path), stamp))
+  }
+  pub fn local_path(&self) -> Option<&Path> {
+    if let Location::Native(path) = &self.0 {
+      Some(path)
+    } else {
+      None
+    }
+  }
+  pub fn name(&self) -> &Path {
+    match &self.0 {
+      Location::Native(path) => path,
+      Location::Remote(_, name) => Path::new(name),
+    }
+  }
+  fn remote(&self) -> Option<&Remote> {
+    if let Location::Remote(fs, _) = &self.0
+      && let Root::Remote(remote) = &*fs.0
+    {
+      Some(remote)
+    } else {
+      None
+    }
+  }
+  pub fn stat(&self) -> io::Result<Stamp> {
+    match &self.0 {
+      Location::Native(path) => Stamp::path(path),
+      Location::Remote(fs, name) => fs.stat_blocking(name).map(|(_, stamp)| stamp),
+    }
+  }
+  pub async fn open(&self, stamp: Stamp) -> io::Result<OpenFile> {
+    let file = match &self.0 {
+      Location::Native(path) => file::open_native(path, stamp).await?,
+      Location::Remote(_, name) => self.remote().unwrap().open(name).await?,
+    };
+    if file.stamp() != stamp {
+      return Err(changed());
+    }
+    Ok(file)
+  }
+
+  pub fn open_blocking(&self, stamp: Stamp) -> io::Result<OpenFile> {
+    if let Some(path) = self.local_path()
+      && !file::overlapped()
+    {
+      return file::open_standard(path, stamp);
+    }
+    runtime::wait(self.open(stamp))
+  }
+}
+impl Ord for Member {
+  fn cmp(&self, other: &Self) -> Ordering {
+    self
+      .remote()
+      .map(|r| r.address.as_str())
+      .cmp(&other.remote().map(|r| r.address.as_str()))
+      .then_with(|| self.name().cmp(other.name()))
+  }
+}
+impl PartialOrd for Member {
+  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    Some(self.cmp(other))
+  }
+}
+impl PartialEq for Member {
+  fn eq(&self, other: &Self) -> bool {
+    self.cmp(other) == Ordering::Equal
+  }
+}
+impl Eq for Member {}

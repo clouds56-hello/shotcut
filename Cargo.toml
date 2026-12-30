@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 review-core = { path = "crates/core" }
 review-store = { path = "crates/store" }
+review-storage = { path = "crates/storage" }
 review-render = { path = "crates/render" }
 review-media = { path = "crates/media" }
 review-agent = { path = "crates/agent" }

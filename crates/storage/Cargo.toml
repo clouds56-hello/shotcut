@@ -1,0 +1,36 @@
+[package]
+name = "review-storage"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = "1"
+futures-util = "0.3"
+opendal = { version = "0.60", default-features = false, features = [
+  "executors-tokio", "http-transport-reqwest-native-tls", "reqsign-rustcrypto",
+  "services-webdav", "services-s3", "services-sftp",
+] }
+percent-encoding = "2"
+serde.workspace = true
+serde_json.workspace = true
+opendal-http-transport-reqwest = { version = "0.60", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features=["native-tls"] }
+sha2.workspace = true
+smb = { package = "smb-rs", version = "0.14" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "fs", "macros"] }
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+compio = { version = "0.19", default-features = false, features = ["fs", "dispatcher"] }
+# Keep IOCP handles alive across decoder workers without enabling compio-net.
+compio-driver = { version = "0.12", default-features = false, features = ["sync"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Security_Credentials"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+# OpenDAL's SFTP transport uses AWS-LC. Use its shipped assembler objects
+# when the MSVC host has no standalone NASM installation.
+aws-lc-sys = { version = "0.48", features = ["prebuilt-nasm"] }

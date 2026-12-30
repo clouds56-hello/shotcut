@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 review-core.workspace = true
+review-storage.workspace = true
 review-render.workspace = true
 anyhow.workspace = true
 image.workspace = true

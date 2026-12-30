@@ -1,0 +1,70 @@
+//! Asynchronous calls can run on any Tokio runtime. The synchronous media
+//! workers share one runtime, including the lifetime of remote connections.
+use std::{future::Future, io, sync::OnceLock, time::Duration};
+use tokio::{runtime::Runtime, sync::Semaphore};
+
+static NETWORK: Semaphore = Semaphore::const_new(16);
+static BROWSE: Semaphore = Semaphore::const_new(3);
+static FILES: Semaphore = Semaphore::const_new(12);
+
+fn executor() -> io::Result<&'static Runtime> {
+  static EXECUTOR: OnceLock<io::Result<Runtime>> = OnceLock::new();
+  EXECUTOR
+    .get_or_init(|| {
+      tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(3)
+        .max_blocking_threads(16)
+        .thread_name("original media")
+        .enable_all()
+        .build()
+    })
+    .as_ref()
+    .map_err(|_| io::Error::other("Cannot start media I/O"))
+}
+
+pub(crate) fn wait<T>(op: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+  if tokio::runtime::Handle::try_current().is_ok() {
+    return Err(io::Error::other(
+      "Use async media reads inside an async task",
+    ));
+  }
+  executor()?.block_on(op)
+}
+
+pub(crate) async fn network<T>(
+  browse: bool,
+  op: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+  let run = async {
+    let _directory = if browse {
+      Some(BROWSE.acquire().await.map_err(io::Error::other)?)
+    } else {
+      None
+    };
+    let _permit = NETWORK.acquire().await.map_err(io::Error::other)?;
+    op.await
+  };
+  tokio::time::timeout(Duration::from_secs(if browse { 30 } else { 15 }), run)
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Remote folder timed out"))?
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+  op: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+  let permit = FILES.acquire().await.map_err(io::Error::other)?;
+  tokio::task::spawn_blocking(move || {
+    let _permit = permit;
+    op()
+  })
+  .await
+  .map_err(|_| io::Error::other("File worker stopped"))?
+}
+
+pub(crate) fn cleanup(op: impl Future<Output = ()> + Send + 'static) {
+  if let Ok(rt) = executor() {
+    rt.spawn(async move {
+      let _ = tokio::time::timeout(Duration::from_secs(4), op).await;
+    });
+  }
+}
