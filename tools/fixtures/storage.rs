@@ -24,6 +24,7 @@ struct State {
   files: RwLock<BTreeMap<String, File>>,
   stopped: AtomicBool,
   revision: AtomicUsize,
+  redirect: Mutex<Option<SocketAddr>>,
   pub stats: Stats,
 }
 
@@ -32,6 +33,9 @@ pub struct Stats {
   batch: Mutex<usize>,
   ready: Condvar,
   pub requests: AtomicUsize,
+  pub basic: AtomicUsize,
+  pub signed: AtomicUsize,
+  pub anonymous: AtomicUsize,
   pub ranges: AtomicUsize,
   pub conditional: AtomicUsize,
   pub largest: AtomicUsize,
@@ -115,6 +119,10 @@ impl Server {
 
   pub fn s3(&self) -> String {
     format!("s3+http://{}/bucket/takes", self.addr)
+  }
+
+  pub fn redirect_to(&self, other: &Self) {
+    *self.state.redirect.lock().unwrap() = Some(other.addr);
   }
 
   pub fn stats(&self) -> &Stats {
@@ -238,6 +246,28 @@ impl State {
       io::copy(&mut input.take(n), &mut io::sink())?;
     }
     self.stats.requests.fetch_add(1, SeqCst);
+    // Never retain or log credential values. Only count the wire mode.
+    let token = headers.contains_key("x-amz-security-token");
+    match headers.get("authorization") {
+      Some(auth) if auth.starts_with("Basic ") && !token => {
+        self.stats.basic.fetch_add(1, SeqCst);
+      }
+      Some(auth)
+        if auth.starts_with("AWS4-HMAC-SHA256 ")
+          && auth.contains("/eu-west-2/s3/aws4_request")
+          && token =>
+      {
+        self.stats.signed.fetch_add(1, SeqCst);
+      }
+      None if !token => {
+        self.stats.anonymous.fetch_add(1, SeqCst);
+      }
+      _ => {}
+    }
+    if let Some(addr) = *self.redirect.lock().unwrap() {
+      let target = format!("Location: http://{addr}/takes/\r\n");
+      return reply(&mut stream, "307 Temporary Redirect", &target, &[], false);
+    }
     if self.stats.offline.load(SeqCst) {
       return reply(&mut stream, "503 Unavailable", "", &[], false);
     }
