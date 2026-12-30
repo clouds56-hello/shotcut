@@ -15,4 +15,5 @@ half.workspace = true
 pollster.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+rayon = "1.12"
 wgpu = { workspace = true, features = ["vulkan", "dx12"] }

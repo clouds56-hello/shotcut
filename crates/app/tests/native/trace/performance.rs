@@ -255,7 +255,7 @@ fn summary(rows: &[Value]) -> Result<()> {
   #[cfg(windows)]
   let mut uploads: [Vec<u64>; 3] = Default::default();
   #[cfg(windows)]
-  let mut reused = 0;
+  let (mut reused, mut parallel) = (0, 0);
   let mut gpu = 0;
   let mut footprint = 0;
   let mut decoded = 0;
@@ -298,6 +298,9 @@ fn summary(rows: &[Value]) -> Result<()> {
     #[cfg(windows)]
     if let Some(upload) = inputs["reader"]["upload"].as_object() {
       reused += upload["reused"].as_u64().context("missing upload reuse")?;
+      parallel += upload["parallel"]
+        .as_u64()
+        .context("missing upload copy mode")?;
       for (times, key) in uploads
         .iter_mut()
         .zip(["allocate_us", "copy_us", "submit_us"])
@@ -335,7 +338,9 @@ fn summary(rows: &[Value]) -> Result<()> {
   }
   #[cfg(windows)]
   {
-    eprintln!("Reused {reused} decoder upload buffers on painted frames.");
+    eprintln!(
+      "Reused {reused} decoder upload buffers and split {parallel} copies on painted frames."
+    );
     timings.extend(["Allocation", "Copy", "Submit"].into_iter().zip(uploads));
   }
   for (label, mut data) in timings {

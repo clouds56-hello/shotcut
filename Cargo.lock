@@ -6208,6 +6208,7 @@ dependencies = [
  "euclid",
  "half",
  "pollster 1.0.3",
+ "rayon",
  "review-core",
  "serde",
  "wgpu 30.0.2",

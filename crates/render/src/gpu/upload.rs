@@ -17,10 +17,55 @@ pub enum DecoderFormat {
 pub struct UploadCost {
   pub staged: u32,
   pub reused: u32,
+  pub parallel: u32,
   pub direct: u32,
   pub allocate_us: u64,
   pub copy_us: u64,
   pub submit_us: u64,
+}
+
+// Some host-visible mappings sustain much less bandwidth from one CPU
+// core. Share at most three helpers across all viewers on this process.
+// The caller fills the fourth span and joins before unmapping.
+fn helpers(bytes: u64) -> Option<&'static rayon::ThreadPool> {
+  use std::sync::OnceLock;
+  static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+  if bytes < 16 << 20 {
+    return None;
+  }
+  POOL
+    .get_or_init(|| {
+      if std::thread::available_parallelism().ok()?.get() < 8 {
+        return None;
+      }
+      rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .thread_name(|i| format!("video upload {i}"))
+        .build()
+        .ok()
+    })
+    .as_ref()
+}
+
+fn copy_parallel(pool: &rayon::ThreadPool, buffer: &wgpu::Buffer, pixels: &[u8]) -> Result<()> {
+  let span = pixels
+    .len()
+    .div_ceil(4)
+    .next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+  pool.in_place_scope(|scope| {
+    for (i, data) in pixels.chunks(span).enumerate().rev() {
+      let offset = (i * span) as u64;
+      let mut view = buffer
+        .slice(offset..offset + data.len() as u64)
+        .get_mapped_range_mut()?;
+      if i == 0 {
+        view.copy_from_slice(data);
+      } else {
+        scope.spawn(move |_| view.copy_from_slice(data));
+      }
+    }
+    Ok(())
+  })
 }
 
 impl Gpu {
@@ -114,10 +159,17 @@ impl Gpu {
         })
       });
       let copy = start.map(|_| Instant::now());
-      buffer
-        .slice(..)
-        .get_mapped_range_mut()?
-        .copy_from_slice(pixels);
+      if let Some(pool) = helpers(bytes) {
+        copy_parallel(pool, &buffer, pixels)?;
+        if let Some(cost) = &mut cost {
+          cost.parallel += 1;
+        }
+      } else {
+        buffer
+          .slice(..)
+          .get_mapped_range_mut()?
+          .copy_from_slice(pixels);
+      }
       let submit = start.map(|_| Instant::now());
       buffer.unmap();
       let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -153,5 +205,40 @@ impl Gpu {
       Some((uv, matrix, full_range)) => Input::from_nv12(texture, uv, matrix, full_range),
       None => Input::from_srgb(texture),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_split_transfer_copies_each_byte_including_the_uneven_last_range() -> Result<()> {
+    let gpu = Gpu::new()?;
+    let size = (16 << 20) + 256;
+    let src = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+      label: None,
+      size,
+      usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+      mapped_at_creation: true,
+    });
+    let dst = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+      label: None,
+      size,
+      usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+      mapped_at_creation: false,
+    });
+    let data: Vec<_> = (0..size).map(|i| (i % 251) as u8).collect();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build()?;
+    copy_parallel(&pool, &src, &data)?;
+    src.unmap();
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(&src, 0, &dst, 0, size);
+    assert!(
+      gpu
+        .download(encoder, &dst)
+        .read(|bytes| Ok(bytes == data))?
+    );
+    Ok(())
   }
 }
