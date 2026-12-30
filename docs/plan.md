@@ -428,6 +428,77 @@ display refreshes or predict speed on a different network. The longer
 tail for SFTP and the skipped slots on both slower services remain
 visible in the trace.
 
+### Windows acceptance of the storage layer
+
+The release workspace passed 613 regular tests. The D3D11 renderer
+passed five additional tests and the installer passed two. The hidden
+viewer passed 194 distinct regular workflows. A separate pass exercised
+the optional authenticated fixtures, scrubbing, camera turns, the
+isolated 4K upload, positioned reads and sustained playback. The
+storage crate also passed its 15 regular tests on Linux plus three
+authenticated checks. All exercise generated fixtures.
+
+A generated cut moved from each of signed SMB, SFTP and WebDAV to a
+separate S3-compatible endpoint, and from S3 to WebDAV. Each move refused a
+changed still before accepting matching originals. Each new endpoint
+served fresh ranges. Graded pixels and local sound measurements matched.
+The existing preview and the working documents stayed intact. After
+the second server went offline, recovery on disk worked. On Windows the
+viewer showed different colors for two identically named images selected
+from different services. A disconnected historical image could be located
+from the left pane without changing the right pane or either clock.
+
+The table records a complete set of consecutive runs on the same build.
+The local control used the ungraded recording. Every network run applied
+the same grade and four filters. Each row adopted all 15 prepared readers
+on time and passed the seek and delayed-cut pixel comparisons.
+
+| Reader | Submitted out of 3,840 | GPUI interval p95 / max, ms | Worker p95, ms | Peak process commitment, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Local, Compio | 3,821 | 18.04 / 148.45 | 13.88 | 817 |
+| Windows SMB, Compio | 3,840 | 18.21 / 58.11 | 16.49 | 816 |
+| Local, default | 3,828 | 18.17 / 243.99 | 13.49 | 817 |
+| Windows SMB, default | 3,840 | 18.04 / 59.28 | 15.33 | 816 |
+| Signed SMB | 3,822 | 18.53 / 340.53 | 15.93 | 840 |
+| SFTP | 3,252 | 34.87 / 108.33 | 33.87 | 788 |
+
+The worker column covers the pictures actually submitted. One signed SMB
+render missed its slot after 432 ms on the worker, including 418 ms of
+[wait and readback after submission](agent.md#measure-native-playback).
+A local render took 358 ms, with 350 ms in the same stage. These times
+include GPU completion, buffer handling and thread scheduling. The
+trace cannot resolve their separate contributions. The viewer had five
+pictures buffered at the start of both gaps. Its next tick was 330 ms
+late for SMB and 234 ms late for local playback. Adding more read-ahead
+cannot make the UI paint while it is waiting to run. The two Compio
+measurements give no clear reason to change the Windows default.
+
+A second set toggled early lookups on that build. For delayed WebDAV,
+submissions increased from 2,648 to 3,331 and late cuts fell from six to
+two. Metadata requests rose from 2,798 to 3,504. Range reads changed
+from 1,789 to 1,757. SFTP rose from 2,917 to 3,074 submissions with
+one late cut in the second run. Signed SMB submitted 3,839 and 3,825
+pictures respectively, with just two early lookups on painted frames.
+A 295 ms gap in the latter run again coincided with a late UI tick
+and five buffered pictures. These runs support overlapping slow name
+checks. They show no consistent gain for a fast server.
+
+A final local and signed SMB pair used a separate Windows thread
+waiting ten milliseconds between samples. Its longest intervals
+were 35.7 ms and 19.9 ms. The viewer submitted 3,838 and 3,840
+pictures with no late cuts. The longer stalls did not recur during
+this check, so their cause remains unresolved. No system power
+setting was changed. These tests did not use a separate NAS or a
+public cloud account.
+
+The isolated production launch stayed hidden and inactive. The supervised
+Windows update then replaced the running V2 session. A separate process
+verified the viewer and agent against both the release binaries and
+installed manifest, the Start menu target and the single visible viewer.
+The private endpoint returned the new build. The working token, project
+and working identities, selected source, sequence, comparison, clocks,
+view mode, zoom and timeline origin matched the previous session.
+
 ### First working cut
 
 The first workflow runs from an agent edit to a saved working file, a playing native preview and an encoded movie. Use [First Light](../README.md#try-a-cut) as the repeatable fixture. Its three shots include a selection of a compressed recording and two views of the same six-layer space. The score crosses both cuts. The room example above remains a headless test of shared space and independent cameras.
