@@ -48,6 +48,9 @@ pub enum Change {
 }
 
 struct Job {
+  // Only the panel owns this token. Dropping a pending check lets the
+  // worker leave at the next member or verification range.
+  _owner: Arc<()>,
   label: &'static str,
   result: Receiver<Result<Change>>,
 }
@@ -165,20 +168,26 @@ impl Panel {
   fn start(
     &mut self,
     label: &'static str,
-    work: impl FnOnce() -> Result<Change> + Send + 'static,
+    work: impl FnOnce(&dyn Fn() -> bool) -> Result<Change> + Send + 'static,
   ) -> Result<()> {
     ensure!(
       self.progress().is_none(),
       "Finish the current folder operation first"
     );
     let (send, result) = mpsc::sync_channel(1);
+    let owner = Arc::new(());
+    let panel = Arc::downgrade(&owner);
     thread::Builder::new()
       .name("review-locations".into())
       .spawn(move || {
-        let _ = send.send(work());
+        let _ = send.send(work(&|| panel.strong_count() != 0));
       })?;
     self.reset();
-    self.job = Some(Job { label, result });
+    self.job = Some(Job {
+      label,
+      result,
+      _owner: owner,
+    });
     Ok(())
   }
 
@@ -256,7 +265,7 @@ impl Panel {
       None
     };
     self.open = true;
-    self.start("Checking originals…", move || {
+    self.start("Checking originals…", move |current| {
       let (directory, files) = select(reconnect)?;
       if !reconnect {
         let primary = session
@@ -273,7 +282,8 @@ impl Panel {
         }
       }
       let id = folder.unwrap_or_else(Folders::new_id);
-      let check = session.check_folder_with(token, &id, &directory, reference.as_deref())?;
+      let check =
+        session.check_folder_while(token, &id, &directory, reference.as_deref(), current)?;
       ensure!(
         check.generation == known.generation,
         "Folders changed. Choose the folder again."
@@ -294,7 +304,7 @@ impl Panel {
       self.matches_proposal(&p) && p.check.eligible(allow_missing),
       "Choose a folder with matching originals"
     );
-    self.start("Connecting folder…", move || {
+    self.start("Connecting folder…", move |_| {
       let prior = p.check.generation;
       let locations = session.connect_folder_with(
         p.check.token,
@@ -332,7 +342,7 @@ impl Panel {
   pub fn disconnect(&mut self, session: Session, token: Uuid) -> Result<()> {
     let id = self.forget.take().context("Choose a folder first")?;
     let prior = self.locations.generation;
-    self.start("Disconnecting folder…", move || {
+    self.start("Disconnecting folder…", move |_| {
       let locations = session.disconnect_folder(token, &id, prior)?;
       Ok(Change::Saved {
         prior,

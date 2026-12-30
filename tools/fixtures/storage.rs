@@ -53,6 +53,11 @@ impl Stats {
     *self.batch.lock().unwrap() = requests;
   }
 
+  pub fn release(&self) {
+    *self.batch.lock().unwrap() = 0;
+    self.ready.notify_all();
+  }
+
   fn arrive(&self) -> io::Result<()> {
     let mut left = self.batch.lock().unwrap();
     if *left != 0 {

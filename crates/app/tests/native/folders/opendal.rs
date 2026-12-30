@@ -16,7 +16,7 @@ fn connect_and_reopen_a_service_folder_without_exposing_its_address() -> Result<
   let server = storage::Server::start()?;
   server.put("雪 A/scene.png", sample()?);
   for uri in [server.dav(), server.s3()] {
-    workflow(&uri)?;
+    workflow(&uri, Some(server.stats()))?;
   }
   Ok(())
 }
@@ -33,10 +33,10 @@ fn enter_and_reopen_an_authenticated_service_folder() -> Result<()> {
   let uri = format!("{}/{segment}", address.as_str());
   fs::create_dir(folder.path().join("雪 A"))?;
   fs::write(folder.path().join("雪 A/scene.png"), sample()?)?;
-  workflow(&uri)
+  workflow(&uri, None)
 }
 
-fn workflow(uri: &str) -> Result<()> {
+fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
   let temp = tempfile::tempdir()?;
   let dir = fixture_path(&temp)?;
   let out = capture_directory("service-folder")?;
@@ -109,7 +109,24 @@ fn workflow(uri: &str) -> Result<()> {
     ensure!(!bytes.windows(9).any(|s| s == b"127.0.0.1"));
   }
   let previous = app.click_control("folder-panel")?;
-  app.click_control(&format!("smb-reconnect-{}", id.as_str().unwrap()))?;
+  let reconnect = format!("smb-reconnect-{}", id.as_str().unwrap());
+  if let Some(stats) = stats {
+    use std::sync::atomic::Ordering::SeqCst;
+    app.click_control(&reconnect)?;
+    // Keep the only member pending until Escape has dismissed the check.
+    stats.gather(2);
+    key("enter")?;
+    app.wait(|v| v["folder_panel"]["progress"].is_string() && stats.active.load(SeqCst) == 1)?;
+    key("escape")?;
+    let cancelled = app.wait(|v| v["folder_panel"]["progress"].is_null())?;
+    stats.release();
+    ensure!(cancelled["folder_panel"]["check"].is_null());
+    ensure!(cancelled["folder_panel"]["generation"] == previous["folder_panel"]["generation"]);
+    ensure!(cancelled["token"] == edit["token"] && documents(&project)? == saved);
+    let done = app.wait(|_| stats.active.load(SeqCst) == 0)?;
+    ensure!(done["folder_panel"]["check"].is_null());
+  }
+  app.click_control(&reconnect)?;
   // The last verified address is already selected. Retry without typing.
   key("enter")?;
   let retry = app.wait(|v| v["folder_panel"]["check"]["verified"] == 1)?;
