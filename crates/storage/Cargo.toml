@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 bytes = "1"
 futures-util = "0.3"
+http = "1"
 opendal = { version = "0.60", default-features = false, features = [
   "executors-tokio", "http-transport-reqwest-native-tls", "reqsign-rustcrypto",
   "services-webdav", "services-s3", "services-sftp",

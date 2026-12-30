@@ -5,6 +5,7 @@ mod address;
 mod credentials;
 mod dal;
 mod file;
+mod http;
 mod native;
 mod runtime;
 mod smb;
@@ -168,6 +169,15 @@ impl FileSystem {
 
   pub fn is_remote(&self) -> bool {
     matches!(&*self.0, Root::Remote(_))
+  }
+
+  /// Mapping a service again may select a different account or session
+  /// even when its URI is unchanged. Never reuse such a decoder cursor.
+  pub fn same_mapping(&self, other: &Self) -> bool {
+    match (&*self.0, &*other.0) {
+      (Root::Native(a), Root::Native(b)) => a == b,
+      _ => Arc::ptr_eq(&self.0, &other.0),
+    }
   }
 
   pub async fn check(&self) -> io::Result<()> {

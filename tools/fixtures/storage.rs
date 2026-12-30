@@ -37,6 +37,8 @@ pub struct Stats {
   pub active: AtomicUsize,
   pub peak: AtomicUsize,
   pub ignore_range: AtomicBool,
+  pub wrong_offset: AtomicBool,
+  pub stale_tag: AtomicBool,
   pub offline: AtomicBool,
   pub malformed: AtomicBool,
 }
@@ -319,6 +321,14 @@ impl State {
       thread::sleep(Duration::from_millis(delay as u64));
       self.stats.active.fetch_sub(1, SeqCst);
     }
+    if self.stats.stale_tag.load(SeqCst) {
+      fields = fields.replace(&file.tag, "\"another-revision\"");
+    }
+    let start = if self.stats.wrong_offset.load(SeqCst) {
+      0
+    } else {
+      start
+    };
     fields += &format!(
       "Content-Range: bytes {start}-{}/{}\r\n",
       end - 1,

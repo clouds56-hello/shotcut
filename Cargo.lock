@@ -6222,6 +6222,7 @@ dependencies = [
  "compio",
  "compio-driver",
  "futures-util",
+ "http",
  "opendal",
  "opendal-http-transport-reqwest",
  "percent-encoding",

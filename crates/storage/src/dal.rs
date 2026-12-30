@@ -116,9 +116,12 @@ impl Connection {
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|_| io::Error::other("Cannot start remote transport"))?;
-      let ctx = operator
-        .context()
-        .with_http_transport(HttpTransporter::new(ReqwestTransport::new(client)));
+      let ctx =
+        operator
+          .context()
+          .with_http_transport(HttpTransporter::new(crate::http::ReadOnly(
+            ReqwestTransport::new(client),
+          )));
       operator.with_context(ctx)
     };
     Ok(Self { operator, service })

@@ -210,6 +210,10 @@ impl Address {
   pub fn as_str(&self) -> &str {
     &self.canonical
   }
+  /// Show the account scope only while reviewing a local connection.
+  pub fn credential_target(&self) -> String {
+    format!("Clip Review V2/{}", self.origin)
+  }
   pub fn is_loopback(&self) -> bool {
     self.loopback
   }

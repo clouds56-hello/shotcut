@@ -65,8 +65,11 @@ fn sync_bridge_buffers_small_reads_and_refuses_wrong_ranges_and_escapes() -> io:
   let stats = server.stats();
   assert_eq!(stats.ranges.load(SeqCst), 1);
   assert_eq!(stats.largest.load(SeqCst), 65536);
-  stats.ignore_range.store(true, SeqCst);
-  assert!(input.read_into_at(99, &mut [0; 8]).is_err());
+  for fault in [&stats.ignore_range, &stats.wrong_offset, &stats.stale_tag] {
+    fault.store(true, SeqCst);
+    assert!(input.read_into_at(99, &mut [0; 8]).is_err());
+    fault.store(false, SeqCst);
+  }
   stats.malformed.store(true, SeqCst);
   assert!(drive.list_blocking("").is_err());
   stats.offline.store(true, SeqCst);

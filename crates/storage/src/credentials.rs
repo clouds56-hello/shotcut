@@ -26,7 +26,7 @@ pub(crate) fn login(address: &Address) -> io::Result<Login> {
   }
   #[cfg(windows)]
   if login.is_none() {
-    login = stored(key)?;
+    login = stored(&address.credential_target())?;
   }
   let login = login.unwrap_or_default();
   if login.username.is_empty() != login.password.is_empty()
@@ -44,12 +44,9 @@ pub(crate) fn login(address: &Address) -> io::Result<Login> {
 }
 
 #[cfg(windows)]
-fn stored(origin: &str) -> io::Result<Option<Login>> {
+fn stored(target: &str) -> io::Result<Option<Login>> {
   use windows_sys::Win32::Security::Credentials::*;
-  let target: Vec<_> = format!("Clip Review V2/{origin}")
-    .encode_utf16()
-    .chain([0])
-    .collect();
+  let target: Vec<_> = target.encode_utf16().chain([0]).collect();
   let mut record = std::ptr::null_mut();
   // SAFETY: target has a trailing zero and record is a writable result slot.
   if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut record) } == 0 {
