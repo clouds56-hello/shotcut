@@ -10,6 +10,13 @@ use std::{fs, path::Path};
 #[path = "folders/smb.rs"]
 mod smb;
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a disposable loopback SMB or SFTP folder"]
+fn authenticated_service_edit_and_reconnect() -> Result<()> {
+  smb::authenticated()
+}
+
 fn run(session: &Session, op: Value) -> Result<Value> {
   let response = session.respond(&serde_json::to_vec(&op)?);
   ensure!(response.ok, "{op} failed: {:?}", response.error);

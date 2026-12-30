@@ -307,7 +307,7 @@ impl Session {
       self
         .source_folder
         .as_deref()
-        .context("use --source-folder on a direct call to choose a local directory")?,
+        .context("use --source-folder on a direct call to choose a folder")?,
     )
   }
 }

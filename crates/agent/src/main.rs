@@ -21,7 +21,7 @@ struct Args {
   /// Trusted local settings directory. Defaults to this user's private app settings.
   #[arg(long)]
   locations: Option<PathBuf>,
-  /// Direct calls only. On Windows use a local folder, mapped drive, UNC path or smb://host/share/folder.
+  /// Direct calls only. A folder, Windows UNC or smb:// path, or a credential-free smb-rs://, webdavs://, s3://, s3+https:// or sftp:// address.
   #[arg(long)]
   source_folder: Option<PathBuf>,
   /// New PNG or MP4 file. Only accepted in a direct call.

@@ -1,5 +1,5 @@
-//! Only run on an explicitly selected local fixture drive whose loopback
-//! share is already enabled. All writes use a fresh local temp directory.
+//! The same portable edit must survive a move across transports. All
+//! services are loopback only and expose just the generated fixtures.
 use super::*;
 use review_core::{Edit, Effect, Grade, Lookup, TableSpace, Time};
 use std::{path::PathBuf, process::Command};
@@ -8,6 +8,24 @@ use uuid::Uuid;
 #[path = "../../../../tools/fixtures/smb.rs"]
 mod fixture;
 use fixture::loopback;
+#[path = "../../../../tools/fixtures/storage.rs"]
+mod storage;
+
+#[test]
+fn opendal_webdav_and_s3_decode_in_place_and_move_to_a_local_folder() -> Result<()> {
+  for s3 in [false, true] {
+    let server = storage::Server::start()?;
+    let uri = if s3 { server.s3() } else { server.dav() };
+    let temp = tempfile::tempdir()?;
+    workflow(temp.path(), temp.path(), Some(uri.into()), Some(&server))?;
+    let stats = server.stats();
+    use std::sync::atomic::Ordering::SeqCst;
+    assert_eq!(stats.unexpected.load(SeqCst), 0);
+    assert!(stats.conditional.load(SeqCst) > 10);
+    assert!(stats.largest.load(SeqCst) <= 1024 * 1024);
+  }
+  Ok(())
+}
 
 #[test]
 #[ignore = "requires an existing loopback SMB share on the local fixture drive"]
@@ -16,11 +34,34 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
   let base = PathBuf::from(parent).canonicalize()?;
   loopback(&base, false)?;
   let temp = tempfile::tempdir_in(base)?;
-  let home = temp.path();
-  let original = home.join("Camera A");
+  workflow(temp.path(), temp.path(), None, None)
+}
+
+pub(super) fn authenticated() -> Result<()> {
+  let address = review_media::RemoteAddress::parse(&std::env::var("CLIP_REVIEW_TEST_SHARE")?)?;
+  ensure!(address.is_loopback(), "use an isolated loopback fixture");
+  let source = tempfile::Builder::new().prefix("generated-").tempdir_in(
+    std::env::var_os("CLIP_REVIEW_TEST_SOURCE").expect("set CLIP_REVIEW_TEST_SOURCE"),
+  )?;
+  let segment = source.path().file_name().unwrap().to_str().unwrap();
+  let uri = format!("{}/{segment}/Camera%20A", address.as_str());
+  let temp = tempfile::tempdir()?;
+  workflow(temp.path(), source.path(), Some(uri.into()), None)
+}
+
+fn workflow(
+  home: &Path,
+  card: &Path,
+  provider: Option<PathBuf>,
+  server: Option<&storage::Server>,
+) -> Result<()> {
+  let portable = provider.is_some();
+  let original = card.join("Camera A");
   let nested = original.join("雪 景");
   fs::create_dir_all(&nested)?;
   put(&nested.join("plate.png"), 192)?;
+  put(&nested.join("frame_01.png"), 32)?;
+  put(&nested.join("frame_02.png"), 224)?;
   fs::write(
     nested.join("cool.cube"),
     "LUT_3D_SIZE 2\n0 0 0\n0.8 0 0\n0 1 0\n0.8 1 0\n0 0 1\n0.8 0 1\n0 1 1\n0.8 1 1\n",
@@ -34,6 +75,12 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
       "lavfi",
       "-i",
       "testsrc2=size=320x180:rate=10:duration=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=410:sample_rate=48000:duration=1",
+      "-c:a",
+      "aac",
       "-c:v",
       "libx264",
       "-pix_fmt",
@@ -42,7 +89,13 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
     ])
     .status()?;
   ensure!(status.success(), "Could not generate the clip");
-  let paths = ["雪 景/cool.cube", "雪 景/plate.png", "雪 景/take.mp4"];
+  let paths = [
+    "雪 景/cool.cube",
+    "雪 景/frame_01.png",
+    "雪 景/frame_02.png",
+    "雪 景/plate.png",
+    "雪 景/take.mp4",
+  ];
   let originals = || -> Result<_> {
     paths
       .map(|name| fs::read(original.join(name)))
@@ -51,6 +104,11 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
       .map_err(Into::into)
   };
   let before = originals()?;
+  if let Some(server) = server {
+    for (name, data) in paths.iter().zip(&before) {
+      server.put(name, data.clone());
+    }
+  }
   let root = home.join("project");
   fs::create_dir(&root)?;
   let mut s = Session {
@@ -58,7 +116,10 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
     working: Some(root.join("edit.changes")),
     locations: Some(home.join("settings")),
     media_root: Some(root.clone()),
-    source_folder: Some(loopback(&original, true)?),
+    source_folder: Some(match provider {
+      Some(uri) => uri,
+      None => loopback(&original, true)?,
+    }),
     ..Session::default()
   };
   let branch = run(&s, json!({"op":"init"}))?;
@@ -71,6 +132,12 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
       "op":"connect_folder","token":token,"folder":"rushes","generation":generation
     })
   };
+  let check = run(
+    &s,
+    json!({"op":"check_folder","folder":"rushes","token":token["token"]}),
+  )?;
+  assert_eq!(check["generation"], json!(Uuid::nil()));
+  assert!(!check.to_string().contains("127.0.0.1"));
   let live = run(&s, connect(&token["token"], &json!(Uuid::nil())))?;
   assert_eq!(
     run(&s, json!({"op":"folders"}))?["folders"][0]["network"],
@@ -81,6 +148,9 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
   for path in [
     "../demo.review",
     "smb://outside/card/take.mp4",
+    "smb-rs://outside/card/take.mp4",
+    "s3://outside/card/take.mp4",
+    "webdavs://outside/card/take.mp4",
     r"\\outside\card\take.mp4",
     "other.mp4:stream",
   ] {
@@ -89,11 +159,15 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
       json!({"op":"import","token":token["token"],"items":[{"id":"bad","name":"Escape","path":path,"folder":"rushes"}]}),
     )?;
   }
-  let items = ["cool", "plate", "take"]
+  let mut items = ["cool", "plate", "take"]
     .into_iter()
-    .zip(paths)
+    .zip([paths[0], paths[3], paths[4]])
     .map(|(id, path)| json!({"id":id,"name":id,"path":path,"folder":"rushes"}))
     .collect::<Vec<_>>();
+  items.push(
+    json!({"id":"frames","name":"Plates","path":paths[1],"folder":"rushes",
+    "frames":{"count":2,"frame_duration":Time::millis(100)}}),
+  );
   let added = run(
     &s,
     json!({"op":"import","token":token["token"],"full":true,
@@ -121,8 +195,11 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
     json!({"op":"apply","token":added["token"],"edits":[
       {"op":"create","id":"moving","name":"Moving","object":{"kind":"shot","size":size,"duration":Time::millis(500),"source":"take"}},
       {"op":"create","id":"still","name":"Still","object":{"kind":"shot","size":size,"duration":Time::millis(300),"source":"plate"}},
+      {"op":"create","id":"render","name":"Render","object":{"kind":"shot","size":size,"duration":Time::millis(200),"source":"frames"}},
       {"op":"create","id":"film","name":"Cut","object":{"kind":"sequence","size":size,"frame_duration":Time::millis(100),
-        "shots":[{"id":"one","shot":"moving"},{"id":"two","shot":"still"}]}},look
+        "shots":[{"id":"one","shot":"moving"},{"id":"two","shot":"still"},{"id":"three","shot":"render"}],
+        "audio":[{"id":"sound","source":"take","offset":Time::millis(100),
+                  "span":{"start":Time::ZERO,"duration":Time::millis(800)}}]}},look
     ]}),
   )?;
   let saved = run(
@@ -137,7 +214,14 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
   };
   let frozen = docs()?;
   for data in &frozen {
-    for private in ["localhost", "Camera A", "smb://"] {
+    for private in [
+      "localhost",
+      "Camera A",
+      "smb://",
+      "127.0.0.1",
+      "webdav://",
+      "s3+http://",
+    ] {
       assert!(
         !data
           .windows(private.len())
@@ -148,12 +232,17 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
   let from = json!({"kind":"revision","revision":saved["base"]});
   let frame = json!({"op":"render_frame","from":from,"sequence":"film","at":Time::millis(300)});
   s.source_folder = None;
+  let levels = json!({"op":"measure_audio","from":from,"sequence":"film"});
+  let measured = run(&s, levels.clone())?;
+  assert!(measured["report"]["output"]["peak"][0].as_f64().unwrap() > 0.01);
+  assert_eq!(measured["report"]["output"]["samples"], 48000);
+  assert_eq!(run(&s, json!({"op":"proxies"}))?["bytes"], 0);
   s.output = Some(home.join("before.png"));
   run(&s, frame.clone())?;
   s.output = Some(home.join("cut.mp4"));
   let export = json!({"op":"export","from":from,"sequence":"film","hardware":false,"record":false});
   let movie = run(&s, export.clone())?;
-  assert_eq!(movie["output"]["frames"], 8);
+  assert_eq!(movie["output"]["frames"], 10);
   assert!(before == originals()?);
   // Import, rendering and delivery are all in place. A user can opt in
   // to just the five frames of this shot and later recover their space.
@@ -188,36 +277,61 @@ fn footage_stills_and_a_shared_look_survive_loss_and_verified_reconnect() -> Res
   let retry = home.join("retry");
   fs::create_dir(&retry)?;
   s.output = Some(retry.join("cut.mp4"));
-  let video = original.join(paths[2]);
-  let parked = home.join("parked.mp4");
+  let video = original.join(paths[4]);
+  let parked = card.join("parked.mp4");
   fs::rename(&video, &parked)?;
+  if let Some(server) = server {
+    server.remove(paths[4]);
+  }
   let denied = s.respond(&serde_json::to_vec(&export)?);
   assert!(!denied.ok);
   let error = denied.error.unwrap();
   assert_eq!(error["code"], "media_error");
   assert!(!error.to_string().contains("localhost"));
+  assert!(!error.to_string().contains("127.0.0.1"));
   assert!(fs::read_dir(&retry)?.next().is_none());
   assert_eq!(stored()?, bytes);
   assert!(frozen == docs()?);
   fs::rename(parked, video)?;
-  assert_eq!(run(&s, export)?["output"]["frames"], 8);
+  if let Some(server) = server {
+    server.put(paths[4], before[4].clone());
+  }
+  assert_eq!(run(&s, export)?["output"]["frames"], 10);
   assert!(retry.join("cut.mp4").is_file());
   let relocated = home.join("Camera B");
-  fs::rename(&original, &relocated)?;
+  if home == card {
+    fs::rename(&original, &relocated)?;
+  } else {
+    fs::rename(&original, card.join("away"))?;
+    fs::create_dir_all(relocated.join("雪 景"))?;
+    for (path, data) in paths.iter().zip(&before) {
+      fs::write(relocated.join(path), data)?;
+    }
+  }
+  if let Some(server) = server {
+    for name in paths {
+      server.remove(name);
+    }
+  }
   let report = run(&s, json!({"op":"media_report","folder":"rushes"}))?;
   assert_eq!(report["report"]["sources"]["take"]["state"], "missing");
   s.output = Some(home.join("after.png"));
   rejected(&s, frame.clone())?;
   assert!(!home.join("after.png").exists());
   assert_eq!(stored()?, bytes);
-  s.source_folder = Some(loopback(&relocated, false)?);
+  s.source_folder = Some(if portable {
+    relocated.clone()
+  } else {
+    loopback(&relocated, false)?
+  });
   let reconnect = connect(&saved["token"], &live["generation"]);
-  put(&relocated.join(paths[1]), 5)?;
+  put(&relocated.join(paths[3]), 5)?;
   rejected(&s, reconnect.clone())?;
-  fs::write(relocated.join(paths[1]), &before[1])?;
+  fs::write(relocated.join(paths[3]), &before[3])?;
   run(&s, reconnect)?;
   s.source_folder = None;
   assert_eq!(run(&s, scan)?, json!(paths));
+  assert!(run(&s, levels)? == measured);
   let again = run(&s, prepare)?;
   assert_eq!(&again["local"], local);
   assert_eq!(again["plan"]["tasks"][0]["reuse"], true);
