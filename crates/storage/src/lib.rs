@@ -140,6 +140,16 @@ impl Remote {
       .await
   }
 
+  async fn current(&self, name: &str, expected: Stamp) -> io::Result<Stamp> {
+    let key = self.address.key(name)?;
+    self
+      .run(false, async |session| match session {
+        Session::Dal(dal) => dal.open(&key).await.map(|(_, stamp)| stamp),
+        Session::Smb(smb) => smb.current(&key, expected).await,
+      })
+      .await
+  }
+
   async fn open(&self, name: &str) -> io::Result<OpenFile> {
     let key = self.address.key(name)?;
     self
@@ -257,14 +267,24 @@ impl FileSystem {
   /// A decoder with a previously validated cursor can overlap the
   /// current remote lookup with decoding. The sample must be discarded
   /// unless the lookup succeeds and still identifies that cursor.
-  pub fn start_remote_stat(&self, path: &str) -> io::Result<Option<(Member, PendingStat)>> {
+  pub fn start_remote_stat(
+    &self,
+    path: &str,
+    expected: Stamp,
+  ) -> io::Result<Option<(Member, PendingStat)>> {
     if !self.is_remote() {
       return Ok(None);
     }
     member_name(path)?;
     let member = Member(Location::Remote(self.clone(), path.to_owned()));
-    let checking = member.clone();
-    let job = runtime::start(async move { checking.stat().await })?;
+    let fs = self.clone();
+    let name = path.to_owned();
+    let job = runtime::start(async move {
+      let Root::Remote(remote) = &*fs.0 else {
+        unreachable!()
+      };
+      remote.current(&name, expected).await
+    })?;
     Ok(Some((member, PendingStat(job))))
   }
 

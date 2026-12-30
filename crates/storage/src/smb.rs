@@ -6,11 +6,26 @@ use smb::{
   Client, ClientConfig, Credentials, DirectoryOpenOptions, FileOpenOptions, Share, SharePath,
   ShareTarget,
 };
-use std::{io, sync::Arc};
+use std::{
+  collections::VecDeque,
+  io,
+  sync::{Arc, Mutex},
+};
+
+// Retain only directory handles, never listings. Each frame starts at
+// the share root and enumerates every name again. Borrow a child handle
+// exclusively after its parent has confirmed the same object.
+const MAX_PARENTS: usize = 8;
+struct Parent {
+  key: String,
+  stamp: Stamp,
+  dir: smb::Directory,
+}
 
 pub(super) struct Connection {
   client: Client,
   share: Share,
+  parents: Mutex<VecDeque<Parent>>,
 }
 
 fn error(err: smb::Error) -> io::Error {
@@ -49,7 +64,11 @@ impl Connection {
       .connect_share(&target, Credentials::ntlm(login.username, login.password))
       .await
       .map_err(error)?;
-    Ok(Self { client, share })
+    Ok(Self {
+      client,
+      share,
+      parents: Default::default(),
+    })
   }
 
   async fn directory(&self, key: &str) -> io::Result<smb::Directory> {
@@ -69,10 +88,21 @@ impl Connection {
 
   // Check the directory entries too. Metadata queried after a server follows
   // a junction can describe its target rather than the reparse point.
-  async fn validate(&self, key: &str) -> io::Result<()> {
+  async fn validate(&self, key: &str, warm: bool) -> io::Result<Option<Stamp>> {
     let mut parent = String::new();
+    let mut known = None;
     for name in key.split('/').filter(|s| !s.is_empty()) {
-      let dir = self.directory(&parent).await?;
+      let idle = known.and_then(|stamp| {
+        let mut slots = self.parents.lock().ok()?;
+        let i = slots
+          .iter()
+          .position(|p| p.key == parent && p.stamp == stamp)?;
+        slots.remove(i).map(|p| p.dir)
+      });
+      let dir = match idle {
+        Some(dir) => dir,
+        None => self.directory(&parent).await?,
+      };
       // Samba can return NO_SUCH_FILE for an empty filtered query.
       // Iterate unfiltered entries to leave the session usable after a miss.
       let mut found = None;
@@ -85,22 +115,53 @@ impl Connection {
           }
         }
       }
-      // A validated component is no longer needed. The directory's
-      // reserved cleanup slot sends CLOSE while we check the next one.
-      drop(dir);
-      if found.ok_or_else(missing)?.is_reparse_point() {
+      let child = found.ok_or_else(missing)?;
+      if child.is_reparse_point() {
         return Err(denied("SMB member is linked or has changed"));
       }
+      let opened = dir.opened_metadata();
+      if let Some(stamp) = known
+        && metadata(&opened)? == stamp
+        && let Ok(mut slots) = self.parents.lock()
+      {
+        slots.retain(|slot| slot.key != parent);
+        if slots.len() == MAX_PARENTS {
+          slots.pop_front();
+        }
+        slots.push_back(Parent {
+          key: parent.clone(),
+          stamp,
+          dir,
+        });
+      }
+      known = if warm && child.file_id().is_some() && opened.volume_id().is_some() {
+        Some(Stamp::remote(
+          child.len(),
+          (
+            opened.volume_id(),
+            child.file_id(),
+            child.created(),
+            child.written(),
+            child.changed(),
+          ),
+        ))
+      } else {
+        None
+      };
       if !parent.is_empty() {
         parent.push('/');
       }
       parent.push_str(name);
+      let expect_directory = parent != key;
+      if warm && child.is_directory() != expect_directory {
+        return Err(invalid("SMB member type changed"));
+      }
     }
-    Ok(())
+    Ok(known)
   }
 
   pub async fn list(&self, key: &str, probe: bool) -> io::Result<Vec<Entry>> {
-    self.validate(key).await?;
+    self.validate(key, false).await?;
     let dir = self.directory(key).await?;
     let mut results = Vec::new();
     if !probe {
@@ -121,8 +182,21 @@ impl Connection {
     Ok(results)
   }
 
+  pub async fn current(self: &Arc<Self>, key: &str, expected: Stamp) -> io::Result<Stamp> {
+    // A complete listing can confirm an already open file. On a change,
+    // or without reliable IDs, obtain a new authoritative handle.
+    if self.validate(key, true).await? == Some(expected) {
+      return Ok(expected);
+    }
+    self.open_validated(key).await.map(|(_, stamp)| stamp)
+  }
+
   pub async fn open(self: &Arc<Self>, key: &str) -> io::Result<(File, Stamp)> {
-    self.validate(key).await?;
+    self.validate(key, false).await?;
+    self.open_validated(key).await
+  }
+
+  async fn open_validated(self: &Arc<Self>, key: &str) -> io::Result<(File, Stamp)> {
     let file = self
       .share
       .open_file(

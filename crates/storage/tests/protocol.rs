@@ -9,6 +9,7 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
   let addr =
     Address::parse(&std::env::var("CLIP_REVIEW_TEST_SHARE").expect("Set a loopback fixture"))?;
   assert!(addr.is_loopback() && matches!(addr.service(), Service::Smb | Service::Sftp));
+  let smb = addr.service() == Service::Smb;
   let source = tempfile::Builder::new().prefix("generated-").tempdir_in(
     std::env::var_os("CLIP_REVIEW_TEST_SOURCE").expect("Set the local side of the fixture"),
   )?;
@@ -68,7 +69,7 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     Ok(())
   })?;
   assert_eq!(member.stat_blocking()?, stamp);
-  let (path, pending) = drive.start_remote_stat("雪 A/read.bin")?.unwrap();
+  let (resolved, pending) = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
   let mut visited = 0;
   file.visit_ranges_blocking((0..16).map(|n| (n * 131072, 131072)), |at, bytes| {
     assert!(bytes == &data[at as usize..at as usize + bytes.len()]);
@@ -76,8 +77,44 @@ fn seek_concurrently_over_an_authenticated_folder() -> io::Result<()> {
     Ok(())
   })?;
   assert_eq!(visited, 16);
-  assert!(path == member && pending.finish()? == stamp);
+  assert!(resolved == member && pending.finish()? == stamp);
   file.check_blocking()?;
+  if smb {
+    let refresh = |known| {
+      let (_, pending) = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
+      let now = pending.finish()?;
+      assert_eq!(now, member.stat_blocking()?);
+      assert_eq!(now == stamp, known);
+      Ok::<_, io::Error>(now)
+    };
+    for _ in 0..3 {
+      refresh(true)?;
+    }
+    let current = path.join("雪 A");
+    let saved = path.join("away");
+    std::fs::rename(&current, &saved)?;
+    let absent = || -> io::Result<()> {
+      let (_, pending) = drive.start_remote_stat("雪 A/read.bin", stamp)?.unwrap();
+      assert!(pending.finish().is_err());
+      Ok(())
+    };
+    absent()?;
+    #[cfg(unix)]
+    {
+      std::os::unix::fs::symlink("away", &current)?;
+      absent()?;
+      std::fs::remove_file(&current)?;
+    }
+    std::fs::create_dir(&current)?;
+    std::fs::write(current.join("read.bin"), &data)?;
+    let replacement = refresh(false)?;
+    std::fs::rename(current.join("read.bin"), current.join("first.bin"))?;
+    std::fs::write(current.join("read.bin"), &data)?;
+    assert_ne!(refresh(false)?, replacement);
+    std::fs::rename(&current, path.join("second"))?;
+    std::fs::rename(&saved, &current)?;
+    refresh(true)?;
+  }
   Ok(())
 }
 

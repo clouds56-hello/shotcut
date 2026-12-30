@@ -335,7 +335,7 @@ impl Sources {
           .find(|v| &v.media == media)
           .map(|v| v.stamp);
         let result = if let Some(stamp) = warm
-          && let Some((path, pending)) = root.start_remote_stat(&media.path)?
+          && let Some((path, pending)) = root.start_remote_stat(&media.path, stamp)?
         {
           let decoded = self.recorded_input(gpu, sample, &path, stamp, media, &mut stats);
           let current = root.finish_stat(&media.path, pending)?;

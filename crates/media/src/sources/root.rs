@@ -166,8 +166,9 @@ impl MediaRoot {
   pub(super) fn start_remote_stat(
     &self,
     path: &str,
+    expected: Stamp,
   ) -> Result<Option<(Member, review_storage::PendingStat)>> {
-    self.member_result(path, self.directory()?.start_remote_stat(path))
+    self.member_result(path, self.directory()?.start_remote_stat(path, expected))
   }
 
   pub(super) fn finish_stat(
