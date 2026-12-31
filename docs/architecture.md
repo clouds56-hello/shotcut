@@ -107,6 +107,14 @@ a system SSH process. TLS provider selection belongs to the HTTP
 transports. A change to SSH must leave WebDAV, S3 and SMB independent.
 Keep the provider choice visible in the workspace and lockfile.
 
+Base the local SSH package on a published upstream `russh` release
+accepted by OpenDAL. Keep a reviewable source diff and use the upstream
+`russh-util` package. Limit the patch to selecting and adapting RustCrypto
+packet ciphers. Keep negotiation, key exchange, authentication and the
+SFTP service upstream. The editor must build from a checkout without
+applying a patch at build time or contacting a fork's repository.
+Include the local manifest and sources in the Windows build identity.
+
 An address can enter only through a local host action or direct host argument.
 Keep endpoints in private folder settings and credentials in host secret
 storage or process configuration. Never serialize either into a project,

@@ -87,10 +87,5 @@
 //! messages sent through a `server::Handle` are processed when there
 //! is no incoming packet to read.
 
-#[cfg(not(any(feature = "ring", feature = "aws-lc-rs")))]
-compile_error!(
-    "`russh` requires enabling either the `ring` or `aws-lc-rs` feature as a crypto backend."
-);
-
-#[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+// Clip Review uses the RustCrypto packet ciphers on every target.
 include!("lib_inner.rs");

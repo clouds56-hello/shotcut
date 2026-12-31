@@ -15,10 +15,13 @@
 
 // http://cvsweb.openbsd.org/cgi-bin/cvsweb/src/usr.bin/ssh/PROTOCOL.chacha20poly1305?annotate=HEAD
 
-#[cfg(feature = "aws-lc-rs")]
-use aws_lc_rs::aead::chacha20_poly1305_openssh;
-#[cfg(all(not(feature = "aws-lc-rs"), feature = "ring"))]
-use ring::aead::chacha20_poly1305_openssh;
+// Clip Review uses RustCrypto's OpenSSH AEAD and a separate length key.
+use ssh_cipher::{
+    ChaCha20, ChaCha20Poly1305, ChaChaNonce,
+    aead::{AeadInOut, KeyInit},
+    cipher::{KeyIvInit, StreamCipher},
+};
+use zeroize::Zeroizing;
 
 use super::super::Error;
 use crate::mac::MacAlgorithm;
@@ -27,7 +30,7 @@ pub struct SshChacha20Poly1305Cipher {}
 
 impl super::Cipher for SshChacha20Poly1305Cipher {
     fn key_len(&self) -> usize {
-        chacha20_poly1305_openssh::KEY_LEN
+        64
     }
 
     fn make_opening_key(
@@ -37,10 +40,7 @@ impl super::Cipher for SshChacha20Poly1305Cipher {
         _: &[u8],
         _: &dyn MacAlgorithm,
     ) -> Box<dyn super::OpeningKey + Send> {
-        Box::new(OpeningKey(chacha20_poly1305_openssh::OpeningKey::new(
-            #[allow(clippy::unwrap_used)]
-            k.try_into().unwrap(),
-        )))
+        Box::new(Key::new(k))
     }
 
     fn make_sealing_key(
@@ -50,32 +50,52 @@ impl super::Cipher for SshChacha20Poly1305Cipher {
         _: &[u8],
         _: &dyn MacAlgorithm,
     ) -> Box<dyn super::SealingKey + Send> {
-        Box::new(SealingKey(chacha20_poly1305_openssh::SealingKey::new(
-            #[allow(clippy::unwrap_used)]
-            k.try_into().unwrap(),
-        )))
+        Box::new(Key::new(k))
     }
 }
 
-pub struct OpeningKey(chacha20_poly1305_openssh::OpeningKey);
+struct Key {
+    body: ChaCha20Poly1305,
+    length: Zeroizing<[u8; 32]>,
+}
 
-pub struct SealingKey(chacha20_poly1305_openssh::SealingKey);
+impl Key {
+    // The key exchange supplies exactly key_len() bytes. OpenSSH puts
+    // the payload key first and the packet length key second.
+    #[allow(clippy::expect_used)]
+    fn new(key: &[u8]) -> Self {
+        let (body, length) = key.split_at(32);
+        Self {
+            body: ChaCha20Poly1305::new_from_slice(body).expect("32-byte SSH payload key"),
+            length: Zeroizing::new(length.try_into().expect("32-byte SSH length key")),
+        }
+    }
 
-impl super::OpeningKey for OpeningKey {
+    fn nonce(seq: u32) -> ChaChaNonce {
+        u64::from(seq).to_be_bytes().into()
+    }
+
+    fn crypt_length(&self, nonce: &ChaChaNonce, length: &mut [u8]) {
+        ChaCha20::new((&*self.length).into(), nonce).apply_keystream(length);
+    }
+}
+
+impl super::OpeningKey for Key {
     fn decrypt_packet_length(
         &self,
         sequence_number: u32,
         encrypted_packet_length: &[u8],
     ) -> [u8; 4] {
-        self.0.decrypt_packet_length(
-            sequence_number,
-            #[allow(clippy::unwrap_used)]
-            encrypted_packet_length.try_into().unwrap(),
-        )
+        #[allow(clippy::expect_used)]
+        let mut length: [u8; 4] = encrypted_packet_length
+            .try_into()
+            .expect("SSH length probe");
+        self.crypt_length(&Self::nonce(sequence_number), &mut length);
+        length
     }
 
     fn tag_len(&self) -> usize {
-        chacha20_poly1305_openssh::TAG_LEN
+        16
     }
 
     fn open<'a>(
@@ -83,21 +103,26 @@ impl super::OpeningKey for OpeningKey {
         sequence_number: u32,
         ciphertext_and_tag: &'a mut [u8],
     ) -> Result<&'a [u8], Error> {
-        let ciphertext_len = ciphertext_and_tag.len() - self.tag_len();
-        let (ciphertext_in_plaintext_out, tag) = ciphertext_and_tag.split_at_mut(ciphertext_len);
-
-        self.0
-            .open_in_place(
-                sequence_number,
-                ciphertext_in_plaintext_out,
-                #[allow(clippy::unwrap_used)]
-                &tag.try_into().unwrap(),
+        // Authenticate the original encrypted length, not the framing probe.
+        let (packet, tag) = ciphertext_and_tag
+            .split_last_chunk_mut::<16>()
+            .ok_or(Error::DecryptionError)?;
+        let (length, body) = packet
+            .split_at_mut_checked(super::PACKET_LENGTH_LEN)
+            .ok_or(Error::DecryptionError)?;
+        self.body
+            .decrypt_inout_detached(
+                &Self::nonce(sequence_number),
+                length,
+                body.into(),
+                (&*tag).into(),
             )
-            .map_err(|_| Error::DecryptionError)
+            .map_err(|_| Error::DecryptionError)?;
+        Ok(body)
     }
 }
 
-impl super::SealingKey for SealingKey {
+impl super::SealingKey for Key {
     fn padding_length(&self, payload: &[u8]) -> usize {
         let block_size = 8;
         let extra_len = super::PACKET_LENGTH_LEN + super::PADDING_LENGTH_LEN;
@@ -124,7 +149,7 @@ impl super::SealingKey for SealingKey {
     }
 
     fn tag_len(&self) -> usize {
-        chacha20_poly1305_openssh::TAG_LEN
+        16
     }
 
     fn seal(
@@ -133,11 +158,14 @@ impl super::SealingKey for SealingKey {
         plaintext_in_ciphertext_out: &mut [u8],
         tag: &mut [u8],
     ) {
-        self.0.seal_in_place(
-            sequence_number,
-            plaintext_in_ciphertext_out,
-            #[allow(clippy::unwrap_used)]
-            tag.try_into().unwrap(),
-        );
+        let nonce = Self::nonce(sequence_number);
+        let (length, body) = plaintext_in_ciphertext_out.split_at_mut(super::PACKET_LENGTH_LEN);
+        self.crypt_length(&nonce, length);
+        #[allow(clippy::expect_used)]
+        let sealed = self
+            .body
+            .encrypt_inout_detached(&nonce, length, body.into())
+            .expect("bounded SSH packet with a four-byte header");
+        tag.copy_from_slice(&sealed);
     }
 }

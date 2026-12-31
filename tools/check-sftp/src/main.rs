@@ -4,15 +4,18 @@ use serde::Deserialize;
 use std::{
   collections::{HashMap, HashSet},
   fs,
+  io::Read,
   path::{Path, PathBuf},
   process::Command,
 };
 
 const TARGET: &str = "x86_64-pc-windows-msvc";
-const PROVIDERS: [&str; 3] = ["russh", "nordisk-russh", "nordisk-russh-util"];
+const PROVIDERS: [&str; 4] = ["russh", "russh-util", "ssh-cipher", "aes-gcm"];
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 #[derive(Deserialize)]
 struct Graph {
+  workspace_root: PathBuf,
   packages: Vec<Package>,
   resolve: Resolution,
 }
@@ -54,24 +57,55 @@ struct Dependency {
   kind: Option<String>,
 }
 
+fn binary_header(path: &Path) -> Result<bool> {
+  // Read at most a COFF header. An object can be packaged under any name.
+  let mut header = Vec::with_capacity(20);
+  fs::File::open(path)?.take(20).read_to_end(&mut header)?;
+  let signatures: &[&[u8]] = &[
+    b"MZ",
+    b"\x7fELF",
+    b"!<arch>\n",
+    b"!<thin>\n",
+    b"\0asm",
+    b"BC\xc0\xde",
+    b"\xfe\xed\xfa\xce",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+  ];
+  // x86, x64 or ARM64 COFF object with sections and no optional header.
+  let coff = header.len() == 20
+    && matches!(&header[..2], b"\x4c\x01" | b"\x64\x86" | b"\x64\xaa")
+    && u16::from_le_bytes([header[2], header[3]]) > 0
+    && header[16..18] == [0, 0];
+  Ok(coff || signatures.iter().any(|prefix| header.starts_with(prefix)))
+}
+
 fn inspect(root: &Path) -> Result<usize> {
+  ensure!(
+    fs::symlink_metadata(root)?.is_dir(),
+    "Check source directory {}",
+    root.display()
+  );
   let mut files = 0;
   for entry in fs::read_dir(root)? {
     let entry = entry?;
     let path = entry.path();
     let kind = entry.file_type()?;
-    ensure!(!kind.is_symlink(), "Check source link {}", path.display());
     if kind.is_dir() {
       files += inspect(&path)?;
       continue;
     }
+    ensure!(kind.is_file(), "Check source entry {}", path.display());
     let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
     let extension = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     ensure!(
       !matches!(
         extension,
         "o" | "obj" | "a" | "lib" | "exe" | "dll" | "so" | "dylib" | "pyd" | "rlib" | "wasm"
-      ) && !name.contains(".so."),
+      ) && !name.contains(".so.")
+        && !binary_header(&path).with_context(|| format!("Inspect {}", path.display()))?,
       "Check packaged binary {}",
       path.display()
     );
@@ -106,11 +140,23 @@ fn check(graph: Graph) -> Result<(usize, usize)> {
       !name.starts_with("aws-lc-") && !matches!(name, "ring" | "cc" | "cmake" | "nasm-rs"),
       "Unexpected native dependency {name}"
     );
-    if PROVIDERS.contains(&name) {
+    ensure!(
+      !name.starts_with("nordisk-russh"),
+      "Unexpected SSH fork {name}"
+    );
+    if name == "russh" {
       ensure!(
-        name != "russh" || package.source.is_none(),
-        "Expected the workspace SSH provider"
+        package.source.is_none()
+          && package.manifest_path == graph.workspace_root.join("vendor/russh/Cargo.toml"),
+        "Expected the reviewed russh package in vendor/russh"
       );
+    } else {
+      ensure!(
+        package.source.as_deref() == Some(CRATES_IO),
+        "Unexpected package source for {name}"
+      );
+    }
+    if PROVIDERS.contains(&name) {
       ensure!(
         !package
           .targets
@@ -175,12 +221,14 @@ mod tests {
     let names = [
       "opendal-service-sftp",
       "russh",
-      "nordisk-russh",
-      "nordisk-russh-util",
+      "russh-util",
+      "ssh-cipher",
+      "aes-gcm",
       "ring",
     ];
     for (index, name) in names.iter().enumerate() {
-      let dir = root.join(name);
+      let local = *name == "russh";
+      let dir = root.join(if local { "vendor/russh" } else { name });
       fs::create_dir_all(&dir)?;
       let manifest_path = dir.join("Cargo.toml");
       fs::write(&manifest_path, "")?;
@@ -188,7 +236,7 @@ mod tests {
         id: name.to_string(),
         name: name.to_string(),
         version: "1".into(),
-        source: None,
+        source: (!local).then(|| CRATES_IO.to_owned()),
         manifest_path,
         targets: vec![],
       });
@@ -206,6 +254,7 @@ mod tests {
       });
     }
     Ok(Graph {
+      workspace_root: root.to_owned(),
       packages,
       resolve: Resolution { nodes },
     })
@@ -214,12 +263,66 @@ mod tests {
   #[test]
   fn ignore_dev_only_edges_but_include_build_dependencies() -> Result<()> {
     let root = tempfile::tempdir()?;
-    assert_eq!(check(example(root.path())?)?, (4, 4));
+    assert_eq!(check(example(root.path())?)?, (5, 5));
     let mut graph = example(root.path())?;
-    graph.resolve.nodes[3].deps[0].dep_kinds.push(Dependency {
+    graph.resolve.nodes[4].deps[0].dep_kinds.push(Dependency {
       kind: Some("build".into()),
     });
     assert!(check(graph).unwrap_err().to_string().contains("ring"));
+    Ok(())
+  }
+
+  #[test]
+  fn reject_a_substitute_transport_or_runtime() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut graph = example(root.path())?;
+    graph.packages[1].manifest_path = root.path().join("other/Cargo.toml");
+    assert!(
+      check(graph)
+        .unwrap_err()
+        .to_string()
+        .contains("vendor/russh")
+    );
+    let mut graph = example(root.path())?;
+    graph.packages[2].source = None;
+    assert!(check(graph).unwrap_err().to_string().contains("russh-util"));
+    for name in ["nordisk-russh", "nordisk-russh-util"] {
+      let mut graph = example(root.path())?;
+      graph.packages[2].name = name.into();
+      assert!(check(graph).unwrap_err().to_string().contains("SSH fork"));
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn reject_renamed_binaries_in_the_locked_sources() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let package = root.path().join("vendor/russh");
+    for header in [
+      &b"MZ\x90\0"[..],
+      b"\x7fELF",
+      b"!<arch>\n",
+      b"\x64\x86\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+    ] {
+      let graph = example(root.path())?;
+      fs::write(package.join("fixture.data"), header)?;
+      let error = check(graph).unwrap_err();
+      assert!(format!("{error:#}").contains("fixture.data"));
+    }
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn reject_a_link_at_the_reviewed_package_root() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let graph = example(root.path())?;
+    let package = root.path().join("vendor/russh");
+    let other = root.path().join("external");
+    fs::rename(&package, &other)?;
+    std::os::unix::fs::symlink(other, package)?;
+    let error = check(graph).unwrap_err();
+    assert!(format!("{error:#}").contains("vendor/russh"));
     Ok(())
   }
 
@@ -236,7 +339,7 @@ mod tests {
         .to_string()
         .contains("build script")
     );
-    let nested = root.path().join("nordisk-russh-util").join("objects");
+    let nested = root.path().join("russh-util").join("objects");
     fs::create_dir(&nested)?;
     fs::write(nested.join("sample.OBJ"), [])?;
     let error = check(example(root.path())?).unwrap_err();

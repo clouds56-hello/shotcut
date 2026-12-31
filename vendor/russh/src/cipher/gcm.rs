@@ -13,41 +13,31 @@
 // limitations under the License.
 //
 
-// http://cvsweb.openbsd.org/cgi-bin/cvsweb/src/usr.bin/ssh/PROTOCOL.chacha20poly1305?annotate=HEAD
+// Clip Review uses RustCrypto AES-GCM for OpenSSH (RFC 5647).
+use std::marker::PhantomData;
 
-use std::convert::TryInto;
-
-#[cfg(feature = "aws-lc-rs")]
-use aws_lc_rs::{
-    aead::{
-        Aad, Algorithm, BoundKey, NONCE_LEN, Nonce as AeadNonce, NonceSequence,
-        OpeningKey as AeadOpeningKey, SealingKey as AeadSealingKey, UnboundKey,
-    },
-    error::Unspecified,
+use aes_gcm::{
+    AeadInOut, KeyInit,
+    aead::consts::{U12, U16},
 };
 use rand_core::Rng;
-#[cfg(all(not(feature = "aws-lc-rs"), feature = "ring"))]
-use ring::{
-    aead::{
-        Aad, Algorithm, BoundKey, NONCE_LEN, Nonce as AeadNonce, NonceSequence,
-        OpeningKey as AeadOpeningKey, SealingKey as AeadSealingKey, UnboundKey,
-    },
-    error::Unspecified,
-};
 
 use super::super::Error;
 use crate::keys::key::safe_rng;
 use crate::mac::MacAlgorithm;
 
-pub struct GcmCipher(pub(crate) &'static Algorithm);
+pub struct GcmCipher<C>(pub(crate) PhantomData<C>);
 
-impl super::Cipher for GcmCipher {
+impl<C> super::Cipher for GcmCipher<C>
+where
+    C: KeyInit + AeadInOut<NonceSize = U12, TagSize = U16> + Send + 'static,
+{
     fn key_len(&self) -> usize {
-        self.0.key_len()
+        C::key_size()
     }
 
     fn nonce_len(&self) -> usize {
-        self.0.nonce_len()
+        12
     }
 
     fn make_opening_key(
@@ -57,11 +47,7 @@ impl super::Cipher for GcmCipher {
         _: &[u8],
         _: &dyn MacAlgorithm,
     ) -> Box<dyn super::OpeningKey + Send> {
-        #[allow(clippy::unwrap_used)]
-        Box::new(OpeningKey(AeadOpeningKey::new(
-            UnboundKey::new(self.0, k).unwrap(),
-            Nonce(n.try_into().unwrap()),
-        )))
+        Box::new(Key::<C>::new(k, n))
     }
 
     fn make_sealing_key(
@@ -71,49 +57,52 @@ impl super::Cipher for GcmCipher {
         _: &[u8],
         _: &dyn MacAlgorithm,
     ) -> Box<dyn super::SealingKey + Send> {
-        #[allow(clippy::unwrap_used)]
-        Box::new(SealingKey(AeadSealingKey::new(
-            UnboundKey::new(self.0, k).unwrap(),
-            Nonce(n.try_into().unwrap()),
-        )))
+        Box::new(Key::<C>::new(k, n))
     }
 }
 
-pub struct OpeningKey<N: NonceSequence>(AeadOpeningKey<N>);
+struct Key<C> {
+    cipher: C,
+    nonce: [u8; 12],
+}
 
-pub struct SealingKey<N: NonceSequence>(AeadSealingKey<N>);
-
-struct Nonce([u8; NONCE_LEN]);
-
-impl NonceSequence for Nonce {
-    fn advance(&mut self) -> Result<AeadNonce, Unspecified> {
-        let mut previous_nonce = [0u8; NONCE_LEN];
-        #[allow(clippy::indexing_slicing)] // length checked
-        previous_nonce.clone_from_slice(&self.0[..]);
-        let mut carry = 1;
-        #[allow(clippy::indexing_slicing)] // length checked
-        for i in (0..NONCE_LEN).rev() {
-            let n = self.0[i] as u16 + carry;
-            self.0[i] = n as u8;
-            carry = n >> 8;
+impl<C: KeyInit> Key<C> {
+    #[allow(clippy::expect_used)] // Key exchange uses key_len() and nonce_len().
+    fn new(key: &[u8], nonce: &[u8]) -> Self {
+        Self {
+            cipher: C::new_from_slice(key).expect("AES key of negotiated size"),
+            nonce: nonce.try_into().expect("12-byte GCM nonce"),
         }
-        Ok(AeadNonce::assume_unique_for_key(previous_nonce))
+    }
+
+    // RFC 5647 section 7.1. Each direction has a fixed four-byte
+    // field followed by a big-endian 64-bit invocation counter.
+    fn next_nonce(&mut self) -> [u8; 12] {
+        let nonce = self.nonce;
+        for byte in self.nonce.iter_mut().skip(4).rev() {
+            *byte = byte.wrapping_add(1);
+            if *byte != 0 {
+                break;
+            }
+        }
+        nonce
     }
 }
 
-impl<N: NonceSequence> super::OpeningKey for OpeningKey<N> {
+impl<C: KeyInit + AeadInOut<NonceSize = U12, TagSize = U16>> super::OpeningKey for Key<C> {
     fn decrypt_packet_length(
         &self,
         _sequence_number: u32,
         encrypted_packet_length: &[u8],
     ) -> [u8; 4] {
-        // Fine because of self.packet_length_to_read_for_block_length()
-        #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-        encrypted_packet_length.try_into().unwrap()
+        #[allow(clippy::expect_used)]
+        encrypted_packet_length
+            .try_into()
+            .expect("SSH length probe")
     }
 
     fn tag_len(&self) -> usize {
-        self.0.algorithm().tag_len()
+        16
     }
 
     fn open<'a>(
@@ -121,26 +110,21 @@ impl<N: NonceSequence> super::OpeningKey for OpeningKey<N> {
         _sequence_number: u32,
         ciphertext_and_tag: &'a mut [u8],
     ) -> Result<&'a [u8], Error> {
-        // Packet length is sent unencrypted
-        let mut packet_length = [0; super::PACKET_LENGTH_LEN];
-
-        #[allow(clippy::indexing_slicing)] // length checked
-        packet_length.clone_from_slice(&ciphertext_and_tag[..super::PACKET_LENGTH_LEN]);
-
-        let buf = self
-            .0
-            .open_in_place(
-                Aad::from(&packet_length),
-                #[allow(clippy::indexing_slicing)] // length checked
-                &mut ciphertext_and_tag[super::PACKET_LENGTH_LEN..],
-            )
+        let (packet, tag) = ciphertext_and_tag
+            .split_last_chunk_mut::<16>()
+            .ok_or(Error::DecryptionError)?;
+        let (length, body) = packet
+            .split_at_mut_checked(super::PACKET_LENGTH_LEN)
+            .ok_or(Error::DecryptionError)?;
+        let nonce = self.next_nonce();
+        self.cipher
+            .decrypt_inout_detached((&nonce).into(), length, body.into(), (&*tag).into())
             .map_err(|_| Error::DecryptionError)?;
-
-        Ok(buf)
+        Ok(body)
     }
 }
 
-impl<N: NonceSequence> super::SealingKey for SealingKey<N> {
+impl<C: KeyInit + AeadInOut<NonceSize = U12, TagSize = U16>> super::SealingKey for Key<C> {
     fn padding_length(&self, payload: &[u8]) -> usize {
         let block_size = 16;
         let extra_len = super::PACKET_LENGTH_LEN + super::PADDING_LENGTH_LEN;
@@ -161,7 +145,7 @@ impl<N: NonceSequence> super::SealingKey for SealingKey<N> {
     }
 
     fn tag_len(&self) -> usize {
-        self.0.algorithm().tag_len()
+        16
     }
 
     fn seal(
@@ -170,21 +154,13 @@ impl<N: NonceSequence> super::SealingKey for SealingKey<N> {
         plaintext_in_ciphertext_out: &mut [u8],
         tag: &mut [u8],
     ) {
-        // Packet length is received unencrypted
-        let mut packet_length = [0; super::PACKET_LENGTH_LEN];
-        #[allow(clippy::indexing_slicing)] // length checked
-        packet_length.clone_from_slice(&plaintext_in_ciphertext_out[..super::PACKET_LENGTH_LEN]);
-
-        #[allow(clippy::unwrap_used)]
-        let tag_out = self
-            .0
-            .seal_in_place_separate_tag(
-                Aad::from(&packet_length),
-                #[allow(clippy::indexing_slicing)]
-                &mut plaintext_in_ciphertext_out[super::PACKET_LENGTH_LEN..],
-            )
-            .unwrap();
-
-        tag.clone_from_slice(tag_out.as_ref());
+        let nonce = self.next_nonce();
+        let (length, body) = plaintext_in_ciphertext_out.split_at_mut(super::PACKET_LENGTH_LEN);
+        #[allow(clippy::expect_used)]
+        let sealed = self
+            .cipher
+            .encrypt_inout_detached((&nonce).into(), length, body.into())
+            .expect("bounded SSH packet with a four-byte header");
+        tag.copy_from_slice(&sealed);
     }
 }

@@ -434,11 +434,29 @@ visible in the trace.
 
 ### Windows acceptance of the storage layer
 
+The earlier provider pulled in both `nordisk-russh` and its utilities.
+Replace those packages with an auditable change to the official SSH
+release. Verify the original release checksum and compare the checked-in
+sources against it. Refuse either fork package, an unexpected SSH source,
+or a return to the native crypto backends. A change to a local cipher
+must change the Windows build ID. Keep the previous installation usable
+until the new one passes its isolated check.
+
+Exercise OpenSSH ChaCha20-Poly1305, AES-128-GCM and AES-256-GCM against
+an independent SSH implementation and include an unchanged AES-CTR path.
+Verify packet authentication, repeated reads and host rejection before
+password authentication. Check the hidden panel, import, reconnect,
+restored cut and graded playback with generated media. Compare the
+reader with the previous implementation on the same server. A protocol
+regression, lost trust check or new required tool fails this change.
+
 Build the locked storage crate and Windows application without NASM.
 Reject a dependency graph that brings back AWS-LC or ring for SFTP.
 Check the Windows source directories before building, including dependencies
 added by other workspace members enabling features on shared libraries.
-An unexpected object file or a new build script on the fork must fail the check.
+An unexpected object file or a new build script on the SSH package must
+fail the check. Cover a renamed object with no binary extension and
+a link that replaces the entire local package directory.
 Keep the OpenDAL service and its strict host verification. With a
 disposable loopback host, verify unknown, changed and revoked keys
 cannot receive a password. Check a trusted connection, wrong password,
@@ -520,10 +538,11 @@ The private endpoint returned the new build. The working token, project
 and working identities, selected source, sequence, comparison, clocks,
 view mode, zoom and timeline origin matched the previous session.
 
-### SFTP provider verification
+### Earlier SFTP provider verification
 
+This first comparison used the Nordisk fork for RustCrypto.
 The [SSH comparison](storage-ecosystem.md#ssh-transport-for-sftp)
-records the source checks, maintenance risk and host validation tests.
+records the source checks and maintenance risk of the current provider.
 The [32 MiB reader](../crates/storage/tests/throughput.rs) ran on
 generated inputs against the same private AsyncSSH process. Comparing
 the old and new Linux development builds in old, new, new, old order
@@ -539,8 +558,8 @@ CPU time covers the whole client process, including data checks on
 all passes. A separate comparison identified two packages worth
 optimizing in development, `nordisk-russh` and `poly1305`. They took
 9.75 and 10.49 seconds of client CPU time. Adding a third override
-for `chacha20` took 9.96 and 10.90 seconds. Keep the two overrides.
-They leave release settings and the editor's debug settings unchanged.
+for `chacha20` took 9.96 and 10.90 seconds. That revision used the
+first two overrides and left the release settings unchanged.
 Absolute rates varied with host load. These numbers describe this
 fixture and cannot predict throughput on a NAS.
 

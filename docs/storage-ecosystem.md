@@ -177,56 +177,55 @@ The [ring 0.17.14 build](https://docs.rs/crate/ring/0.17.14/source/build.rs#340)
 would also use packaged [NASM objects on Windows x64](https://docs.rs/crate/ring/0.17.14/source/build.rs#435).
 An archive checksum covers these objects but cannot establish how they were built.
 
-The [workspace patch](../Cargo.toml) routes OpenDAL's request for `russh`
-through a [private re-export](../crates/ssh-provider/src/lib.rs).
-The local version `0.65.4+rustcrypto` identifies the upstream API.
-The [implementation](../crates/ssh-provider/Cargo.toml) pins
+The [workspace patch](../Cargo.toml) resolves `russh` directly to a
+[local copy of the published library](../vendor/russh/README.md).
+Its version is `0.65.4+rustcrypto`. OpenDAL 0.60.0 requires the 0.65
+series. The local change uses [ssh-cipher](https://docs.rs/ssh-cipher/0.3.0/ssh_cipher/)
+for OpenSSH ChaCha20-Poly1305 and [aes-gcm](https://docs.rs/aes-gcm/0.11.1/aes_gcm/)
+for the GCM ciphers. OpenDAL still drives host verification, login and
+the SFTP pool. The editor starts no SSH subprocess.
+
+**Maintenance trade-off.** The previous build re-exported
 [`nordisk-russh` 0.65.5](https://crates.io/crates/nordisk-russh/0.65.5).
-It replaces the native providers with RustCrypto. The SSH library handles
-the handshake. OpenDAL still drives host verification, login and the SFTP
-connection pool. No SSH subprocess is involved.
+On 31 December 2026 UTC, crates.io reported one release each of
+[the fork](https://crates.io/api/v1/crates/nordisk-russh)
+and [its utilities](https://crates.io/api/v1/crates/nordisk-russh-util),
+both on 4 December. Recent download counts were 445 and 437.
+[Upstream russh](https://crates.io/api/v1/crates/russh) had 7,828,817
+recent downloads and released 0.67.1 on 22 December. Neither fork package
+remains in the lockfile. Clip Review now owns the provider patch and
+must track [upstream advisories](https://github.com/RustSec/advisory-db/tree/main/crates/russh)
+and fixes, including fixes released outside the 0.65 line. Reassess the
+patch when OpenDAL or upstream SSH exposes a suitable provider.
 
-**Maintenance risk.** On 31 December 2026 UTC, crates.io reported one
-release each of [the fork](https://crates.io/api/v1/crates/nordisk-russh)
-and [its runtime utilities](https://crates.io/api/v1/crates/nordisk-russh-util),
-both on 4 December. Their recent download counts were 445 and 437.
-[Upstream russh](https://crates.io/api/v1/crates/russh) had 7,828,817 recent
-downloads and released 0.67.1 on 22 December. The fork has little
-maintenance history. Check upstream advisories against the base version
-as well as the published fork names. Check the
-[upstream RustSec reports](https://github.com/RustSec/advisory-db/tree/main/crates/russh)
-even when a tool scanning the lockfile reports no issues for the fork.
-Revisit the patch when OpenDAL
-or upstream SSH exposes a suitable provider.
+**Source checks.** All 59 upstream Rust sources and the original
+manifest matched the [0.65.4 release revision](https://github.com/Eugeny/russh/tree/4977b1afba8802137ac93f3e2c8bf916c35f437c/russh).
+The [import notes](../vendor/russh/README.md) record the release digest.
+The provider changes five existing source files and the local manifest.
+A sixth file supplies test fixtures. Run `git diff 51681b9 -- vendor/russh`
+to review the change. The Windows build ID covers this manifest and
+source tree because Cargo records no checksum for path packages.
 
-For this revision the source trees and original manifests in both packages
-matched [the fork's repository](https://git.gunnar.rs/nordisk/russh) at
-`5ee8273aeaacc57b5adfeafa3fa1f0eaed538c35`. Compared with upstream 0.65.4,
-54 of 59 SSH source files were identical. Five changed and one test file
-was added. The utility crate changed its WebAssembly clock. Neither package
-had a build script or shipped native objects. These checks establish
-provenance and scope. They provide no independent security audit.
-For upgrades, repeat that comparison, inspect the resolved tree and run
-the [Windows source inspection](windows.md#inspect-the-sftp-build) and
-[storage checks](windows.md#repeat-the-checks).
+The upstream [russh-util 0.52.0](https://crates.io/crates/russh-util/0.52.0)
+archive had SHA-256
+`668424a5dde0bcb45b55ba7de8476b93831b4aa2fa6947e145f3b053e22c60b6`.
+Its publication metadata marks the repository dirty. All three source
+files matched the [recorded revision](https://github.com/Eugeny/russh/tree/3d09c20c52a542ffa327723d3a44cb1edd9b0ca4/russh-util).
+The original manifest changed only the version from 0.51.0 to 0.52.0.
+Both archive hashes also matched the workspace lockfile from before
+the fork. The utility's Chrono dependency applies to WebAssembly.
 
-Before the clean Windows build, the archive checks matched 529 registry
-packages against the lock. A separate comparison covered 775 extracted
-files in 12 transport and cryptography packages. The final check matched
-all 592 registry archives in the Windows workspace metadata, including
-packages outside the storage layer. For SFTP alone, Cargo
-reported 207 packages including the local adapter. Features on shared
-libraries brought the [offline workspace check](../tools/check-sftp)
-to 213 packages and 8,465 files. No filenames matched the checked
-binary extensions.
-
-For this release a separate check compared every registry source file
-in that Windows SFTP graph. The SHA-256 of each of the 212 archives
-matched the lockfile. All 8,251 extracted files matched their archive
-entries byte for byte. The other files were Cargo's 212 extraction markers
-and the two local adapter files. A scan of file headers found no common
-native object or executable signatures. These checks cover the SFTP
-dependency graph. The editor still uses the Windows SDK and FFmpeg.
+On Windows, all 591 registry archives in the resolved workspace matched
+the lockfile. The isolated SFTP tree contained 206 packages. Shared
+features brought the [workspace inspection](../tools/check-sftp) to
+212 packages and 8,432 files. A separate comparison checked all 211
+registry archives in that graph. All 8,158 extracted files matched
+their archive entries byte for byte. The remaining files were 211
+Cargo extraction markers and 63 local package files. No checked binary
+extensions or common executable and object signatures were found.
+These checks cover SFTP. The editor still uses the Windows SDK and FFmpeg.
+Repeat the [Windows inspection](windows.md#inspect-the-sftp-build)
+and [storage tests](windows.md#repeat-the-checks) after upgrades.
 
 The [RustSec database snapshot](https://github.com/RustSec/advisory-db/tree/3231c6234257742c4c9db43aa07cf9eaad7f9279/crates)
 contained 67 advisories for names in that graph. One was withdrawn and
@@ -234,8 +233,7 @@ two versions of `hashbrown` needed a check against the same advisory.
 All 67 active version comparisons matched a patched or unaffected range.
 This included checking the upstream base 0.65.4 against all seven
 [russh advisories](https://github.com/RustSec/advisory-db/tree/3231c6234257742c4c9db43aa07cf9eaad7f9279/crates/russh).
-Version matching cannot establish whether the fork introduced other
-problems or preserved every upstream fix.
+These checks give no independent security audit of the local changes.
 
 The [host verification test](../crates/storage/tests/host_keys.rs)
 counts password requests. An unknown key, a key for another port, a
@@ -253,6 +251,14 @@ and refused to follow a file replaced by a link outside the grant.
 | Ed25519 | `chacha20-poly1305@openssh.com` |
 | ECDSA P-256 | `aes256-gcm@openssh.com` |
 | Ed25519 | `aes256-ctr` |
+
+Each test used a 1 MiB rekey threshold. A separate low-level client
+read the generated file twice with each of these ciphers and with
+`aes128-gcm@openssh.com` explicitly enabled. The [upstream defaults](../vendor/russh/src/negotiation.rs)
+omit AES-128-GCM, so a server offering only that cipher cannot be
+opened through OpenDAL. The [packet tests](../crates/storage/tests/transport.rs)
+compare both packet directions against six generated AsyncSSH fixtures
+and reject damaged headers, payloads, tags and truncated packets.
 
 ## Implications for Clip Review
 

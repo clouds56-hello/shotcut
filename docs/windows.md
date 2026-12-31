@@ -219,16 +219,20 @@ the editor and SSH client. For a fresh cache, first run
 already cached, these checks run offline.
 
 ```powershell
-cargo tree --locked --offline -p review-storage -e normal,build --prefix none | Select-String '^(nordisk-russh|russh |aws-lc-|ring )'
+cargo tree --locked --offline -p review-storage -e normal,build --prefix none | Select-String '^(nordisk-russh|russh |russh-util |ssh-cipher |aes-gcm |aws-lc-|ring )'
 cargo run --locked --offline --release -p check-sftp
+git diff 51681b9 -- vendor/russh
 ```
 
-Expect the workspace `russh` re-export, `nordisk-russh` and
-`nordisk-russh-util`. The check walks normal and build dependencies from
-OpenDAL SFTP in the Windows workspace. This includes features enabled
-on shared dependencies by other members. It rejects AWS-LC, ring, common
-native build helpers, a build script in the SSH provider or fork, source
-links and common binary file extensions. Review any failure before updating.
+Expect `russh 0.65.4+rustcrypto` in [vendor/russh](../vendor/russh),
+`russh-util 0.52.0`, `ssh-cipher 0.3.0` and `aes-gcm 0.11.1`.
+The diff shows the local changes against the original source import.
+The check walks normal and build dependencies from OpenDAL SFTP in the
+Windows workspace, including shared features enabled by other members.
+It rejects the former Nordisk packages, AWS-LC, ring, common native build
+helpers and custom build scripts in those four required packages. It also
+checks the local package path, registry origins, source links, common
+binary extensions and file signatures. Review any failure before updating.
 
 The check detects specific changes to the build inputs. It cannot detect
 arbitrary code hidden in source, prove how a file was produced or assess

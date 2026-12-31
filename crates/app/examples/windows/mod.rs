@@ -53,8 +53,10 @@ fn revision(root: &Path) -> Result<String> {
     root.join("assets/review.svg"),
     root.join("vendor/gpui_renderer_d3d11/Cargo.toml"),
     root.join("vendor/gpui_renderer_d3d11/build.rs"),
+    root.join("vendor/russh/Cargo.toml"),
   ];
   sources(&root.join("vendor/gpui_renderer_d3d11/src"), &mut files)?;
+  sources(&root.join("vendor/russh/src"), &mut files)?;
   for entry in fs::read_dir(root.join("crates"))? {
     let path = entry?.path();
     if path.join("Cargo.toml").is_file() {
@@ -79,6 +81,37 @@ fn revision(root: &Path) -> Result<String> {
     hash.update(Sha256::digest(fs::read(file)?));
   }
   Ok(hex::encode(&hash.finalize()[..10]))
+}
+
+#[test]
+fn local_ssh_changes_affect_the_installed_build_identity() -> Result<()> {
+  let copy = tempfile::tempdir()?;
+  let root = copy.path();
+  for dir in [
+    "assets",
+    "crates",
+    "vendor/gpui_renderer_d3d11/src",
+    "vendor/russh/src/cipher",
+  ] {
+    fs::create_dir_all(root.join(dir))?;
+  }
+  for file in [
+    "Cargo.toml",
+    "Cargo.lock",
+    "assets/review.svg",
+    "vendor/gpui_renderer_d3d11/Cargo.toml",
+    "vendor/gpui_renderer_d3d11/build.rs",
+    "vendor/russh/Cargo.toml",
+  ] {
+    fs::write(root.join(file), [])?;
+  }
+  let original = revision(root)?;
+  fs::write(root.join("vendor/russh/src/cipher/gcm.rs"), "// local edit")?;
+  let changed = revision(root)?;
+  assert_ne!(original, changed);
+  fs::write(root.join("vendor/russh/Cargo.toml"), "[package]")?;
+  assert_ne!(changed, revision(root)?);
+  Ok(())
 }
 
 fn compile() -> Result<(PathBuf, String)> {

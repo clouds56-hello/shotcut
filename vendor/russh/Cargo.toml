@@ -4,7 +4,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "russh"
-version = "0.65.4"
+version = "0.65.4+rustcrypto"
 publish = false
 build = false
 autolib = false
@@ -25,16 +25,14 @@ resolver = "2"
 all-features = true
 
 [features]
+test-support = []
 _bench = ["dep:criterion"]
-aws-lc-rs = ["dep:aws-lc-rs"]
 default = [
     "flate2",
-    "aws-lc-rs",
     "rsa",
 ]
 des = ["dep:des"]
 dsa = ["ssh-key/dsa"]
-ring = ["dep:ring"]
 rsa = [
     "dep:rsa",
     "dep:pkcs1",
@@ -49,13 +47,9 @@ path = "src/lib.rs"
 [dependencies.aes]
 version = "0.9"
 
-[dependencies.aws-lc-rs]
-version = "1.16.2"
-features = [
-    "alloc",
-    "aws-lc-sys",
-]
-optional = true
+[dependencies.aes-gcm]
+version = "0.11"
+features = ["aes", "zeroize"]
 default-features = false
 
 [dependencies.bitflags]
@@ -206,10 +200,6 @@ features = ["thread_rng"]
 [dependencies.rand_core]
 version = "0.10.0"
 
-[dependencies.ring]
-version = "0.17.14"
-optional = true
-
 [dependencies.rsa]
 version = "0.10"
 optional = true
@@ -247,6 +237,11 @@ version = "3"
 
 [dependencies.spki]
 version = "0.8"
+
+[dependencies.ssh-cipher]
+version = "0.3"
+features = ["chacha20poly1305", "zeroize"]
+default-features = false
 
 [dependencies.ssh-encoding]
 version = "0.3"
