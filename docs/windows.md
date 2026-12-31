@@ -25,6 +25,9 @@ Run from the repository root in Windows PowerShell. An optional `CARGO_TARGET_DI
 on a local drive keeps intermediate files together. Use one release profile to
 avoid duplicating debug and optimized dependencies.
 
+When reviewing a dependency change, [check the SFTP sources](#inspect-the-sftp-build)
+before compiling the editor.
+
 ```powershell
 cargo run --release --locked -p clip-review-v2 --example review-windows -- --check
 cargo run --release --locked -p clip-review-v2 --example review-windows -- --wait
@@ -109,6 +112,10 @@ or managed domain sign-in use Windows SMB. S3 uses the access key
 ID and secret access key. The default S3 region is `us-east-1`. The editor
 does not load credentials from AWS profiles or instance metadata. Verify
 an SFTP host key independently before adding it to OpenSSH's `known_hosts`.
+The [SSH client](storage-ecosystem.md#ssh-transport-for-sftp) runs in the
+editor. SFTP needs no separate SSH installation or NASM on the build host.
+An unknown, changed or revoked key stops the login before password
+authentication. For a custom port, verify the entry for `[host]:port`.
 SFTP paths start at the server root. The account needs enough directory
 access to check each path component for links. Use a read-only account
 restricted on the server to the intended originals.
@@ -203,6 +210,30 @@ cargo test --locked --release -p review-agent --test folders -- smb:: --ignored
 cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- folders::smb:: --ignored --test-threads=1
 cargo test --locked --release -p clip-review-v2 --features visual-tests --test native -- measure_sustained_playback_from_smb --ignored --nocapture
 ```
+
+### Inspect the SFTP build
+
+The [source check](../tools/check-sftp/src/main.rs) runs separately from
+the editor and SSH client. For a fresh cache, first run
+`cargo fetch --locked --target x86_64-pc-windows-msvc`. With the sources
+already cached, these checks run offline.
+
+```powershell
+cargo tree --locked --offline -p review-storage -e normal,build --prefix none | Select-String '^(nordisk-russh|russh |aws-lc-|ring )'
+cargo run --locked --offline --release -p check-sftp
+```
+
+Expect the workspace `russh` re-export, `nordisk-russh` and
+`nordisk-russh-util`. The check walks normal and build dependencies from
+OpenDAL SFTP in the Windows workspace. This includes features enabled
+on shared dependencies by other members. It rejects AWS-LC, ring, common
+native build helpers, a build script in the SSH provider or fork, source
+links and common binary file extensions. Review any failure before updating.
+
+The check detects specific changes to the build inputs. It cannot detect
+arbitrary code hidden in source, prove how a file was produced or assess
+the safety of an upstream release. Inspect lockfile and source changes
+as described in the [SSH comparison](storage-ecosystem.md#ssh-transport-for-sftp).
 
 ### Check the independent services
 

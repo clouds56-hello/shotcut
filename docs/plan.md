@@ -430,6 +430,22 @@ visible in the trace.
 
 ### Windows acceptance of the storage layer
 
+Build the locked storage crate and Windows application without NASM.
+Reject a dependency graph that brings back AWS-LC or ring for SFTP.
+Check the Windows source directories before building, including dependencies
+added by other workspace members enabling features on shared libraries.
+An unexpected object file or a new build script on the fork must fail the check.
+Keep the OpenDAL service and its strict host verification. With a
+disposable loopback host, verify unknown, changed and revoked keys
+cannot receive a password. Check a trusted connection, wrong password,
+concurrent positioned reads, folder reconnect and reopening from the
+hidden native editor. A failed check must leave trusted keys, folder
+grants and working files intact. Compare throughput with the existing
+transport on generated inputs and verify a single working viewer resumes.
+Measure the development profile separately. Keep the editor debuggable
+and check that repeated name lookups and reads do not spend most of the
+test run in unoptimized SSH processing.
+
 The release workspace passed 613 regular tests. The D3D11 renderer
 passed five additional tests and the installer passed two. The hidden
 viewer passed 194 distinct regular workflows. A separate pass exercised

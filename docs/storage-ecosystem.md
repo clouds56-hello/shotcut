@@ -1,12 +1,13 @@
 # Rust storage for Clip Review on Windows
 
-**Decision report · 31 December 2026, Shanghai · Public data collected 30 December UTC**
+**Decision report · 31 December 2026, Shanghai · Public data collected 30–31 December UTC**
 
 **Current implementation.** [Clip Review on Windows](windows.md#connect-a-network-folder)
 keeps Windows sign-in for ordinary shares. Independent SMB accounts use the
 Cargo package [`smb-rs` 0.14.0](https://docs.rs/crate/smb-rs/0.14.0).
 [Apache OpenDAL 0.60.0](https://docs.rs/opendal/0.60.0/opendal/) supplies
 WebDAV, S3 and SFTP. The editor exposes only those three OpenDAL adapters.
+The [SFTP transport](#ssh-transport-for-sftp) uses RustCrypto.
 Local files and UNC paths use native handles, with [Compio](https://docs.rs/compio/0.19.2/compio/)
 available for Windows offset-read comparisons.
 
@@ -160,6 +161,71 @@ The only direct reverse dependency recorded for `opendal-service-compfs` was the
 The [Apache bridge manifest](https://docs.rs/crate/object_store_opendal/0.61.0/source/Cargo.toml#80) allows the current 0.14.x and 0.60.x lines. The published [Fusio OpenDAL](https://docs.rs/crate/fusio-opendal/0.6.0/source/Cargo.toml) and [Fusio object store](https://docs.rs/crate/fusio-object-store/0.6.0/source/Cargo.toml) bridges constrain their dependencies to older lines. Adopting them together with the current Apache releases could bring in two incompatible versions of the same API.
 
 **Build requirements.** The [OpenDAL](https://docs.rs/crate/opendal/0.60.0/source/Cargo.toml) and [object_store](https://docs.rs/crate/object_store/0.14.3/source/Cargo.toml) releases declare Rust 1.95. [RemoteFS](https://docs.rs/crate/remotefs/1.2.1/source/Cargo.toml) declares 1.98.0, and the two [SMB](https://docs.rs/crate/smb/0.13.0/source/Cargo.toml) [clients](https://docs.rs/crate/smb-rs/0.14.0/source/Cargo.toml) declare 1.93. Enable only the providers needed for a proposed test. A declared minimum does not guarantee a build with every combination of optional dependencies.
+
+### SSH transport for SFTP
+
+SFTP runs over SSH. [Rustls](https://docs.rs/rustls/0.23.49/rustls/) implements
+TLS. Changing an HTTP client's TLS settings cannot select the SSH provider.
+WebDAV and S3 use Reqwest with native TLS. Reqwest also brings in the
+standalone [rustls-pki-types](https://docs.rs/rustls-pki-types/1.16.0/)
+package for certificate and key types. This build has no `rustls` TLS engine.
+The [OpenDAL 0.60.0 service](https://docs.rs/crate/opendal-service-sftp/0.60.0/source/Cargo.toml#70)
+enables the default features of [russh 0.65.4](https://docs.rs/crate/russh/0.65.4/source/Cargo.toml#39).
+Cargo combines features, so requesting `ring` elsewhere still leaves
+[AWS-LC selected](https://docs.rs/crate/russh/0.65.4/source/src/cipher/mod.rs#26).
+The [ring 0.17.14 build](https://docs.rs/crate/ring/0.17.14/source/build.rs#340)
+would also use packaged [NASM objects on Windows x64](https://docs.rs/crate/ring/0.17.14/source/build.rs#435).
+An archive checksum covers these objects but cannot establish how they were built.
+
+The [workspace patch](../Cargo.toml) routes OpenDAL's request for `russh`
+through a [private re-export](../crates/ssh-provider/src/lib.rs).
+The local version `0.65.4+rustcrypto` identifies the upstream API.
+The [implementation](../crates/ssh-provider/Cargo.toml) pins
+[`nordisk-russh` 0.65.5](https://crates.io/crates/nordisk-russh/0.65.5).
+It replaces the native providers with RustCrypto. The SSH library handles
+the handshake. OpenDAL still drives host verification, login and the SFTP
+connection pool. No SSH subprocess is involved.
+
+**Maintenance risk.** On 31 December 2026 UTC, crates.io reported one
+release each of [the fork](https://crates.io/api/v1/crates/nordisk-russh)
+and [its runtime utilities](https://crates.io/api/v1/crates/nordisk-russh-util),
+both on 4 December. Their recent download counts were 445 and 437.
+[Upstream russh](https://crates.io/api/v1/crates/russh) had 7,828,817 recent
+downloads and released 0.67.1 on 22 December. The fork has little
+maintenance history. Check upstream advisories against the base version
+as well as the published fork names. Check the
+[upstream RustSec reports](https://github.com/RustSec/advisory-db/tree/main/crates/russh)
+even when a tool scanning the lockfile reports no issues for the fork.
+Revisit the patch when OpenDAL
+or upstream SSH exposes a suitable provider.
+
+For this revision the source trees and original manifests in both packages
+matched [the fork's repository](https://git.gunnar.rs/nordisk/russh) at
+`5ee8273aeaacc57b5adfeafa3fa1f0eaed538c35`. Compared with upstream 0.65.4,
+54 of 59 SSH source files were identical. Five changed and one test file
+was added. The utility crate changed its WebAssembly clock. Neither package
+had a build script or shipped native objects. These checks establish
+provenance and scope. They provide no independent security audit.
+For upgrades, repeat that comparison, inspect the resolved tree and run
+the [Windows source inspection](windows.md#inspect-the-sftp-build) and
+[storage checks](windows.md#repeat-the-checks).
+
+The [host verification test](../crates/storage/tests/host_keys.rs)
+counts password requests. An unknown key, a key for another port, a
+changed key and a revoked key each produced zero requests. A trusted
+server received one login attempt and rejected the disposable password.
+The test left every temporary known-hosts file unchanged.
+
+On Linux the [protocol tests](../crates/storage/tests/protocol.rs) also
+passed against a separate AsyncSSH 2.23.0 server on loopback. The server
+offered one cipher at a time. Each pairing below passed concurrent reads
+and refused to follow a file replaced by a link outside the grant.
+
+| Host key | Negotiated cipher |
+| --- | --- |
+| Ed25519 | `chacha20-poly1305@openssh.com` |
+| ECDSA P-256 | `aes256-gcm@openssh.com` |
+| Ed25519 | `aes256-ctr` |
 
 ## Implications for Clip Review
 

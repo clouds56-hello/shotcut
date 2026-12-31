@@ -1,11 +1,13 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "tools/check-sftp"]
 exclude = ["vendor/gpui_renderer_d3d11"]
 resolver = "3"
 
 [patch.crates-io]
 # GPUI 0.3 allocates a new D3D texture for every video frame.
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+# OpenDAL 0.60 enables russh defaults and has no SSH provider selector.
+russh = { path = "crates/ssh-provider" }
 
 [workspace.package]
 edition = "2024"
@@ -43,3 +45,10 @@ thiserror = "2"
 
 [profile.dev]
 debug = 1
+
+# Keep the editor debuggable while exercising the same SFTP reader in tests.
+[profile.dev.package.nordisk-russh]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3

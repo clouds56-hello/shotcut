@@ -97,6 +97,14 @@ remote service adapters and the Cargo package `smb-rs` for independent SMB
 sessions. Evaluate Compio for Windows offset reads. Keep runtimes and
 provider types behind the storage interface.
 
+Keep SFTP on the same asynchronous OpenDAL service with password
+authentication and strict OpenSSH host verification before login.
+Use RustCrypto for the SSH transport. The SFTP dependency graph must
+not require AWS-LC, packaged native objects, a separate assembler or
+a system SSH process. TLS provider selection belongs to the HTTP
+transports. A change to SSH must leave WebDAV, S3 and SMB independent.
+Keep the provider choice visible in the workspace and lockfile.
+
 An address can enter only through a local host action or direct host argument.
 Keep endpoints in private folder settings and credentials in host secret
 storage or process configuration. Never serialize either into a project,
