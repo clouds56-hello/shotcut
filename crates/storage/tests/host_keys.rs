@@ -38,6 +38,7 @@ async fn sftp_verifies_the_host_before_sending_a_password() -> Result<(), Box<dy
     let message = error.to_string();
     let trusted = std::env::var("CLIP_REVIEW_SFTP_CASE")? == "trusted";
     assert_eq!(message.contains("known_hosts"), !trusted);
+    assert_eq!(message.contains("No password was sent"), !trusted);
     assert!(!message.contains("127.0.0.1") && !message.contains("disposable"));
     return Ok(());
   }

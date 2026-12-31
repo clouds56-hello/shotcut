@@ -147,8 +147,11 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
       .arg(project.join("take.changes"));
     Hidden::launch(command, &dir, 1070, 730, &out)
   };
-  let before = documents(&project)?;
-  if uri.starts_with("sftp://") {
+  let untrusted = |existing: Option<(&str, &Value)>| -> Result<()> {
+    if !uri.starts_with("sftp://") {
+      return Ok(());
+    }
+    let before = documents(&project)?;
     let home = tempfile::tempdir()?;
     fs::create_dir(home.path().join(".ssh"))?;
     let known = home.path().join(".ssh/known_hosts");
@@ -157,23 +160,33 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
     let token = visitor.send(json!({"op":"media_panel","open":true}))?["token"].clone();
     visitor.wait(|v| v["media_files"]["checked"] == true)?;
     let start = visitor.click_control("folder-panel")?;
-    visitor.click_control("smb-folder")?;
-    visitor.send(json!({"op":"text_test","text":uri}))?;
+    if let Some((control, generation)) = existing {
+      ensure!(&start["folder_panel"]["generation"] == generation);
+      visitor.click_control(control)?;
+    } else {
+      visitor.click_control("smb-folder")?;
+      visitor.send(json!({"op":"text_test","text":uri}))?;
+    }
     visitor.press_control("smb-check")?;
-    let denied = visitor.wait(|v| v["folder_panel"]["error"].is_string())?;
-    ensure!(
-      denied["folder_panel"]["error"]
-        .as_str()
-        .unwrap()
-        .contains("known_hosts")
-    );
+    visitor.wait(|v| v["folder_panel"]["error"].is_string())?;
+    let denied = visitor.capture_layout(if existing.is_some() {
+      "untrusted-reconnect"
+    } else {
+      "untrusted"
+    })?;
+    let message = denied["folder_panel"]["error"]
+      .as_str()
+      .context("Missing SSH trust warning after paint")?;
+    ensure!(message.contains("known_hosts") && message.contains("No password was sent"));
+    ensure!(denied["inspector_rows"]["links"]["copy-storage-scope"].is_array());
     ensure!(!denied.to_string().contains("127.0.0.1"));
     ensure!(denied["folder_panel"]["generation"] == start["folder_panel"]["generation"]);
     ensure!(denied["token"] == token && denied["folder_panel"]["check"].is_null());
     ensure!(fs::read(known)?.is_empty() && documents(&project)? == before);
-    visitor.capture("untrusted")?;
-    visitor.quit()?;
-  }
+    visitor.quit()
+  };
+  untrusted(None)?;
+  let before = documents(&project)?;
   let app = open(None)?;
   let token = app.send(json!({"op":"media_panel","open":true}))?["token"].clone();
   app.wait(|v| v["media_files"]["checked"] == true)?;
@@ -202,8 +215,7 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
     key("cmd-a")?;
   }
   app.send(json!({"op":"text_test","text":uri}))?;
-  app.capture("account")?;
-  let account = app.view()?;
+  let account = app.capture_layout("account")?;
   ensure!(account["inspector_rows"]["links"]["smb-address"] == field);
   ensure!(account["inspector_rows"]["links"]["copy-storage-scope"].is_array());
   ensure!(!account.to_string().contains("127.0.0.1"));
@@ -269,9 +281,12 @@ fn workflow(uri: &str, stats: Option<&storage::Stats>) -> Result<()> {
   ensure!(renewed["folder_panel"]["generation"] != previous["folder_panel"]["generation"]);
   ensure!(renewed["token"] == edit["token"] && documents(&project)? == saved);
   app.quit()?;
+  // A saved folder is not evidence that a new SSH connection is trusted.
+  untrusted(Some((&reconnect, &renewed["folder_panel"]["generation"])))?;
   let reopened = open(None)?;
   let state = reopened.view()?;
   ensure!(state["token"] == edit["token"]);
+  ensure!(state["folder_panel"]["generation"] == renewed["folder_panel"]["generation"]);
   let report = reopened.send(json!({"op":"media_report"}))?;
   ensure!(
     report["report"]["sources"]

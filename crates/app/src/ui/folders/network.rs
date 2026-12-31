@@ -217,7 +217,11 @@ impl Review {
             }
           }));
           let help = if remote.as_str().starts_with("sftp://") {
-            "Add a Windows generic credential and verify the server key in OpenSSH known_hosts."
+            if self.folders.error.is_some() {
+              "Windows Credential Manager · Generic credential"
+            } else {
+              "Verify the server key in OpenSSH known_hosts first. Use a Windows generic credential for sign-in."
+            }
           } else if remote.as_str().starts_with("smb-rs://") {
             "Add a generic credential with this address in Windows Credential Manager."
           } else if remote.as_str().starts_with("s3") {
