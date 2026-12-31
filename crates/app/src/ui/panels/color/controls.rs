@@ -15,6 +15,23 @@ struct Controls<'a> {
   enabled: bool,
 }
 
+struct RailHint;
+
+impl Render for RailHint {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    // GPUI flips a tip to the left when it would cross the window edge.
+    // Fit on either side of the midpoint, including the pointer gap.
+    icons::tip_frame()
+      .w(px(MIN_INSPECTOR_WIDTH / 2. - 2.))
+      .px(px(6.))
+      .flex()
+      .flex_col()
+      .child(strong("Drag to preview", MINT, 11.))
+      .child(txt("Release to apply", TEXT, 11.))
+      .child(txt("Esc to cancel", SOFT, 11.))
+  }
+}
+
 #[derive(Clone, Copy)]
 struct Setting {
   name: &'static str,
@@ -391,40 +408,40 @@ impl Controls<'_> {
           .top(px(-2.)),
       );
     let edit = self.change(setting, setting.value);
-    let rail = clickable(
-      SharedString::from(key.clone()),
-      format!(
-        "Drag to preview {} · Release to apply · Esc to cancel",
-        setting.name
-      ),
-    )
-    .role(gpui::Role::Slider)
-    .aria_label(format!("{} {}", setting.name, setting.label()))
-    .w_full()
-    .h(px(12.))
-    .px(px(4.))
-    .child(track)
-    .when(!self.enabled, |b| b.opacity(0.55).cursor_default())
-    .when(self.enabled, |b| {
-      b.on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |v, event: &gpui::MouseDownEvent, window, c| {
-          let Some(bounds) = bounds.get() else { return };
-          let drag = GradeDrag::new(
-            frame.clone(),
-            edit.clone(),
-            setting.name,
-            setting.value,
-            (min, max),
-            bounds,
-          );
-          if let Some(focus) = v.focus.as_ref() {
-            window.focus(focus, c);
-          }
-          v.start_grade_drag(drag, f32::from(event.position.x), c);
-        }),
-      )
-    });
+    let rail = div()
+      .id(SharedString::from(key.clone()))
+      .role(gpui::Role::Slider)
+      .aria_label(format!("{} {}", setting.name, setting.label()))
+      .aria_description("Drag to preview. Release to apply. Press Esc to cancel.")
+      .cursor(gpui::CursorStyle::ResizeLeftRight)
+      .flex()
+      .items_center()
+      .w_full()
+      .h(px(12.))
+      .px(px(4.))
+      .child(track)
+      .when(!self.enabled, |b| b.opacity(0.55).cursor_default())
+      .when(self.enabled, |b| {
+        b.tooltip(|_, cx| cx.new(|_| RailHint).into())
+          .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |v, event: &gpui::MouseDownEvent, window, c| {
+              let Some(bounds) = bounds.get() else { return };
+              let drag = GradeDrag::new(
+                frame.clone(),
+                edit.clone(),
+                setting.name,
+                setting.value,
+                (min, max),
+                bounds,
+              );
+              if let Some(focus) = v.focus.as_ref() {
+                window.focus(focus, c);
+              }
+              v.start_grade_drag(drag, f32::from(event.position.x), c);
+            }),
+          )
+      });
     let rail = div()
       .w_full()
       .flex_none()

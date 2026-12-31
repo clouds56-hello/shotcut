@@ -26,11 +26,20 @@ fn grade(work: &WorkingCopy, owner: &str, pass: &str) -> Result<Grade> {
 /// Paint and crop using GPUI's actual device pixels on each display.
 fn picture(app: &Hidden, label: &str, reference: bool) -> Result<image::RgbImage> {
   let image = app.capture(label)?;
+  monitor(&image, &app.view()?, label, reference)
+}
+
+fn monitor(
+  image: &image::RgbImage,
+  view: &Value,
+  label: &str,
+  reference: bool,
+) -> Result<image::RgbImage> {
   let [x, y, w, h]: [u32; 4] =
-    serde_json::from_value(app.view()?["monitor_bounds"][usize::from(reference)].clone())
+    serde_json::from_value(view["monitor_bounds"][usize::from(reference)].clone())
       .with_context(|| format!("monitor did not paint on {label}"))?;
   ensure!(w >= 100 && h >= 110 && x + w <= image.width() && y + h <= image.height());
-  Ok(image::imageops::crop_imm(&image, x, y, w, h).to_image())
+  Ok(image::imageops::crop_imm(image, x, y, w, h).to_image())
 }
 
 #[test]
@@ -52,11 +61,43 @@ fn preview_a_drag_in_one_pane_then_cancel_or_commit_the_final_position_once() ->
   app.ready()?;
   app.reveal_inspector(key)?;
   let a = picture(&app, "reference", true)?;
-  let b = picture(&app, "saved", false)?;
+  let saved = app.capture("saved")?;
   let before = app.view()?;
+  let b = monitor(&saved, &before, "saved", false)?;
   let [x, y]: [f32; 2] = serde_json::from_value(before["inspector_rows"]["links"][key].clone())?;
   let pointer =
     |phase: &str, dx: f32| app.send(json!({"op":"pointer_test","phase":phase,"from":[x+dx,y]}));
+  // Wait for an actual paint of the delayed hint. A fixed delay alone
+  // can return an unchanged frame before the hint has appeared.
+  let [left, _, width, _]: [u32; 4] = serde_json::from_value(before["monitor_bounds"][0].clone())?;
+  pointer("hover", 50.)?;
+  let deadline = Instant::now() + Duration::from_secs(12);
+  loop {
+    thread::sleep(Duration::from_millis(250));
+    let hint = app.readback("exposure-hint")?;
+    ensure!(hint.dimensions() == saved.dimensions());
+    ensure!(
+      b == monitor(&hint, &before, "exposure-hint", false)?,
+      "Hover help covered the live comparison"
+    );
+    // Ignore small hover changes, such as a highlighted slider handle.
+    let changed = hint
+      .enumerate_pixels()
+      .filter(|(x, y, pixel)| *x >= left + width && *pixel != saved.get_pixel(*x, *y))
+      .count();
+    if changed >= 1000 {
+      ensure!(
+        a == monitor(&hint, &before, "exposure-hint", true)?,
+        "Hover help changed the reference"
+      );
+      break;
+    }
+    ensure!(Instant::now() < deadline, "Exposure hint never appeared");
+  }
+  assert_eq!(
+    app.view()?["inspector_rows"]["links"][key],
+    before["inspector_rows"]["links"][key]
+  );
   let hold = || -> Result<()> {
     pointer("down", 0.)?;
     for dx in [-45., 30., -10., 48.] {

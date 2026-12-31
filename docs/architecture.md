@@ -61,6 +61,11 @@ token, owner, pass, clock and placement. Cancel obsolete drags and show the
 current committed picture. Save, undo, reload and export must all
 resolve the same authored result.
 
+Keep color slider instructions inside the inspector. A parked pointer,
+a drag and a cancelled interaction must leave the camera pictures
+unobstructed. Preserve the control's name, value and interaction guidance
+for assistive technology. Guidance must not shift the rail mid-gesture.
+
 The Color panel edits the named grade at the inspected shot or on the entire sequence.
 An individual adjustment addresses the owner, pass and property. A keyed adjustment uses
 the owner's local clock. Omitting that time on an animated channel must fail. Adding a
@@ -74,6 +79,8 @@ neighborhood sharpen algorithms. Adapt them in WGSL to the V2 premultiplied rend
 V1's slider measured its rail on press and tracked the pointer through release.
 Keep those coordinates for V2's window-wide gesture. The preview worker can skip
 intermediate positions, while the editor transaction uses the last coordinate.
+The V2 slider sizes its help for either side of the pointer in the narrowest
+inspector. V1's general-purpose tooltip did not account for two camera panes.
 The old Metal compositor, filter records, media path rules, macOS process launcher and
 socket implementation do not cross the platform boundary.
 V1 selected individual files with a system picker and used a separate draft

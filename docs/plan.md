@@ -821,6 +821,18 @@ The first A/B scope readout exposed a further review need. A percentage alone ca
 
 ### Color review
 
+- In the two-pane view, leave the pointer on the exposure rail long
+  enough for hover help to appear. Drag, cancel with Escape and simulate
+  losing the button while over the rail. The first Windows check showed
+  a delayed hint across the right picture after cancellation. Compare
+  every pixel with the parked frame, including the edge beside the
+  inspector. The reference must stay fixed during the gesture. Release
+  must still honor its final pointer position in a single transaction.
+  The [Windows check](../crates/app/tests/native/color/edit.rs) now waits
+  for a visible change in the inspector. In a 1,400 by 880 window the
+  old hint covered part of a 124 by 23 region on the live picture.
+  With the compact hint, the full camera images matched while the hint
+  was visible. Both cancellation paths restored the saved picture.
 - The [two-window-size check](../crates/app/tests/native/color.rs) follows a table to a use, compares a shared pass across a four-way wipe and checks both monitors against pinned agent measurements. A grade edit during play changes the live side without restarting the audio clock. Removing the pass ends the pair. The initial inspection on a small window hid the second set of controls. The compact list now expands one grade and scrolls it into view.
 - The [media check](../crates/media/tests/delivery/color.rs) changes a lattice value outside the sample windows. The altered file fails verification and drops out of reconnect choices. A two-shot color swap reaches all 25 independently decoded frames once. The [scope tests](../crates/render/tests/pixels/color.rs) count each level of a gray ramp and check transparent and out-of-range inputs. The [display test](../crates/media/src/display.rs) separates the striped warning from the histogram and recorded surface.
 - A local cut with two large originals used a table in a separate folder. An incorrect replacement failed. Reconnecting the moved folder restored the reading. A 150-frame 1080p export at 30000/1001 matched the duration of 240,240 stereo samples. Independent comparisons at 23 points gave SSIM from 0.951 to 0.998. The decoded stereo samples were identical before and after the color edit. This short test cannot establish long-run behavior or display accuracy.

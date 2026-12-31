@@ -266,20 +266,22 @@ impl Icon {
   }
 }
 
+pub(super) fn tip_frame() -> Div {
+  div()
+    .bg(rgb(RAISED))
+    .border_1()
+    .border_color(rgb(EDGE))
+    .px_2()
+    .py_1()
+    .rounded(px(5.))
+    .text_size(px(12.))
+    .text_color(rgb(TEXT))
+}
+
 pub(super) struct Tip(pub(super) SharedString);
 impl Render for Tip {
   fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-    div()
-      .bg(rgb(RAISED))
-      .border_1()
-      .border_color(rgb(EDGE))
-      .px_2()
-      .py_1()
-      .rounded(px(5.))
-      .text_size(px(12.))
-      .text_color(rgb(TEXT))
-      .max_w(px(330.))
-      .child(self.0.clone())
+    tip_frame().max_w(px(330.)).child(self.0.clone())
   }
 }
 

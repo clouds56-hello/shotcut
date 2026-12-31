@@ -52,6 +52,7 @@ const SELECTED: u32 = 0x23403f;
 const BLUE: u32 = 0x8bb5fa;
 const AMBER: u32 = 0xffba78;
 const RED: u32 = 0xff836e;
+const MIN_INSPECTOR_WIDTH: f32 = 223.;
 
 fn row() -> Div {
   div().flex().flex_row().items_center().min_w_0()
@@ -675,7 +676,7 @@ impl Render for Review {
       0.
     };
     let right = if self.inspector_visible() {
-      (w * 0.20).clamp(223., 302.)
+      (w * 0.20).clamp(MIN_INSPECTOR_WIDTH, 302.)
     } else {
       0.
     };
