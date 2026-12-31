@@ -21,8 +21,12 @@ requires a local copy to decode a movie fails this outcome.
    Leave an anonymous request unsigned even with ambient AWS credentials.
    Reject a redirect before contacting its destination. Connect to a
    trusted SSH fixture and repeat with an empty private `known_hosts`.
-   Refuse the second login, explain the host key check and leave the
-   trust file empty. Import the same relative name from two service
+   Refuse the second login and leave the trust file empty. In both
+   first connection and reconnect, say that no password was sent and
+   point to host verification. Keep the credential target for copying
+   without suggesting a credential change as the remedy. Restore the
+   trusted home and check that the folder grant and edit
+   survived. Import the same relative name from two service
    folders named `DCIM`. Distinguish them in the folder list and both
    searches by their short decoded parents. Do not use a server name as
    a parent or change a stored locator. Give the two identically named
@@ -446,8 +450,9 @@ Measure the development profile separately. Keep the editor debuggable
 and check that repeated name lookups and reads do not spend most of the
 test run in unoptimized SSH processing.
 
-The release workspace passed 613 regular tests. The D3D11 renderer
-passed five additional tests and the installer passed two. The hidden
+Before the SSH provider change, the release workspace passed 613
+regular tests. The D3D11 renderer passed five additional tests and
+the installer passed two. The hidden
 viewer passed 194 distinct regular workflows. A separate pass exercised
 the optional authenticated fixtures, scrubbing, camera turns, the
 isolated 4K upload, positioned reads and sustained playback. The
@@ -514,6 +519,72 @@ installed manifest, the Start menu target and the single visible viewer.
 The private endpoint returned the new build. The working token, project
 and working identities, selected source, sequence, comparison, clocks,
 view mode, zoom and timeline origin matched the previous session.
+
+### SFTP provider verification
+
+The [SSH comparison](storage-ecosystem.md#ssh-transport-for-sftp)
+records the source checks, maintenance risk and host validation tests.
+The [32 MiB reader](../crates/storage/tests/throughput.rs) ran on
+generated inputs against the same private AsyncSSH process. Comparing
+the old and new Linux development builds in old, new, new, old order
+gave the following means over two runs each. No builds ran alongside
+the comparison in this workspace.
+
+| SSH provider | Verification, MiB/s | Playback, MiB/s | With lookup, MiB/s | Client CPU time, s |
+| --- | ---: | ---: | ---: | ---: |
+| AWS-LC | 8.65 | 8.05 | 3.02 | 12.55 |
+| RustCrypto | 10.97 | 8.86 | 3.50 | 10.29 |
+
+CPU time covers the whole client process, including data checks on
+all passes. A separate comparison identified two packages worth
+optimizing in development, `nordisk-russh` and `poly1305`. They took
+9.75 and 10.49 seconds of client CPU time. Adding a third override
+for `chacha20` took 9.96 and 10.90 seconds. Keep the two overrides.
+They leave release settings and the editor's debug settings unchanged.
+Absolute rates varied with host load. These numbers describe this
+fixture and cannot predict throughput on a NAS.
+
+The Windows release passed 617 regular workspace tests, five renderer
+tests, two installer tests and 194 hidden native workflows. The Linux
+storage and source inspection suites passed 17 and two tests respectively.
+An authenticated Windows client checked concurrent reads, a service move
+and a reopen against AsyncSSH in WSL. The hidden viewer refused both a
+first connection and a reconnect with an empty trust file. The saved
+edit and folder generation survived. Restoring the original trust file
+made the folder usable again. The same viewer checks also passed against
+a read-only Windows loopback server using the same SSH library as the
+client. The two optional Windows SMB folder workflows passed separately.
+
+On the Windows release client, medians from three 32 MiB runs were
+126.27 MiB/s for playback and 75.48 MiB/s with a name check per read
+against the Windows SFTP fixture. Against AsyncSSH in WSL the medians
+were 34.15 and 21.43 MiB/s. Both configurations used loopback. The server,
+its filesystem and the route to it all differed.
+
+The 64-second 4K60 cut included a grade and four filters. Each pair
+below reports the first and second runs in order. Windows SMB used the
+operating system's existing share through `smb://`. The independent
+`smb-rs://` results are in the preceding section.
+
+| Source | Submitted out of 3,840 | Late cuts out of 15 | Wait p95, ms | GPUI interval p95, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Windows SMB | 3,822 / 3,840 | 0 / 0 | — | 18.21 / 18.07 |
+| SFTP on Windows | 3,828 / 3,828 | 0 / 0 | 0.02 / 0.01 | 18.72 / 18.34 |
+| SFTP through WSL | 2,465 / 2,698 | 5 / 3 | 25.71 / 23.43 | 52.72 / 45.23 |
+
+All six runs used all 15 prepared readers and passed the seek and cut
+pixel checks. Wait measures time still spent on name verification after
+decoding. SFTP checks each path component and verifies the name on both
+sides of range reads. A completed lookup cannot authorize a later frame.
+Sequential throughput alone did not predict frame delivery through WSL.
+The long gaps and skipped frames preclude a sustained 60 fps claim.
+
+The isolated production build stayed hidden and inactive through the
+color comparison. After the supervised update, a second process verified
+one visible, ready viewer, both installed binaries against the release
+and manifest, and the Start menu entry. The private agent reported the
+same project, working copy, token, source, sequence, clocks, comparison,
+view mode, zoom and timeline origin as before the update.
 
 ### First working cut
 

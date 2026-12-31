@@ -210,6 +210,33 @@ For upgrades, repeat that comparison, inspect the resolved tree and run
 the [Windows source inspection](windows.md#inspect-the-sftp-build) and
 [storage checks](windows.md#repeat-the-checks).
 
+Before the clean Windows build, the archive checks matched 529 registry
+packages against the lock. A separate comparison covered 775 extracted
+files in 12 transport and cryptography packages. The final check matched
+all 592 registry archives in the Windows workspace metadata, including
+packages outside the storage layer. For SFTP alone, Cargo
+reported 207 packages including the local adapter. Features on shared
+libraries brought the [offline workspace check](../tools/check-sftp)
+to 213 packages and 8,465 files. No filenames matched the checked
+binary extensions.
+
+For this release a separate check compared every registry source file
+in that Windows SFTP graph. The SHA-256 of each of the 212 archives
+matched the lockfile. All 8,251 extracted files matched their archive
+entries byte for byte. The other files were Cargo's 212 extraction markers
+and the two local adapter files. A scan of file headers found no common
+native object or executable signatures. These checks cover the SFTP
+dependency graph. The editor still uses the Windows SDK and FFmpeg.
+
+The [RustSec database snapshot](https://github.com/RustSec/advisory-db/tree/3231c6234257742c4c9db43aa07cf9eaad7f9279/crates)
+contained 67 advisories for names in that graph. One was withdrawn and
+two versions of `hashbrown` needed a check against the same advisory.
+All 67 active version comparisons matched a patched or unaffected range.
+This included checking the upstream base 0.65.4 against all seven
+[russh advisories](https://github.com/RustSec/advisory-db/tree/3231c6234257742c4c9db43aa07cf9eaad7f9279/crates/russh).
+Version matching cannot establish whether the fork introduced other
+problems or preserved every upstream fix.
+
 The [host verification test](../crates/storage/tests/host_keys.rs)
 counts password requests. An unknown key, a key for another port, a
 changed key and a revoked key each produced zero requests. A trusted
